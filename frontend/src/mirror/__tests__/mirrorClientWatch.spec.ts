@@ -80,6 +80,34 @@ afterEach(() => {
 });
 
 describe("pointer target input", () => {
+  it.each([true, false])("silently tolerates successful input results with watch=%s", async (watch) => {
+    MockWebSocket.instances = [];
+    const onChange = vi.fn();
+    const onActionError = vi.fn();
+    const onJoinRejected = vi.fn();
+    const onScrollAck = vi.fn();
+    const client = connectMirrorClient({
+      watch, onChange, onActionError, onJoinRejected, onScrollAck,
+      WebSocketCtor: MockWebSocket as unknown as typeof WebSocket,
+      location: { href: "http://localhost/", protocol: "http:" }
+    });
+    await Promise.resolve();
+    const socket = MockWebSocket.instances[0]!;
+    client.sendJoin("Alice");
+    onChange.mockClear();
+    const before = JSON.stringify({ status: client.status, session: client.session, state: client.state });
+    try {
+      expect(() => socket.emit({ type: "input-result", requestId: "input:1", success: true })).not.toThrow();
+      expect(JSON.stringify({ status: client.status, session: client.session, state: client.state })).toBe(before);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(onActionError).not.toHaveBeenCalled();
+      expect(onJoinRejected).not.toHaveBeenCalled();
+      expect(onScrollAck).not.toHaveBeenCalled();
+    } finally {
+      client.close();
+    }
+  });
+
   it("sends a decimal instance id when present and omits it otherwise", () => {
     const { client, socket } = connect(true);
     const target = { kind: "hover", coordX: 10, coordY: 20,

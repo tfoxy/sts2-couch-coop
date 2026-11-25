@@ -62,6 +62,7 @@ internal sealed partial class BrowserServerRouteTests
         host.Epoch = 1;
         Set("_fullPresentationEpoch", 1L);
         await AssertPresentationSendOrderingAsync(connection, host);
+        await RunInputResultsAsync();
 
         var prior = GameMainThread.Source;
         using var main = new HopCountingMainThread();
@@ -100,6 +101,47 @@ internal sealed partial class BrowserServerRouteTests
         await AssertHostPresentationFencesAsync();
         InputCoalescerTests.Run();
         Console.WriteLine("Presentation fences: 23 assertions plus input coalescer cases passed.");
+    }
+
+    internal static async Task RunInputResultsAsync()
+    {
+        var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
+        var host = new PresentationTestHost { Stream = true };
+        var type = typeof(CouchCoopWebSocketConnection);
+        var connection = (CouchCoopWebSocketConnection)type.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [runtime.NewEnvelopeFactory(), new ConcurrentDictionary<Guid, CouchCoopWebSocketConnection>(),
+                (Func<CouchCoopSceneObserver?>)(() => null), (Action)(() => { }), (Action)(() => { }),
+                (Action<bool>)(_ => { }), null, null, true, true, false, false,
+                new ConnectionArrivalLog(), null, null, null, null, host]);
+        type.GetField("_rendererProtocol2", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(connection, true);
+        using var socket = new PresentationSocket();
+        type.GetField("_socket", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(connection, socket);
+        var prior = GameMainThread.Source;
+        using var main = new HopCountingMainThread();
+        GameMainThread.Source = main;
+        async Task Inject(string kind, string id)
+        {
+            await (Task)type.GetMethod("QueueInputAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(connection,
+                [new BrowserInputRequestEnvelope("input", id, kind, CoordX: 100, CoordY: 100, PresentationEpoch: 1), CancellationToken.None])!;
+            await ((Task)type.GetField("_inputPumpTask", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        try
+        {
+            await Inject(BrowserInputKinds.Hover, "move");
+            Expect(runtime.LastActionRequest?.RequestId == "move" && socket.Sends == 0,
+                "successful pointer motion is injected without a result");
+            await Inject(BrowserInputKinds.Click, "click");
+            Expect(runtime.LastActionRequest?.RequestId == "click" && socket.Sends == 1,
+                "successful click is injected and receives exactly one result");
+            Expect(Encoding.UTF8.GetString(socket.LastBytes!) == """{"type":"input-result","requestId":"click","success":true}""",
+                "the drain delivers the successful click result with its request id");
+        }
+        finally
+        {
+            GameMainThread.Source = prior;
+        }
+        Console.WriteLine("Input results: 3 assertions passed.");
     }
 
     private static async Task AssertPresentationSendOrderingAsync(CouchCoopWebSocketConnection connection, PresentationTestHost host)

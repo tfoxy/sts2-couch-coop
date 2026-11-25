@@ -218,8 +218,7 @@ export interface MirrorClient {
   // used by the shared join screen. Null until the first session arrives. The redirect-bearing join reply
   // (carrying `headlessMirrorPath` or `headlessMirrorPort`) also updates this after the redirect.
   session: BrowserSessionEnvelope | null;
-  // Send an upstream input message (no-op when the socket isn't open). Fire-and-forget: the host replies only
-  // on error, which this receive-only client ignores.
+  // Send an upstream input message (no-op when the socket isn't open). This client ignores input results.
   sendInput(message: MirrorInputMessage): void;
   // Send a SEMANTIC action (`{type:"action"}`). The mirror drives gameplay with REAL INPUT, not semantic
   // actions; this channel is for the narrow cases the
@@ -927,6 +926,9 @@ export function connectMirrorClient(options: {
       setTimeout(reloadOnServerReload, 50);
       return;
     }
+
+    // Discrete input acknowledgements need no UI update, including while a join is pending.
+    if (raw && typeof raw === "object" && (raw as { type?: unknown }).type === "input-result") return;
 
     // The `action-result` BACKSTOP. This client is otherwise deliberately deaf to action results, but the host's
     // receive loop answers ANY faulted message — a join included — with exactly this envelope, so a server-side

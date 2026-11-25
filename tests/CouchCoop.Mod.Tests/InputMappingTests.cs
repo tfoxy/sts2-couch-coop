@@ -1,5 +1,6 @@
 using CouchCoop.Mod.Protocol;
 using Spirectl.Sts2.Core.Actions;
+using Spirectl.Sts2.Embedding;
 
 // Pure mapping checks for the browser input envelope → spirectl EmbeddableActionRequest translation (no live
 // game needed). Element id is authoritative: when present, coordinates are dropped so the HOST resolves the
@@ -20,6 +21,57 @@ internal static class InputMappingTests
         WheelCountIsOmittedForASingleTick();
         NonWheelButtonsNeverRepeat();
         WheelEdgesNeverRepeat();
+        SuccessfulDiscreteInputsAreAcknowledged();
+        SuccessfulHoverStaysSilent();
+        FailureJsonIsUnchanged();
+    }
+
+    private static void SuccessfulDiscreteInputsAreAcknowledged()
+    {
+        var actions = new Actions();
+        var executor = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false);
+        foreach (var kind in new[] { BrowserInputKinds.Click, BrowserInputKinds.Key, BrowserInputKinds.Pad })
+        foreach (var pressed in new bool?[] { true, false, null })
+        {
+            var request = new BrowserInputRequestEnvelope("input", "discrete", kind,
+                CoordX: 10, CoordY: 20, Key: "Enter", Input: "faceSouth", Pressed: pressed);
+            var result = executor.Execute(request);
+            Assert(result is { Type: "input-result", RequestId: "discrete", Success: true, Code: null },
+                $"successful {kind} edge {pressed} is acknowledged");
+            Assert(BrowserJson.Serialize(result) == """{"type":"input-result","requestId":"discrete","success":true}""",
+                "success includes only the type, request id and success flag");
+        }
+        Assert(actions.Count == 9, "each acknowledged input reached injection once");
+    }
+
+    private static void SuccessfulHoverStaysSilent()
+    {
+        var actions = new Actions();
+        var executor = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false);
+        var result = executor.Execute(new BrowserInputRequestEnvelope("input", "hover", BrowserInputKinds.Hover,
+            CoordX: 10, CoordY: 20));
+        Assert(result is null && actions.Count == 1, "applied pointer motion stays silent");
+    }
+
+    private static void FailureJsonIsUnchanged()
+    {
+        var executor = new BrowserInputExecutor(new Actions { Success = false },
+            () => throw new Exception("no target"), _ => false);
+        var result = executor.Execute(new BrowserInputRequestEnvelope("input", "failed", BrowserInputKinds.Key, Key: "Enter"));
+        Assert(result is { Success: null }, "failures omit the optional success flag");
+        Assert(BrowserJson.Serialize(result) == """{"type":"input-result","requestId":"failed","code":"internal-action-failure","message":"The game could not apply the input."}""",
+            "an existing failure envelope stays byte-identical");
+    }
+
+    private sealed class Actions : ISemanticActionSource
+    {
+        public bool Success { get; init; } = true;
+        public int Count { get; private set; }
+        public EmbeddableActionResult ExecuteAction(EmbeddableActionRequest request)
+        {
+            Count++;
+            return new EmbeddableActionResult(Success, null, null);
+        }
     }
 
     // The repeat count rides the scalar Values bag (spirectl's ReadWheelCount reads `count`), so no action-record

@@ -1801,8 +1801,8 @@ public sealed class CouchCoopWebSocketConnection
 
             try
             {
-                // The slow part (game-thread injection) runs here, OFF the receive loop. Fire-and-forget on
-                // success; surface an injection failure as an input-result so a controller can diagnose.
+                // The slow part (game-thread injection) runs here, OFF the receive loop. Discrete successes
+                // and injection failures receive an input-result; successful hovers and dropped work stay silent.
                 if (!ConnectionInputAvailability.IsAvailable) continue;
                 var inputResult = _isHeadlessClient
                     ? GameMainThread.Invoke(() => AllowsPresentationWork(input.AccessGeneration, input.WatchEpoch, input.PresentationEpoch)

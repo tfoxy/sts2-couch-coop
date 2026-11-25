@@ -190,7 +190,7 @@ internal static class HostOnlyInputGuardTests
         }
         var allowed = new Actions();
         Expect(new BrowserInputExecutor(allowed, () => new Finder(), _ => false).Execute(
-            new BrowserInputRequestEnvelope("input", "allowed", BrowserInputKinds.Key, Key: "Enter")) is null
+            new BrowserInputRequestEnvelope("input", "allowed", BrowserInputKinds.Key, Key: "Enter")) is { Success: true }
             && allowed.Count == 1, "unprotected input still reaches injection");
     }
 

@@ -1,6 +1,6 @@
 import { hostUrl } from "@/join/hostBase";
 
-export type BrowserEnvelopeType = "session" | "action-result" | "error" | "server-reload";
+export type BrowserEnvelopeType = "session" | "action-result" | "input-result" | "error" | "server-reload";
 
 export type BrowserConnectionStatus =
   | "connecting"
@@ -310,6 +310,13 @@ export interface BrowserActionResultEnvelope extends BrowserEnvelopeBase {
   screenType?: string | null;
 }
 
+export interface BrowserInputResultEnvelope extends BrowserEnvelopeBase {
+  type: "input-result";
+  success?: boolean | null;
+  code?: string | null;
+  message?: string | null;
+}
+
 export interface BrowserErrorEnvelope extends BrowserEnvelopeBase {
   type: "error";
   code: string;
@@ -336,6 +343,7 @@ export const HEADLESS_HOST_DISCONNECTED_REASON = "headless-host-disconnected";
 export type BrowserEnvelope =
   | BrowserSessionEnvelope
   | BrowserActionResultEnvelope
+  | BrowserInputResultEnvelope
   | BrowserErrorEnvelope
   | BrowserServerReloadEnvelope;
 
@@ -587,6 +595,7 @@ export function parseBrowserEnvelopeValue(raw: unknown): BrowserEnvelope {
   if (
     value.type !== "session"
     && value.type !== "action-result"
+    && value.type !== "input-result"
     && value.type !== "error"
     && value.type !== "server-reload"
   ) {
@@ -646,10 +655,10 @@ export function parseBrowserEnvelopeValue(raw: unknown): BrowserEnvelope {
     };
   }
 
-  if (value.type === "action-result") {
+  if (value.type === "action-result" || value.type === "input-result") {
     return {
       ...value,
-      type: "action-result",
+      type: value.type,
       notices: normalizeNotices(value.notices)
     };
   }

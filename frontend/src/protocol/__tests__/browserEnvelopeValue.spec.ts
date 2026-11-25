@@ -52,6 +52,15 @@ const SESSION = {
 };
 
 describe("parseBrowserEnvelopeValue — the string and object entry points agree", () => {
+  it("accepts a successful input result without inventing an error code", () => {
+    const result = { type: "input-result", requestId: "input:1", success: true };
+    for (const parsed of [parseBrowserEnvelopeValue(result), parseBrowserEnvelope(JSON.stringify(result))]) {
+      expect(parsed).toMatchObject(result);
+      expect(parsed).not.toHaveProperty("code");
+      expect(parsed).not.toHaveProperty("message");
+    }
+  });
+
   it("carries host capture reason codes without treating them as renderer descriptors", () => {
     expect(parseBrowserEnvelopeValue({ ...SESSION, renderStreamUnavailableReason: "no-matching-record" }))
       .toMatchObject({ renderStreamUnavailableReason: "no-matching-record" });

@@ -36,6 +36,8 @@ class FakeView extends Node:
 
 
 class TestEntry extends "res://couch/entry.gd":
+	var _input_results: Array[String] = []
+
 	func _make_view() -> Node:
 		return FakeView.new()
 
@@ -44,8 +46,13 @@ class TestEntry extends "res://couch/entry.gd":
 		control.presentation_changed.connect(_presentation)
 		control.input_result.connect(func(text: String) -> void:
 			assert(_last_input.text == "Input: " + text)
+			_input_results.append(text)
 			print("[offline] input-result: " + text)
-			get_tree().quit())
+			if _input_results.size() == 1:
+				assert(text == "ok")
+			else:
+				assert(_input_results == ["ok", "access-denied"])
+				get_tree().quit())
 		control.status_changed.connect(func(text: String) -> void:
 			if text == "Join rejected" or text == "Invalid seat route":
 				print("[offline] " + text)

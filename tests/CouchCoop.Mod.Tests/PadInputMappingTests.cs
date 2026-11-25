@@ -139,15 +139,15 @@ internal static class PadInputMappingTests
         Assert(runtime.Last is null, "a refused kind never reaches the runtime");
     }
 
-    // And the wired-in kind goes the whole way through Execute (not just the builder), returning null on success
-    // like every other input — a pad edge is fire-and-forget, not echoed.
+    // The wired-in kind goes the whole way through Execute, including its correlated success result.
     private static void PadKindReachesTheRuntime()
     {
         var runtime = new ProbeActionSource();
         var result = new BrowserInputExecutor(runtime).Execute(
             new BrowserInputRequestEnvelope("input", "p8", BrowserInputKinds.Pad, Input: "faceEast", Pressed: false));
 
-        Assert(result is null, "a successful pad injection is not echoed back to the client");
+        Assert(result is { Type: "input-result", RequestId: "p8", Success: true, Code: null },
+            "a successful pad injection is acknowledged");
         Assert(runtime.Last?.Kind == SemanticActionKind.ControllerInput, "the pad kind reaches the runtime as ControllerInput");
         Assert(runtime.Last?.ControllerInput == "faceEast", "…carrying the token");
         Assert(runtime.Last?.KeyPressed == false, "…and the release edge");

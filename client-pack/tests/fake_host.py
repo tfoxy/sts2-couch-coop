@@ -127,6 +127,7 @@ class ControlContract(unittest.TestCase):
                             messages.append(message)
                             raw_inputs.append(raw)
                         if epoch == 42:
+                            await send(writer, dict(type="input-result", requestId="input:2", success=True))
                             # Stale and access-denied sessions must not create input.
                             await send(writer, session(41))
                             await send(writer, session(43, access=False))
@@ -166,6 +167,7 @@ class ControlContract(unittest.TestCase):
             self.assertNotIn("SCRIPT ERROR", text, text)
             self.assertNotIn("ERROR:", text, text)
             if scenario == "flow":
+                self.assertIn("[offline] input-result: ok", text)
                 self.assertIn("[offline] input-result: access-denied", text)
                 self.assertEqual([m["type"] for m in messages], ["join", "renderer", "client-frame-presented"] + ["input"] * 4)
                 (Path(OUTPUT) / "inputs.json").write_text(json.dumps(raw_inputs, indent=2) + "\n")

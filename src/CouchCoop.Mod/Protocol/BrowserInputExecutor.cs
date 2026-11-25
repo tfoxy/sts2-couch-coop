@@ -13,8 +13,8 @@ namespace CouchCoop.Mod.Protocol;
 // Translates a controlling mirror client's raw-input message into a spirectl input-injection action (single
 // controller; injection is global, so no viewer-seat gating — like the existing debug actions). Element clicks
 // resolve their coordinate on the HOST (spirectl, against the live tree), so the browser's per-element CSS
-// scaling / non-16:9 viewport never has to map to game pixels. Returns null on success (input is fire-and-forget
-// — echoing every hover would spam the socket) and an error envelope only when the injection fails.
+// scaling / non-16:9 viewport never has to map to game pixels. Successful discrete inputs receive a result;
+// coalesced hovers stay silent to avoid echoing every cursor position. Failures always receive an error envelope.
 public sealed class BrowserInputExecutor(ISemanticActionSource actions)
 {
     private static readonly RateLimitedDiagnosticLog FailureLog = new(CouchCoopLog.Stderr);
@@ -88,8 +88,10 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
             return Error(requestId, BrowserActionErrorCodes.InternalFailure, "The game could not apply the input.");
         }
 
-        // Fire-and-forget on success (no echo); surface only failures so a controller can diagnose.
-        if (result.Success) return null;
+        // Match the queue's hover classification: continuous pointer motion needs no acknowledgement.
+        if (result.Success) return request.Kind == BrowserInputKinds.Hover
+            ? null
+            : new BrowserActionResultEnvelope("input-result", requestId, Success: true);
         FailureLog.Write("input-failed", $"input failed: {BrowserJson.Serialize(result)}");
         return Error(requestId, BrowserActionErrorCodes.InternalFailure, "The game could not apply the input.");
     }

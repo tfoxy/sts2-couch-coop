@@ -1192,6 +1192,7 @@ await ConnectionControlTests.RunAsync();
 await ConnectionControlRouteTests.RunAsync();
     await HeadlessConnectionLifecycleTests.RunAsync();
 InputMappingTests.Run();
+await BrowserServerRouteTests.RunInputResultsAsync();
 // C3: the host's `when-missed` placement of pointer messages that name a target.
 PointerTargetPlacementTests.Run();
 // …and the gamepad half of the same translation (`kind: "pad"`): token + edge onto spirectl's controller-input
@@ -6398,6 +6399,7 @@ internal sealed partial class BrowserServerRouteTests
                 readSessionFacts: SessionFactsFor);
 
         public ManualResetEventSlim? ExecuteActionGate { get; set; }
+        public bool ActionSucceeds { get; set; }
         private int _inputCancellations;
         internal Action? OnInputCancellation;
         public int InputCancellations => Volatile.Read(ref _inputCancellations);
@@ -6512,6 +6514,7 @@ internal sealed partial class BrowserServerRouteTests
             Calls.Add("ExecuteAction");
             LastActionRequest = request;
             ExecuteActionGate?.Wait(TimeSpan.FromSeconds(5));
+            if (ActionSucceeds) return new EmbeddableActionResult(true, null, null);
             return new EmbeddableActionResult(false, null, new EmbeddableRuntimeError("semantic-failed", "semantic upstream failure"));
         }
 

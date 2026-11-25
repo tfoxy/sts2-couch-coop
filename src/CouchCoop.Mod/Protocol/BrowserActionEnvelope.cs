@@ -129,7 +129,8 @@ public sealed record BrowserActionResultEnvelope(
     string? SnapshotId = null,
     string? SemanticActionId = null,
     string? ViewerId = null,
-    string? ScreenType = null);
+    string? ScreenType = null,
+    bool? Success = null);
 
 public static class BrowserActionErrorCodes
 {
