@@ -5,7 +5,7 @@ import { hostWebSocketCtor } from "@/tunnel/hostTunnel";
 import { createTunnelRenderStreamTransport } from "@/tunnel/renderStreamTransport";
 import { browserAudioEnv, createAudioUnlock, type AudioUnlockEnv } from "./audioUnlock";
 import { AudioDiagRing } from "./audioDiagRing";
-import type { AudioEngineHandle } from "./mainEngine";
+import { createMainAudioEngine, type AudioEngineHandle } from "./mainEngine";
 
 declare global { interface Window {
   __couchCoopStreamAudioDiag?: () => Record<string, unknown>;
@@ -21,6 +21,7 @@ export interface StreamAudioEndpoint {
 interface StreamAudioOptions {
   endpoint: StreamAudioEndpoint;
   demandUrl: string;
+  seatUrl: string;
   audioDiag?: boolean;
   onUnavailable?: () => void;
   audioEnv?: AudioUnlockEnv;
@@ -29,16 +30,21 @@ interface StreamAudioOptions {
   fetcher?: typeof fetch;
 }
 
-/** The viewer owns gesture and visibility; GSW owns playback, gains and PCM carriage. */
+/** GSW plays captured audio; a seat-only TmpSfx engine covers refused Godot capture. */
 export function createStreamAudioEngine(options: StreamAudioOptions): AudioEngineHandle {
   const unlocker = createAudioUnlock(options.audioEnv ?? browserAudioEnv());
   let track: AudioTrack | null = null;
   let demand: WebSocket | null = null;
+  let fallback: AudioEngineHandle | null = null;
+  const stopFallback = (): void => {
+    fallback?.dispose(); fallback = null;
+  };
   let disposed = false, unlocked = false, epoch = 0;
   const hidden = (): boolean => typeof document !== "undefined" && document.visibilityState !== "visible";
   const stop = (): void => {
     epoch++;
     unlocked = false;
+    stopFallback();
     track?.close(); track = null;
     const socket = demand; demand = null;
     socket?.close();
@@ -91,6 +97,21 @@ export function createStreamAudioEngine(options: StreamAudioOptions): AudioEngin
             ...(tunnel ? { transport: createTunnelRenderStreamTransport(tunnel) } : {}),
             workerUrl, workletUrl,
             ...(onStage ? { onStage } : {}),
+            onOpen: ready => {
+              if (disposed || generation !== epoch || hidden()) return;
+              if (ready.godot !== false) { stopFallback(); return; }
+              if (fallback) return;
+              // The gesture already unlocked this context; only the stream engine owns its lifecycle.
+              fallback = createMainAudioEngine({ mode: "tmpsfx-only", seatUrl: options.seatUrl,
+                context, fetcher, WebSocketCtor: options.WebSocketCtor,
+                ...(ring ? { onDiagnostic: (type, fields) => {
+                  if (disposed || generation !== epoch) return;
+                  const { performanceMs, ...rest } = fields;
+                  ring.push(`tmpsfx-fallback-${type}`, performanceMs as number, rest);
+                } } : {})
+              });
+              fallback.start();
+            },
             fetchAsset: async (hash, policy) => {
               if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("Invalid audio asset hash");
               const response = await fetcher(`${endpoint.resourceBase}/resources/sha256/${hash}`, {
@@ -100,7 +121,11 @@ export function createStreamAudioEngine(options: StreamAudioOptions): AudioEngin
               if (!response.ok) throw new Error("Audio asset unavailable");
               return response.arrayBuffer();
             },
-            onClose: info => { if (!info.willReconnect) unavailable(generation); }
+            onClose: info => {
+              if (disposed || generation !== epoch) return;
+              stopFallback();
+              if (!info.willReconnect) unavailable(generation);
+            }
           };
           try { track = (options.openTrack ?? openAudioTrack)(audio); }
           catch { unavailable(generation); }

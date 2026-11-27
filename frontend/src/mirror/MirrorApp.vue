@@ -1716,7 +1716,7 @@ watch([() => mirrorSettings.audio, joined, audioRoute, () => JSON.stringify(stre
   if (stream) {
     const demand = new URL(seatUrl);
     demand.searchParams.set("lane", "stream-audio");
-    audioEngine = createStreamAudioEngine({ endpoint: stream, demandUrl: demand.href,
+    audioEngine = createStreamAudioEngine({ endpoint: stream, demandUrl: demand.href, seatUrl,
       audioDiag: reproParams?.get("audioDiag") === "1",
       onUnavailable: () => { audioUnavailable.value = true; } });
   } else audioEngine = createAudioEngine({

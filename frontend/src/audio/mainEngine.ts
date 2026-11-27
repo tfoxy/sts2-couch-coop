@@ -15,12 +15,13 @@ import { tmpSfxUrl } from "./audioRoutes";
 
 let nextAudioConnectionId = 0;
 
-export interface AudioEngineOptions {
-  seatUrl: string; renderUrl: string; indexUrl: string;
+export type AudioEngineOptions = {
+  seatUrl: string;
   fetcher?: typeof fetch; WebSocketCtor?: typeof WebSocket;
   audioEnv?: AudioUnlockEnv;
   onUnavailable?: () => void;
-}
+} & ({ mode?: "full"; renderUrl: string; indexUrl: string } |
+  { mode: "tmpsfx-only"; renderUrl?: never; indexUrl?: never });
 export interface AudioEngineHandle { unlock(): Promise<boolean>; start(): void; setSeatUrl(url: string): void; stop(): void; dispose(): void; }
 
 /**
@@ -28,14 +29,17 @@ export interface AudioEngineHandle { unlock(): Promise<boolean>; start(): void; 
  * path failed: the already-unlocked context's unlocker (so no second context or prelude is created), and
  * the `audioPath`/fallback facts the diagnostics snapshot reports. Absent, this is today's engine exactly.
  */
-export interface MainAudioEngineOptions extends AudioEngineOptions {
+export type MainAudioEngineOptions = AudioEngineOptions & {
+  /** An already-unlocked context owned by the caller; stop/dispose must leave it running. */
+  context?: AudioContextLike;
+  onDiagnostic?: (type: string, fields: Record<string, unknown>) => void;
   unlocker?: AudioUnlockHandle;
   audioPath?: string;
   /** What `?audioPath=` asked for and why this path runs, for the diagnostics snapshot. */
   audioPathRequested?: string;
   audioPathReason?: string;
   fallback?: { from: string; reason: string };
-}
+};
 
 /**
  * Per-tab audio lifecycle on the main thread — the `?audioPath=main` path, and the body every viewer ran
@@ -43,11 +47,11 @@ export interface MainAudioEngineOptions extends AudioEngineOptions {
  * and unlocks.
  */
 export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEngineHandle {
-  const unlocker = options.unlocker ?? createAudioUnlock(options.audioEnv ?? browserAudioEnv());
+  const unlocker = options.context ? null : options.unlocker ?? createAudioUnlock(options.audioEnv ?? browserAudioEnv());
   const voices = new VoiceCap(4);
   const lanes = new Map<number, StreamVoice>();
   let seat: SeatLaneHandle | null = null, render: RenderLaneHandle | null = null;
-  let context: AudioContextLike | null = null, store: TakeStore | null = null;
+  let context: AudioContextLike | null = options.context ?? null, store: TakeStore | null = null;
   let volumes: SeatVolumes = { ...DEFAULT_SEAT_VOLUMES };
   let volumesKnown = false;
   let running = false, disposed = false;
@@ -60,7 +64,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
   const tmpsfx = new Map<string, AudioBuffer>();
   let currentSeatUrl = options.seatUrl;
   let seatEpoch = 0;
-  const audioDiagnosticsEnabled = new URLSearchParams(globalThis.location?.search ?? "").get("audioDiag") === "1";
+  const audioDiagnosticsEnabled = !!options.onDiagnostic || new URLSearchParams(globalThis.location?.search ?? "").get("audioDiag") === "1";
   const diagnosticEvents: Array<Record<string, unknown>> = [];
   let diagnosticSeq = 0;
   let diagnosticLost = 0;
@@ -70,11 +74,12 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
     const performanceMs = performance.now();
     const includeOutput = type === "source-scheduled" || type === "lane-source-scheduled" || type === "host-clock-sample";
     const output = includeOutput ? context?.getOutputTimestamp?.() ?? null : null;
+    options.onDiagnostic?.(type, { performanceMs, contextTime: context?.currentTime ?? null, ...fields });
     diagnosticEvents.push({ seq: ++diagnosticSeq, type, performanceMs, contextTime: context?.currentTime ?? null,
       ...(includeOutput ? { outputTimestamp: output ? { contextTime: output.contextTime, performanceTime: output.performanceTime } : null } : {}), ...fields });
     if (diagnosticEvents.length > 1024) { diagnosticEvents.shift(); diagnosticLost++; }
   };
-  installAudioDiagnostics(audioDiagnosticsEnabled, () => {
+  installAudioDiagnostics(audioDiagnosticsEnabled && !options.context, () => {
     const output = context?.getOutputTimestamp?.() ?? null;
     return {
       running, contextState: context?.state ?? "closed", visible: typeof document === "undefined" || document.visibilityState === "visible",
@@ -94,6 +99,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
   const closeLanes = (): void => { seat?.close(); render?.close(); seat = render = null; };
   const laneGainNodes = new Map<number, GainNode>();
   const updateLaneGains = (): void => {
+    if (options.mode === "tmpsfx-only") return;
     for (const [lane, node] of laneGainNodes) node.gain.setTargetAtTime(laneGain(volumes, lane === 1 ? "music" : lane === 2 ? "ambience" : "loops"), context!.currentTime, 0.015);
     desiredLanes = { kind: "lanes", music: volumesKnown && laneGain(volumes, "music") > 0, ambience: volumesKnown && laneGain(volumes, "ambience") > 0, loops: volumesKnown && laneGain(volumes, "loops") > 0 };
     render?.request(desiredLanes);
@@ -115,6 +121,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
       scheduledContextTime, pitch, connectionId, ...(order ? { requestOrder: order } : {}) });
   };
   const onSeatEvent = async (event: SeatAudioEvent, connectionId: number, callbackOrder?: number): Promise<void> => {
+    if (options.mode === "tmpsfx-only" && event.kind !== "tmpsfx" && event.kind !== "volumes") return;
     const eventEpoch = seatEpoch;
     const order = audioDiagnosticsEnabled && (event.kind === "sfx" || event.kind === "tmpsfx") ? ++requestOrder : 0;
     if (audioDiagnosticsEnabled) recordDiagnostic("seat-event-received", { connectionId, callbackOrder, kind: event.kind,
@@ -288,6 +295,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
     seat = openSeatAudioLane(currentSeatUrl, (event, callbackOrder) => {
       if (epoch === seatEpoch) void onSeatEvent(event, seatConnectionId, callbackOrder);
     }, options.WebSocketCtor, audioDiagnosticsEnabled ? recordDiagnostic : undefined, seatConnectionId);
+    if (options.mode === "tmpsfx-only") return;
     render = openRenderLane(options.renderUrl,
       (frame, callbackOrder) => { if (epoch === seatEpoch) onFrame(frame, renderConnectionId, callbackOrder); },
       (message, callbackOrder) => { if (epoch === seatEpoch) onRenderMessage(message, renderConnectionId, callbackOrder); },
@@ -304,12 +312,14 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
     running = true; closeLanes(); lanes.clear(); laneGainNodes.clear();
     keepAlive?.dispose();
     keepAlive = createKeepAlive(context as unknown as AudioContext, () => voices.count() === 0 && [...lanes.values()].every(lane => lane.activeCount() === 0));
-    store = new TakeStore(context, options.fetcher ?? fetch, recordDiagnostic);
-    cacheFillAbort = new AbortController();
-    const currentStore = store;
-    void store.warm(options.indexUrl).then(() => {
-      if (running && currentStore === store) scheduleCacheFill();
-    });
+    if (options.mode !== "tmpsfx-only") {
+      store = new TakeStore(context, options.fetcher ?? fetch, recordDiagnostic);
+      cacheFillAbort = new AbortController();
+      const currentStore = store;
+      void store.warm(options.indexUrl).then(() => {
+        if (running && currentStore === store) scheduleCacheFill();
+      });
+    }
     desiredLanes = { kind: "lanes", music: volumesKnown && laneGain(volumes, "music") > 0, ambience: volumesKnown && laneGain(volumes, "ambience") > 0, loops: volumesKnown && laneGain(volumes, "loops") > 0 };
     openLanes();
   };
@@ -323,7 +333,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
     for (const lane of lanes.values()) lane.stop(); lanes.clear(); laneGainNodes.clear();
     for (const stream of takeStreams.values()) { for (const source of stream.sources) { try { source.stop(); } catch { /* ended */ } } stream.gainNode.disconnect(); }
     takeStreams.clear(); pendingEvents.clear(); fallbackStarted.clear();
-    if (context?.state === "running") void context.suspend();
+    if (!options.context && context?.state === "running") void context.suspend();
   };
   const resetSeatPlayback = (): void => {
     voices.stopAll();
@@ -339,12 +349,13 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
   return {
     async unlock() {
       const unlockEpoch = seatEpoch;
-      const unlocked = await unlocker.unlock();
+      if (disposed) return false;
+      const unlocked = options.context ?? await unlocker!.unlock();
       context = unlocked;
       if (!unlocked) { options.onUnavailable?.(); return false; }
       if (unlockEpoch !== seatEpoch ||
           (typeof document !== "undefined" && document.visibilityState !== "visible")) {
-        try { await unlocked.suspend(); } catch { /* a later gesture can retry */ }
+        try { if (!options.context) await unlocked.suspend(); } catch { /* a later gesture can retry */ }
       }
       recordDiagnostic("context-unlocked", { state: unlocked.state }); return true;
     }, start,
@@ -361,6 +372,6 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
       }
     },
     stop,
-    dispose() { if (disposed) return; disposed = true; stop(); unlocker.dispose(); context = null; }
+    dispose() { if (disposed) return; disposed = true; stop(); unlocker?.dispose(); context = null; }
   };
 }

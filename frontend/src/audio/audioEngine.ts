@@ -1,6 +1,6 @@
 // The per-tab audio engine MirrorApp creates. A facade over three playback paths, chosen once per engine by
 // `resolveAudioPath` (audioPath.ts) — `main` unless `?audioPath=` asks otherwise while
-// AUDIO_PATH_AUTO_DEFAULT is off:
+// AUDIO_PATH_AUTO_DEFAULT is off. TmpSfx-only mode uses main directly without host render lanes:
 //
 //   main    — mainEngine.ts, today's engine, unchanged (sockets, decode and scheduling on the main thread).
 //   worker  — a dedicated Worker (audioTransportCore.ts) owns both audio sockets, JSON parse, PCM decode
@@ -39,20 +39,21 @@ export interface AudioWorkerLike {
   terminate(): void;
 }
 
-export interface AudioEngineFacadeOptions extends AudioEngineOptions {
+export type AudioEngineFacadeOptions = AudioEngineOptions & {
   /** Test seam: the environment `resolveAudioPath` reads. Default: the live page. */
   pathEnv?: AudioPathEnv;
   /** Test seam: spawns the transport Worker. Default: Vite's worker-URL form below. */
   createWorker?: () => AudioWorkerLike;
   /** Test seam: creates the worklet mixer sink. Default: workletSink.ts. */
   createWorkletSink?: (context: AudioContext) => Promise<WorkletSinkHandle>;
-}
+};
 
 /** Vite's worker-URL form — it is what makes the worker its own emitted chunk. Must stay a literal. */
 const defaultWorkerFactory = (): AudioWorkerLike =>
   new Worker(new URL("./audioTransport.worker.ts", import.meta.url), { type: "module" }) as unknown as AudioWorkerLike;
 
 export function createAudioEngine(options: AudioEngineFacadeOptions): AudioEngineHandle {
+  if (options.mode === "tmpsfx-only") return createMainAudioEngine(options);
   const env = options.pathEnv ?? detectAudioPathEnv();
   const resolved = resolveAudioPath(env);
   if (resolved.path === "main") return createMainAudioEngine({ ...options, audioPath: "main",
@@ -62,7 +63,7 @@ export function createAudioEngine(options: AudioEngineFacadeOptions): AudioEngin
 
 type WorkletWithDiag = WorkletSinkHandle & { onDiag?: (events: AudioDiagEventWire[]) => void };
 
-function createOffThreadAudioEngine(options: AudioEngineFacadeOptions, resolved: ResolveAudioPathResult,
+function createOffThreadAudioEngine(options: Extract<AudioEngineFacadeOptions, { renderUrl: string }>, resolved: ResolveAudioPathResult,
   env: AudioPathEnv): AudioEngineHandle {
   const unlocker = createAudioUnlock(options.audioEnv ?? browserAudioEnv());
   const diagEnabled = new URLSearchParams(globalThis.location?.search ?? "").get("audioDiag") === "1";
