@@ -219,6 +219,7 @@ internal sealed partial class BrowserServerRouteTests
                 }
                 await AssertNoSceneDeltaAsync(socket, "no unexpected retained scene before watch send race");
                 await sendGate.WaitAsync();
+                var ownsSendGate = true;
                 try
                 {
                     // Queue a serialized frame behind the actual socket send lock. Toggle watch demand at
@@ -232,13 +233,22 @@ internal sealed partial class BrowserServerRouteTests
                     await SendWatchAsync(socket, false);
                     Expect(await WaitForAsync(() => !connection.WantsSceneStream), "watch off immediately fences sends before its status can send");
                     sendGate.Release();
+                    ownsSendGate = false;
                     await oldSend;
                     await ReadAccessStatusAsync(socket, true);
                     await AssertNoSceneDeltaAsync(socket, "delayed old-watch frame cannot pass send gate");
                     await SendWatchAsync(socket, true);
                     await ReadAccessStatusAsync(socket, true);
+                    // Reserve the next sender's permit before leaving the race scope: cleanup must not release it.
+                    await sendGate.WaitAsync();
                 }
-                finally { if (sendGate.CurrentCount == 0) sendGate.Release(); }
+                // CurrentCount can be zero because a different sender acquired the permit after our release.
+                finally { if (ownsSendGate) sendGate.Release(); }
+                try
+                {
+                    Expect(sendGate.CurrentCount == 0, "watch send-race cleanup preserves the next sender's permit");
+                }
+                finally { sendGate.Release(); }
                 var delayedConnection = connections.Values.Single(c => c.WantsSceneStream && !ReferenceEquals(c, connection));
                 var refreshGate = (SemaphoreSlim)typeof(CouchCoopWebSocketConnection).GetField("_accessTransitionGate",
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(delayedConnection)!;
