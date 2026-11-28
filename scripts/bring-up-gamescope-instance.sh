@@ -220,6 +220,26 @@ PORT_FILE="$USER_DIR/SlayTheSpire2/couch-coop/browser-port"
 GAME_PID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("pid",""))' "$PORT_FILE" 2>/dev/null || true)"
 RSS_KB="$(awk '/VmRSS/{print $2}' "/proc/$GAME_PID/status" 2>/dev/null || true)"
 
+# WAIT FOR THE GAME'S OWN MAIN MENU before calling the instance up. `game launch` returns once the bridge answers,
+# which is seconds before the boot flow finishes: the game preloads its main-menu assets and only then replaces the
+# root scene with its own main menu. A fixture loaded in that window builds its lobby first and is then thrown away
+# by the boot flow's main menu, so the host sits on a plain main menu and every couch join is answered as a
+# direct-only view (no seat, nothing in the log). Slow startups made that the common case: a workshop library
+# that started loading cleanly added seconds to the boot. Only the boot flow logs `Time to main menu: <n>ms`, once,
+# after the swap (any main menu, a fixture's included, logs the `(Godot ticks)` variant), into a godot.log the
+# engine rotated at start, so neither a fixture nor an earlier launch can satisfy the wait.
+GAME_LOG="$USER_DIR/SlayTheSpire2/logs/godot.log"
+MAIN_MENU_TIMEOUT_MS="${BRINGUP_MAIN_MENU_TIMEOUT_MS:-180000}"
+MAIN_MENU_START_MS=$(date +%s%3N)
+until grep -q '\[Startup\] Time to main menu: ' "$GAME_LOG" 2>/dev/null; do
+  [ -n "$GAME_PID" ] && [ ! -d "/proc/$GAME_PID" ] && die "the game exited before reaching its main menu (log: $GAME_LOG)"
+  [ $(( $(date +%s%3N) - MAIN_MENU_START_MS )) -lt "$MAIN_MENU_TIMEOUT_MS" ] \
+    || die "the game did not reach its main menu within ${MAIN_MENU_TIMEOUT_MS} ms (log: $GAME_LOG)"
+  sleep 0.5
+done
+MAIN_MENU_MS=$(( $(date +%s%3N) - GAME_START_MS ))
+require_live_gamescope "$GS_START_TICKS"
+
 if [ -n "$RECORD" ]; then
   if [ -n "$VULKAN_DEVICE" ]; then VULKAN_JSON="\"$VULKAN_DEVICE\""; else VULKAN_JSON="null"; fi
   cat > "$RECORD" <<JSON
@@ -233,6 +253,7 @@ if [ -n "$RECORD" ]; then
   "vulkanDevice": $VULKAN_JSON,
   "compositorStartupMs": $GS_READY_MS,
   "gameLaunchMs": $GAME_READY_MS,
+  "gameMainMenuMs": $MAIN_MENU_MS,
   "gameRssKb": ${RSS_KB:-null},
   "config": "$CONFIG",
   "cacheRoot": "$CACHE_ROOT",
@@ -248,6 +269,7 @@ bring-up: instance $INSTANCE is up.
   GPU            ${VULKAN_DEVICE:-UNKNOWN}
   compositor     ${GS_READY_MS} ms
   game launch    ${GAME_READY_MS} ms, RSS ${RSS_KB:-?} kB
+  main menu      ${MAIN_MENU_MS} ms after launch start
   port file      $PORT_FILE
   cache root     $CACHE_ROOT
 Next, with the live lock still held:
