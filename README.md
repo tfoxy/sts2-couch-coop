@@ -10,8 +10,24 @@ Turn phones, tablets, and laptops on your local network into browser-based clien
 ## Quick start
 
 1. Install CouchCoop on the host computer:
+
    - **Steam Workshop:** https://steamcommunity.com/sharedfiles/filedetails/?id=3799476240
-   - Alternatively, download `couchcoop-<version>.zip` from [GitHub Releases](https://github.com/tfoxy/sts2-couch-coop/releases/latest) and extract it into the game's `mods` folder. One download covers both the normal game and its `public-beta` branch on Steam.
+   - **GitHub Releases:** install or update with one command. Windows (PowerShell):
+
+     ```powershell
+     irm https://raw.githubusercontent.com/tfoxy/sts2-couch-coop/main/scripts/install/install.ps1 | iex
+     ```
+
+     Linux, Steam Deck or macOS (terminal):
+
+     ```sh
+     curl -fsSL https://raw.githubusercontent.com/tfoxy/sts2-couch-coop/main/scripts/install/install.sh | sh
+     ```
+
+     Close the game first. See [installation instructions](docs/install.md) to read the scripts, choose a
+     version, install manually or uninstall. One download covers both the normal game and its `public-beta`
+     branch on Steam.
+
 2. Start or load a multiplayer run.
 3. Select **Couch Co-op QR Code** in the hosted lobby.
 4. On each additional device, scan the QR code or enter the displayed URL.
