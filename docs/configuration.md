@@ -33,6 +33,12 @@ executable, omit `--refresh` and supply `--game-build <version>` and optionally 
 Verify the result with `scripts/check-render-capture-records.sh --exe <engineId>=<exe> --header <rendering_server.h>`;
 repeat `--exe` to check multiple executables together.
 
+Windows calibration also derives and verifies `canvas_texture_storage`, recording `derived` in the
+source JSON's `provenance.canvasTextureStorage`. If that derivation or verification refuses, calibration
+keeps the verified main record without the field and records `refused` with the reason; capture then
+refuses `platform-unrecorded` for that engine. Record checks validate the field's shape without a binary;
+with `--exe`, they also require GSW's offline PE CanvasTexture verification to succeed.
+
 A local deploy stamps its own identity into the output directory, and the deploy prints the version it wrote. `couchcoop.json` gets `9999.0.0+dev.<short sha>` (plus `.dirty` for an unclean tree), because a game that has this mod installed **both** from the Workshop and in `mods/` resolves the duplicate by version on the `public-beta` branch — a dev deploy that declared its release version would silently lose to a published item, and every seat the host spawns would load that item instead. Only the DEPLOYED manifest is stamped; `src/CouchCoop.Mod.Loader/couchcoop.json` is never written, and every other field, `affects_gameplay` included, is preserved verbatim. `build-info.txt` beside it records the source commit, branch, dirty flag, detected STS2 API lane and the sibling checkouts the deploy was built from (`scripts/stamp-local-mod.sh`, self-test `scripts/test-stamp-local-mod.sh`). It declares `couchcoop-local-build-info/v1`, so the release-archive gate keeps rejecting it as the release payload it is not.
 
 `sts2 game deploy src/CouchCoop.Mod.Loader --build --restart --verify` uses the repo build script to stage artifacts and then lets `sts2` copy, restart, and verify through the configured local game.

@@ -84,6 +84,21 @@ try:
                         f'{prefix}: invalid PE codeview_id')
                 identity = tuple(engine[key] for key in ('size_of_image', 'time_date_stamp', 'codeview_id'))
                 id8 = codeview_id[:8]
+                if 'canvas_texture_storage' in record:
+                    storage = record['canvas_texture_storage']
+                    fields = {'global'} | {f'{backend}_{field}' for backend in ('rd', 'gles3')
+                        for field in ('vptr', 'owner', 'stride', 'validator', 'diffuse', 'normal', 'specular', 'filter', 'repeat')}
+                    require(isinstance(storage, dict) and set(storage) == fields | {'version'},
+                            f'{prefix}: CanvasTexture storage fields')
+                    require(type(storage['version']) is int and storage['version'] == 1,
+                            f'{prefix}: CanvasTexture storage version')
+                    for key in fields:
+                        require(type(storage[key]) is int and storage[key] >= 0,
+                                f'{prefix}: CanvasTexture {key} must be a non-negative integer')
+                    image_base = int(engine['image_base'], 0)
+                    for key in ('global', 'rd_vptr', 'gles3_vptr'):
+                        require(storage[key] % 8 == 0 and image_base <= storage[key] < image_base + engine['size_of_image'],
+                                f'{prefix}: CanvasTexture {key} must be 8-aligned and inside the image')
             require(name.group(3) == id8, f'{prefix}: engineId id8')
             require(identity not in identities, f'{prefix}: duplicate engine identity')
             identities.add(identity)
@@ -118,5 +133,16 @@ if [[ ${#exes[@]} -gt 0 ]]; then
     python3 -I -c 'import re, sys
 counts = re.findall(r"^verified: ([1-9][0-9]*)/([0-9]+)$", sys.stdin.read(), re.M)
 sys.exit(0 if len(counts) == 1 and counts[0][0] == counts[0][1] else "expected all checks verified")' <<< "$output"
+    if python3 -I -c 'import json, sys
+r = json.load(open(sys.argv[1]))
+sys.exit(0 if r["engine"]["platform"] == "windows-x86_64" and "canvas_texture_storage" in r else 1)' "$record"; then
+      if ! python3 -I -B -c 'import runpy, sys
+sys.path.insert(0, sys.argv.pop(1))
+runpy.run_module("calibrate_canvas_textures", run_name="__main__")' "$(dirname "$calibrator")" \
+          --binary "$exe" --base "$record" --verify; then
+        echo "$engine_id: CanvasTexture verification failed; GSW must support PE --verify" >&2
+        exit 1
+      fi
+    fi
   done
 fi

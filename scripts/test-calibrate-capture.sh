@@ -30,6 +30,34 @@ if __name__ == '__main__':
     else:
         print(os.environ.get('CAPTURE_TEST_VERIFICATION', 'verified: 37/37'))
 PY
+cat > "$work/gsw/experiments/render-stream/capture/tools/calibrate_canvas_textures.py" <<'PY'
+import argparse, json, os
+from pathlib import Path
+from calibrate import CALIBRATOR_VERSION
+assert CALIBRATOR_VERSION == '9'
+parser = argparse.ArgumentParser()
+parser.add_argument('--binary', required=True)
+parser.add_argument('--base', type=Path, required=True)
+parser.add_argument('--out', type=Path)
+parser.add_argument('--verify', action='store_true')
+args = parser.parse_args()
+record = json.loads(args.base.read_text())
+assert record['engine']['platform'].startswith('windows-')
+mode = os.environ.get('CAPTURE_TEST_CANVAS', 'derived')
+if mode == 'refused' or (mode == 'verify-fail' and args.verify):
+    parser.exit(1, 'canvas calibration refused: synthetic unsupported PE shape\n')
+storage = dict(version=1, **{'global': 0x140000008})
+for backend in ('rd', 'gles3'):
+    storage.update({f'{backend}_{key}': value for key, value in dict(vptr=0x140000010,
+        owner=16, stride=64, validator=56, diffuse=0, normal=8, specular=16, filter=44, repeat=48).items()})
+if args.verify:
+    assert record['canvas_texture_storage'] == storage
+    print('CanvasTexture verified')
+else:
+    record['canvas_texture_storage'] = storage
+    args.out.write_text(json.dumps(record))
+    print(f'calibrated: {args.out}')
+PY
 cat > "$work/bin/readelf" <<'SH'
 #!/usr/bin/env bash
 printf 'Build ID: dddddddddddddddddddddddddddddddddddddddd\n'
@@ -76,7 +104,7 @@ work = Path(sys.argv[1]); platform, arch = sys.argv[2:]
 engine = dict(platform=f'{platform}-{arch}', sha256=hashlib.sha256((work / 'engine').read_bytes()).hexdigest(),
               version_string='MegaDot v4.5.1.m.14.mono.custom_build')
 if platform == 'windows':
-    engine.update(size_of_image=8192, time_date_stamp=123, codeview_id='a'*32 + ':1', image_sha256='a'*64)
+    engine.update(size_of_image=8192, image_base='0x140000000', time_date_stamp=123, codeview_id='a'*32 + ':1', image_sha256='a'*64)
 elif platform == 'macos':
     engine.update(uuid=('b' if arch == 'arm64' else 'c')*32,
                   cputype=0x100000c if arch == 'arm64' else 0x1000007,
@@ -97,6 +125,19 @@ PY
   rm -f "$work/record-before" "$work/source-before"
   reject 'no existing engine record to refresh' --refresh
   accept --game-build v0.1.0 --steam-build 123
+  python3 -I - "$record" "$source" "$work/template" <<'PY'
+import json, sys
+from pathlib import Path
+record, source, template = (json.loads(Path(p).read_text()) for p in sys.argv[1:])
+if source['platform'].startswith('windows-'):
+    assert 'canvas_texture_storage' not in template
+    assert record.pop('canvas_texture_storage')['version'] == 1
+    assert source['provenance']['canvasTextureStorage'] == dict(status='derived')
+else:
+    assert 'canvasTextureStorage' not in source['provenance']
+assert record == template
+PY
+  checks=$((checks+1))
   python3 -I - "$source" <<'PY'
 import json, sys
 from pathlib import Path
@@ -166,7 +207,17 @@ PY
   done
   cp "$work/refreshed-template" "$work/template"
   accept --refresh
-  cmp "$work/template" "$record"
+  if [[ "$platform" == windows ]]; then
+    python3 -I - "$work/template" "$record" <<'PY'
+import json, sys
+from pathlib import Path
+template, record = (json.loads(Path(p).read_text()) for p in sys.argv[1:])
+assert record.pop('canvas_texture_storage')['version'] == 1
+assert template == record
+PY
+  else
+    cmp "$work/template" "$record"
+  fi
   python3 -I - "$source" "$work/source-before" "$record" "$work/gsw" <<'PY'
 import hashlib, json, subprocess, sys
 from pathlib import Path
@@ -210,5 +261,36 @@ merged = provenance.pop('mergedSources')
 assert source['provenance']['mergedSources'] == merged + [dict(calibrator=before['calibrator'], provenance=provenance)]
 PY
   checks=$((checks+1))
+  if [[ "$platform" == windows ]]; then
+    grep -q 'CanvasTexture verified' "$work/output"
+    for mode in refused verify-fail; do
+      export CAPTURE_TEST_CANVAS="$mode"
+      accept --refresh
+      grep -q 'CanvasTexture storage refused' "$work/output"
+      grep -q 'synthetic unsupported PE shape' "$work/output"
+      python3 -I - "$record" "$source" "$work/template" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+record, source, template = (json.loads(Path(p).read_text()) for p in sys.argv[1:])
+assert 'canvas_texture_storage' not in record
+assert record == template
+assert source['provenance']['canvasTextureStorage'] == dict(status='refused',
+    reason='canvas calibration refused: synthetic unsupported PE shape')
+assert source['recordSha256'] == hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()
+PY
+      checks=$((checks+1))
+    done
+    unset CAPTURE_TEST_CANVAS
+    accept --refresh
+    python3 -I - "$record" "$source" <<'PY'
+import json, sys
+from pathlib import Path
+record, source = (json.loads(Path(p).read_text()) for p in sys.argv[1:])
+assert 'canvas_texture_storage' in record
+assert source['provenance']['canvasTextureStorage'] == dict(status='derived')
+assert source['provenance']['mergedSources'][-1]['provenance']['canvasTextureStorage']['status'] == 'refused'
+PY
+    checks=$((checks+1))
+  fi
 done
 echo "calibrate capture: $checks checks passed"

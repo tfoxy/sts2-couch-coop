@@ -51,6 +51,30 @@ python3 -I "$calibrator" --verify-record "$work/record" --binary "$exe" --header
 python3 -I -c 'import re, sys
 counts = re.findall(r"^verified: ([1-9][0-9]*)/([0-9]+)$", sys.stdin.read(), re.M)
 sys.exit(0 if len(counts) == 1 and counts[0][0] == counts[0][1] else "expected all checks verified")' < "$work/verification"
+if [[ "$platform" == windows ]]; then
+  canvas_calibrate() {
+    python3 -I -B -c 'import runpy, sys
+sys.path.insert(0, sys.argv.pop(1))
+runpy.run_module("calibrate_canvas_textures", run_name="__main__")' "$(dirname "$calibrator")" "$@"
+  }
+  if canvas_calibrate --binary "$exe" --base "$work/record" --out "$work/record-canvas" > "$work/canvas-verification" 2>&1 &&
+     canvas_calibrate --binary "$exe" --base "$work/record-canvas" --verify > "$work/canvas-verification" 2>&1; then
+    cat "$work/canvas-verification"
+    mv "$work/record-canvas" "$work/record"
+  else
+    echo 'calibrate capture: CanvasTexture storage refused; keeping the main record without it:' >&2
+    cat "$work/canvas-verification" >&2
+    mv "$work/canvas-verification" "$work/canvas-refusal"
+    python3 -I - "$work/record" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1]); record = json.loads(path.read_text())
+if 'canvas_texture_storage' in record:
+    del record['canvas_texture_storage']
+    path.write_text(json.dumps(record, indent=2) + '\n')
+PY
+  fi
+fi
 python3 -I - "$work" "$repo_root/eng/render-capture/$platform" "$game_build" "$steam_build" "$(git -C "$gsw_root" rev-parse HEAD)" "$refresh" "$exe" "$arch" <<'PY'
 import hashlib, json, re, sys
 from pathlib import Path
@@ -105,6 +129,12 @@ calibrator = dict(version=record['calibrator']['version'], gswCommit=sys.argv[5]
 command = f'scripts/calibrate-capture.sh --platform {platform} --exe <executable> --header <godot-header>'
 if platform == 'macos': command += f' --arch {arch}'
 command += ' --refresh' if refresh else ' --game-build <game-build> --steam-build <steam-build>'
+new_provenance = dict(command=command)
+if platform == 'windows':
+    refusal = work / 'canvas-refusal'
+    new_provenance['canvasTextureStorage'] = (dict(status='refused', reason=refusal.read_text().strip()
+                                                 or 'CanvasTexture calibrator failed without diagnostics.')
+                                             if refusal.exists() else dict(status='derived'))
 if record_path.exists():
     previous_data = record_path.read_bytes()
     require(refresh or previous_data == data, 'existing engine record differs; refusing to replace it (use --refresh)')
@@ -121,10 +151,10 @@ if record_path.exists():
         merged = list(provenance.pop('mergedSources', []))
         prior = dict(calibrator=source['calibrator'])
         if provenance: prior['provenance'] = provenance
-        if source['calibrator'] != calibrator or previous_data != data or provenance != dict(command=command):
+        if source['calibrator'] != calibrator or previous_data != data or provenance != new_provenance:
             merged.append(prior)
         source.update(recordSha256=hashlib.sha256(data).hexdigest(), calibrator=calibrator,
-                      provenance=dict(command=command, mergedSources=merged))
+                      provenance=dict(new_provenance, mergedSources=merged))
     elif not any(item['gameBuild'] == seen['gameBuild'] and item['steamBuildId'] == seen['steamBuildId']
                  for item in source['gameBuildsSeen']):
         source['gameBuildsSeen'].append(seen)
@@ -134,7 +164,7 @@ else:
     source = dict(schema='couchcoop-render-capture-record-source/2', engineId=engine_id,
                   platform=engine['platform'], gameBuildsSeen=[seen], exeSha256=exe_sha256,
                   recordSha256=hashlib.sha256(data).hexdigest(), calibrator=calibrator,
-                  provenance=dict(command=command), **{identity_key: executable_identity})
+                  provenance=new_provenance, **{identity_key: executable_identity})
 record_path.write_bytes(data)
 source_path.write_text(json.dumps(source, indent=2) + '\n')
 print(f'{platform.title()} capture record: {engine_id} verified')

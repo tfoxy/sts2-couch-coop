@@ -21,14 +21,17 @@
     "codeview_id": "a01e8f1938eff7ed4c4c44205044422e:1",
     "image_sha256": "a753ddfd61917c89e3256c689d9dabb97519b735818455658c29429321201d60"
   },
-  "recordSha256": "925afc54a101e1316b05f4057000317a607c1fb2b9416c7aa41faa8cebf66df3",
+  "recordSha256": "9891287d4d89ca087fb1714e430a4d71d042262cc38b4f571489889cb3a9dc1f",
   "calibrator": {
     "version": "9",
-    "gswCommit": "9fb10b6cc608c17f65c63f5ff2a097fa2c1f3ab2",
+    "gswCommit": "33221e89f383f2d8d9128c62a6f6634c39926bb9",
     "headerSha256": "3e01fb10af9abb6955314abacd65d45b697a8ea57c7bf651e59c29e8a399b9d7"
   },
   "provenance": {
     "command": "scripts/calibrate-capture.sh --platform windows --exe <executable> --header <godot-header> --refresh",
+    "canvasTextureStorage": {
+      "status": "derived"
+    },
     "mergedSources": [
       {
         "calibrator": {
@@ -40,6 +43,16 @@
         "calibrator": {
           "version": "9",
           "gswCommit": "4df2d93e9f04ca83664d4a5fba2bc4ca52186e51"
+        }
+      },
+      {
+        "calibrator": {
+          "version": "9",
+          "gswCommit": "9fb10b6cc608c17f65c63f5ff2a097fa2c1f3ab2",
+          "headerSha256": "3e01fb10af9abb6955314abacd65d45b697a8ea57c7bf651e59c29e8a399b9d7"
+        },
+        "provenance": {
+          "command": "scripts/calibrate-capture.sh --platform windows --exe <executable> --header <godot-header> --refresh"
         }
       }
     ]

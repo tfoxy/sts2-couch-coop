@@ -75,6 +75,7 @@
     "viewport_set_default_canvas_item_texture_repeat": 322,
     "canvas_texture_create": 441,
     "canvas_texture_set_channel": 442,
+    "canvas_texture_set_shading_parameters": 443,
     "canvas_texture_set_texture_filter": 444,
     "canvas_texture_set_texture_repeat": 445,
     "canvas_item_set_default_texture_filter": 448,
@@ -94,6 +95,8 @@
     "material_create": 63,
     "material_create_from_shader": 64,
     "material_set_shader": 65,
+    "material_set_next_pass": 69,
+    "material_set_render_priority": 68,
     "canvas_set_modulate": 438,
     "canvas_item_set_use_parent_material": 489,
     "canvas_item_set_instance_shader_parameter": 490,
@@ -200,5 +203,27 @@
   "calibrator": {
     "version": "9",
     "header_sha256": "3e01fb10af9abb6955314abacd65d45b697a8ea57c7bf651e59c29e8a399b9d7"
+  },
+  "canvas_texture_storage": {
+    "version": 1,
+    "global": 5460784424,
+    "rd_vptr": 5449445648,
+    "rd_owner": 176,
+    "rd_stride": 144,
+    "rd_validator": 136,
+    "rd_diffuse": 0,
+    "rd_normal": 8,
+    "rd_specular": 16,
+    "rd_filter": 44,
+    "rd_repeat": 48,
+    "gles3_vptr": 5448715976,
+    "gles3_owner": 128,
+    "gles3_stride": 64,
+    "gles3_validator": 56,
+    "gles3_diffuse": 0,
+    "gles3_normal": 8,
+    "gles3_specular": 16,
+    "gles3_filter": 44,
+    "gles3_repeat": 48
   }
 }

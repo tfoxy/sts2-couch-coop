@@ -11,15 +11,33 @@ cat > "$calibrator" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
 CALIBRATOR_VERSION = "9"
-assert '--header' in sys.argv
-record = Path(sys.argv[sys.argv.index('--verify-record') + 1])
-engine = json.loads(record.read_text())['engine']
-assert record.parent.name == engine['platform'].split('-')[0]
-binary = Path(sys.argv[sys.argv.index('--binary') + 1])
-assert hashlib.sha256(binary.read_bytes()).hexdigest() == engine.get('file_sha256', engine['sha256'])
-if record.parent.name == 'macos':
-    assert sys.argv[sys.argv.index('--arch') + 1] == engine['platform'][6:]
-print('verified: 14/14')
+if __name__ == '__main__':
+    assert '--header' in sys.argv
+    record = Path(sys.argv[sys.argv.index('--verify-record') + 1])
+    engine = json.loads(record.read_text())['engine']
+    assert record.parent.name == engine['platform'].split('-')[0]
+    binary = Path(sys.argv[sys.argv.index('--binary') + 1])
+    assert hashlib.sha256(binary.read_bytes()).hexdigest() == engine.get('file_sha256', engine['sha256'])
+    if record.parent.name == 'macos':
+        assert sys.argv[sys.argv.index('--arch') + 1] == engine['platform'][6:]
+    print('verified: 14/14')
+PY
+canvas_calibrator="$work/gsw/experiments/render-stream/capture/tools/calibrate_canvas_textures.py"
+cat > "$canvas_calibrator" <<'PY'
+import argparse, json, os
+from pathlib import Path
+import calibrate
+parser = argparse.ArgumentParser()
+parser.add_argument('--binary', required=True)
+parser.add_argument('--base', type=Path, required=True)
+parser.add_argument('--verify', action='store_true', required=True)
+args = parser.parse_args()
+record = json.loads(args.base.read_text())
+assert record['engine']['platform'] == 'windows-x86_64'
+assert record['canvas_texture_storage']['version'] == 1
+if os.environ.get('CAPTURE_TEST_CANVAS_FAIL'):
+    parser.exit(1, 'synthetic CanvasTexture mismatch\n')
+print('CanvasTexture verified')
 PY
 printf 'exe' > "$work/engine.exe"
 printf 'linux-exe' > "$work/engine-linux"
@@ -43,7 +61,7 @@ for os, engine_id, version, binary in [('windows', sys.argv[2], 12, 'engine.exe'
     engine = dict(platform=f'{os}-x86_64', sha256=hashlib.sha256((work / binary).read_bytes()).hexdigest(),
                   version_string=f'MegaDot v4.5.1.m.{version}.mono.custom_build')
     if os == 'windows':
-        engine.update(size_of_image=8192, time_date_stamp=123, codeview_id='a'*32 + ':1', image_sha256='a'*64)
+        engine.update(size_of_image=8192, image_base='0x140000000', time_date_stamp=123, codeview_id='a'*32 + ':1', image_sha256='a'*64)
     elif os == 'macos':
         arm64 = engine_id == sys.argv[4]
         engine.update(platform='macos-arm64' if arm64 else 'macos-x86_64', uuid=('b' if arm64 else 'c')*32,
@@ -78,6 +96,21 @@ record_path = root / f'{engine_id}.json'; source_path = root / f'{engine_id}.sou
 record = json.loads(record_path.read_text()); source = json.loads(source_path.read_text())
 engine = record['engine']
 if mode == 'sha': record['extra'] = True
+elif mode.startswith('canvas'):
+    storage = dict(version=1, **{'global': 0x140000000})
+    for backend in ('rd', 'gles3'):
+        storage.update({f'{backend}_{key}': value for key, value in dict(vptr=0x140001ff8,
+            owner=16, stride=64, validator=56, diffuse=0, normal=8, specular=16, filter=44, repeat=48).items()})
+    if mode.startswith('canvas-misaligned-'): storage[mode.removeprefix('canvas-misaligned-')] += 1
+    elif mode.startswith('canvas-outside-'): storage[mode.removeprefix('canvas-outside-')] = 0x140002000
+    elif mode.startswith('canvas-below-'): storage[mode.removeprefix('canvas-below-')] = 0x13ffffff8
+    elif mode == 'canvas-version': storage['version'] = 2
+    elif mode == 'canvas-missing': del storage['rd_filter']
+    elif mode == 'canvas-negative': storage['rd_owner'] = -1
+    elif mode == 'canvas-float': storage['rd_stride'] = 64.0
+    elif mode == 'canvas-bool': storage['rd_filter'] = True
+    elif mode == 'canvas-string': storage['global'] = '0x140000000'
+    record['canvas_texture_storage'] = None if mode == 'canvas-null' else storage
 elif mode == 'platform': record['engine']['platform'] = source['platform'] = 'unsupported-x86_64'
 elif mode == 'identity': source['elfIdentity']['build_id'] = 'f'*40
 elif mode.startswith('pe-'):
@@ -148,6 +181,30 @@ reset_fixture
 sed -i 's/verified: 14\/14/verified: 37\/37/' "$calibrator"
 accept --exe "$windows_id=$work/engine.exe" --header "$work/header.h"
 sed -i 's/verified: 37\/37/verified: 14\/14/' "$calibrator"
+reset_fixture; mutate canvas; accept
+accept --exe "$windows_id=$work/engine.exe" --header "$work/header.h"
+grep -qx 'CanvasTexture verified' "$work/output"
+checks=$((checks+1))
+export CAPTURE_TEST_CANVAS_FAIL=1
+reject 'synthetic CanvasTexture mismatch' --exe "$windows_id=$work/engine.exe" --header "$work/header.h"
+unset CAPTURE_TEST_CANVAS_FAIL
+# An old tool without PE/--verify support must fail rather than silently skip verification.
+cp "$canvas_calibrator" "$work/canvas-clean"
+printf 'import sys\nsys.exit("PE calibration unsupported")\n' > "$canvas_calibrator"
+reject 'GSW must support PE --verify' --exe "$windows_id=$work/engine.exe" --header "$work/header.h"
+rm "$canvas_calibrator"
+reject 'GSW must support PE --verify' --exe "$windows_id=$work/engine.exe" --header "$work/header.h"
+cp "$work/canvas-clean" "$canvas_calibrator"
+for key in global rd_vptr gles3_vptr; do
+  for mode in misaligned outside below; do
+    reset_fixture; mutate "canvas-$mode-$key"; reject "CanvasTexture $key must be 8-aligned and inside the image"
+  done
+done
+for pair in 'version:storage version' 'missing:storage fields' 'null:storage fields' \
+  'negative:rd_owner must be a non-negative integer' 'float:rd_stride must be a non-negative integer' \
+  'bool:rd_filter must be a non-negative integer' 'string:global must be a non-negative integer'; do
+  reset_fixture; mutate "canvas-${pair%%:*}"; reject "CanvasTexture ${pair#*:}"
+done
 for target in linux windows macos-arm64 macos-x86_64; do
   os="${target%%-*}"
   for pair in 'sha:record sha256' 'platform:platform' 'schema:source schema' 'engine-id:source engineId' \
@@ -205,6 +262,8 @@ elif '--pe-identity' in sys.argv:
 else:
     print('verified: 14/14')
 PY_CALIBRATOR
+# This legacy calibration fixture deliberately exercises the refusal fallback.
+printf 'import sys\nsys.exit("canvas calibration refused: synthetic unsupported PE shape")\n' > "$canvas_calibrator"
 git -C "$work/gsw" init -q
 git -C "$work/gsw" -c user.email=t@t -c user.name=t add -A
 git -C "$work/gsw" -c user.email=t@t -c user.name=t commit -qm fixture
@@ -224,6 +283,8 @@ source = json.loads(path.read_text())
 assert source['schema'] == 'couchcoop-render-capture-record-source/2'
 assert source['gameBuildsSeen'] == [dict(gameBuild='v9.9.1', steamBuildId='101',
                                       basis='Executable calibrated and verified offline.')]
+assert source['provenance']['canvasTextureStorage'] == dict(status='refused',
+    reason='canvas calibration refused: synthetic unsupported PE shape')
 source['provenance'] = dict(preserved='original source')
 source['calibrator']['gswCommit'] = 'b'*40
 path.write_text(json.dumps(source, indent=2) + '\n')
