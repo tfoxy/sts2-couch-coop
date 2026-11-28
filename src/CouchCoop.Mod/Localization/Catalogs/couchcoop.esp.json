@@ -96,6 +96,8 @@
   "couchcoop_connection_error_seat_mod_mismatch_action": "Un mod no se cargó, o falta, en el juego de este jugador. Revisa el registro propio de ese jugador (su ruta está en este informe) en busca de errores de mods y vuelve a intentarlo.",
   "couchcoop_connection_error_mod_mismatch_summary": "El juego de este jugador cargó una copia distinta de CouchCoop.",
   "couchcoop_connection_error_mod_mismatch_action": "Mantén instalada solo una copia del mod, reinicia el juego y vuelve a intentarlo.",
+  "couchcoop_connection_error_seat_capture_refused_summary": "El juego de este jugador no pudo cargar el nuevo renderizador.",
+  "couchcoop_connection_error_seat_capture_refused_action": "Reintenta: el próximo intento usará el renderizador clásico.",
   "couchcoop_connection_error_seat_cloud_isolation_summary": "El juego de este jugador no pudo garantizar que no tocaría tus partidas guardadas en Steam Cloud.",
   "couchcoop_connection_error_seat_cloud_isolation_action": "Se detuvo. Reinicia el juego e inténtalo de nuevo; copia este informe si vuelve a ocurrir.",
   "couchcoop_connection_error_seat_silent_summary": "El juego de este jugador se inició y se unió, pero luego dejó de responder.",

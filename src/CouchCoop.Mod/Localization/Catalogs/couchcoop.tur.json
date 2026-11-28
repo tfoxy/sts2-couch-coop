@@ -96,6 +96,8 @@
   "couchcoop_connection_error_seat_mod_mismatch_action": "Bu oyuncunun oyununda bir mod yüklenemedi ya da eksik. O oyuncunun kendi günlüğünde (yolu bu raporda yazıyor) mod hatalarını kontrol et, ardından tekrar dene.",
   "couchcoop_connection_error_mod_mismatch_summary": "Bu oyuncunun oyunu CouchCoop'un farklı bir kopyasını yükledi.",
   "couchcoop_connection_error_mod_mismatch_action": "Modun yalnızca bir kopyasını kurulu bırak, oyunu yeniden başlat ve tekrar dene.",
+  "couchcoop_connection_error_seat_capture_refused_summary": "Bu oyuncunun oyunu yeni işleyiciyi yükleyemedi.",
+  "couchcoop_connection_error_seat_capture_refused_action": "Yeniden deneyin — sonraki denemede klasik işleyici kullanılacak.",
   "couchcoop_connection_error_seat_cloud_isolation_summary": "Bu oyuncunun oyunu, Steam Cloud kayıtlarına dokunmayacağını garanti edemedi.",
   "couchcoop_connection_error_seat_cloud_isolation_action": "Durduruldu. Oyunu yeniden başlatıp tekrar dene; yine olursa bu raporu kopyala.",
   "couchcoop_connection_error_seat_silent_summary": "Bu oyuncunun oyunu başladı ve katıldı, ardından yanıt vermeyi bıraktı.",

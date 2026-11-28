@@ -38,9 +38,11 @@ internal static class RenderStreamSelf
     internal readonly record struct HostCaptureOutcome(HostCaptureOutcomeKind Kind, string? Message,
         DeferredCapture? Deferred = null);
 
-    internal sealed class DeferredCapture(string extension, Func<string, RenderCaptureExtensionLoader.LoadResult> load)
+    internal sealed class DeferredCapture(string extension, Func<string, RenderCaptureExtensionLoader.LoadResult> load,
+        RenderCaptureLoadProbe? captureLoadProbe = null)
     {
         private readonly object _gate = new();
+        private readonly RenderCaptureLoadProbe _loadProbe = captureLoadProbe ?? RenderCaptureLoadProbe.Shared;
         private bool _loaded;
         private bool _pending;
         private bool _stopped;
@@ -62,7 +64,7 @@ internal static class RenderStreamSelf
                         if (_stopped) return;
                         try
                         {
-                            if (EnsureLoaded() is { } failure)
+                            if (EnsureLoaded() is { } failure && _loadProbe.BlockedReason is null)
                                 CouchCoopLog.Info($"host render-capture {failure}; keeping the old renderer");
                         }
                         catch (Exception exception) { Report(exception); }
@@ -87,6 +89,7 @@ internal static class RenderStreamSelf
             {
                 if (_stopped) return "capture-stopped";
                 if (_loaded) return null;
+                if (_loadProbe.CaptureRefusal(extension) is { } blocked) return blocked;
                 var result = load(extension);
                 CouchCoopLog.Info($"host render-capture load status={result.Status}");
                 _loaded = result.Loaded;
@@ -115,7 +118,8 @@ internal static class RenderStreamSelf
         bool isHeadlessClient, bool isHeadlessDisplay,
         Func<StreamingSeatLaunch.ConfigResult> resolve,
         Action<StreamingSeatLaunch.Config> prepare,
-        Func<string, RenderCaptureExtensionLoader.LoadResult> load)
+        Func<string, RenderCaptureExtensionLoader.LoadResult> load,
+        RenderCaptureLoadProbe? captureLoadProbe = null)
     {
         if (isHeadlessClient) return new(HostCaptureOutcomeKind.Off, null);
         try
@@ -128,7 +132,7 @@ internal static class RenderStreamSelf
             prepare(config);
             if (!isHeadlessDisplay)
                 return new(HostCaptureOutcomeKind.Prepared, "host render-capture available at first couch use",
-                    new DeferredCapture(config.Extension, load));
+                    new DeferredCapture(config.Extension, load, captureLoadProbe));
             var result = load(config.Extension);
             return new(result.Loaded ? HostCaptureOutcomeKind.Loaded : HostCaptureOutcomeKind.Unavailable,
                 $"host render-capture load status={result.Status}; "

@@ -96,6 +96,8 @@
   "couchcoop_connection_error_seat_mod_mismatch_action": "이 플레이어의 게임에서 모드를 불러오지 못했거나 모드가 빠져 있습니다. 해당 플레이어의 로그(경로는 이 보고서에 있습니다)에서 모드 오류를 확인한 후 다시 시도하세요.",
   "couchcoop_connection_error_mod_mismatch_summary": "이 플레이어의 게임이 다른 CouchCoop 사본을 불러왔습니다.",
   "couchcoop_connection_error_mod_mismatch_action": "모드 사본을 하나만 남기고 게임을 다시 시작한 후 다시 시도하세요.",
+  "couchcoop_connection_error_seat_capture_refused_summary": "이 플레이어의 게임에서 새 렌더러를 불러오지 못했습니다.",
+  "couchcoop_connection_error_seat_capture_refused_action": "다시 시도하세요. 다음 시도에서는 기존 렌더러를 사용합니다.",
   "couchcoop_connection_error_seat_cloud_isolation_summary": "이 플레이어의 게임이 Steam 클라우드 세이브를 건드리지 않는다고 보장하지 못했습니다.",
   "couchcoop_connection_error_seat_cloud_isolation_action": "중지되었습니다. 게임을 다시 시작한 후 다시 시도하고, 또 발생하면 이 보고서를 복사하세요.",
   "couchcoop_connection_error_seat_silent_summary": "이 플레이어의 게임이 시작되어 참여했지만, 이후 응답하지 않았습니다.",

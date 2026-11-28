@@ -16,6 +16,9 @@ public sealed partial class HeadlessClientManager
     /// </summary>
     public const string SeatBuildMismatchCode = "seat-build-mismatch";
 
+    /// <summary>A capture refusal has a classic-renderer retry instead of a version or network remedy.</summary>
+    public const string SeatCaptureRefusedCode = "seat-capture-refused";
+
     /// <summary>
     /// The connection issue a seat that cannot be shown to be keeping its saves out of the host account's Steam
     /// Cloud storage is reported as. Public for the same reason as the code above: the report copy, the panel's
@@ -1563,7 +1566,7 @@ public sealed partial class HeadlessClientManager
             detail ?? "The host's game refused the connection with RunInProgress."),
     };
 
-    private static bool SetTerminalFailure(OwnedConnection owned, HeadlessConnectionStatus? status)
+    private bool SetTerminalFailure(OwnedConnection owned, HeadlessConnectionStatus? status)
     {
         // The seat's specific word on a drop the host has already written down generically — or will, from the
         // same report. Checked ahead of the phase arms below because it is the one case that must be allowed to
@@ -1589,6 +1592,9 @@ public sealed partial class HeadlessClientManager
         }
 
         if (status?.NativePhase.Equals("Failed", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            if (status.ErrorCode == StreamingSeatRole.CaptureRefusedErrorCode)
+                _captureLoadProbe.BlockStreaming(status.ErrorDetail ?? "The seat refused to load its capture.");
             // A build mismatch is a terminal failure like any other, but it is NOT a native rejection: the seat
             // never reached the network, and "check that game and mod versions match" is the one next action a
             // player cannot act on. It has a remedy — remove one of the two installed copies of this mod — so it
@@ -1599,6 +1605,9 @@ public sealed partial class HeadlessClientManager
             // and free the port), not a game that refused the connection.
             owned.Failure ??= status.ErrorCode switch
             {
+                StreamingSeatRole.CaptureRefusedErrorCode =>
+                    new(SeatCaptureRefusedCode, "This player's game couldn't load the new renderer.",
+                        "Retry — the next attempt uses the classic renderer.", status.ErrorDetail),
                 HeadlessSeatBuildGuard.MismatchErrorCode =>
                     new(SeatBuildMismatchCode, "This player's game is running a different version of CouchCoop than the host.",
                         "Both copies of the mod are installed. Unsubscribe the CouchCoop item in the Steam Workshop, or redeploy the mod, so only one remains — then retry.",
@@ -1618,6 +1627,7 @@ public sealed partial class HeadlessClientManager
                     "Check that game and mod versions match, then retry. Copy this report if it continues.",
                     $"{status.ErrorCode ?? "Unknown native error"}: {status.ErrorDetail ?? "No native error detail was supplied."}"),
             };
+        }
         else if (status?.NativePhase.Equals("Disconnected", StringComparison.OrdinalIgnoreCase) == true)
             owned.Failure ??= new("native-disconnected", "The client game disconnected from the host.",
                 "Reconnect this device. Copy this report if it drops again.", status.ErrorDetail ?? status.ErrorCode);

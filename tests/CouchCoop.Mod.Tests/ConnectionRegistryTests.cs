@@ -104,6 +104,16 @@ internal static class ConnectionRegistryTests
         // …and identically for the seat this host stopped over the player's cloud saves. Same shape, same
         // reason: the seat is killed the moment the host learns it cannot vouch for them, so the browser socket
         // closing is downstream of the cause, and "reconnect this device" would be advice about the wrong thing.
+        var captureId = Guid.NewGuid();
+        registry.Connected(captureId, "phone"); registry.BeginAttempt(captureId);
+        registry.Fail(captureId, "browser-transport-lost", "Socket closed", "Reconnect", "No close detail");
+        registry.Fail(captureId, CouchCoop.Mod.Session.HeadlessClientManager.SeatCaptureRefusedCode,
+            "Capture refused", "Retry with classic renderer", "Windows error 4551");
+        registry.Fail(captureId, "process-exited", "Later exit", "Retry", "exit 0");
+        Assert(registry.Snapshot().Rows.Single(entry => entry.Id == captureId).Issue!.Code
+                == CouchCoop.Mod.Session.HeadlessClientManager.SeatCaptureRefusedCode,
+            "capture refusal replaces a browser symptom and survives the later process exit");
+
         var cloudId = Guid.NewGuid();
         registry.Connected(cloudId, "phone"); registry.BeginAttempt(cloudId);
         registry.Fail(cloudId, "browser-transport-lost", "Socket closed", "Reconnect", "No close detail");

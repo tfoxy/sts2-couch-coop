@@ -244,6 +244,8 @@ internal static class RenderCaptureAvailabilityTests
         void Refused(StreamingSeatLaunch.ConfigResult result, RenderCaptureAvailability.UnavailableReason reason)
             => Check(result.Config is null && result.Reason == reason, $"typed refusal: {reason}");
 
+        Check(RenderCaptureAvailability.ReasonCode(RenderCaptureAvailability.UnavailableReason.NativeLoadBlocked) == "native-load-blocked",
+            "native load refusal has a distinct reason code");
         var available = Resolve();
         Check(available.Config is not null && available.Reason is null && available.Refusal is null, "available outcome");
         Refused(Resolve(extension: null), RenderCaptureAvailability.UnavailableReason.NoCapture);

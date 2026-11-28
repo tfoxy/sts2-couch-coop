@@ -1248,7 +1248,7 @@ internal static class RenderStreamSwapTests
                         Capture.CurrentAttachmentState = "detached";
                     }
                     return new(LoadSucceeds, LoadSucceeds ? "Ok" : "Failed");
-                });
+                }, RenderCaptureLoadProbeTests.NoNativeProbe());
             }
             if (windowedHost) Window = new();
             Presentation = new HeadlessViewportConfigurator.Presentation((expand, width) =>

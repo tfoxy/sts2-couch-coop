@@ -8,7 +8,8 @@ namespace CouchCoop.Mod.Session;
 /// Seat SIGTERM starts the bounded exit sequence, but a Godot process that is mid-teardown — or wedged behind
 /// a modal error popup, a blocked main loop, or a native FMOD/ENet thread — can outlive a polite request.
 /// SIGKILL is the untrappable fallback. <see cref="Environment.Exit"/> is the managed fallback for
-/// non-Linux / a failed p/invoke; it can still block on finalizers, which is exactly why it is second choice.
+/// a failed p/invoke; it can still block on finalizers, which is exactly why it is second choice.
+/// Windows uses TerminateProcess to avoid managed teardown during mod initialization.
 /// </para>
 /// <para>
 /// Shared by the two paths that must guarantee a headless goes away: <see cref="HeadlessHostWatchdog"/> (the host
@@ -23,18 +24,23 @@ internal static class HeadlessForceExit
     [DllImport("libc", SetLastError = true)]
     private static extern int kill(int pid, int sig);
 
-    /// <summary>SIGKILL this process (falling back to <see cref="Environment.Exit"/>). Never returns normally.</summary>
-    public static void Now()
+    /// <summary>Terminate this process natively, falling back to <see cref="Environment.Exit"/>. Never returns normally.</summary>
+    public static void Now() => Exit(OperatingSystem.IsWindows(),
+        () => HeadlessProcessExit.PlatformExit(HeadlessProcessExit.Route.WindowsTerminate),
+        () => kill(Environment.ProcessId, SIGKILL), () => Environment.Exit(0));
+
+    internal static void Exit(bool windows, Action terminateWindows, Action killPosix, Action managedExit)
     {
         try
         {
-            kill(Environment.ProcessId, SIGKILL);
+            if (windows) terminateWindows();
+            else killPosix();
         }
         catch
         {
-            // p/invoke unavailable (non-Linux, or libc not resolvable) — fall through to the managed exit.
+            // The native primitive is unavailable — fall through to the managed exit.
         }
 
-        Environment.Exit(0);
+        managedExit();
     }
 }

@@ -12,10 +12,33 @@ internal static class CouchCoopLocalizationTests
         LocaleSelectionFallsBackToEnglish();
         SoloQrCopyKeepsItsOwnLabels();
         CouchPlayCopyIsTranslated();
+        CaptureRefusalCopyIsMappedAndTranslated();
         GuidedSetupCopyPreservesTrustAndPlatformSteps();
         GuidedHelpHasLocalizedHeadingsAndNumberedRemovalSteps();
         SemanticMappingsAndFontPredicateUseTheLocale();
         Console.WriteLine("CouchCoopLocalizationTests: ok");
+    }
+
+    private static void CaptureRefusalCopyIsMappedAndTranslated()
+    {
+        var issue = new CouchCoop.Mod.Connections.ConnectionIssue(
+            CouchCoop.Mod.Session.HeadlessClientManager.SeatCaptureRefusedCode, "", "", null);
+        var panel = typeof(CouchCoopConnectionPanel);
+        foreach (var language in CouchCoopLocalization.SupportedLanguages)
+        {
+            CouchCoopLocalization.SetLanguageForTests(language);
+            foreach (var member in new[] { "Summary", "Action" })
+            {
+                var key = "couchcoop_connection_error_seat_capture_refused_" + member.ToLowerInvariant();
+                var expected = CouchCoopLocalization.CatalogFor(language)[key];
+                var actual = (string)panel.GetMethod(member, System.Reflection.BindingFlags.NonPublic
+                    | System.Reflection.BindingFlags.Static)!.Invoke(null, [issue])!;
+                Assert(actual == expected && !actual.StartsWith("couchcoop_"), $"{language} maps capture refusal {member}");
+                if (language != "eng") Assert(expected != CouchCoopLocalization.CatalogFor("eng")[key],
+                    $"{language} translates capture refusal {member}");
+            }
+        }
+        CouchCoopLocalization.SetLanguageForTests("eng");
     }
 
     private static void CouchPlayCopyIsTranslated()

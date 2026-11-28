@@ -868,12 +868,13 @@ internal static class RenderStreamPairingTests
     private static void HostCaptureFailuresKeepTheMirror()
     {
         var config = new StreamingSeatLaunch.Config(Extension, Calibration);
+        var probe = RenderCaptureLoadProbeTests.NoNativeProbe();
         var prepares = 0;
         var loads = 0;
         StreamingSeatLaunch.ConfigResult Resolve() => new(config, null);
         void Prepare(StreamingSeatLaunch.Config value) { Assert(value == config, "prepare receives resolved config"); prepares++; }
         RenderCaptureExtensionLoader.LoadResult Load(string path) { Assert(path == Extension, "load uses resolved extension"); loads++; return new(true, "Ok"); }
-        var windowed = RenderStreamSelf.StartHostCapture(false, false, Resolve, Prepare, Load);
+        var windowed = RenderStreamSelf.StartHostCapture(false, false, Resolve, Prepare, Load, probe);
         Assert(windowed.Kind == RenderStreamSelf.HostCaptureOutcomeKind.Prepared && prepares == 1 && loads == 0,
             "configured windowed host prepares without loading or an opt-in gate");
         Assert(windowed.Deferred is not null && windowed.Deferred.EnsureLoaded() is null && loads == 1,
@@ -881,25 +882,25 @@ internal static class RenderStreamPairingTests
         Assert(windowed.Deferred!.EnsureLoaded() is null && loads == 1, "later requests reuse the loaded extension");
         foreach (var headless in new[] { false, true })
         {
-            var seat = RenderStreamSelf.StartHostCapture(true, headless, () => throw new Exception(), Prepare, Load);
+            var seat = RenderStreamSelf.StartHostCapture(true, headless, () => throw new Exception(), Prepare, Load, probe);
             Assert(seat.Kind == RenderStreamSelf.HostCaptureOutcomeKind.Off, "host load path excludes clients");
-            var unresolved = RenderStreamSelf.StartHostCapture(false, headless, () => new(null, "missing capture"), Prepare, Load);
+            var unresolved = RenderStreamSelf.StartHostCapture(false, headless, () => new(null, "missing capture"), Prepare, Load, probe);
             Assert(unresolved.Kind == RenderStreamSelf.HostCaptureOutcomeKind.Unavailable && loads == 1,
                 "invalid configuration never loads capture");
-            var unconfigured = RenderStreamSelf.StartHostCapture(false, headless, () => new(null, null), Prepare, Load);
+            var unconfigured = RenderStreamSelf.StartHostCapture(false, headless, () => new(null, null), Prepare, Load, probe);
             Assert(unconfigured.Kind == RenderStreamSelf.HostCaptureOutcomeKind.Off, "unconfigured host stays off");
             var thrown = RenderStreamSelf.StartHostCapture(false, headless, Resolve,
-                _ => throw new IOException("evidence unavailable"), Load);
+                _ => throw new IOException("evidence unavailable"), Load, probe);
             Assert(thrown.Kind == RenderStreamSelf.HostCaptureOutcomeKind.Unavailable && loads == 1,
                 "preparation exceptions also keep the host running");
         }
-        var loaded = RenderStreamSelf.StartHostCapture(false, true, Resolve, Prepare, Load);
+        var loaded = RenderStreamSelf.StartHostCapture(false, true, Resolve, Prepare, Load, probe);
         Assert(loaded.Kind == RenderStreamSelf.HostCaptureOutcomeKind.Loaded && prepares == 2 && loads == 2,
             "configured headless host prepares and loads immediately");
-        var failed = RenderStreamSelf.StartHostCapture(false, true, Resolve, Prepare, _ => new(false, "Failed"));
+        var failed = RenderStreamSelf.StartHostCapture(false, true, Resolve, Prepare, _ => new(false, "Failed"), probe);
         Assert(failed.Kind == RenderStreamSelf.HostCaptureOutcomeKind.Unavailable && failed.Message!.Contains("Failed"),
             "a headless host load failure is reported without refusing process startup");
-        var deferredFailure = RenderStreamSelf.StartHostCapture(false, false, Resolve, Prepare, _ => new(false, "Failed"));
+        var deferredFailure = RenderStreamSelf.StartHostCapture(false, false, Resolve, Prepare, _ => new(false, "Failed"), probe);
         Assert(deferredFailure.Kind == RenderStreamSelf.HostCaptureOutcomeKind.Prepared
             && deferredFailure.Deferred!.EnsureLoaded() == "load-failed:Failed",
             "windowed load failure is deferred until a page requests capture");
@@ -1094,7 +1095,8 @@ internal static class RenderStreamPairingTests
                     return process;
                 },
                 readinessProbe: (_, _) => Task.FromResult(true),
-                streamingConfig: configured ? new StreamingSeatLaunch.Config(Extension, Calibration, maxWidth) : null, registerProcessExit: false);
+                streamingConfig: configured ? new StreamingSeatLaunch.Config(Extension, Calibration, maxWidth) : null, registerProcessExit: false,
+                captureLoadProbe: RenderCaptureLoadProbeTests.NoNativeProbe());
             Manager.StreamingSeatLanContext = () => new StreamingSeatLan.Context([], null, null, null);
         }
 

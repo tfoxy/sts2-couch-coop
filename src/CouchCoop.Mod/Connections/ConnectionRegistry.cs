@@ -503,7 +503,7 @@ public sealed class ConnectionRegistry
             };
             report = new ConnectionReportContent
             {
-                ReportId = e.IssueId ?? e.Id, ClientId = e.ClientId, DeviceLabel = e.DeviceLabel, PlayerName = e.DisplayName,
+                ReportId = e.IssueId ?? e.Id, ClientId = e.ClientId, DeviceLabel = e.DeviceLabel,
                 Stage = (e.Issue?.Timing?.Stage ?? (e.Stage == ConnectionStage.Failed ? e.FailedStage : e.Stage)).ToString(), Step = row.StepCount, Total = row.StepTotal,
                 StartedAtUtc = e.StartedAtUtc, ElapsedMs = row.ElapsedMs, StageElapsedMs = row.StageElapsedMs,
                 RecordedAtUtc = e.Issue?.Timing?.RecordedAtUtc ?? default, Outcome = e.Issue?.Outcome, IssueCode = e.Issue?.Code,
@@ -578,6 +578,7 @@ public sealed class ConnectionRegistry
             if ((e.Issue.Code == "browser-transport-lost"
                     && issue.Code is "process-exited" or "native-join-rejected" or "native-disconnected"
                         or Session.HeadlessClientManager.SeatBuildMismatchCode
+                        or Session.HeadlessClientManager.SeatCaptureRefusedCode
                         or Session.HeadlessClientManager.SeatCloudIsolationCode
                         // Same grounds again: the host kills a seat the moment it decides this, so a browser
                         // socket closing is downstream of the cause, and "reconnect this device" would point

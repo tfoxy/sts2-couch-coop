@@ -483,6 +483,7 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
     {
         "process-exited" => "process_exit",
         Session.HeadlessClientManager.SeatBuildMismatchCode => "mod_mismatch",
+        Session.HeadlessClientManager.SeatCaptureRefusedCode => "seat_capture_refused",
         // Its own key, never the generic "join" fallback: this failure is about the player's SAVES, and the join
         // copy ("check that game and mod versions match") would send the operator to look at versions while the
         // thing they need to know is that nothing was written and their saves are intact.

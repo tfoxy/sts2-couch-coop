@@ -10,7 +10,6 @@ public sealed record ConnectionReportContent
     public Guid ReportId { get; init; }
     public Guid ClientId { get; init; }
     public string? DeviceLabel { get; init; }
-    public string? PlayerName { get; init; }
     public string? Stage { get; init; }
     public string? IssueCode { get; init; }
     public string? Summary { get; init; }
@@ -56,7 +55,6 @@ public static partial class ConnectionReportFormatter
         text.AppendLine("CouchCoop connection report");
         Line(text, "summary", Value(content.Summary));
         Line(text, "device", Value(content.DeviceLabel));
-        Line(text, "player", Value(content.PlayerName));
         Line(text, "stage", Value(content.Stage));
         Line(text, "issue", Value(content.IssueCode));
         Line(text, "next action", Value(content.Action));

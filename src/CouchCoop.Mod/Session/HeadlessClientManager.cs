@@ -268,7 +268,11 @@ public sealed partial class HeadlessClientManager : IDisposable
     // Every seat gets a standby capture when configured; each launch prepares its own port and evidence directory.
     private readonly StreamingSeatLaunch.Config? _streamingConfig;
     private readonly RenderCaptureAvailability.UnavailableReason? _streamingUnavailableReason;
-    public string? RenderStreamUnavailableReason => _streamingConfig is not null ? null
+    private readonly RenderCaptureLoadProbe _captureLoadProbe = RenderCaptureLoadProbe.Shared;
+    private int _netModuleBlocked;
+    public string? RenderStreamUnavailableReason => _captureLoadProbe.BlockedReason is not null
+        ? RenderCaptureAvailability.ReasonCode(RenderCaptureAvailability.UnavailableReason.NativeLoadBlocked)
+        : _streamingConfig is not null ? null
         : RenderCaptureAvailability.ReasonCode(_streamingUnavailableReason ?? RenderCaptureAvailability.UnavailableReason.Unknown);
 
     public static int SlotToPort(int slot) => HostPort + slot * PortStep;
@@ -501,10 +505,12 @@ public sealed partial class HeadlessClientManager : IDisposable
         StreamingSeatLaunch.Config? streamingConfig = null,
         TimeSpan? seatShutdownGrace = null,
         bool registerProcessExit = true,
-        RenderCaptureAvailability.UnavailableReason? streamingUnavailableReason = null)
+        RenderCaptureAvailability.UnavailableReason? streamingUnavailableReason = null,
+        RenderCaptureLoadProbe? captureLoadProbe = null)
     {
         SeatShutdownGrace = seatShutdownGrace ?? DefaultSeatShutdownGrace;
         _streamingConfig = streamingConfig;
+        _captureLoadProbe = captureLoadProbe ?? RenderCaptureLoadProbe.Shared;
         _streamingUnavailableReason = streamingUnavailableReason;
         _seatNoticeTime = seatNoticeTime;
         _browserReconnectTime = browserReconnectTime ?? TimeProvider.System;
@@ -2376,7 +2382,9 @@ public sealed partial class HeadlessClientManager : IDisposable
         var hubPort = StreamingSeatLaunch.HubPortForSlot(slot);
         string? refusal = null;
         string? evidence = null;
-        if (_streamingConfig is null) refusal = "no capture is configured";
+        var config = _streamingConfig;
+        if (config is null) refusal = "no capture is configured";
+        else if (_captureLoadProbe.CaptureRefusal(config.Extension) is { } blocked) refusal = blocked;
         else if (hostUserDir is null) refusal = "the host user dir is unresolved";
         else if (SeatPortAvailability.TestBindRefusal(
                      hubPort, System.Net.IPAddress.Any) is { } bindError)
@@ -2408,6 +2416,12 @@ public sealed partial class HeadlessClientManager : IDisposable
             return;
         }
 
+        if (config!.NetModule is { } netModule && _captureLoadProbe.LibraryRefusal(netModule) is { } netRefusal)
+        {
+            if (Interlocked.Exchange(ref _netModuleBlocked, 1) == 0)
+                CouchCoopLog.Warn($"render-stream net module unavailable: {netRefusal}; using ws");
+            config = config with { NetModule = null };
+        }
         var hostPort = _controlPort?.Invoke() ?? 0;
         var origins = StreamingSeatLaunch.AllowedOrigins(
             hostPort, Environment.GetEnvironmentVariable(StreamingSeatLaunch.ExtraOriginsEnvironmentVariable));
@@ -2415,14 +2429,14 @@ public sealed partial class HeadlessClientManager : IDisposable
         var lanTls = "none";
         if (Environment.GetEnvironmentVariable(Protocol.StreamingSeatDescriptor.DirectEnvironmentVariable) == "1")
             (lan, lanTls) = PrepareStreamingSeatLanLocked(evidence, hostPort, ref origins);
-        StreamingSeatLaunch.Apply(psi, StreamingSeatLaunch.Environment(_streamingConfig!, hubPort, evidence, origins, lan, hostPort,
+        StreamingSeatLaunch.Apply(psi, StreamingSeatLaunch.Environment(config!, hubPort, evidence, origins, lan, hostPort,
             Audio.Seat.GrcAudioCue.Requested(Environment.GetEnvironmentVariable(Audio.Seat.GrcAudioCue.EnvironmentVariable),
                 Environment.GetEnvironmentVariable("COUCHCOOP_AUDIO"))));
         CouchCoopLog.Stderr($"streaming seat launching slot={slot} hub={(lan is null ? "127.0.0.1" : "0.0.0.0")}:{hubPort.ToString(CultureInfo.InvariantCulture)} "
             + $"tls={lanTls} "
             + $"mode=standby root_size={StreamingSeatLaunch.RootSize(StreamingSeatLaunch.PresentationBaseWidth)} "
-            + $"cap={_streamingConfig!.MaxPresentationWidth.ToString(CultureInfo.InvariantCulture)} "
-            + $"carriers={(_streamingConfig.NetModule is null ? "ws" : "ws,wt")} "
+            + $"cap={config!.MaxPresentationWidth.ToString(CultureInfo.InvariantCulture)} "
+            + $"carriers={(config.NetModule is null ? "ws" : "ws,wt")} "
             + $"origins={string.Join(',', origins)} evidence={evidence}");
     }
 
@@ -2438,7 +2452,7 @@ public sealed partial class HeadlessClientManager : IDisposable
     /// </summary>
     public (bool WebTransport, bool Tls, bool Ws)? RenderStreamLanOffer(string? pageOrigin)
     {
-        if (_streamingConfig is not { } config) return null;
+        if (_captureLoadProbe.BlockedReason is not null || _streamingConfig is not { } config) return null;
         var now = Environment.TickCount64;
         var cached = Volatile.Read(ref _lanOffer);
         if (cached is null || now - cached.At >= 60_000)
@@ -2448,7 +2462,7 @@ public sealed partial class HeadlessClientManager : IDisposable
         }
 
         var host = Uri.TryCreate(pageOrigin, UriKind.Absolute, out var page) ? page.Host : null;
-        return (config.NetModule is not null, host is not null && StreamingSeatLan.Covers(cached.Context.Tls, host), true);
+        return (config.NetModule is not null && Volatile.Read(ref _netModuleBlocked) == 0, host is not null && StreamingSeatLan.Covers(cached.Context.Tls, host), true);
     }
 
     /// <summary>The host's LAN context for a streaming launch (tests replace it); null means gather it from this machine.</summary>

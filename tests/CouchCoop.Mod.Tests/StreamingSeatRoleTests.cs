@@ -12,6 +12,8 @@ internal static class StreamingSeatRoleTests
 
     public static void Run()
     {
+        RenderCaptureLoadProbeTests.Run();
+        CaptureRefusalTests.Run();
         OnlyExactlyOneRequestsTheRole();
         UnflaggedInstallsBothSaversAsBefore();
         FlaggedKeepsTheVisualSuspender();
@@ -124,7 +126,8 @@ internal static class StreamingSeatRoleTests
     private static void FlaggedWithAFailedLoadRefuses()
     {
         var loader = new RecordingLoader(loaded: false);
-        var outcome = StreamingSeatRole.StartCapture(true, Extension, _ => true, loader.Load);
+        var outcome = StreamingSeatRole.StartCapture(true, Extension, _ => true, loader.Load,
+            captureLoadProbe: RenderCaptureLoadProbeTests.NoNativeProbe());
         Assert(outcome.Kind == StreamingSeatRole.CaptureOutcomeKind.Refused
                && outcome.Message!.Contains("status=Failed", StringComparison.Ordinal),
             "a failed load refuses, naming the status");

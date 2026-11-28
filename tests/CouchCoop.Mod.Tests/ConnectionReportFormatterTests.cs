@@ -8,6 +8,7 @@ internal static class ConnectionReportFormatterTests
     public static Task Run()
     {
         IncludesReadableDetailAndLogs();
+        OmitsPlayerName();
         RedactsSecretsAndHomes();
         KeepsBothLogSourcesVisible();
         CapsUtf8AtRuneBoundary();
@@ -33,6 +34,21 @@ internal static class ConnectionReportFormatterTests
         Assert(report.Contains("recorded: 1970-01-01T00:00:00.0000000+00:00", StringComparison.Ordinal)
             && report.Contains("stage elapsed: 42 ms", StringComparison.Ordinal) && report.Contains("outcome: failed", StringComparison.Ordinal),
             "recording time, stage duration, and outcome are reported plainly");
+    }
+
+    private static void OmitsPlayerName()
+    {
+        const string displayName = "Player name privacy sentinel";
+        var registry = new ConnectionRegistry();
+        var id = Guid.NewGuid();
+        registry.Connected(id, "phone");
+        registry.SetDisplayName(id, displayName);
+        registry.BeginAttempt(id);
+        registry.Fail(id, "process-exited", "The client stopped.", "Retry.");
+        var report = registry.BuildReport(id)!;
+        Assert(!report.Contains("player:", StringComparison.Ordinal), "report has no player line");
+        Assert(!report.Contains(displayName, StringComparison.Ordinal), "display name stays out of the report");
+        Assert(registry.Snapshot().Rows.Single().DisplayName == displayName, "panel keeps the display name");
     }
 
     private static void KeepsBothLogSourcesVisible()

@@ -14,6 +14,7 @@ namespace CouchCoop.Mod.Session;
 internal static class StreamingSeatRole
 {
     internal const string EnvironmentVariable = "COUCHCOOP_STREAMING_SEAT";
+    internal const string CaptureRefusedErrorCode = "couchcoop-capture-refused";
 
     /// <summary>This process has the capture loaded. Read once; the loaded role lasts for the process lifetime.</summary>
     public static bool IsStreamingSeat { get; } = IsRequested(Environment.GetEnvironmentVariable(EnvironmentVariable));
@@ -59,7 +60,8 @@ internal static class StreamingSeatRole
         string? extensionValue,
         Func<string, bool> fileExists,
         Func<string, RenderCaptureExtensionLoader.LoadResult> load,
-        bool isHeadlessClient = true)
+        bool isHeadlessClient = true,
+        RenderCaptureLoadProbe? captureLoadProbe = null)
     {
         if (!streamingSeat)
         {
@@ -79,6 +81,7 @@ internal static class StreamingSeatRole
         }
 
         var result = load(request.Path);
+        var refusal = result.Loaded ? null : (captureLoadProbe ?? RenderCaptureLoadProbe.Shared).CaptureRefusal(request.Path);
         return result.Loaded
             ? new CaptureOutcome(
                 CaptureOutcomeKind.Loaded,
@@ -86,7 +89,8 @@ internal static class StreamingSeatRole
                 + "capture in standby; texture evictor is not installed")
             : new CaptureOutcome(
                 CaptureOutcomeKind.Refused,
-                $"streaming seat refused: render-capture extension load status={result.Status} path={request.Path}");
+                $"streaming seat refused: render-capture extension load status={result.Status} path={request.Path}"
+                + (refusal is null ? "" : $"; {refusal}"));
     }
 
     /// <summary>
@@ -127,9 +131,25 @@ internal static class StreamingSeatRole
                 CouchCoopLog.Stderr(outcome.Message!);
                 // Same exit as a seat that fails its build check: nothing has started, and the outcome that must
                 // be impossible is this instance going on to join with its texture evictor off and no capture.
-                HeadlessForceExit.Now();
+                ReportRefusalAndExit(outcome.Message!, HeadlessConnectionReporter.ReportTerminalFailureAsync,
+                    HeadlessForceExit.Now, CouchCoopLog.Stderr);
                 return;
         }
+    }
+
+    internal static void ReportRefusalAndExit(string detail,
+        Func<string, string, CancellationToken, Task<bool>> report, Action exit, Action<string> log)
+    {
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            report(CaptureRefusedErrorCode, detail, deadline.Token).GetAwaiter().GetResult();
+        }
+        catch (Exception exception)
+        {
+            log($"seat capture refusal report failed: {exception.GetType().Name}: {exception.Message}");
+        }
+        exit();
     }
 
     /// <summary>Remove the role from a seat launch, so a flag on the host never reaches the seats it spawns.</summary>

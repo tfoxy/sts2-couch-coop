@@ -26,6 +26,7 @@ internal static class HeadlessConnectionLifecycleTests
         await AHandshakeRefusalInTheGenericReportIsNamed();
         await ALateModMismatchReasonRefinesTheGenericRejection();
         await SeatBuildMismatchIsItsOwnIssueWithItsOwnRemedy();
+        await CaptureRefusalRetriesWithTheClassicRenderer();
         await ASeatThatCannotIsolateCloudSavesIsItsOwnIssue();
         await AHeartbeatWithoutTheCloudDeclarationStopsTheSeat();
         await ASilentSeatIsStoppedAtTheContactDeadline();
@@ -410,6 +411,66 @@ internal static class HeadlessConnectionLifecycleTests
                 "…beside the host's own build, so both sides are in one report");
         }
         finally { CleanupControl(id); ConnectionRegistry.Shared.Clear(); }
+    }
+
+    private static async Task CaptureRefusalRetriesWithTheClassicRenderer()
+    {
+        var id = BeginAttempt();
+        Guid retryId = Guid.Empty;
+        var directory = Path.Combine(Path.GetTempPath(), "couch-capture-refusal-" + Guid.NewGuid().ToString("N"));
+        var launches = new List<bool>();
+        var processes = new List<FakeProcess>();
+        var member = false;
+        var probe = new RenderCaptureLoadProbe(false, _ => throw new Exception(), _ => throw new Exception());
+        HeadlessClientManager? manager = null;
+        manager = new HeadlessClientManager(slot =>
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo();
+            StreamingSeatLaunch.ClearInherited(psi);
+            manager!.ApplyStreamingSeatLocked(slot, psi, directory);
+            launches.Add(psi.Environment.ContainsKey(StreamingSeatRole.EnvironmentVariable));
+            var process = new FakeProcess(38 + processes.Count);
+            processes.Add(process);
+            return process;
+        }, (_, _) => Task.FromResult(true), streamingConfig: new("/capture/render_stream_capture.gdextension", "/capture/calibration"),
+            captureLoadProbe: probe, registerProcessExit: false);
+        manager.ConfigureConnectionMonitoring(_ => member, () => 12345);
+        try
+        {
+            const string detail = "load status=Failed path=/capture/render_stream_capture.gdextension; Windows error 4551";
+            var pending = manager.EnsureHeadlessAsync(id, "capture-refusal", CancellationToken.None);
+            var control = await WaitForControlAsync(id);
+            RegisterKnown(control, id, "capture-refusal-token");
+            HeadlessConnectionControl.Shared.Observe("capture-refusal-token", control.Generation,
+                new HeadlessConnectionStatus(1, "Failed", StreamingSeatRole.CaptureRefusedErrorCode, detail, 0));
+            processes.Single().Exit();
+            Assert(await pending.WaitAsync(TimeSpan.FromSeconds(2)) is null, "refused capture never redirects");
+            var issue = ConnectionRegistry.Shared.Snapshot().Rows.Single(row => row.Id == id).Issue!;
+            Assert(issue.Code == HeadlessClientManager.SeatCaptureRefusedCode && issue.Detail == detail,
+                "capture refusal keeps its own issue and seat detail even before cloud isolation is declared");
+            Assert(issue.Summary == "This player's game couldn't load the new renderer."
+                && issue.Action == "Retry — the next attempt uses the classic renderer.", "capture refusal names the retry remedy");
+            Assert(manager.RenderStreamLanOffer(null) is null && manager.RenderStreamUnavailableReason == "native-load-blocked",
+                "seat refusal disables subsequent streaming offers");
+
+            retryId = BeginAttempt();
+            member = true;
+            var retry = manager.EnsureHeadlessAsync(retryId, "capture-refusal", CancellationToken.None);
+            var next = await WaitForControlAsync(retryId);
+            RegisterKnown(next, retryId, "capture-retry-token");
+            HeadlessConnectionControl.Shared.Observe("capture-retry-token", next.Generation,
+                new HeadlessConnectionStatus(1, "Connecting", null, null, 1, CloudSaveIsolated: true));
+            Assert(await retry.WaitAsync(TimeSpan.FromSeconds(2)) is not null, "classic retry becomes ready");
+            Assert(launches.SequenceEqual([true, false]), "retry launches without the streaming seat flag");
+        }
+        finally
+        {
+            manager.Dispose();
+            CleanupControl(id);
+            if (retryId != Guid.Empty) CleanupControl(retryId);
+            ConnectionRegistry.Shared.Clear();
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
     }
 
     // The seat ran our guard, could not close every path into the host account's Steam Cloud save storage, said

@@ -12,7 +12,7 @@ internal static class RenderCaptureAvailability
     internal enum UnavailableReason
     {
         NoCapture, CaptureInvalid, OsUnsupported, LibraryMissing, CalibrationInvalid, CalibrationMissing,
-        NoMatchingRecord, OperatorRecordMismatch, IdentityUnreadable, LibraryValidation, Unknown,
+        NoMatchingRecord, OperatorRecordMismatch, IdentityUnreadable, LibraryValidation, NativeLoadBlocked, Unknown,
     }
 
     internal static string ReasonCode(UnavailableReason reason) => reason switch
@@ -27,6 +27,7 @@ internal static class RenderCaptureAvailability
         UnavailableReason.OperatorRecordMismatch => "operator-record-mismatch",
         UnavailableReason.IdentityUnreadable => "identity-unreadable",
         UnavailableReason.LibraryValidation => "library-validation",
+        UnavailableReason.NativeLoadBlocked => "native-load-blocked",
         _ => "unknown",
     };
 

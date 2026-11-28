@@ -96,6 +96,8 @@
   "couchcoop_connection_error_seat_mod_mismatch_action": "Jakiś mod nie wczytał się w grze tego gracza albo go brakuje. Sprawdź własny dziennik tego gracza (jego ścieżka znajduje się w tym raporcie) pod kątem błędów modów, a potem spróbuj ponownie.",
   "couchcoop_connection_error_mod_mismatch_summary": "Gra tego gracza wczytała inną kopię CouchCoop.",
   "couchcoop_connection_error_mod_mismatch_action": "Zostaw zainstalowaną tylko jedną kopię moda, uruchom grę ponownie i spróbuj jeszcze raz.",
+  "couchcoop_connection_error_seat_capture_refused_summary": "Gra tego gracza nie mogła wczytać nowego renderera.",
+  "couchcoop_connection_error_seat_capture_refused_action": "Spróbuj ponownie — następna próba użyje klasycznego renderera.",
   "couchcoop_connection_error_seat_cloud_isolation_summary": "Gra tego gracza nie mogła zagwarantować, że nie ruszy twoich zapisów w Steam Cloud.",
   "couchcoop_connection_error_seat_cloud_isolation_action": "Została zatrzymana. Uruchom grę ponownie i spróbuj jeszcze raz, a jeśli się powtórzy, skopiuj ten raport.",
   "couchcoop_connection_error_seat_silent_summary": "Gra tego gracza uruchomiła się i dołączyła, a potem przestała odpowiadać.",

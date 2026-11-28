@@ -110,6 +110,8 @@
   "couchcoop_connection_error_seat_mod_mismatch_action": "A mod failed to load, or is missing, in this player's game. Check that player's own log (its path is in this report) for mod errors, then try again.",
   "couchcoop_connection_error_mod_mismatch_summary": "This player's game loaded a different copy of CouchCoop.",
   "couchcoop_connection_error_mod_mismatch_action": "Keep only one copy of the mod installed, restart the game, then try again.",
+  "couchcoop_connection_error_seat_capture_refused_summary": "This player's game couldn't load the new renderer.",
+  "couchcoop_connection_error_seat_capture_refused_action": "Retry — the next attempt uses the classic renderer.",
   "couchcoop_connection_error_seat_cloud_isolation_summary": "This player's game could not promise to leave your Steam Cloud saves alone.",
   "couchcoop_connection_error_seat_cloud_isolation_action": "It was stopped. Restart the game and try again, and copy this report if it happens again.",
   "couchcoop_connection_error_seat_silent_summary": "This player's game started and joined, then stopped responding.",
