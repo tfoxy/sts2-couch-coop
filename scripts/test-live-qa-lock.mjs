@@ -8,6 +8,10 @@ import { spawnSync } from "node:child_process";
 
 import { acquireLease, assertLease, assertLiveLease, listLeases, releaseLease } from "./live-qa-lock.mjs";
 
+// Exercise the internal migration adapter's original file-only behavior.
+// The default android path is covered against real rig in test-live-qa-lock-rig.mjs.
+process.env.COUCHCOOP_LIVEQA_NO_RIG = "1";
+
 const root = mkdtempSync(join(tmpdir(), "couch-live-lock-test-"));
 const config = {
   leaseRoot: join(root, "leases"),
@@ -20,7 +24,7 @@ function rejects(fn, pattern) {
 
 try {
   acquireLease({ owner: "game-a", pid: 10101, resources: ["shared:install", "exclusive:game:a"], config });
-  acquireLease({ owner: "phone-b", pid: 10102, resources: ["shared:install", "exclusive:android:serial-b", "exclusive:browser:9222"], config });
+  acquireLease({ owner: "phone-b", pid: 10102, resources: ["shared:install", "exclusive:android:FAKE0001", "exclusive:browser:9222"], config });
   assert.equal(listLeases(config).leases.length, 2, "disjoint sessions coexist");
   rejects(() => acquireLease({ owner: "wild", pid: 10109, resources: ["exclusive:global"], config }), /not a live-QA resource/);
   rejects(
