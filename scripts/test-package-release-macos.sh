@@ -47,4 +47,115 @@ macos_capture_dir="$scratch/bundle"
 source "$scratch/net-licenses.sh"
 [[ "$(wc -l < "$scratch/license-args")" -eq 4 ]]
 grep -Fxq -- --macos "$scratch/license-args"
-echo 'test-package-release-macos: 6 cases passed'
+# Run only the capture packaging section with fixture builders, never the packager itself.
+awk '/^capture_targets=\(linux windows\)/ { selected = 1 }
+  selected && /^\[\[ -s .*render-stream-client-web/ { exit }
+  selected { print }
+' "$repo_root/scripts/package-release.sh" > "$scratch/captures.sh"
+cat > "$scratch/couch/scripts/build-render-capture.sh" <<'SHBUILD'
+#!/usr/bin/env bash
+set -euo pipefail
+target="$2"
+printf '%s audio=%s\n' "$*" "${COUCHCOOP_STREAM_AUDIO:-}" >> "$COUCHCOOP_GSW_ROOT/builds"
+[[ "$*" == *--fmod-only ]] || exit 0
+[[ "$target" != "${FMOD_FAIL_TARGET:-}" ]] || exit 1
+[[ "$target" != "${FMOD_MISSING_TARGET:-}" ]] || exit 0
+out="$(dirname "$0")/../.sts2/render-capture/$target"
+mkdir -p "$out"
+case "$target" in
+  linux) printf 'module\n' > "$out/libgrc_fmod.so" ;;
+  windows) printf 'module\n' > "$out/grc_fmod.dll" ;;
+  macos) cp "$4/libgrc_fmod.dylib" "$out/" ;;
+esac
+SHBUILD
+chmod +x "$scratch/couch/scripts/build-render-capture.sh"
+mkdir -p "$source_parent/godot-scene-web/experiments/render-stream/scripts/lib"
+cat > "$source_parent/godot-scene-web/experiments/render-stream/scripts/lib/llvm-mingw.sh" <<'SHMINGW'
+llvm_mingw_ensure() { export LLVM_MINGW_ROOT="$source_parent/toolchain"; }
+SHMINGW
+cat > "$source_parent/godot-scene-web/experiments/render-stream/scripts/w-imports.py" <<'PYIMPORT'
+import os
+from pathlib import Path
+import sys
+assert sys.argv[1:5] == ["--objdump", os.environ["LLVM_MINGW_ROOT"] + "/bin/llvm-objdump",
+                         "--expect-exports", "grc_fmod_get_v1"]
+assert Path(sys.argv[5]).name == "grc_fmod.dll" and Path(sys.argv[5]).is_file()
+Path(__file__).parents[3].joinpath("import-check").write_text(sys.argv[5])
+if os.environ.get("FMOD_IMPORT_FAIL") == "1":
+    sys.exit("fixture import failure")
+PYIMPORT
+cat > "$source_parent/godot-scene-web/experiments/render-stream/scripts/check-fmod-licence.sh" <<'SHCHECK'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --root && "$3" == --lib && -s "$4" ]]
+printf '%s\n' "$*" > "$2/licence-check"
+[[ "${FMOD_LICENCE_FAIL:-0}" == 0 ]] || { echo "fixture licence failure" >&2; exit 1; }
+SHCHECK
+run_captures() {
+  # A local opt-in must not turn the explicitly optional macOS release module into a requirement.
+  COUCHCOOP_STREAM_AUDIO=gsw bash -euo pipefail -c \
+    'repo_root="$1"; source_parent="$2"; macos_capture_dir="$3"; source "$4"' \
+    fixture "$scratch/couch" "$source_parent" "$scratch/bundle" "$scratch/captures.sh"
+}
+# Stale output must not make an absent macOS bundle module ship.
+mkdir -p "$scratch/couch/.sts2/render-capture/macos"
+printf 'stale\n' > "$scratch/couch/.sts2/render-capture/macos/libgrc_fmod.dylib"
+run_captures > "$scratch/captures.log" 2>&1
+grep -Fxq 'package-release: macos bundle has no libgrc_fmod.dylib; the macOS seat falls back to the legacy audio path' "$scratch/captures.log"
+[[ ! -e "$scratch/couch/.sts2/render-capture/macos/libgrc_fmod.dylib" ]]
+grep -Fxq -- '--target linux --fmod-only audio=gsw' "$source_parent/godot-scene-web/builds"
+grep -Fxq -- '--target windows --fmod-only audio=gsw' "$source_parent/godot-scene-web/builds"
+grep -Fq -- '--lib ' "$source_parent/godot-scene-web/licence-check"
+grep -Fq '/render-capture/windows/grc_fmod.dll' "$source_parent/godot-scene-web/import-check"
+printf 'macos module\n' > "$scratch/bundle/libgrc_fmod.dylib"
+run_captures > "$scratch/captures-present.log" 2>&1
+cmp "$scratch/bundle/libgrc_fmod.dylib" "$scratch/couch/.sts2/render-capture/macos/libgrc_fmod.dylib"
+! grep -Fq 'falls back' "$scratch/captures-present.log"
+export scratch source_parent
+for target in linux windows; do
+  run_reject "fmod-$target-fails" "package-release: $target FMOD host module build failed" env FMOD_FAIL_TARGET="$target" \
+    bash -euo pipefail -c "$(declare -f run_captures); run_captures"
+  rm -rf "$scratch/couch/.sts2/render-capture/$target"
+  run_reject "fmod-$target-missing" "package-release: $target FMOD host module is missing" env FMOD_MISSING_TARGET="$target" \
+    bash -euo pipefail -c "$(declare -f run_captures); run_captures"
+done
+run_reject fmod-licence 'fixture licence failure' env FMOD_LICENCE_FAIL=1 \
+  bash -euo pipefail -c "$(declare -f run_captures); run_captures"
+run_reject fmod-import 'package-release: windows FMOD host module import check failed' env FMOD_IMPORT_FAIL=1 \
+  bash -euo pipefail -c "$(declare -f run_captures); run_captures"
+grep -Fq 'fixture import failure' "$scratch/fmod-import.log"
+run_captures >/dev/null
+# The staging loop must copy the module but leave its build metadata behind.
+awk '/^for target in "\$\{capture_targets\[@\]\}"/ { selected = 1 }
+  selected && /^$/ { exit }
+  selected { print }
+' "$repo_root/scripts/package-release.sh" > "$scratch/stage.sh"
+repo_root_original="$repo_root"
+repo_root="$scratch/couch"
+payload_dir="$scratch/payload"
+capture_targets=(linux windows macos)
+for target in "${capture_targets[@]}"; do
+  mkdir -p "$repo_root/.sts2/render-capture/$target"
+  for file in source-stamp source-stamp-fmod build-info.txt build-info-fmod.txt; do
+    printf 'metadata\n' > "$repo_root/.sts2/render-capture/$target/$file"
+  done
+done
+source "$scratch/stage.sh"
+[[ "$(find "$payload_dir/render-capture" -type f | wc -l)" -eq 3 ]]
+repo_root="$repo_root_original"
+# The notice comes from the upstream paragraph, and missing text fails closed.
+awk '/^# The host module.s licence paragraph/ { selected = 1; next }
+  selected && /^cp / { exit }
+  selected { print }
+' "$repo_root/scripts/package-release.sh" > "$scratch/notice.sh"
+capture_license_source="$source_parent/godot-scene-web/experiments/render-stream"
+mkdir -p "$capture_license_source/fmod" "$license_dir/render-capture"
+printf '# Host module\n\nGSW does not include or license FMOD. Fixture text.\nSecond line.\n\nNot part of the notice.\n' > "$capture_license_source/fmod/README.md"
+source "$scratch/notice.sh"
+printf 'GSW does not include or license FMOD. Fixture text.\nSecond line.\n' > "$scratch/expected-notice"
+cmp "$scratch/expected-notice" "$license_dir/render-capture/grc_fmod-NOTICE.txt"
+printf '# No licence paragraph\n' > "$capture_license_source/fmod/README.md"
+run_reject missing-notice 'licence paragraph is missing' bash -euo pipefail -c \
+  'capture_license_source="$1"; license_dir="$2"; source "$3"' \
+  fixture "$capture_license_source" "$license_dir" "$scratch/notice.sh"
+echo 'test-package-release-macos: 17 cases passed'

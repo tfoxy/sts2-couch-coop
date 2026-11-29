@@ -312,12 +312,42 @@ for manifest in experiments/render-stream/web/gsw-rs/Cargo.toml experiments/rend
 done
 COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-stream-client.sh"
 capture_targets=(linux windows)
+# Flip to 1 once GSW's macOS bundle builds the optional host module.
+macos_fmod_required=0
 if [[ -n "$macos_capture_dir" ]]; then
   capture_targets+=(macos)
-  COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target macos --from "$macos_capture_dir"
+  COUCHCOOP_STREAM_AUDIO= COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target macos --from "$macos_capture_dir"
+  if [[ -s "$macos_capture_dir/libgrc_fmod.dylib" || "$macos_fmod_required" == 1 ]]; then
+    COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target macos --from "$macos_capture_dir" --fmod-only
+    [[ -s "$repo_root/.sts2/render-capture/macos/libgrc_fmod.dylib" ]] || {
+      echo 'package-release: macos FMOD host module was not staged' >&2; exit 1;
+    }
+  else
+    rm -f "$repo_root/.sts2/render-capture/macos/libgrc_fmod.dylib"
+    echo 'package-release: macos bundle has no libgrc_fmod.dylib; the macOS seat falls back to the legacy audio path' >&2
+  fi
 fi
 for target in linux windows; do
-  COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target "$target"
+  COUCHCOOP_STREAM_AUDIO= COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target "$target"
+  COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target "$target" --fmod-only || {
+    echo "package-release: $target FMOD host module build failed" >&2; exit 1;
+  }
+  if [[ "$target" == linux ]]; then fmod_library=libgrc_fmod.so; else fmod_library=grc_fmod.dll; fi
+  [[ -s "$repo_root/.sts2/render-capture/$target/$fmod_library" ]] || {
+    echo "package-release: $target FMOD host module is missing $fmod_library" >&2; exit 1;
+  }
+  if [[ "$target" == linux ]]; then
+    bash "$source_parent/godot-scene-web/experiments/render-stream/scripts/check-fmod-licence.sh" \
+      --root "$source_parent/godot-scene-web" --lib "$repo_root/.sts2/render-capture/linux/$fmod_library"
+  else
+    source "$source_parent/godot-scene-web/experiments/render-stream/scripts/lib/llvm-mingw.sh"
+    llvm_mingw_ensure
+    python3 -I "$source_parent/godot-scene-web/experiments/render-stream/scripts/w-imports.py" \
+      --objdump "$LLVM_MINGW_ROOT/bin/llvm-objdump" --expect-exports grc_fmod_get_v1 \
+      "$repo_root/.sts2/render-capture/windows/$fmod_library" || {
+        echo 'package-release: windows FMOD host module import check failed' >&2; exit 1;
+      }
+  fi
 done
 [[ -s "$repo_root/.sts2/render-stream-client-web/build.json" ]] || { echo "render-stream client core was not built" >&2; exit 1; }
 
@@ -429,7 +459,7 @@ for target in "${capture_targets[@]}"; do
   mkdir -p "$payload_dir/render-capture/$target"
   for file in "$repo_root/.sts2/render-capture/$target/"*; do
     case "$(basename "$file")" in
-      source-stamp|toolchain.json|llvm-mingw-LICENSE.txt|build-info.txt) continue ;;
+      source-stamp*|toolchain.json|llvm-mingw-LICENSE.txt|build-info*) continue ;;
     esac
     cp "$file" "$payload_dir/render-capture/$target/"
   done
@@ -459,6 +489,7 @@ done
 cp "$source_parent/spirectl/LICENSE" "$license_dir/spirectl-LICENSE"
 cp "$source_parent/spirectl/NOTICE" "$license_dir/spirectl-NOTICE"
 cp "$source_parent/godot-scene-web/LICENSE" "$license_dir/godot-scene-web-LICENSE"
+cp "$source_parent/godot-scene-web/NOTICE" "$license_dir/godot-scene-web-NOTICE"
 cp "$source_parent/godot-scene-web/packages/hb-gpu/vendor/LICENSE-harfbuzz" "$license_dir/HarfBuzz-LICENSE"
 cp "$source_parent/godot-scene-web/packages/hb-gpu/vendor/LICENSE-emscripten" "$license_dir/Emscripten-LICENSE"
 cp "$source_parent/godot-scene-web/packages/html/vendor/LICENSE-OpenSans" "$license_dir/OpenSans-LICENSE"
@@ -470,6 +501,15 @@ cp "$msdf_license_source/licenses/"* "$license_dir/msdf-generator/"
 # Godot's own gdextension header and basis_universal.
 capture_license_source="$source_parent/godot-scene-web/experiments/render-stream"
 mkdir -p "$license_dir/render-capture"
+# The host module's licence paragraph is sourced from the same checkout as its binary.
+awk '
+  /^GSW does not include or license FMOD\./ { found = 1 }
+  found && /^$/ { exit }
+  found { print }
+  END { if (!found) exit 1 }
+' "$capture_license_source/fmod/README.md" > "$license_dir/render-capture/grc_fmod-NOTICE.txt" || {
+  echo 'package-release: FMOD host module licence paragraph is missing' >&2; exit 1;
+}
 cp "$capture_license_source/capture/vendor/LICENSE.txt" "$license_dir/render-capture/Godot-gdextension-LICENSE.txt"
 cp "$capture_license_source/capture/vendor/zlib/LICENSE" "$license_dir/render-capture/zlib-LICENSE"
 cp "$capture_license_source/capture/vendor/zstd/LICENSE" "$license_dir/render-capture/zstd-LICENSE"

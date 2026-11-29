@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CouchCoop.Mod.Audio.Banks;
+using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Session;
 
@@ -39,40 +40,88 @@ internal sealed unsafe class GrcFmodModule : IGrcFmodModule
     // These are retained for process life: native teardown is asynchronous and configuration must remain valid.
     private readonly GCHandle _handle;
     private readonly Host* _host;
-    private static GrcFmodModule? _process;
-    private static readonly object Gate = new();
-    private static Exception? _failure;
+    private static readonly Loader Process = new(CouchCoopLog.Info);
 
-    internal static GrcFmodModule Load(Action<uint, byte[]> output)
+    internal static string ModulePath(string assemblyDirectory, string os)
     {
-        lock (Gate)
+        var library = os == "windows" ? "grc_fmod.dll" : os == "macos" ? "libgrc_fmod.dylib" : "libgrc_fmod.so";
+        return Path.Combine(CouchCoopHostUiServices.ResolvePayloadRoot(assemblyDirectory), "render-capture", os, library);
+    }
+
+    private static string PackagedPath => ModulePath(Path.GetDirectoryName(typeof(GrcFmodModule).Assembly.Location)!,
+        StreamingSeatLaunch.HostOs);
+
+    internal static bool EnableForSeat() => Process.EnableForSeat(GrcStreamAudio.Requested, PackagedPath);
+
+    internal static GrcFmodModule Load(Action<uint, byte[]> output) => Process.Load(PackagedPath, output);
+
+    internal sealed class Loader(Action<string> log, Func<string, Action<uint, byte[]>, GrcFmodModule>? bind = null)
+    {
+        private readonly object _gate = new();
+        private GrcFmodModule? _module;
+        private Exception? _failure;
+        private bool? _present;
+
+        // Seat launch checks presence once; native binding still waits for an audio subscriber.
+        internal bool EnableForSeat(bool requested, string path)
         {
-            if (_process is not null) return _process;
-            if (_failure is not null) throw new InvalidOperationException("GSW FMOD unavailable for this process", _failure);
-            ZeroClientGuard.Enter(ZeroClientEntries.GrcAudioModuleLoad);
-            try
-            {
-                var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Missing host executable");
-                var package = Path.ChangeExtension(executable, ".pck");
-                using var banks = new PckBankSource(package);
-                var library = OperatingSystem.IsWindows() ? "grc_fmod.dll" : OperatingSystem.IsMacOS() ? "libgrc_fmod.dylib" : "libgrc_fmod.so";
-                var os = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
-                var path = Path.Combine(Path.GetDirectoryName(typeof(GrcFmodModule).Assembly.Location)!, "render-capture", os, library);
-                var loaded = NativeLibrary.Load(path); // Never unload: the module owns asynchronous workers.
-                var get = (delegate* unmanaged[Cdecl]<Table*, int>)NativeLibrary.GetExport(loaded, "grc_fmod_get_v1");
-                Table table;
-                if (get(&table) != 1) throw new InvalidOperationException("GSW FMOD refused its ABI");
-                return _process = new(table, new Dictionary<string, string>
-                {
-                    ["pck_path"] = package,
-                    ["banks"] = string.Join(',', banks.Banks.Select(bank => bank.Path)),
-                    ["lanes"] = "1:music:bus:/master/music,2:ambience:bus:/master/ambience,3:loops:bus:/master/sfx:sfx",
-                    ["core_lib"] = OperatingSystem.IsWindows() ? "fmod.dll" : OperatingSystem.IsMacOS() ? "libfmod.dylib" : "libfmod.so.14",
-                    ["studio_lib"] = OperatingSystem.IsWindows() ? "fmodstudio.dll" : OperatingSystem.IsMacOS() ? "libfmodstudio.dylib" : "libfmodstudio.so.14",
-                }, output);
-            }
-            catch (Exception error) { _failure = error; throw; }
+            if (!requested) return false;
+            lock (_gate) return _failure is null && IsPresent(path);
         }
+
+        private bool IsPresent(string path)
+        {
+            if (_present is { } present) return present;
+            _present = File.Exists(path);
+            if (!_present.Value)
+            {
+                _failure = new FileNotFoundException("Optional GSW FMOD module is missing", path);
+                log($"[gsw-audio] module path={path}: absent (file missing)");
+            }
+            return _present.Value;
+        }
+
+        internal GrcFmodModule Load(string path, Action<uint, byte[]> output)
+        {
+            lock (_gate)
+            {
+                if (_module is not null) return _module;
+                if (_failure is not null) throw new InvalidOperationException("GSW FMOD unavailable for this process", _failure);
+                ZeroClientGuard.Enter(ZeroClientEntries.GrcAudioModuleLoad);
+                if (!IsPresent(path)) throw _failure!;
+                try
+                {
+                    _module = (bind ?? Bind)(path, output);
+                }
+                catch (Exception error)
+                {
+                    _failure = error;
+                    log($"[gsw-audio] module path={path}: failed ({error.GetType().Name}: {error.Message.ReplaceLineEndings(" ")})");
+                    throw;
+                }
+                log($"[gsw-audio] module path={path}: loaded; grc_fmod_get_v1 resolved");
+                return _module;
+            }
+        }
+    }
+
+    private static GrcFmodModule Bind(string path, Action<uint, byte[]> output)
+    {
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Missing host executable");
+        var package = Path.ChangeExtension(executable, ".pck");
+        using var banks = new PckBankSource(package);
+        var loaded = NativeLibrary.Load(path); // Never unload: the module owns asynchronous workers.
+        var get = (delegate* unmanaged[Cdecl]<Table*, int>)NativeLibrary.GetExport(loaded, "grc_fmod_get_v1");
+        Table table;
+        if (get(&table) != 1) throw new InvalidOperationException("GSW FMOD refused its ABI");
+        return new(table, new Dictionary<string, string>
+        {
+            ["pck_path"] = package,
+            ["banks"] = string.Join(',', banks.Banks.Select(bank => bank.Path)),
+            ["lanes"] = "1:music:bus:/master/music,2:ambience:bus:/master/ambience,3:loops:bus:/master/sfx:sfx",
+            ["core_lib"] = OperatingSystem.IsWindows() ? "fmod.dll" : OperatingSystem.IsMacOS() ? "libfmod.dylib" : "libfmod.so.14",
+            ["studio_lib"] = OperatingSystem.IsWindows() ? "fmodstudio.dll" : OperatingSystem.IsMacOS() ? "libfmodstudio.dylib" : "libfmodstudio.so.14",
+        }, output);
     }
 
     internal GrcFmodModule(Table table, IReadOnlyDictionary<string, string> config, Action<uint, byte[]> output)

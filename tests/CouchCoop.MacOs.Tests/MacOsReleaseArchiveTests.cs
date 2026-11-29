@@ -34,6 +34,7 @@ internal static class MacOsReleaseArchiveTests
             [new("CouchCoop.Mod", ["CouchCoop.MirrorProtocol"])], new HashSet<string>(), ReviewedSdkClosure));
         ExpectFailure("unexpected dependency", () => DependencyClosure.AssertOwnedReferencesResolve(
             [new("CouchCoop.Mod", ["Unreviewed.Game.Payload"])], new HashSet<string>(), ReviewedSdkClosure));
+        VerifyOptionalFmodModule();
     }
 
     internal static void VerifyArchive(string archive)
@@ -60,10 +61,12 @@ internal static class MacOsReleaseArchiveTests
             // The streaming seat's render capture, per OS (scripts/verify-release-archive.sh holds the full rules).
             "render-capture/linux/librender_stream_capture.so", "render-capture/linux/render_stream_capture.gdextension",
             "render-capture/linux/librender_stream_net.so",
+            "render-capture/linux/libgrc_fmod.so",
             "render-capture/windows/render_stream_capture.dll", "render-capture/windows/render_stream_capture.gdextension",
             "render-capture/windows/render_stream_net.dll",
+            "render-capture/windows/grc_fmod.dll",
             "render-capture/macos/librender_stream_capture.dylib", "render-capture/macos/render_stream_capture.gdextension",
-            "render-capture/macos/librender_stream_net.dylib"
+            "render-capture/macos/librender_stream_net.dylib", "render-capture/macos/libgrc_fmod.dylib"
         };
         foreach (var assembly in SharedAssemblies) Assert(File.Exists(Path.Combine(payload, assembly)), $"shared file {assembly}");
 
@@ -106,6 +109,42 @@ internal static class MacOsReleaseArchiveTests
 
     private static bool IsCaptureRecordOrTable(string path) => Regex.IsMatch(path,
         @"\Arender-capture/(linux|windows|macos)/(calibration\.megadot-[0-9]+\.[0-9]+\.[0-9]+-m[0-9]+-[0-9a-f]{8}|abi-table\.godot-[0-9]+\.[0-9]+\.[0-9]+-(rendering-server|audio-driver))\z");
+
+    private static void VerifyOptionalFmodModule()
+    {
+        using var fixture = new TempDirectory("optional host module archive");
+        var source = Path.Combine(fixture.Path, "source");
+        var payload = Path.Combine(source, "couchcoop");
+        Directory.CreateDirectory(payload);
+        File.WriteAllText(Path.Combine(payload, "couchcoop.json"), "{}");
+        // Real managed metadata keeps the dependency-closure gate active in this synthetic archive.
+        var assembly = typeof(MacOsReleaseArchiveTests).Assembly.Location;
+        foreach (var name in SharedAssemblies) File.Copy(assembly, Path.Combine(payload, name));
+        foreach (var lane in new[] { "0.111.0", "0.113.0" })
+        {
+            var directory = Path.Combine(payload, "lanes", lane);
+            Directory.CreateDirectory(directory);
+            foreach (var name in LaneAssemblies) File.Copy(assembly, Path.Combine(directory, name));
+        }
+        foreach (var (os, name) in new[] { ("linux", "libgrc_fmod.so"), ("windows", "grc_fmod.dll"), ("macos", "libgrc_fmod.dylib") })
+        {
+            var directory = Path.Combine(payload, "render-capture", os);
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, name), "host module fixture");
+        }
+        var archive = Path.Combine(fixture.Path, "release.zip");
+        void Verify()
+        {
+            File.Delete(archive);
+            ZipFile.CreateFromDirectory(source, archive);
+            VerifyArchive(archive);
+        }
+        Verify();
+        File.Delete(Path.Combine(payload, "render-capture", "macos", "libgrc_fmod.dylib"));
+        Verify();
+        File.WriteAllText(Path.Combine(payload, "render-capture", "linux", "libgrc_fmod2.so"), "unexpected module");
+        ExpectFailure("unreviewed host module filename", Verify);
+    }
 
     private static DependencyClosure.Node ReadMetadataOnly(string path)
     {

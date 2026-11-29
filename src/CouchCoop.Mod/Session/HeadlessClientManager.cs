@@ -2430,8 +2430,7 @@ public sealed partial class HeadlessClientManager : IDisposable
         if (Environment.GetEnvironmentVariable(Protocol.StreamingSeatDescriptor.DirectEnvironmentVariable) == "1")
             (lan, lanTls) = PrepareStreamingSeatLanLocked(evidence, hostPort, ref origins);
         StreamingSeatLaunch.Apply(psi, StreamingSeatLaunch.Environment(config!, hubPort, evidence, origins, lan, hostPort,
-            Audio.Seat.GrcAudioCue.Requested(Environment.GetEnvironmentVariable(Audio.Seat.GrcAudioCue.EnvironmentVariable),
-                Environment.GetEnvironmentVariable("COUCHCOOP_AUDIO"))));
+            Audio.Host.GrcFmodModule.EnableForSeat()));
         CouchCoopLog.Stderr($"streaming seat launching slot={slot} hub={(lan is null ? "127.0.0.1" : "0.0.0.0")}:{hubPort.ToString(CultureInfo.InvariantCulture)} "
             + $"tls={lanTls} "
             + $"mode=standby root_size={StreamingSeatLaunch.RootSize(StreamingSeatLaunch.PresentationBaseWidth)} "

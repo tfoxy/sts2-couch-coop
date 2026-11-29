@@ -38,6 +38,18 @@ is_normalized_path() {
   done
 }
 
+# Check basenames before any allowlist, including files under otherwise accepted frontend paths.
+verify_no_fmod_component() {
+  local leaf="${1%/}"
+  leaf="${leaf##*/}"
+  case "$(printf '%s' "$leaf" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+    libfmod*|fmod*.dll|fmodstudio*|fmod*.h|fmod*.hpp|fmod*.cs|*.bank|fmod*.lib|fsbank*|*.fsb)
+      echo "release contains a forbidden FMOD component: $1" >&2
+      return 1
+      ;;
+  esac
+}
+
 # The per-lane assemblies; scripts/lib/release-lanes.sh owns the list, so the gate and the packager
 # cannot disagree about what is lane-varying.
 lane_assemblies=()
@@ -66,8 +78,9 @@ is_allowed_payload_file() {
     frontend/manifest.webmanifest|frontend/manifest.*.webmanifest) return 0 ;;
     frontend/icons/icon.svg|frontend/icons/icon-*.png) return 0 ;;
     licenses/FontAwesome-Free-6.7.2-LICENSE.txt|licenses/FontAwesome-CC-BY-4.0.txt|licenses/QRCoder-1.6.0-MIT.txt|licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt|licenses/LiteDB-5.0.21-MIT.txt|licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt|licenses/Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt|licenses/System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt|licenses/YamlDotNet-18.1.0-MIT.txt|licenses/spirectl-LICENSE|licenses/spirectl-NOTICE|licenses/godot-scene-web-LICENSE|licenses/HarfBuzz-LICENSE|licenses/Emscripten-LICENSE|licenses/OpenSans-LICENSE|licenses/npm-dependencies.tsv) return 0 ;;
-    # Capture records are extensionless: STS2 scans every *.json as a mod manifest.
+    render-capture/linux/libgrc_fmod.so|render-capture/windows/grc_fmod.dll|render-capture/macos/libgrc_fmod.dylib|licenses/godot-scene-web-NOTICE|licenses/render-capture/grc_fmod-NOTICE.txt) return 0 ;;
     render-capture/linux/librender_stream_capture.so|render-capture/linux/render_stream_capture.gdextension|render-capture/linux/librender_stream_net.so|render-capture/windows/render_stream_capture.dll|render-capture/windows/render_stream_capture.gdextension|render-capture/windows/render_stream_net.dll|render-capture/macos/librender_stream_capture.dylib|render-capture/macos/librender_stream_net.dylib|render-capture/macos/render_stream_capture.gdextension) return 0 ;;
+    # Capture records are extensionless: STS2 scans every *.json as a mod manifest.
     render-capture/linux/calibration.*|render-capture/windows/calibration.*|render-capture/macos/calibration.*)
       # Archive verification is self-contained; accept the engine naming contract without a checkout.
       [[ "$path" =~ ^render-capture/(linux|windows|macos)/calibration\.megadot-[0-9]+\.[0-9]+\.[0-9]+-m[0-9]+-[0-9a-f]{8}$ ]]
@@ -151,9 +164,13 @@ required_files=(
   render-capture/linux/librender_stream_capture.so
   render-capture/linux/render_stream_capture.gdextension
   render-capture/linux/librender_stream_net.so
+  render-capture/linux/libgrc_fmod.so
   render-capture/windows/render_stream_capture.dll
   render-capture/windows/render_stream_capture.gdextension
   render-capture/windows/render_stream_net.dll
+  render-capture/windows/grc_fmod.dll
+  licenses/godot-scene-web-NOTICE
+  licenses/render-capture/grc_fmod-NOTICE.txt
   licenses/render-capture/windows/llvm-mingw-LICENSE.txt
   licenses/render-capture/windows/mingw-w64-runtime-COPYING.txt
   licenses/render-capture/windows/rust-std-MIT.txt
@@ -292,6 +309,7 @@ verify_file_list() {
   fi
   while IFS= read -r path; do
     is_normalized_path "$path" || { echo "release path is not normalized: $path" >&2; return 1; }
+    verify_no_fmod_component "$path" || return 1
     case "$path" in
       hot-reload|hot-reload/*)
         echo "release payload contains forbidden hot-reload path: $path" >&2
@@ -558,6 +576,7 @@ if [[ -n "$archive" ]]; then
   unzip -Z1 "$archive" > "$archive_entries"
   while IFS= read -r entry; do
     is_normalized_path "$entry" || { echo "archive path is not normalized: $entry" >&2; exit 1; }
+    verify_no_fmod_component "$entry" || exit 1
     [[ "$entry" == couchcoop || "$entry" == couchcoop/* ]] || {
       echo "archive has an entry outside couchcoop/: $entry" >&2
       exit 1
@@ -613,6 +632,7 @@ if find "$payload" -type l -print -quit | grep -q .; then
   exit 1
 fi
 while IFS= read -r relative_directory; do
+  verify_no_fmod_component "$relative_directory" || exit 1
   case "$relative_directory" in
     hot-reload|hot-reload/*)
       echo "release payload contains forbidden hot-reload directory: $relative_directory" >&2

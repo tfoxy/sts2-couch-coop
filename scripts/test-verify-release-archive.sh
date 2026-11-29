@@ -149,7 +149,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
     printf 'fixture\n' > "$root/frontend/app/render-stream/$file"
   done
   mkdir -p "$root/render-capture/linux" "$root/render-capture/windows" "$root/licenses/render-capture/windows"
-  for file in librender_stream_capture.so librender_stream_net.so; do
+  for file in librender_stream_capture.so librender_stream_net.so libgrc_fmod.so; do
     printf '\177ELFfixture\n' > "$root/render-capture/linux/$file"
   done
   for engine_id in megadot-4.5.1-m12-9a404dfe megadot-4.5.1-m14-d5fc2677; do
@@ -160,7 +160,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
     printf 'fixture\n' > "$root/render-capture/$os/abi-table.godot-4.5.1-audio-driver"
   done
   printf 'fixture\n' > "$root/render-capture/linux/abi-table.godot-4.5.1-rendering-server"
-  for file in render_stream_capture.dll render_stream_net.dll; do
+  for file in render_stream_capture.dll render_stream_net.dll grc_fmod.dll; do
     printf 'MZfixture\n' > "$root/render-capture/windows/$file"
   done
   printf '[libraries]\nlinux.x86_64 = "librender_stream_capture.so"\n' > "$root/render-capture/linux/render_stream_capture.gdextension"
@@ -177,7 +177,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
   printf 'crate\tversion\tchosen_spdx\tlicense_filename\nring\t0.17.14\tApache-2.0 AND ISC\tring-0.17.14.txt\n' \
     > "$root/licenses/render-capture/net/manifest.tsv"
   printf 'fixture license\n' > "$root/licenses/render-capture/net/ring-0.17.14.txt"
-  for file in Godot-gdextension-LICENSE.txt zlib-LICENSE zstd-LICENSE basis_universal-LICENSE; do
+  for file in Godot-gdextension-LICENSE.txt zlib-LICENSE zstd-LICENSE basis_universal-LICENSE grc_fmod-NOTICE.txt; do
     printf 'fixture\n' > "$root/licenses/render-capture/$file"
   done
   for file in \
@@ -185,7 +185,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
     QRCoder-1.6.0-MIT.txt DeviceDetector.NET-6.5.2-Apache-2.0.txt LiteDB-5.0.21-MIT.txt \
     Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt \
     System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt YamlDotNet-18.1.0-MIT.txt spirectl-LICENSE spirectl-NOTICE \
-    godot-scene-web-LICENSE HarfBuzz-LICENSE Emscripten-LICENSE \
+    godot-scene-web-LICENSE godot-scene-web-NOTICE HarfBuzz-LICENSE Emscripten-LICENSE \
     OpenSans-LICENSE npm-dependencies.tsv; do
     printf 'fixture\n' > "$root/licenses/$file"
   done
@@ -695,4 +695,36 @@ write_build_info "$bad" '1.2.3+snapshot.123456789abc' "${known_lanes[@]}"
 jq '.version = "1.2.3+snapshot.123456789abc"' "$bad/couchcoop.json" > "$bad/manifest.tmp"
 mv "$bad/manifest.tmp" "$bad/couchcoop.json"
 "$verifier" --payload "$bad" --version '1.2.3+snapshot.123456789abc' "${all_lane_args[@]}" --complete >/dev/null
-echo "test-verify-release-archive: ok"
+# The module is GSW code, while every FMOD SDK/runtime/bank basename is denied first.
+good="$(clone_payload fmod-module)"
+printf 'module fixture\n' > "$good/render-capture/macos/libgrc_fmod.dylib"
+module_archive="$fixture_root/fmod-module.zip"
+(cd "$(dirname "$good")" && zip -q -r "$module_archive" couchcoop)
+"$verifier" --archive "$module_archive" --version 1.2.3 "${all_lane_args[@]}" --complete >/dev/null
+for component in libfmod.so.14 fmod.h Master.bank LIBFMODSTUDIO.DYLIB FMOD.DLL \
+  fmodstudio_license.txt fmod.hpp FMOD.CS fmod_studio_api.cs FMOD_vc.lib fmod_dsp.cs fmod_errors.cs \
+  fsbank.dll Music.fsb; do
+  bad="$(clone_payload "fmod-denied-$component")"
+  printf 'forbidden\n' > "$bad/frontend/app/$component"
+  denied_archive="$fixture_root/fmod-denied-$component.zip"
+  (cd "$(dirname "$bad")" && zip -q -r "$denied_archive" couchcoop)
+  expect_reject_saying "fmod-denied-$component" 'release contains a forbidden FMOD component:' \
+    "$verifier" --archive "$denied_archive" --version 1.2.3 "${all_lane_args[@]}"
+done
+bad="$(clone_payload fmod-allowlist-priority)"
+# This filename matches the frontend allowlist; the explicit deny must still win.
+printf 'forbidden\n' > "$bad/frontend/app/libfmod-helper.js"
+expect_reject_saying fmod-allowlist-priority 'release contains a forbidden FMOD component:' \
+  "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+bad="$(clone_payload fmod-unexpected-module)"
+printf 'unexpected module\n' > "$bad/render-capture/linux/libgrc_fmod2.so"
+expect_reject_saying fmod-unexpected-module 'release path is not allowlisted: render-capture/linux/libgrc_fmod2.so' \
+  "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+for file in render-capture/linux/libgrc_fmod.so render-capture/windows/grc_fmod.dll \
+  licenses/godot-scene-web-NOTICE licenses/render-capture/grc_fmod-NOTICE.txt; do
+  bad="$(clone_payload "fmod-missing-$(basename "$file")")"
+  rm "$bad/$file"
+  expect_reject_saying "fmod-missing-$(basename "$file")" "release payload is missing: $file" \
+    "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+done
+echo "test-verify-release-archive: ok (21 FMOD cases passed)"

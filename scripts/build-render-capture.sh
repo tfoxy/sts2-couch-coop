@@ -51,16 +51,23 @@ build_fmod() {
       cp "$from/libgrc_fmod.dylib" "$out/"
       return
     fi
-    args+=('-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DBUILD_TESTING=OFF)
+    args+=('-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DBUILD_TESTING=OFF)
   fi
-  "$cmake_bin" -S "$gsw_root/experiments/render-stream/fmod" -B "$fmod_build" "${args[@]}"
-  "$cmake_bin" --build "$fmod_build" -j"${COUCHCOOP_BUILD_JOBS:-2}"
-  mkdir -p "$out"
+  if ! "$cmake_bin" -S "$gsw_root/experiments/render-stream/fmod" -B "$fmod_build" "${args[@]}" \
+    || ! "$cmake_bin" --build "$fmod_build" --target grc_fmod -j"${COUCHCOOP_BUILD_JOBS:-2}"; then
+    echo "render capture: $target FMOD host module build failed" >&2; return 1
+  fi
+  local library
   case "$target" in
-    windows) cp "$fmod_build/grc_fmod.dll" "$out/" ;;
-    macos) cp "$fmod_build/libgrc_fmod.dylib" "$out/" ;;
-    linux) cp "$fmod_build/libgrc_fmod.so" "$out/" ;;
+    windows) library=grc_fmod.dll ;;
+    macos) library=libgrc_fmod.dylib ;;
+    linux) library=libgrc_fmod.so ;;
   esac
+  [[ -s "$fmod_build/$library" ]] || {
+    echo "render capture: $target FMOD host module build is missing $library" >&2; return 1;
+  }
+  mkdir -p "$out"
+  cp "$fmod_build/$library" "$out/"
 }
 if [[ "$fmod_only" == 1 || "${COUCHCOOP_STREAM_AUDIO:-}" == gsw ]]; then build_fmod; fi
 if [[ "$fmod_only" == 1 ]]; then exit 0; fi
