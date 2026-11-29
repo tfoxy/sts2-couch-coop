@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
 import type { RenderStreamClientOptions, RenderStreamStatus } from "@godot-scene-web/render-stream-client";
+import type { AudioTrack, OpenAudioTrackOptions } from "@godot-scene-web/render-stream-client/audio";
+import type { AudioContextLike } from "@/audio/audioUnlock";
+import { FakeContext } from "@/audio/__tests__/fakes";
 
 // MirrorApp's stream branch with a fake render-stream client: the switch
 // pushes settings and gates node-geometry admission (`watch:false`), retains a compatible mirror beneath the
@@ -21,10 +24,13 @@ const audio = vi.hoisted(() => {
     engines.push({ kind, options, handle });
     return handle;
   };
-  return { engines, create };
+  return { engines, create,
+    streamFactory: null as null | ((options: Record<string, unknown>) => import("@/audio/audioEngine").AudioEngineHandle)
+  };
 });
 vi.mock("@/audio/audioEngine", () => ({ createAudioEngine: (options: Record<string, unknown>) => audio.create("legacy", options) }));
-vi.mock("@/audio/streamAudioEngine", () => ({ createStreamAudioEngine: (options: Record<string, unknown>) => audio.create("gsw", options) }));
+vi.mock("@/audio/streamAudioEngine", () => ({ createStreamAudioEngine: (options: Record<string, unknown>) =>
+  audio.streamFactory ? audio.streamFactory(options) : audio.create("gsw", options) }));
 const realStageImport = () => import("@/mirror/RenderStreamStage.vue");
 vi.mock("@/mirror/renderStreamStageLoader", () => ({
   importRenderStreamStage: () => (fake.stageImport ?? realStageImport)()
@@ -170,6 +176,7 @@ beforeEach(() => {
   MockWebSocket.instances = [];
   fake.clients.length = 0;
   audio.engines.length = 0;
+  audio.streamFactory = null;
   mirrorSettings.audio = false;
   fake.stageImport = null;
   fake.clientFactory = null;
@@ -3029,6 +3036,46 @@ describe("MirrorApp — the stage chunk fails to load", () => {
 describe("MirrorApp — stream audio toggle", () => {
   const descriptor = { url: "ws://127.0.0.1:13366/render-stream", resourceBase: "http://127.0.0.1:13366",
     token: "c".repeat(64), protocol: 19, audio: { token: "d".repeat(64) } };
+
+  it("recovers a failed audio rebuild on the next document pointerdown", async () => {
+    const { createStreamAudioEngine } = await vi.importActual<typeof import("@/audio/streamAudioEngine")>("@/audio/streamAudioEngine");
+    const contexts = [new FakeContext(), new FakeContext(), new FakeContext()];
+    vi.spyOn(contexts[1], "resume").mockRejectedValue(new Error("resume denied"));
+    let nextContext = 0;
+    const createContext = vi.fn(() => contexts[nextContext++] as unknown as AudioContextLike);
+    const openTrack = vi.fn((_options: OpenAudioTrackOptions) => ({
+      store: {} as AudioTrack["store"], close() {}
+    } as AudioTrack));
+    const onUnavailable = vi.fn();
+    audio.streamFactory = options => createStreamAudioEngine({
+      ...options as unknown as Parameters<typeof createStreamAudioEngine>[0], openTrack, onUnavailable,
+      audioEnv: { createContext,
+        createPrelude: () => ({ play: async () => {}, pause() {}, removeAttribute() {} } as unknown as HTMLAudioElement) }
+    });
+    streamAvailable(); mirrorSettings.renderer = "stream";
+    await joinSeat({ renderStream: descriptor, rendererState: { state: "armed" } }, { headlessMirrorPath: "/ws?seat=14000" });
+    mirrorSettings.audio = true;
+    await settle();
+    document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    await settle();
+    latest().emit({ kind: "ready" });
+    expect(openTrack).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    await settle();
+    expect(createContext).toHaveBeenCalledTimes(1);
+    openTrack.mock.calls[0][0].onRenderAheadStep!({ renderAheadMs: 120, baseMs: 20, stepMs: 100 });
+    await settle();
+    expect(createContext).toHaveBeenCalledTimes(2);
+    expect(contexts[1].state).toBe("closed");
+    expect(onUnavailable).not.toHaveBeenCalled();
+    document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    await settle();
+    expect(createContext).toHaveBeenCalledTimes(3);
+    latest().emit({ kind: "ready" });
+    expect(openTrack).toHaveBeenCalledTimes(2);
+    expect(openTrack.mock.calls[1][0].context).toBe(contexts[2]);
+    expect(contexts[2].state).toBe("running");
+  });
 
   it.each([["?audioDiag=1", true], ["?audioDiag=0", false], ["", false]])(
     "passes the diagnostic flag from %s to the GSW engine", async (query, enabled) => {

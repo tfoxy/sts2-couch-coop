@@ -3,7 +3,7 @@ import workerUrl from "@godot-scene-web/render-stream-client/audio/runtime/trans
 import workletUrl from "@godot-scene-web/render-stream-client/audio/runtime/mixer.worklet.ts?worker&url";
 import { hostWebSocketCtor } from "@/tunnel/hostTunnel";
 import { createTunnelRenderStreamTransport } from "@/tunnel/renderStreamTransport";
-import { browserAudioEnv, createAudioUnlock, type AudioUnlockEnv } from "./audioUnlock";
+import { browserAudioEnv, createAudioUnlock, type AudioContextLike, type AudioUnlockEnv } from "./audioUnlock";
 import { AudioDiagRing } from "./audioDiagRing";
 import { createMainAudioEngine, type AudioEngineHandle } from "./mainEngine";
 
@@ -24,6 +24,7 @@ interface StreamAudioOptions {
   seatUrl: string;
   audioDiag?: boolean;
   onUnavailable?: () => void;
+  onGestureRequired?: () => void;
   audioEnv?: AudioUnlockEnv;
   WebSocketCtor?: typeof WebSocket;
   openTrack?: typeof openAudioTrack;
@@ -73,11 +74,13 @@ export function createStreamAudioEngine(options: StreamAudioOptions): AudioEngin
       const generation = ++epoch;
       try {
         const socket = demand = new (options.WebSocketCtor ?? hostWebSocketCtor())(options.demandUrl);
+        let ready = false;
         socket.addEventListener("close", () => unavailable(generation));
         socket.addEventListener("error", () => unavailable(generation));
         socket.addEventListener("message", event => {
-          if (disposed || generation !== epoch || track || hidden()) return;
+          if (disposed || generation !== epoch || ready || track || hidden()) return;
           if (event.data !== '{"kind":"ready"}') { unavailable(generation); return; }
+          ready = true;
           const endpoint = options.endpoint;
           const tunnel = globalThis.__couchCoopTunnel;
           const fetcher = options.fetcher ?? tunnel?.fetch ?? fetch;
@@ -86,48 +89,83 @@ export function createStreamAudioEngine(options: StreamAudioOptions): AudioEngin
           if (ring && typeof window !== "undefined") window.__couchCoopStreamAudioDiag = () => ({
             events: ring.events.slice(), firstSeq: ring.firstSeq, lastSeq: ring.lastSeq, lostEvents: ring.lostEvents
           });
-          const onStage: OpenAudioTrackOptions["onStage"] = ring ? row => {
-            if (disposed || generation !== epoch) return;
-            // GSW session/path already align handledMs to the page's performance.now() clock.
-            ring.push(row.type, row.handledMs, { ...row });
-          } : undefined;
-          const audio: OpenAudioTrackOptions = {
-            url: endpoint.url, credential: endpoint.token, context: context as AudioContext,
-            ...(endpoint.webTransport ? { webTransport: { ...endpoint.webTransport, features: 2 } } : {}),
-            ...(tunnel ? { transport: createTunnelRenderStreamTransport(tunnel) } : {}),
-            workerUrl, workletUrl,
-            ...(onStage ? { onStage } : {}),
-            onOpen: ready => {
-              if (disposed || generation !== epoch || hidden()) return;
-              if (ready.godot !== false) { stopFallback(); return; }
-              if (fallback) return;
-              // The gesture already unlocked this context; only the stream engine owns its lifecycle.
-              fallback = createMainAudioEngine({ mode: "tmpsfx-only", seatUrl: options.seatUrl,
-                context, fetcher, WebSocketCtor: options.WebSocketCtor,
-                ...(ring ? { onDiagnostic: (type, fields) => {
-                  if (disposed || generation !== epoch) return;
-                  const { performanceMs, ...rest } = fields;
-                  ring.push(`tmpsfx-fallback-${type}`, performanceMs as number, rest);
-                } } : {})
-              });
-              fallback.start();
-            },
-            fetchAsset: async (hash, policy) => {
-              if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("Invalid audio asset hash");
-              const response = await fetcher(`${endpoint.resourceBase}/resources/sha256/${hash}`, {
-                cache: policy.cache, credentials: "omit",
-                headers: endpoint.viewToken ? { Authorization: `Bearer ${endpoint.viewToken}` } : {}
-              });
-              if (!response.ok) throw new Error("Audio asset unavailable");
-              return response.arrayBuffer();
-            },
-            onClose: info => {
-              if (disposed || generation !== epoch) return;
-              stopFallback();
-              if (!info.willReconnect) unavailable(generation);
-            }
+          let audioEpoch = 0, rebuilding = false;
+          const buildAudio = (context: AudioContextLike, store?: AudioTrack["store"]): OpenAudioTrackOptions => {
+            const audioGeneration = ++audioEpoch;
+            const current = (): boolean => !disposed && generation === epoch && audioGeneration === audioEpoch;
+            const onStage: OpenAudioTrackOptions["onStage"] = ring ? row => {
+              if (!current()) return;
+              // GSW session/path already align handledMs to the page's performance.now() clock.
+              ring.push(row.type, row.handledMs, { ...row });
+            } : undefined;
+            return {
+              url: endpoint.url, credential: endpoint.token, context: context as AudioContext,
+              ...(endpoint.webTransport ? { webTransport: { ...endpoint.webTransport, features: 2 } } : {}),
+              ...(tunnel ? { transport: createTunnelRenderStreamTransport(tunnel) } : {}),
+              workerUrl, workletUrl,
+              ...(store ? { store } : {}),
+              ...(onStage ? { onStage } : {}),
+              onRenderAheadStep: async ({ stepMs }) => {
+                if (!current() || rebuilding || !track) return;
+                rebuilding = true;
+                let ok = false, reopened = false;
+                try {
+                  const store = track.store;
+                  const previous = track; track = null;
+                  // Retire callbacks before close, which can synchronously report onClose.
+                  audioEpoch++;
+                  previous.close();
+                  stopFallback();
+                  const next = await unlocker.rebuild();
+                  ok = next !== null;
+                  // Release demand so the next gesture can run unlock() + start() again.
+                  if (!next && !disposed && generation === epoch) {
+                    stop(); options.onGestureRequired?.();
+                  }
+                  if (disposed || generation !== epoch || hidden() || !next) {
+                    if (next && !disposed) void next.suspend().catch(() => {});
+                    return;
+                  }
+                  track = (options.openTrack ?? openAudioTrack)(buildAudio(next, store));
+                  reopened = true;
+                } catch { unavailable(generation); }
+                finally {
+                  rebuilding = false;
+                  ring?.push("render-ahead-rebuild", performance.now(), { stepMs, ok, reopened });
+                }
+              },
+              onOpen: ready => {
+                if (!current() || hidden()) return;
+                if (ready.godot !== false) { stopFallback(); return; }
+                if (fallback) return;
+                // The gesture already unlocked this context; only the stream engine owns its lifecycle.
+                fallback = createMainAudioEngine({ mode: "tmpsfx-only", seatUrl: options.seatUrl,
+                  context, fetcher, WebSocketCtor: options.WebSocketCtor,
+                  ...(ring ? { onDiagnostic: (type, fields) => {
+                    if (!current()) return;
+                    const { performanceMs, ...rest } = fields;
+                    ring.push(`tmpsfx-fallback-${type}`, performanceMs as number, rest);
+                  } } : {})
+                });
+                fallback.start();
+              },
+              fetchAsset: async (hash, policy) => {
+                if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("Invalid audio asset hash");
+                const response = await fetcher(`${endpoint.resourceBase}/resources/sha256/${hash}`, {
+                  cache: policy.cache, credentials: "omit",
+                  headers: endpoint.viewToken ? { Authorization: `Bearer ${endpoint.viewToken}` } : {}
+                });
+                if (!response.ok) throw new Error("Audio asset unavailable");
+                return response.arrayBuffer();
+              },
+              onClose: info => {
+                if (!current()) return;
+                stopFallback();
+                if (!info.willReconnect) unavailable(generation);
+              }
+            };
           };
-          try { track = (options.openTrack ?? openAudioTrack)(audio); }
+          try { track = (options.openTrack ?? openAudioTrack)(buildAudio(context)); }
           catch { unavailable(generation); }
         });
       } catch { unavailable(generation); }

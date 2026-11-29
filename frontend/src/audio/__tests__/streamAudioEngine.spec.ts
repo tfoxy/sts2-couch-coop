@@ -9,18 +9,22 @@ function rig(audioDiag = false) {
   const sockets: FakeSocket[] = [];
   const Ctor = class extends FakeSocket { constructor(url: string) { super(url); sockets.push(this); } } as unknown as typeof WebSocket;
   const close = vi.fn();
-  const openTrack = vi.fn((_options: OpenAudioTrackOptions) => ({ close } as unknown as AudioTrack));
+  const store = {} as AudioTrack["store"];
+  const openTrack = vi.fn((options: OpenAudioTrackOptions) => ({ store: options.store ?? store,
+    close() { close(); options.onClose?.(trackClosed()); }
+  } as unknown as AudioTrack));
   const fetcher = vi.fn(async () => new Response(new Uint8Array([1, 2])));
   const onUnavailable = vi.fn();
+  const onGestureRequired = vi.fn();
   const createContext = vi.fn(() => context as unknown as AudioContextLike);
   const audioEnv = { createContext, createPrelude: () => ({ play: async () => {}, pause() {}, removeAttribute() {} } as unknown as HTMLAudioElement) };
   const engine = createStreamAudioEngine({
     endpoint: { url: "ws://host/render-stream/R/ws", resourceBase: "http://host/render-stream/R",
       token: "a".repeat(64), viewToken: "b".repeat(64) },
     demandUrl: "ws://host/ws?seat=R&lane=stream-audio", seatUrl: "ws://host/ws?seat=R&lane=audio", WebSocketCtor: Ctor, audioEnv, openTrack,
-    fetcher: fetcher as unknown as typeof fetch, onUnavailable, audioDiag
+    fetcher: fetcher as unknown as typeof fetch, onUnavailable, onGestureRequired, audioDiag
   });
-  return { engine, context, sockets, openTrack, close, fetcher, onUnavailable, audioEnv, createContext };
+  return { engine, context, sockets, openTrack, close, store, fetcher, onUnavailable, onGestureRequired, audioEnv, createContext };
 }
 afterEach(() => { vi.restoreAllMocks(); delete window.__couchCoopStreamAudioDiag; });
 
@@ -180,6 +184,169 @@ async function openedRig(audioDiag = false) {
   r.sockets[0].emit("message", '{"kind":"ready"}');
   return { ...r, trackOptions: r.openTrack.mock.calls[0][0] };
 }
+
+const renderAheadStep = { renderAheadMs: 120, baseMs: 20, stepMs: 100 };
+
+function pendingRebuild(r: Awaited<ReturnType<typeof openedRig>>) {
+  const next = new FakeContext();
+  let finish!: () => void;
+  const resume = vi.spyOn(next, "resume").mockImplementation(() => new Promise<void>(resolve => {
+    finish = () => { next.state = "running"; resolve(); };
+  }));
+  r.createContext.mockReturnValueOnce(next as unknown as AudioContextLike);
+  r.trackOptions.onRenderAheadStep!(renderAheadStep);
+  return { next, resume, finish: () => finish() };
+}
+
+describe("GSW render-ahead rebuild", () => {
+  it("reopens with the same take store and a fresh context on the existing demand socket", async () => {
+    const r = await openedRig(true);
+    const next = new FakeContext();
+    r.createContext.mockReturnValueOnce(next as unknown as AudioContextLike);
+    r.trackOptions.onRenderAheadStep!(renderAheadStep);
+    await flush();
+    expect(r.context.state).toBe("closed");
+    expect(r.createContext).toHaveBeenCalledTimes(2);
+    expect(r.close).toHaveBeenCalledTimes(1);
+    expect(r.openTrack).toHaveBeenCalledTimes(2);
+    expect(r.openTrack.mock.calls[1][0]).toMatchObject({ context: next, store: r.store });
+    expect(r.openTrack.mock.calls[1][0].store).toBe(r.store);
+    expect(r.sockets).toHaveLength(1);
+    expect(r.sockets[0].readyState).not.toBe(3);
+    expect(r.fetcher).not.toHaveBeenCalled();
+    expect(r.onUnavailable).not.toHaveBeenCalled();
+    expect(window.__couchCoopStreamAudioDiag!().events).toContainEqual(expect.objectContaining({
+      type: "render-ahead-rebuild", stepMs: 100, ok: true, reopened: true
+    }));
+    r.engine.stop();
+    await r.engine.unlock(); r.engine.start();
+    r.sockets[1].emit("message", '{"kind":"ready"}');
+    expect(r.openTrack.mock.calls[2][0].context).toBe(next);
+    r.engine.dispose();
+    expect(next.state).toBe("closed");
+  });
+
+  it("coalesces callbacks while rebuilding and ignores repeated demand readiness", async () => {
+    const r = await openedRig();
+    const pending = pendingRebuild(r);
+    r.trackOptions.onRenderAheadStep!(renderAheadStep);
+    r.sockets[0].emit("message", '{"kind":"ready"}');
+    await flush();
+    expect(pending.resume).toHaveBeenCalledTimes(1);
+    expect(r.createContext).toHaveBeenCalledTimes(2);
+    expect(r.openTrack).toHaveBeenCalledTimes(1);
+    pending.finish(); await flush();
+    expect(r.openTrack).toHaveBeenCalledTimes(2);
+    expect(r.onUnavailable).not.toHaveBeenCalled();
+    r.engine.dispose();
+  });
+
+  it.each(["stop", "dispose", "seat", "hidden"])("does not reopen if %s invalidates a pending rebuild", async action => {
+    const r = await openedRig(true);
+    const pending = pendingRebuild(r);
+    await flush();
+    if (action === "stop") r.engine.stop();
+    else if (action === "dispose") r.engine.dispose();
+    else if (action === "seat") r.engine.setSeatUrl("ws://other-seat");
+    else vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    pending.finish(); await flush();
+    if (action === "stop" || action === "hidden") expect(pending.next.state).not.toBe("running");
+    expect(r.openTrack).toHaveBeenCalledTimes(1);
+    expect(r.onUnavailable).not.toHaveBeenCalled();
+    expect(window.__couchCoopStreamAudioDiag!().events).toContainEqual(expect.objectContaining({
+      type: "render-ahead-rebuild", ok: action !== "dispose", reopened: false
+    }));
+    r.engine.dispose();
+    expect(pending.next.state).toBe("closed");
+  });
+
+  it("waits for a new gesture after a failed rebuild without reporting unavailability", async () => {
+    const r = await openedRig(true);
+    const next = new FakeContext();
+    vi.spyOn(next, "resume").mockRejectedValue(new Error("resume denied"));
+    r.createContext.mockReturnValueOnce(next as unknown as AudioContextLike);
+    r.trackOptions.onRenderAheadStep!(renderAheadStep);
+    await flush();
+    expect(r.openTrack).toHaveBeenCalledTimes(1);
+    expect(next.state).toBe("closed");
+    expect(r.onUnavailable).not.toHaveBeenCalled();
+    expect(r.onGestureRequired).toHaveBeenCalledTimes(1);
+    expect(window.__couchCoopStreamAudioDiag!().events).toContainEqual(expect.objectContaining({
+      type: "render-ahead-rebuild", ok: false, reopened: false
+    }));
+    const recovered = new FakeContext();
+    r.createContext.mockReturnValueOnce(recovered as unknown as AudioContextLike);
+    r.engine.start();
+    expect(r.createContext).toHaveBeenCalledTimes(2);
+    expect(await r.engine.unlock()).toBe(true);
+    r.engine.start();
+    r.sockets.at(-1)!.emit("message", '{"kind":"ready"}');
+    expect(r.openTrack).toHaveBeenCalledTimes(2);
+    expect(r.openTrack.mock.calls[1][0].context).toBe(recovered);
+    r.engine.dispose();
+  });
+
+  it.each(["stop", "dispose"])("does not request a gesture when %s invalidates a failed rebuild", async action => {
+    const r = await openedRig();
+    const next = new FakeContext();
+    let fail!: () => void;
+    vi.spyOn(next, "resume").mockImplementation(() => new Promise<void>((_resolve, reject) => {
+      fail = () => reject(new Error("resume denied"));
+    }));
+    r.createContext.mockReturnValueOnce(next as unknown as AudioContextLike);
+    r.trackOptions.onRenderAheadStep!(renderAheadStep);
+    await flush();
+    if (action === "stop") r.engine.stop();
+    else r.engine.dispose();
+    fail(); await flush();
+    expect(r.onGestureRequired).not.toHaveBeenCalled();
+    expect(r.onUnavailable).not.toHaveBeenCalled();
+    expect(r.openTrack).toHaveBeenCalledTimes(1);
+    r.engine.dispose();
+  });
+
+  it("ignores render-ahead callbacks from a generation preceding stop and start", async () => {
+    const r = await openedRig();
+    r.engine.stop();
+    await r.engine.unlock(); r.engine.start();
+    r.sockets[1].emit("message", '{"kind":"ready"}');
+    r.trackOptions.onRenderAheadStep!(renderAheadStep);
+    await flush();
+    expect(r.createContext).toHaveBeenCalledTimes(1);
+    expect(r.openTrack).toHaveBeenCalledTimes(2);
+    expect(r.close).toHaveBeenCalledTimes(1);
+    r.engine.dispose();
+  });
+
+  it("fences the replaced track's callbacks and allows another step on the new track", async () => {
+    const r = await openedRig();
+    r.trackOptions.onOpen!(audioReady(false));
+    const next = new FakeContext();
+    r.createContext.mockReturnValueOnce(next as unknown as AudioContextLike);
+    r.trackOptions.onRenderAheadStep!(renderAheadStep);
+    expect(r.sockets[1].readyState).toBe(3);
+    await flush();
+    const replacement = r.openTrack.mock.calls[1][0];
+    replacement.onOpen!(audioReady(false));
+    expect(r.sockets[2].readyState).not.toBe(3);
+    r.trackOptions.onClose!(trackClosed());
+    r.trackOptions.onOpen!(audioReady(true));
+    r.trackOptions.onRenderAheadStep!(renderAheadStep);
+    await flush();
+    expect(r.sockets[2].readyState).not.toBe(3);
+    expect(r.createContext).toHaveBeenCalledTimes(2);
+    expect(r.onUnavailable).not.toHaveBeenCalled();
+    const third = new FakeContext();
+    r.createContext.mockReturnValueOnce(third as unknown as AudioContextLike);
+    replacement.onRenderAheadStep!(renderAheadStep);
+    await flush();
+    expect(r.openTrack).toHaveBeenCalledTimes(3);
+    expect(r.openTrack.mock.calls[2][0].context).toBe(third);
+    expect(r.openTrack.mock.calls[2][0].store).toBe(r.store);
+    expect(next.state).toBe("closed");
+    r.engine.dispose();
+  });
+});
 
 describe("GSW TmpSfx fallback", () => {
   it("opens the seat-only lane once when ready refuses Godot and reuses the gesture context", async () => {

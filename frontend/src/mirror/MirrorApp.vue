@@ -1718,6 +1718,7 @@ watch([() => mirrorSettings.audio, joined, audioRoute, () => JSON.stringify(stre
     demand.searchParams.set("lane", "stream-audio");
     audioEngine = createStreamAudioEngine({ endpoint: stream, demandUrl: demand.href, seatUrl,
       audioDiag: reproParams?.get("audioDiag") === "1",
+      onGestureRequired: armAudioGesture,
       onUnavailable: () => { audioUnavailable.value = true; } });
   } else audioEngine = createAudioEngine({
     seatUrl, renderUrl: buildAudioRenderWebSocketUrl(), indexUrl: audioTakeIndexUrl(),

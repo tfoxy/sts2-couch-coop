@@ -46,7 +46,12 @@ export function browserAudioEnv(win: Window = window): AudioUnlockEnv {
   };
 }
 
-export interface AudioUnlockHandle { context: AudioContextLike | null; supported: boolean; unlock(): Promise<AudioContextLike | null>; dispose(): void; }
+export interface AudioUnlockHandle {
+  context: AudioContextLike | null; supported: boolean;
+  unlock(): Promise<AudioContextLike | null>;
+  rebuild(): Promise<AudioContextLike | null>;
+  dispose(): void;
+}
 
 async function playPrelude(env: AudioUnlockEnv): Promise<void> {
   const prelude = env.createPrelude();
@@ -79,35 +84,71 @@ async function playPrelude(env: AudioUnlockEnv): Promise<void> {
 export function createAudioUnlock(env: AudioUnlockEnv): AudioUnlockHandle {
   let context: AudioContextLike | null = null;
   let disposed = false;
+  let unlocked = false;
+  let active: Promise<AudioContextLike | null> | null = null;
+  let rebuilding = false;
+  const run = (action: () => Promise<AudioContextLike | null>, replace = false): Promise<AudioContextLike | null> => {
+    if (active) return replace && !rebuilding ? active.then(() => run(action, true)) : active;
+    rebuilding = replace;
+    active = action().finally(() => { active = null; rebuilding = false; });
+    return active;
+  };
   const supported = true;
   return {
     get context() { return context; }, supported,
-    async unlock() {
-      if (disposed) return null;
-      try {
-        if (!context) {
-          await playPrelude(env);
-          if (disposed) return null;
-          context = env.createContext();
-        } else if (context.getOutputTimestamp) {
-          const leadMs = outputLeadMs(context);
-          if (leadMs !== null && leadMs > 60) {
-            await context.close(); context = null;
-            if (disposed) return null;
+    unlock() {
+      if (disposed) return Promise.resolve(null);
+      return run(async () => {
+        try {
+          if (!context) {
             await playPrelude(env);
             if (disposed) return null;
             context = env.createContext();
+          } else if (context.getOutputTimestamp) {
+            const leadMs = outputLeadMs(context);
+            if (leadMs !== null && leadMs > 60) {
+              await context.close(); context = null;
+              if (disposed) return null;
+              await playPrelude(env);
+              if (disposed) return null;
+              context = env.createContext();
+            }
           }
-        }
-        const active = context;
-        if (active.state !== "running") await active.resume();
-        if (disposed || context !== active) {
-          if (context === active) context = null;
-          await active.close().catch(() => {});
-          return null;
-        }
-        return active.state === "running" ? active : null;
-      } catch { return null; }
+          const active = context;
+          if (active.state !== "running") await active.resume();
+          if (disposed || context !== active) {
+            if (context === active) context = null;
+            await active.close().catch(() => {});
+            return null;
+          }
+          if (active.state !== "running") return null;
+          unlocked = true;
+          return active;
+        } catch { return null; }
+      });
+    },
+    rebuild() {
+      if (disposed || !unlocked) return Promise.resolve(null);
+      return run(async () => {
+        if (disposed || !context) return null;
+        const previous = context;
+        context = null;
+        let replacement: AudioContextLike | null = null;
+        try {
+          await previous.close();
+          if (disposed) return null;
+          const next = replacement = context = env.createContext();
+          await next.resume();
+          if (!disposed && context === next && next.state === "running") {
+            unlocked = true;
+            return next;
+          }
+        } catch { /* The next gesture can create a fresh context. */ }
+        unlocked = false;
+        if (context === replacement) context = null;
+        await replacement?.close().catch(() => {});
+        return null;
+      }, true);
     },
     dispose() { disposed = true; if (context) void context.close(); context = null; }
   };
