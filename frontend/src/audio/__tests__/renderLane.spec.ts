@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { openRenderLane } from "../renderLane";
+import { LANE_ACK_EVERY_FRAMES, openRenderLane } from "../renderLane";
 import { decodeAudioFrame } from "../audioWire";
 import { LANE_STALE_MS } from "../laneStaleness";
 
@@ -170,5 +170,75 @@ describe("tunnel audio lanes", () => {
       expect(urls).toEqual(["wss://pages/~h/tab/ws?seat=route&lane=audio", "wss://pages/~h/tab/audio"]);
       seat.close(); render.close();
     } finally { delete globalThis.__couchCoopTunnel; }
+  });
+});
+
+
+describe("render lane frame credit", () => {
+  function setup(laneCredit?: boolean, diagnostics = false) {
+    const sockets: FakeSocket[] = [], onFrame = vi.fn(), mark = vi.fn();
+    const Ctor = class extends FakeSocket { constructor(url: string) { super(url); sockets.push(this); } } as unknown as typeof WebSocket;
+    const handle = openRenderLane("ws://host/audio", onFrame, () => {}, Ctor, undefined,
+      diagnostics ? mark : undefined, undefined, { laneCredit, staleLaneMs: LANE_STALE_MS, now: () => 1000 });
+    const socket = sockets[0];
+    const acks = () => socket.sent.map(value => JSON.parse(value)).filter(message => message.kind === "lane-ack");
+    return { socket, handle, onFrame, mark, acks };
+  }
+
+  it("acknowledges 48 lane frames cumulatively at 16, 32 and 48", () => {
+    const r = setup(true, true); r.socket.emit("open");
+    expect(LANE_ACK_EVERY_FRAMES).toBe(16);
+    for (let i = 0; i < 48; i++) r.socket.receive(audioFrame(i, 10_000_000n));
+    expect(r.acks()).toEqual([16, 32, 48].map(frames => ({ kind: "lane-ack", frames })));
+    expect(r.mark.mock.calls.filter(([type]) => type === "lane-ack").map(([, fields]) => fields))
+      .toEqual([16, 32, 48].map(frames => ({ frames, kept: frames, dropped: 0 })));
+    r.handle.close();
+  });
+
+  it("counts stale-dropped frames and lane stops, and excludes takes", () => {
+    const r = setup(true, true); r.socket.emit("open");
+    r.socket.receive(audioFrame(0, 10_000_000n));
+    for (let i = 1; i < 15; i++) {
+      r.socket.receive(audioFrame(i, 0n, 1));
+      r.socket.receive(audioFrame(i, 9_800_000n));
+    }
+    expect(r.acks()).toEqual([]);
+    r.socket.receive(audioFrame(15, 0n, 2, 4));
+    expect(r.acks()).toEqual([{ kind: "lane-ack", frames: 16 }]);
+    expect(r.mark).toHaveBeenCalledWith("lane-ack", { frames: 16, kept: 2, dropped: 14 });
+    r.handle.close();
+  });
+
+  it.each([undefined, false])("sends no acknowledgements without credit (%s)", laneCredit => {
+    const r = setup(laneCredit); r.socket.emit("open");
+    for (let i = 0; i < 48; i++) r.socket.receive(audioFrame(i, 10_000_000n));
+    expect(r.acks()).toEqual([]); expect(r.onFrame).toHaveBeenCalledTimes(48);
+    r.handle.close();
+  });
+
+  it("sends acknowledgements only on an open socket without queuing them", () => {
+    const r = setup(true);
+    for (let i = 0; i < 16; i++) r.socket.receive(audioFrame(i, 10_000_000n));
+    expect(r.acks()).toEqual([]);
+    r.socket.emit("open");
+    expect(r.acks()).toEqual([]);
+    for (let i = 16; i < 32; i++) r.socket.receive(audioFrame(i, 10_000_000n));
+    expect(r.acks()).toEqual([{ kind: "lane-ack", frames: 32 }]);
+    r.socket.readyState = 2;
+    for (let i = 32; i < 48; i++) r.socket.receive(audioFrame(i, 10_000_000n));
+    expect(r.acks()).toHaveLength(1);
+    r.handle.close();
+    r.socket.receive(audioFrame(48, 10_000_000n));
+    expect(r.acks()).toHaveLength(1);
+  });
+
+  it("counts ignored lane headers of at least 36 bytes before decoding", () => {
+    const r = setup(true); r.socket.emit("open");
+    const ignored = new ArrayBuffer(36); new DataView(ignored).setUint8(5, 2);
+    const short = new ArrayBuffer(35); new DataView(short).setUint8(5, 2);
+    for (let i = 0; i < 16; i++) { r.socket.receive(short); r.socket.receive(ignored); }
+    expect(r.onFrame).not.toHaveBeenCalled();
+    expect(r.acks()).toEqual([{ kind: "lane-ack", frames: 16 }]);
+    r.handle.close();
   });
 });

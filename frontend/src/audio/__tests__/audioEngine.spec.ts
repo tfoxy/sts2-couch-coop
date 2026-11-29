@@ -70,7 +70,7 @@ describe("audio engine cold take playback", () => {
     const [seat, render] = sockets; seat.emit("open"); render.emit("open");
     seat.emit("message", JSON.stringify({ kind: "volumes", snapshot: true, master: 1, sfx: 1, bgm: 0, ambience: 0, godotMasterDb: 0, godotSfxDb: 0 }));
     const lane = render.sent.map(s => JSON.parse(s)).filter(m => m.kind === "lanes").at(-1);
-    expect(lane).toEqual({ kind: "lanes", music: false, ambience: false, loops: true });
+    expect(lane).toEqual({ kind: "lanes", music: false, ambience: false, loops: true, credit: true });
     seat.emit("message", JSON.stringify({ kind: "sfx", keyId: "ac148f6ddbd27aba877991055c5a5431", key: "event:/sfx/ui/clicks/ui_hover", t: 4_000_000_000_000, pitch: 1.5, volume: .5 }));
     seat.emit("message", JSON.stringify({ kind: "sfx", keyId: "ac148f6ddbd27aba877991055c5a5431", key: "event:/sfx/ui/clicks/ui_hover", t: 4_000_000_000_001, pitch: 1.5, volume: .5 }));
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -568,5 +568,39 @@ describe("main audio request dedupe and render reconnect", () => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
     try { await vi.advanceTimersByTimeAsync(250); expect(sockets).toHaveLength(2); }
     finally { if (visibility) Object.defineProperty(document, "visibilityState", visibility); else Reflect.deleteProperty(document, "visibilityState"); }
+  });
+});
+
+
+describe("main audio lane credit", () => {
+  it.each(["", "?audioCredit=0"])("negotiates and acknowledges only when enabled (%s)", search => {
+    const priorUrl = location.href;
+    history.replaceState({}, "", search || location.pathname);
+    const context = new FakeContext(), sockets: FakeSocket[] = [];
+    context.state = "running";
+    const Ctor = class extends FakeSocket { constructor(url: string) { super(url); sockets.push(this); } } as unknown as typeof WebSocket;
+    const engine = createMainAudioEngine({ seatUrl: "ws://host/ws?seat=R&lane=audio", renderUrl: "ws://host/audio",
+      indexUrl: "/audio/takes", WebSocketCtor: Ctor, context: context as unknown as AudioContextLike,
+      fetcher: vi.fn(async () => new Response(JSON.stringify({ schema: 1, bankset: "b", keys: [] }))) });
+    try {
+      engine.start();
+      const [seat, render] = sockets; seat.emit("open"); render.emit("open");
+      const lastLanes = (socket: FakeSocket) => socket.sent.map(value => JSON.parse(value)).filter(message => message.kind === "lanes").at(-1);
+      expect(lastLanes(render)).toEqual({ kind: "lanes", music: false, ambience: false, loops: false });
+      seat.emit("message", JSON.stringify({ kind: "volumes", snapshot: true, master: 1, sfx: 1, bgm: 1, ambience: 1 }));
+      expect(lastLanes(render)).toEqual({ kind: "lanes", music: true, ambience: true, loops: true,
+        ...(search ? {} : { credit: true }) });
+      for (let i = 0; i < 16; i++) render.emit("message", laneFrame(i));
+      expect(render.sent.map(value => JSON.parse(value)).filter(message => message.kind === "lane-ack"))
+        .toEqual(search ? [] : [{ kind: "lane-ack", frames: 16 }]);
+      engine.stop(); engine.start(); sockets[2].emit("open"); sockets[3].emit("open");
+      expect(lastLanes(sockets[3])).toEqual({ kind: "lanes", music: true, ambience: true, loops: true,
+        ...(search ? {} : { credit: true }) });
+      for (let i = 0; i < 16; i++) sockets[3].emit("message", laneFrame(i));
+      expect(sockets[3].sent.map(value => JSON.parse(value)).filter(message => message.kind === "lane-ack"))
+        .toEqual(search ? [] : [{ kind: "lane-ack", frames: 16 }]);
+      sockets[2].emit("message", JSON.stringify({ kind: "volumes", snapshot: true, master: 0, sfx: 1, bgm: 1, ambience: 1 }));
+      expect(lastLanes(sockets[3])).toEqual({ kind: "lanes", music: false, ambience: false, loops: false });
+    } finally { engine.dispose(); history.replaceState({}, "", priorUrl); }
   });
 });

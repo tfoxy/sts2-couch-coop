@@ -10,6 +10,8 @@ public sealed class DeadlineSender : IAsyncDisposable
     private readonly object gate = new();
     private readonly List<(AudioFrame Frame, byte[] Pcm)> pending = [];
     private const int MaxQueuedBytes = 2 * 48_000 * 2 * 2 * 2;
+    internal const int LaneCreditFrames = 48;
+    internal const ulong LaneCreditLateUs = 60_000;
     private int queuedBytes;
     private bool disposed;
     private readonly SemaphoreSlim changed = new(0, 1);
@@ -18,6 +20,30 @@ public sealed class DeadlineSender : IAsyncDisposable
     private readonly Func<ulong> now;
     private readonly Func<byte[], CancellationToken, Task> send;
     private readonly long connectionId;
+    private bool laneCreditArmed, laneCreditHeld;
+    private long laneSent, laneAcked, laneAcks, laneHolds, laneDrops;
+
+    internal readonly record struct CreditStats(bool Armed, long Acks, long Holds, long Drops);
+    internal CreditStats Credit { get { lock (gate) return new(laneCreditArmed, laneAcks, laneHolds, laneDrops); } }
+
+    public void ArmLaneCredit()
+    {
+        lock (gate) laneCreditArmed = true;
+        Wake();
+    }
+
+    public bool Ack(long frames)
+    {
+        lock (gate)
+        {
+            if (!laneCreditArmed || frames < laneAcked || frames > laneSent) return false;
+            laneAcked = frames;
+            laneAcks++;
+            if (laneSent - laneAcked < LaneCreditFrames) laneCreditHeld = false;
+        }
+        Wake();
+        return true;
+    }
 
     public DeadlineSender(Func<byte[], CancellationToken, Task> send, Func<ulong>? clock = null, long connectionId = 0)
     {
@@ -73,21 +99,31 @@ public sealed class DeadlineSender : IAsyncDisposable
             while (!stop.IsCancellationRequested)
             {
                 (AudioFrame Frame, byte[] Pcm) next;
-                lock (gate) next = pending.Count == 0 ? default : pending[0];
+                int index = 0;
+                ulong current;
+                lock (gate)
+                {
+                    current = now();
+                    if (laneCreditArmed)
+                    {
+                        index = CreditNext(current);
+                        if (index >= 0 && pending.Count > 0 && pending[index].Frame.Kind == AudioFrameKind.Lane &&
+                            pending[index].Frame.DueUs <= current + 100_000) laneSent++;
+                    }
+                    next = index < 0 || pending.Count == 0 ? default : pending[index];
+                    if (next.Pcm is not null && next.Frame.DueUs <= current + 100_000)
+                    {
+                        pending.RemoveAt(index);
+                        queuedBytes -= next.Pcm.Length + AudioFrame.HeaderSize;
+                        Trace("deadline-dequeue", next.Frame);
+                    }
+                }
                 if (next.Pcm is null) { await changed.WaitAsync(stop.Token).ConfigureAwait(false); continue; }
-                ulong current = now();
                 if (next.Frame.DueUs > current + 100_000)
                 {
                     var delay = TimeSpan.FromMicroseconds(Math.Min(next.Frame.DueUs - current - 100_000, 2_000_000));
                     await changed.WaitAsync(delay, stop.Token).ConfigureAwait(false);
                     continue;
-                }
-                lock (gate)
-                {
-                    if (pending.Count == 0 || pending[0].Frame != next.Frame) continue;
-                    pending.RemoveAt(0);
-                    queuedBytes -= next.Pcm.Length + AudioFrame.HeaderSize;
-                    Trace("deadline-dequeue", next.Frame);
                 }
                 var stamped = next.Frame with { SentUs = now() };
                 Trace("deadline-stamp", stamped, stamped.SentUs);
@@ -95,6 +131,43 @@ public sealed class DeadlineSender : IAsyncDisposable
             }
         }
         catch (OperationCanceledException) { }
+    }
+
+    // Acknowledgements wake the sender; a full window never needs a timed retry.
+    private int CreditNext(ulong current)
+    {
+        int dropped = 0;
+        AudioFrame first = default;
+        while (pending.Count > 0 && pending[0].Frame.Kind == AudioFrameKind.Lane &&
+            current > pending[0].Frame.DueUs && current - pending[0].Frame.DueUs > LaneCreditLateUs)
+        {
+            if (dropped++ == 0) first = pending[0].Frame;
+            queuedBytes -= pending[0].Pcm.Length + AudioFrame.HeaderSize;
+            pending.RemoveAt(0);
+        }
+        if (dropped > 0)
+        {
+            laneDrops += dropped;
+            if (AudioDiagnostics.Enabled)
+                AudioDiagnostics.Trace(new AudioDiagnostics.Mark("lane-credit-drop", AudioDiagnostics.NowUs(),
+                    Conn: connectionId, Lane: (int)first.Lane, Block: first.BlockIndex, Depth: dropped));
+        }
+        if (laneSent - laneAcked < LaneCreditFrames) return 0;
+        if (!laneCreditHeld)
+        {
+            int lanes = 0;
+            foreach (var item in pending) if (item.Frame.Kind == AudioFrameKind.Lane) lanes++;
+            if (lanes > 0)
+            {
+                laneCreditHeld = true;
+                laneHolds++;
+                if (AudioDiagnostics.Enabled)
+                    AudioDiagnostics.Trace(new AudioDiagnostics.Mark("lane-credit-hold", AudioDiagnostics.NowUs(),
+                        Conn: connectionId, Depth: lanes));
+            }
+        }
+        // First-sight takes keep flowing even while continuous lanes wait for credit.
+        return pending.FindIndex(item => item.Frame.Kind != AudioFrameKind.Lane);
     }
 
     public async ValueTask DisposeAsync()

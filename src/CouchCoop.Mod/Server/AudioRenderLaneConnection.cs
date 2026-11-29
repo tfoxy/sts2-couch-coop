@@ -151,6 +151,14 @@ internal static class AudioRenderLaneConnection
                 if (!root.TryGetProperty("kind", out var kind)) { await CloseAsync("invalid-audio-message"); break; }
                 switch (kind.GetString())
                 {
+                    case "lane-ack":
+                    {
+                        if (!root.TryGetProperty("frames", out var frames) || frames.ValueKind != JsonValueKind.Number ||
+                            !frames.TryGetInt64(out long count) || count < 0 || count > 9_007_199_254_740_992L ||
+                            !sender.Ack(count))
+                        { await CloseAsync("invalid-audio-ack"); return; }
+                        continue;
+                    }
                     case "clock":
                     {
                         if (!root.TryGetProperty("seq", out var sequence) || !sequence.TryGetInt64(out long seq) ||
@@ -200,9 +208,14 @@ internal static class AudioRenderLaneConnection
                     case "lanes":
                         try
                         {
-                            SetLane(AudioLane.Music, root.GetProperty("music").GetBoolean());
-                            SetLane(AudioLane.Ambience, root.GetProperty("ambience").GetBoolean());
-                            SetLane(AudioLane.Loops, root.GetProperty("loops").GetBoolean());
+                            bool music = root.GetProperty("music").GetBoolean();
+                            bool ambience = root.GetProperty("ambience").GetBoolean();
+                            bool loops = root.GetProperty("loops").GetBoolean();
+                            if (root.TryGetProperty("credit", out var credit) && credit.GetBoolean() &&
+                                (music || ambience || loops)) sender.ArmLaneCredit();
+                            SetLane(AudioLane.Music, music);
+                            SetLane(AudioLane.Ambience, ambience);
+                            SetLane(AudioLane.Loops, loops);
                         }
                         catch (InvalidOperationException)
                         {

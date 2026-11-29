@@ -43,9 +43,15 @@ public sealed record AudioPlay(string KeyId, string Key)
     public string Kind => "play";
 }
 
-public sealed record AudioLanes(bool Music, bool Ambience, bool Loops)
+public sealed record AudioLanes(bool Music, bool Ambience, bool Loops,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Credit = null)
 {
     public string Kind => "lanes";
+}
+
+public sealed record AudioLaneAck(long Frames)
+{
+    public string Kind => "lane-ack";
 }
 
 // Render lane host -> client. TakeStart precedes a first-sight stream; TakeReady closes it

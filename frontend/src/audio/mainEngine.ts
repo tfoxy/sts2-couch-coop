@@ -14,6 +14,7 @@ import { assetVersion } from "@/join/assetVersion";
 import { tmpSfxUrl } from "./audioRoutes";
 import { LANE_STALE_MS } from "./laneStaleness";
 import { decodeAudioFrameView } from "./audioPcm";
+import { resolveAudioCredit } from "./audioPath";
 
 const SFX_FOLLOWUP_MAX_AGE_MS = 250;
 const RENDER_RECONNECT_DELAYS_MS = [250, 1000, 4000];
@@ -66,7 +67,15 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
   let cacheFillAbort: AbortController | null = null;
   let seatWorkAbort = new AbortController();
   let bankset = "";
-  let desiredLanes = { kind: "lanes" as const, music: true, ambience: true, loops: true };
+  const laneCredit = resolveAudioCredit(globalThis.location?.search ?? "");
+  const makeDesiredLanes = () => {
+    const music = volumesKnown && laneGain(volumes, "music") > 0;
+    const ambience = volumesKnown && laneGain(volumes, "ambience") > 0;
+    const loops = volumesKnown && laneGain(volumes, "loops") > 0;
+    return { kind: "lanes" as const, music, ambience, loops,
+      ...(laneCredit && (music || ambience || loops) ? { credit: true } : {}) };
+  };
+  let desiredLanes = makeDesiredLanes();
   const tmpsfx = new Map<string, AudioBuffer>();
   let currentSeatUrl = options.seatUrl;
   let seatEpoch = 0, renderGen = 0, reconnectAttempt = 0;
@@ -112,7 +121,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
   const updateLaneGains = (): void => {
     if (options.mode === "tmpsfx-only") return;
     for (const [lane, node] of laneGainNodes) node.gain.setTargetAtTime(laneGain(volumes, lane === 1 ? "music" : lane === 2 ? "ambience" : "loops"), context!.currentTime, 0.015);
-    desiredLanes = { kind: "lanes", music: volumesKnown && laneGain(volumes, "music") > 0, ambience: volumesKnown && laneGain(volumes, "ambience") > 0, loops: volumesKnown && laneGain(volumes, "loops") > 0 };
+    desiredLanes = makeDesiredLanes();
     render?.request(desiredLanes);
     recordDiagnostic("lane-subscription", { ...desiredLanes });
   };
@@ -361,7 +370,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
         if (message.kind === "take-ready") reconnectAttempt = 0;
         onRenderMessage(message, renderConnectionId, callbackOrder);
       }, options.WebSocketCtor, undefined, audioDiagnosticsEnabled ? recordDiagnostic : undefined, renderConnectionId, {
-        decode: decodeAudioFrameView, staleLaneMs: LANE_STALE_MS,
+        decode: decodeAudioFrameView, staleLaneMs: LANE_STALE_MS, laneCredit,
         onClose(code) {
           if (!current()) return;
           render = null;
@@ -387,7 +396,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
     keepAlive?.dispose();
     keepAlive = createKeepAlive(context as unknown as AudioContext, () => voices.count() === 0 && [...lanes.values()].every(lane => lane.activeCount() === 0));
     if (options.mode !== "tmpsfx-only") rebuildStore();
-    desiredLanes = { kind: "lanes", music: volumesKnown && laneGain(volumes, "music") > 0, ambience: volumesKnown && laneGain(volumes, "ambience") > 0, loops: volumesKnown && laneGain(volumes, "loops") > 0 };
+    desiredLanes = makeDesiredLanes();
     openSeat(); openRender();
   };
   const stop = (): void => {

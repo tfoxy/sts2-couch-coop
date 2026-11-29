@@ -94,6 +94,7 @@ Current limits:
 | Generated entry | 128 MiB |
 | Retained HTTP arrivals | 128 entries, 30 minutes, 128-character paths |
 | Host audio WebSocket inbound | Text only, 1 KiB/message; 64 messages/second with a burst of 128 |
+| Host audio lane acknowledgements | Credit must be armed; cumulative integer frames in 0–2^53, nondecreasing and no greater than sent; violations close with `invalid-audio-ack` |
 | Host audio take requests | 8 concurrent per socket; extra requests are refused, the socket stays open |
 | Seat audio WebSocket inbound | Text only, 1 KiB/message; hello and acknowledgement only |
 | Audio outbound queue | 2 seconds/client; lane blocks are dropped before current sounds |

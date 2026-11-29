@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUDIO_PATH_AUTO_DEFAULT, detectAudioPathEnv, resolveAudioCoalesce, resolveAudioPath, type ResolveAudioPathInput } from "../audioPath";
+import { AUDIO_PATH_AUTO_DEFAULT, detectAudioPathEnv, resolveAudioCoalesce, resolveAudioCredit, resolveAudioPath, type ResolveAudioPathInput } from "../audioPath";
 
 const BASE: ResolveAudioPathInput = { search: "", isSecureContext: true, hasWorker: true, hasWorklet: true, remoteHosted: false };
 
@@ -58,5 +58,13 @@ describe("resolveAudioPath", () => {
     expect(typeof env.hasWorker).toBe("boolean");
     expect(typeof env.hasWorklet).toBe("boolean");
     expect(typeof env.remoteHosted).toBe("boolean");
+  });
+
+  it("enables main-path lane credit unless audioCredit is exactly 0", () => {
+    expect(resolveAudioCredit("")).toBe(true);
+    expect(resolveAudioCredit("?audioCredit=0")).toBe(false);
+    expect(resolveAudioCredit("?audioPath=main&audioCredit=0")).toBe(false);
+    expect(resolveAudioCredit("?audioCredit=1")).toBe(true);
+    expect(resolveAudioCredit("?audioCredit=nope")).toBe(true);
   });
 });

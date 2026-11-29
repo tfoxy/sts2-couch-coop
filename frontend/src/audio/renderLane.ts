@@ -3,6 +3,8 @@ import { AUDIO_HEADER_BYTES, decodeAudioFrame, type AudioFrame, type RenderInbou
 import type { AudioLaneMark } from "./seatAudioLane";
 import { LaneStaleness } from "./laneStaleness";
 
+export const LANE_ACK_EVERY_FRAMES = 16;
+
 export interface PlayRequestMark { seatTUs: number; requestOrder: number; }
 export interface RenderLaneHandle { request(message: RenderInbound, correlation?: PlayRequestMark): void; probeClock(): void; close(): void; }
 /**
@@ -15,6 +17,7 @@ export interface RenderLaneOptions<F extends AudioFrame> {
   now?: () => number;
   onClose?: (code: number, reason: string) => void;
   staleLaneMs?: number;
+  laneCredit?: boolean;
 }
 export function openRenderLane<F extends AudioFrame = AudioFrame>(url: string, onFrame: (frame: F, callbackOrder?: number) => void,
   onMessage: (message: RenderOutbound, callbackOrder?: number) => void, WebSocketCtor: typeof WebSocket = hostWebSocketCtor(),
@@ -29,6 +32,7 @@ export function openRenderLane<F extends AudioFrame = AudioFrame>(url: string, o
   let callbackOrder = 0;
   const staleness = new LaneStaleness();
   let kept = 0, dropped = 0, dropRun = 0, maxLateMs = 0;
+  let laneFrames = 0;
   const flush = (): void => {
     if (closed || socket.readyState !== WebSocketCtor.OPEN) return;
     for (const message of queue.splice(0)) {
@@ -64,12 +68,16 @@ export function openRenderLane<F extends AudioFrame = AudioFrame>(url: string, o
     if (mark && sampled) mark("render-callback-entry", { connectionId, callbackOrder: order, performanceMs: entryMs,
       payloadKind: binary ? "frame" : "control" });
     if (binary) {
+      const creditFrame = laneOptions.laneCredit && event.data.byteLength >= AUDIO_HEADER_BYTES &&
+        new DataView(event.data as ArrayBuffer).getUint8(5) === 2;
+      if (creditFrame) laneFrames++;
       try {
-        if (laneOptions.staleLaneMs !== undefined && event.data.byteLength >= AUDIO_HEADER_BYTES) {
+        if ((laneOptions.staleLaneMs !== undefined || laneOptions.laneCredit) && event.data.byteLength >= AUDIO_HEADER_BYTES) {
           const header = new DataView(event.data as ArrayBuffer);
           if (header.getUint8(5) === 2) {
-            const lateMs = header.getUint8(6) & 4 ? 0 : staleness.lateness(entryMs, header.getBigUint64(20, true));
-            if (lateMs > laneOptions.staleLaneMs) {
+            const lateMs = laneOptions.staleLaneMs === undefined || header.getUint8(6) & 4
+              ? 0 : staleness.lateness(entryMs, header.getBigUint64(20, true));
+            if (laneOptions.staleLaneMs !== undefined && lateMs > laneOptions.staleLaneMs) {
               dropped++; dropRun++; maxLateMs = Math.max(maxLateMs, lateMs);
               return;
             }
@@ -88,6 +96,13 @@ export function openRenderLane<F extends AudioFrame = AudioFrame>(url: string, o
             dueUs: frame.dueUs.toString(), sentUs: frame.sentUs.toString() });
         onFrame(frame, order || undefined);
       } catch { /* malformed frame */ }
+      finally {
+        // Count receipt, including stale or ignored blocks, so a full window can always advance.
+        if (creditFrame && laneFrames % LANE_ACK_EVERY_FRAMES === 0 && socket.readyState === WebSocketCtor.OPEN) {
+          socket.send(JSON.stringify({ kind: "lane-ack", frames: laneFrames }));
+          if (mark) mark("lane-ack", { frames: laneFrames, kept, dropped });
+        }
+      }
       return;
     }
     if (typeof event.data === "string" && event.data.length <= 4096) {

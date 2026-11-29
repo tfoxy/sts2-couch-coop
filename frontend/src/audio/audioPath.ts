@@ -72,6 +72,10 @@ export function resolveAudioCoalesce(search: string): number {
   return Number.isInteger(n) && n >= 1 && n <= 4 ? n : 2;
 }
 
+export function resolveAudioCredit(search: string): boolean {
+  return new URLSearchParams(search).get("audioCredit") !== "0";
+}
+
 export interface AudioPathEnv {
   search: string;
   isSecureContext: boolean;

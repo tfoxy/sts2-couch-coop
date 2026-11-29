@@ -25,6 +25,7 @@ namespace CouchCoop.MirrorProtocol.Envelopes;
 [JsonSerializable(typeof(SeatAudioAck))]
 [JsonSerializable(typeof(AudioPlay))]
 [JsonSerializable(typeof(AudioLanes))]
+[JsonSerializable(typeof(AudioLaneAck))]
 [JsonSerializable(typeof(AudioHello))]
 [JsonSerializable(typeof(AudioTakeStart))]
 [JsonSerializable(typeof(AudioTakeReady))]

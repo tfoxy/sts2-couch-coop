@@ -26,6 +26,9 @@ internal static class AudioHostServiceTests
         await DisconnectedListenerDoesNotAbortSharedTake();
         ShutdownBalancesDemand();
         await DeadlineOrderingAndBounds();
+        await LaneCreditHoldsAndDropsLate();
+        await LaneCreditUnarmedIsUnchanged();
+        await LaneAckValidation();
     }
 
     private static void KeyAndWaveValidation()
@@ -82,6 +85,140 @@ internal static class AudioHostServiceTests
         lock (seen) if (seen.Count == 0 || seen[0] != 0) throw new Exception("Audio due ordering failed");
         for (uint i = 0; i < 1000; i++) sender.Enqueue(Frame(i + 10, 4_000_000), pcm);
         if (sender.Queued > 400) throw new Exception("Audio queue byte bound failed");
+    }
+
+    private static async Task LaneCreditHoldsAndDropsLate()
+    {
+        ulong current = 1_000_000;
+        var sent = System.Threading.Channels.Channel.CreateUnbounded<AudioFrame>();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var sender = new DeadlineSender((bytes, _) =>
+        {
+            if (!AudioFrame.TryDecode(bytes, out var frame)) throw new Exception("Invalid credit frame");
+            sent.Writer.TryWrite(frame);
+            return Task.CompletedTask;
+        }, () => Volatile.Read(ref current));
+        sender.ArmLaneCredit();
+        sender.ArmLaneCredit();
+        byte[] pcm = new byte[512 * 4];
+        for (uint i = 0; i < 96; i++) sender.Enqueue(Frame(i, current), pcm);
+        async Task Checkpoint(int expectedLanes, uint index)
+        {
+            sender.Enqueue(new AudioFrame(AudioFrameKind.Take, AudioLane.Take, 1, index, 512,
+                AudioFrameFlags.None, Volatile.Read(ref current) + 1, 0), pcm);
+            int lanes = 0;
+            while (true)
+            {
+                var frame = await sent.Reader.ReadAsync(deadline.Token);
+                if (frame.Kind == AudioFrameKind.Take)
+                {
+                    if (frame.BlockIndex != index || lanes != expectedLanes)
+                        throw new Exception($"Credit sent {lanes} lanes before take {index}, expected {expectedLanes}");
+                    break;
+                }
+                lanes++;
+            }
+        }
+        await Checkpoint(48, 0);
+        if (sender.Queued != 48 || sender.Credit is not { Armed: true, Acks: 0, Holds: 1, Drops: 0 })
+            throw new Exception("Credit did not hold after exactly 48 lane frames");
+        if (!sender.Ack(16)) throw new Exception("Valid cumulative acknowledgement refused");
+        await Checkpoint(16, 1);
+        if (sender.Queued != 32 || sender.Credit.Holds != 2 || sender.Credit.Acks != 1 ||
+            sender.Ack(15) || sender.Ack(65))
+            throw new Exception("Credit refill or acknowledgement validation failed");
+        Volatile.Write(ref current, 1_060_000);
+        await Checkpoint(0, 2);
+        if (sender.Credit.Drops != 0) throw new Exception("Credit dropped a lane exactly at the late limit");
+        Volatile.Write(ref current, 1_100_000);
+        await Checkpoint(0, 3);
+        if (sender.Queued != 0 || sender.Credit.Drops != 32)
+            throw new Exception("Credit did not drop and count late queued lanes");
+        if (!sender.Ack(64)) throw new Exception("Final cumulative acknowledgement refused");
+        for (uint i = 96; i < 112; i++) sender.Enqueue(Frame(i, current), pcm);
+        await Checkpoint(16, 4);
+    }
+
+    private static async Task LaneCreditUnarmedIsUnchanged()
+    {
+        var sent = System.Threading.Channels.Channel.CreateUnbounded<AudioFrame>();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var sender = new DeadlineSender((bytes, _) =>
+        {
+            if (!AudioFrame.TryDecode(bytes, out var frame)) throw new Exception("Invalid unarmed frame");
+            sent.Writer.TryWrite(frame);
+            return Task.CompletedTask;
+        }, () => 1_100_000);
+        for (uint i = 0; i < 96; i++) sender.Enqueue(Frame(i, 1_000_000), new byte[512 * 4]);
+        for (int i = 0; i < 96; i++) await sent.Reader.ReadAsync(deadline.Token);
+        if (sender.Queued != 0 || sender.Credit != default || sender.Ack(0))
+            throw new Exception("Unarmed credit changed stale frame delivery or counters");
+    }
+
+    private static async Task LaneAckValidation()
+    {
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        string lanes = System.Text.Json.JsonSerializer.Serialize(
+            new CouchCoop.MirrorProtocol.Envelopes.AudioLanes(true, false, false), json);
+        if (lanes.Contains("credit")) throw new Exception("Legacy lanes gained a credit key");
+        string ack = System.Text.Json.JsonSerializer.Serialize(new CouchCoop.MirrorProtocol.Envelopes.AudioLaneAck(0), json);
+        if (ack != "{\"frames\":0,\"kind\":\"lane-ack\"}") throw new Exception("Lane acknowledgement wire shape changed");
+        string root = Path.Combine(Path.GetTempPath(), "audio-credit-ws-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var service = new AudioService("unused", () => new FakeBackend(), banksetOverride: new string('a', 32));
+        try
+        {
+            await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root), new MissingAssets(),
+                bindAddress: IPAddress.Loopback, preferredPort: 0, isHeadlessClient: false, injectedAudioService: service);
+            var endpoint = new UriBuilder(await server.StartAsync()) { Scheme = "ws", Path = "/audio" }.Uri;
+            static Task Send(ClientWebSocket socket, string message) =>
+                socket.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, CancellationToken.None);
+            using var socket = new ClientWebSocket();
+            await socket.ConnectAsync(endpoint, CancellationToken.None);
+            const string enable = "{\"kind\":\"lanes\",\"music\":true,\"ambience\":false,\"loops\":false,\"credit\":true}";
+            await Send(socket, enable);
+            await Send(socket, "{\"kind\":\"clock\",\"seq\":8,\"clientPerfMs\":0}");
+            // The fixture's service has no music source, so enabling the lane also yields an asynchronous lane
+            // `unavailable`. Drain both it and the seq 8 echo, in either order, so the acks below start on a quiet socket.
+            bool echoed = false, laneRefused = false;
+            for (int i = 0; i < 32 && !(echoed && laneRefused); i++)
+            {
+                using var frame = System.Text.Json.JsonDocument.Parse(await ReceiveText(socket));
+                var rootFrame = frame.RootElement;
+                if (rootFrame.TryGetProperty("seq", out var seen) && seen.GetInt64() == 8) echoed = true;
+                else if (rootFrame.TryGetProperty("kind", out var kind) && kind.GetString() == "unavailable"
+                    && rootFrame.TryGetProperty("keyId", out var key) && key.GetString() == "") laneRefused = true;
+            }
+            if (!echoed || !laneRefused) throw new Exception("Lane-credit fixture did not settle before the acks");
+            for (int i = 0; i < 5; i++) await Send(socket, ack);
+            await Send(socket, "{\"kind\":\"clock\",\"seq\":9,\"clientPerfMs\":0}");
+            string nextText = await ReceiveText(socket);
+            using (var next = System.Text.Json.JsonDocument.Parse(nextText))
+                if (!next.RootElement.TryGetProperty("seq", out var seq) || seq.GetInt64() != 9)
+                    throw new Exception("Lane acknowledgements produced unsolicited text frames: " + nextText);
+            await Send(socket, "{\"kind\":\"lane-ack\",\"frames\":1}");
+            if (await AwaitClose(socket) != WebSocketCloseStatus.PolicyViolation || socket.CloseStatusDescription != "invalid-audio-ack")
+                throw new Exception("Acknowledgement beyond sent frames was accepted");
+            foreach (string invalid in new[] { "-1", "0.5", "\"0\"", "null", "true", "9007199254740992", "9007199254740993", "9223372036854775808" })
+            {
+                using var invalidSocket = new ClientWebSocket();
+                await invalidSocket.ConnectAsync(endpoint, CancellationToken.None);
+                await Send(invalidSocket, enable);
+                await Send(invalidSocket, "{\"kind\":\"lane-ack\",\"frames\":" + invalid + "}");
+                if (await AwaitClose(invalidSocket) != WebSocketCloseStatus.PolicyViolation || invalidSocket.CloseStatusDescription != "invalid-audio-ack")
+                    throw new Exception("Invalid acknowledgement was accepted: " + invalid);
+            }
+            foreach (string? unarmed in new[] { null, lanes, enable.Replace("\"music\":true", "\"music\":false") })
+            {
+                using var unarmedSocket = new ClientWebSocket();
+                await unarmedSocket.ConnectAsync(endpoint, CancellationToken.None);
+                if (unarmed is not null) await Send(unarmedSocket, unarmed);
+                await Send(unarmedSocket, ack);
+                if (await AwaitClose(unarmedSocket) != WebSocketCloseStatus.PolicyViolation || unarmedSocket.CloseStatusDescription != "invalid-audio-ack")
+                    throw new Exception("Acknowledgement without armed credit was accepted");
+            }
+        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     private static AudioFrame Frame(uint index, ulong due) =>
