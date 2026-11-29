@@ -13,6 +13,7 @@ import { hostUrl } from "@/join/hostBase";
 import { assetVersion } from "@/join/assetVersion";
 import { tmpSfxUrl } from "./audioRoutes";
 import { LANE_STALE_MS } from "./laneStaleness";
+import { decodeAudioFrameView } from "./audioPcm";
 
 const SFX_FOLLOWUP_MAX_AGE_MS = 250;
 const RENDER_RECONNECT_DELAYS_MS = [250, 1000, 4000];
@@ -205,7 +206,6 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
       }
       if (!(frame.flags & 4)) voice.push(frame);
       else { voice.stop(); lanes.delete(lane); laneGainNodes.get(lane)?.disconnect(); laneGainNodes.delete(lane); }
-      keepAlive?.update();
     } else {
       playTakeFrame(frame, connectionId);
     }
@@ -361,7 +361,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
         if (message.kind === "take-ready") reconnectAttempt = 0;
         onRenderMessage(message, renderConnectionId, callbackOrder);
       }, options.WebSocketCtor, undefined, audioDiagnosticsEnabled ? recordDiagnostic : undefined, renderConnectionId, {
-        staleLaneMs: LANE_STALE_MS,
+        decode: decodeAudioFrameView, staleLaneMs: LANE_STALE_MS,
         onClose(code) {
           if (!current()) return;
           render = null;

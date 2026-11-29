@@ -3,6 +3,7 @@ import { createAudioEngine } from "../audioEngine";
 import { createMainAudioEngine, type AudioEngineHandle } from "../mainEngine";
 import type { AudioContextLike } from "../audioUnlock";
 import { FakeContext, FakeSocket } from "./fakes";
+import * as keepAlive from "../keepAlive";
 
 function takeFrame(): ArrayBuffer {
   const bytes = new Uint8Array(36 + 8), d = new DataView(bytes.buffer);
@@ -345,6 +346,34 @@ describe("main audio request dedupe and render reconnect", () => {
     const ready = (socket = render) => socket.emit("message", JSON.stringify({ kind: "take-ready", keyId, streamId: 7, url: `/audio/take/1/b/${keyId}.wav` }));
     return { context, sockets, seat, render, unavailable, fetcher, cue, plays, ready };
   }
+
+  it("updates keep-alive only on lane activity transitions and preserves PCM and lane stop", async () => {
+    const update = vi.fn();
+    const keepAliveSpy = vi.spyOn(keepAlive, "createKeepAlive").mockReturnValue({ update, dispose() {} });
+    try {
+      const { context, render } = await setup();
+      update.mockClear();
+      const block = laneFrame(), data = new DataView(block);
+      const samples = [-32768, 32767, -1, 1, 0, 12345, -23456];
+      for (let i = 0; i < 1024; i++) data.setInt16(36 + i * 2, samples[i % samples.length], true);
+      render.emit("message", block);
+      const buffer = context.sources[0].buffer!;
+      for (let channel = 0; channel < 2; channel++) expect(buffer.getChannelData(channel)).toEqual(
+        Float32Array.from({ length: 512 }, (_, i) => samples[(i * 2 + channel) % samples.length] / 32768));
+      context.currentTime += 512 / 48_000;
+      render.emit("message", laneFrame(1, 1_010_667n));
+      expect(update).toHaveBeenCalledTimes(1);
+      context.sources[0].onended?.(); expect(update).toHaveBeenCalledTimes(1);
+      context.sources[1].onended?.(); expect(update).toHaveBeenCalledTimes(2);
+      render.emit("message", laneFrame(2, 1_021_333n));
+      expect(update).toHaveBeenCalledTimes(3);
+      const stop = laneFrame(3); new DataView(stop).setUint8(6, 4);
+      render.emit("message", stop);
+      expect(context.sources[2].stopped).toBe(true); expect(context.sources).toHaveLength(3);
+      expect(update).toHaveBeenCalledTimes(4);
+      render.emit("message", stop); expect(update).toHaveBeenCalledTimes(4);
+    } finally { engine?.dispose(); keepAliveSpy.mockRestore(); }
+  });
 
   it.each([false, true])("drops stale live blocks and resets the baseline on reconnect (diag: %s)", async diagnostics => {
     const mark = vi.fn();

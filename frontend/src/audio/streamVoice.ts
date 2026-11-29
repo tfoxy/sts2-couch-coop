@@ -18,19 +18,30 @@ export class StreamVoice {
     const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
     for (let i = 0; i < frame.frames; i++) { left[i] = frame.pcm[i * 2] / 32768; right[i] = frame.pcm[i * 2 + 1] / 32768; }
     const source = this.context.createBufferSource(); source.buffer = buffer;
-    const blockGain = this.context.createGain();
+    let blockGain: GainNode | undefined;
     if (decision.dropped > 0 || (this.hasScheduled && (decision.reanchored || frame.blockIndex !== this.lastIndex + 1))) {
+      blockGain = this.context.createGain();
       blockGain.gain.setValueAtTime(0, start);
       blockGain.gain.linearRampToValueAtTime(1, start + 0.005);
       source.disconnect(); source.connect(blockGain); blockGain.connect(this.gain);
     } else source.connect(this.gain);
-    this.sources.add(source); this.onActivity?.();
+    const wasSilent = this.sources.size === 0;
+    this.sources.add(source); if (wasSilent) this.onActivity?.();
     this.hasScheduled = true;
     this.lastIndex = frame.blockIndex;
-    source.onended = () => { this.sources.delete(source); source.disconnect(); blockGain.disconnect(); this.onActivity?.(); };
+    source.onended = () => {
+      const removed = this.sources.delete(source);
+      source.disconnect(); blockGain?.disconnect();
+      if (removed && this.sources.size === 0) this.onActivity?.();
+    };
     source.start(start);
     this.onScheduled?.(frame, decision, start);
   }
-  stop(): void { for (const source of this.sources) { try { source.stop(); } catch { /* already ended */ } source.disconnect(); } this.sources.clear(); this.jitter.reset(); this.hasScheduled = false; this.onActivity?.(); }
+  stop(): void {
+    for (const source of this.sources) { try { source.stop(); } catch { /* already ended */ } source.disconnect(); }
+    const wasActive = this.sources.size > 0;
+    this.sources.clear(); this.jitter.reset(); this.hasScheduled = false;
+    if (wasActive) this.onActivity?.();
+  }
   activeCount(): number { return this.sources.size; }
 }

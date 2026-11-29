@@ -41,6 +41,37 @@ describe("stream voice fades", () => {
     voice.stop();
     voice.push(frame(20));
     for (const ramp of ramps) expect(ramp).not.toHaveBeenCalled();
+    expect(createGain).not.toHaveBeenCalled();
     voice.stop();
+  });
+
+  it("reports activity only when the first source starts or the last source ends", () => {
+    const context = new FakeContext(), activity = vi.fn();
+    const voice = new StreamVoice(context as unknown as AudioContextLike, context.createGain() as unknown as GainNode, activity);
+    voice.push(frame(0));
+    context.currentTime += 512 / 48_000; voice.push(frame(1));
+    expect(activity).toHaveBeenCalledTimes(1);
+    context.sources[0].onended?.();
+    expect(activity).toHaveBeenCalledTimes(1);
+    context.sources[1].onended?.();
+    expect(activity).toHaveBeenCalledTimes(2);
+    context.sources[1].onended?.(); voice.stop();
+    expect(activity).toHaveBeenCalledTimes(2);
+    voice.push(frame(2));
+    expect(activity).toHaveBeenCalledTimes(3);
+    voice.stop(); voice.stop();
+    expect(activity).toHaveBeenCalledTimes(4);
+  });
+
+  it("reports stop once even when source end events arrive later", () => {
+    const context = new FakeContext(), activity = vi.fn();
+    const voice = new StreamVoice(context as unknown as AudioContextLike, context.createGain() as unknown as GainNode, activity);
+    voice.push(frame(0));
+    context.currentTime += 512 / 48_000; voice.push(frame(1));
+    for (const source of context.sources) vi.spyOn(source, "stop").mockImplementation(() => {});
+    voice.stop();
+    expect(voice.activeCount()).toBe(0); expect(activity).toHaveBeenCalledTimes(2);
+    for (const source of context.sources) source.onended?.();
+    expect(activity).toHaveBeenCalledTimes(2);
   });
 });
