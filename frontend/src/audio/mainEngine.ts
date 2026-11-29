@@ -12,6 +12,11 @@ import { installAudioDiagnostics, outputLeadMs } from "./fastTrackProbe";
 import { hostUrl } from "@/join/hostBase";
 import { assetVersion } from "@/join/assetVersion";
 import { tmpSfxUrl } from "./audioRoutes";
+import { LANE_STALE_MS } from "./laneStaleness";
+
+const SFX_FOLLOWUP_MAX_AGE_MS = 250;
+const RENDER_RECONNECT_DELAYS_MS = [250, 1000, 4000];
+const RENDER_FATAL_CLOSE_CODES = new Set([1003, 1007, 1008, 1009]);
 
 let nextAudioConnectionId = 0;
 
@@ -63,7 +68,12 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
   let desiredLanes = { kind: "lanes" as const, music: true, ambience: true, loops: true };
   const tmpsfx = new Map<string, AudioBuffer>();
   let currentSeatUrl = options.seatUrl;
-  let seatEpoch = 0;
+  let seatEpoch = 0, renderGen = 0, reconnectAttempt = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearReconnect = (): void => {
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  };
   const audioDiagnosticsEnabled = !!options.onDiagnostic || new URLSearchParams(globalThis.location?.search ?? "").get("audioDiag") === "1";
   const diagnosticEvents: Array<Record<string, unknown>> = [];
   let diagnosticSeq = 0;
@@ -96,7 +106,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
   });
   if (options.fallback) recordDiagnostic("audio-path-fallback", { ...options.fallback, to: "main" });
 
-  const closeLanes = (): void => { seat?.close(); render?.close(); seat = render = null; };
+  const closeLanes = (): void => { renderGen++; seat?.close(); render?.close(); seat = render = null; };
   const laneGainNodes = new Map<number, GainNode>();
   const updateLaneGains = (): void => {
     if (options.mode === "tmpsfx-only") return;
@@ -159,9 +169,15 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
       if (eventEpoch !== seatEpoch || !running) return;
       if (buffer) { playBuffer(event.keyId, buffer, gain, event.pitch, decoded ? "decoded-cache" : "http-take", event.t, order, connectionId); return; }
       const queued = pendingEvents.get(event.keyId) ?? [];
-      queued.push({ gain, pitch: event.pitch, seatTUs: event.t, requestOrder: order, seatConnectionId: connectionId }); pendingEvents.set(event.keyId, queued.slice(-4));
-      render?.request({ kind: "play", keyId: event.keyId, key: event.key },
-        audioDiagnosticsEnabled ? { seatTUs: event.t, requestOrder: order } : undefined);
+      const params = { gain, pitch: event.pitch, seatTUs: event.t, requestOrder: order,
+        seatConnectionId: connectionId, queuedAtMs: performance.now() };
+      if (queued.length === 0) queued.push(params); else queued[1] = params;
+      pendingEvents.set(event.keyId, queued);
+      if (!inFlight.has(event.keyId)) {
+        inFlight.add(event.keyId);
+        render?.request({ kind: "play", keyId: event.keyId, key: event.key },
+          audioDiagnosticsEnabled ? { seatTUs: event.t, requestOrder: order } : undefined);
+      }
     }
   };
   const onFrame = (frame: AudioFrame, connectionId: number, callbackOrder?: number): void => {
@@ -196,7 +212,8 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
   };
   interface TakeStream { keyId: string; gain: number; pitch: number; seatTUs: number; requestOrder: number; seatConnectionId: number; frames: AudioFrame[]; gainNode: GainNode; sources: Set<AudioBufferSourceNode>; nextAt: number; voice: VoiceRecord; finished: boolean; ready: boolean; }
   const takeStreams = new Map<number, TakeStream>();
-  const pendingEvents = new Map<string, Array<{ gain: number; pitch: number; seatTUs: number; requestOrder: number; seatConnectionId: number }>>();
+  const pendingEvents = new Map<string, Array<{ gain: number; pitch: number; seatTUs: number; requestOrder: number; seatConnectionId: number; queuedAtMs: number }>>();
+  const inFlight = new Set<string>();
   const fallbackStarted = new Set<number>();
   const playTakeFrame = (frame: AudioFrame, connectionId: number): void => {
     if (!context) return;
@@ -249,10 +266,12 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
       hostReceiveUs: message.hostUs, hostSendUs: message.sentUs,
       clientReceivePerfMs: performance.now()
     });
-    else if (message.kind === "hello") { bankset = message.bankset; void store?.warm(options.indexUrl); render?.request(desiredLanes); }
+    else if (message.kind === "hello") {
+      if (bankset && message.bankset && message.bankset !== bankset) rebuildStore();
+      bankset = message.bankset; void store?.warm(options.indexUrl); render?.request(desiredLanes);
+    }
     else if (message.kind === "take-start") {
-      const queued = pendingEvents.get(message.keyId) ?? [], params = queued.shift();
-      if (queued.length) pendingEvents.set(message.keyId, queued); else pendingEvents.delete(message.keyId);
+      const params = pendingEvents.get(message.keyId)?.[0];
       if (!params || !context) return;
       const gainNode = context.createGain(); gainNode.gain.value = params.gain; gainNode.connect(context.destination);
       const stream = { keyId: message.keyId, gain: params.gain, pitch: params.pitch, seatTUs: params.seatTUs,
@@ -272,67 +291,117 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
         url: message.url, streamTracked: !!stream, streamFrames: stream?.frames.length ?? 0,
         pendingCount: pendingEvents.get(message.keyId)?.length ?? 0, seatEpoch, running });
       if (store?.setUrl(message.keyId, hostUrl(message.url))) scheduleCacheFill();
-      if (stream) { stream.ready = true; if (stream.finished && stream.sources.size === 0) takeStreams.delete(message.streamId); return; }
-      const queued = pendingEvents.get(message.keyId) ?? [], params = queued.shift();
-      if (queued.length) pendingEvents.set(message.keyId, queued); else pendingEvents.delete(message.keyId);
-      if (!params) { recordDiagnostic("take-ready-no-pending", { keyId: message.keyId, streamId: message.streamId }); return; }
-      fallbackStarted.add(message.streamId);
-      const readyEpoch = seatEpoch;
+      const queued = pendingEvents.get(message.keyId) ?? [];
+      pendingEvents.delete(message.keyId); inFlight.delete(message.keyId);
+      if (stream) { stream.ready = true; if (stream.finished && stream.sources.size === 0) takeStreams.delete(message.streamId); }
+      const head = stream ? undefined : queued[0], followup = queued[1];
+      const freshFollowup = followup && performance.now() - followup.queuedAtMs <= SFX_FOLLOWUP_MAX_AGE_MS ? followup : undefined;
+      if (!head && !freshFollowup) {
+        if (!stream) recordDiagnostic("take-ready-no-pending", { keyId: message.keyId, streamId: message.streamId });
+        return;
+      }
+      if (!stream) fallbackStarted.add(message.streamId);
+      const readyEpoch = seatEpoch, readyGen = renderGen;
       void store?.get(message.keyId, seatWorkAbort.signal, "take-ready").then(buffer => {
         recordDiagnostic("take-ready-get-result", { keyId: message.keyId, streamId: message.streamId,
           decoded: !!buffer, readyEpoch, seatEpoch, running });
-        if (buffer && readyEpoch === seatEpoch && running)
+        if (!buffer || readyEpoch !== seatEpoch || readyGen !== renderGen || !running) return;
+        for (const params of [head, freshFollowup]) {
+          if (!params || (params === freshFollowup && performance.now() - params.queuedAtMs > SFX_FOLLOWUP_MAX_AGE_MS)) continue;
           playBuffer(message.keyId, buffer, params.gain, params.pitch, "http-take", params.seatTUs,
             params.requestOrder, params.seatConnectionId);
+        }
       });
-    } else if (message.kind === "unavailable") pendingEvents.delete(message.keyId);
+    } else if (message.kind === "unavailable") { pendingEvents.delete(message.keyId); inFlight.delete(message.keyId); }
   };
 
-  const openLanes = (): void => {
+  const resetRenderPlayback = (): void => {
+    for (const lane of lanes.values()) lane.stop();
+    lanes.clear(); for (const node of laneGainNodes.values()) node.disconnect(); laneGainNodes.clear();
+    for (const stream of takeStreams.values()) {
+      voices.remove(stream.voice);
+      for (const source of stream.sources) { try { source.stop(); } catch { /* ended */ } }
+      stream.gainNode.disconnect();
+    }
+    takeStreams.clear(); pendingEvents.clear(); inFlight.clear(); fallbackStarted.clear();
+    keepAlive?.update();
+  };
+  const rebuildStore = (): void => {
+    if (!context) return;
+    if (cacheFillTimer !== null) clearTimeout(cacheFillTimer); cacheFillTimer = null;
+    cacheFillAbort?.abort(); cacheFillAbort = new AbortController();
+    store = new TakeStore(context, options.fetcher ?? fetch, recordDiagnostic);
+    const currentStore = store;
+    void store.warm(options.indexUrl).then(() => {
+      if (running && currentStore === store) scheduleCacheFill();
+    });
+  };
+  const openSeat = (): void => {
     const epoch = seatEpoch;
     const seatConnectionId = ++nextAudioConnectionId;
-    const renderConnectionId = ++nextAudioConnectionId;
     seat = openSeatAudioLane(currentSeatUrl, (event, callbackOrder) => {
       if (epoch === seatEpoch) void onSeatEvent(event, seatConnectionId, callbackOrder);
     }, options.WebSocketCtor, audioDiagnosticsEnabled ? recordDiagnostic : undefined, seatConnectionId);
+  };
+  const openRender = (): void => {
     if (options.mode === "tmpsfx-only") return;
+    const epoch = seatEpoch, generation = ++renderGen;
+    render?.close(); resetRenderPlayback();
+    const renderConnectionId = ++nextAudioConnectionId;
+    let binaryFrames = 0;
+    const current = (): boolean => epoch === seatEpoch && generation === renderGen && running;
     render = openRenderLane(options.renderUrl,
-      (frame, callbackOrder) => { if (epoch === seatEpoch) onFrame(frame, renderConnectionId, callbackOrder); },
-      (message, callbackOrder) => { if (epoch === seatEpoch) onRenderMessage(message, renderConnectionId, callbackOrder); },
-      options.WebSocketCtor, () => {
-        if (epoch === seatEpoch) { options.onUnavailable?.(); stop(); }
-      }, audioDiagnosticsEnabled ? recordDiagnostic : undefined, renderConnectionId);
+      (frame, callbackOrder) => {
+        if (!current()) return;
+        if (++binaryFrames === 256) reconnectAttempt = 0;
+        onFrame(frame, renderConnectionId, callbackOrder);
+      },
+      (message, callbackOrder) => {
+        if (!current()) return;
+        if (message.kind === "take-ready") reconnectAttempt = 0;
+        onRenderMessage(message, renderConnectionId, callbackOrder);
+      }, options.WebSocketCtor, undefined, audioDiagnosticsEnabled ? recordDiagnostic : undefined, renderConnectionId, {
+        staleLaneMs: LANE_STALE_MS,
+        onClose(code) {
+          if (!current()) return;
+          render = null;
+          if (RENDER_FATAL_CLOSE_CODES.has(code) || reconnectAttempt === RENDER_RECONNECT_DELAYS_MS.length) {
+            options.onUnavailable?.(); stop(); return;
+          }
+          if (reconnectTimer !== null) return;
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            if (current() && (typeof document === "undefined" || document.visibilityState === "visible")) openRender();
+          }, RENDER_RECONNECT_DELAYS_MS[reconnectAttempt++]);
+        }
+      });
     render.request(desiredLanes);
   };
   const start = (): void => {
+    clearReconnect();
     if (disposed || !context || context.state !== "running" ||
         (typeof document !== "undefined" && document.visibilityState !== "visible")) return;
-    seatEpoch++;
+    seatEpoch++; reconnectAttempt = 0; bankset = "";
     if (seatWorkAbort.signal.aborted) seatWorkAbort = new AbortController();
-    running = true; closeLanes(); lanes.clear(); laneGainNodes.clear();
+    running = true; closeLanes();
     keepAlive?.dispose();
     keepAlive = createKeepAlive(context as unknown as AudioContext, () => voices.count() === 0 && [...lanes.values()].every(lane => lane.activeCount() === 0));
-    if (options.mode !== "tmpsfx-only") {
-      store = new TakeStore(context, options.fetcher ?? fetch, recordDiagnostic);
-      cacheFillAbort = new AbortController();
-      const currentStore = store;
-      void store.warm(options.indexUrl).then(() => {
-        if (running && currentStore === store) scheduleCacheFill();
-      });
-    }
+    if (options.mode !== "tmpsfx-only") rebuildStore();
     desiredLanes = { kind: "lanes", music: volumesKnown && laneGain(volumes, "music") > 0, ambience: volumesKnown && laneGain(volumes, "ambience") > 0, loops: volumesKnown && laneGain(volumes, "loops") > 0 };
-    openLanes();
+    openSeat(); openRender();
   };
   const stop = (): void => {
+    clearReconnect();
     seatEpoch++;
     running = false; keepAlive?.dispose(); keepAlive = null;
     if (cacheFillTimer !== null) clearTimeout(cacheFillTimer); cacheFillTimer = null;
     cacheFillAbort?.abort(); cacheFillAbort = null;
     seatWorkAbort.abort();
     closeLanes(); voices.stopAll();
-    for (const lane of lanes.values()) lane.stop(); lanes.clear(); laneGainNodes.clear();
+    for (const lane of lanes.values()) lane.stop(); lanes.clear();
+    for (const node of laneGainNodes.values()) node.disconnect(); laneGainNodes.clear();
     for (const stream of takeStreams.values()) { for (const source of stream.sources) { try { source.stop(); } catch { /* ended */ } } stream.gainNode.disconnect(); }
-    takeStreams.clear(); pendingEvents.clear(); fallbackStarted.clear();
+    takeStreams.clear(); pendingEvents.clear(); inFlight.clear(); fallbackStarted.clear();
     if (!options.context && context?.state === "running") void context.suspend();
   };
   const resetSeatPlayback = (): void => {
@@ -341,7 +410,7 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
       for (const source of stream.sources) { try { source.stop(); } catch { /* already ended */ } }
       stream.gainNode.disconnect();
     }
-    takeStreams.clear(); pendingEvents.clear(); fallbackStarted.clear();
+    takeStreams.clear(); pendingEvents.clear(); inFlight.clear(); fallbackStarted.clear();
     for (const lane of lanes.values()) lane.stop();
     lanes.clear(); for (const node of laneGainNodes.values()) node.disconnect(); laneGainNodes.clear();
     keepAlive?.update();
@@ -360,14 +429,15 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
       recordDiagnostic("context-unlocked", { state: unlocked.state }); return true;
     }, start,
     setSeatUrl(url) {
+      clearReconnect();
       if (url === currentSeatUrl) return;
-      seatEpoch++;
+      seatEpoch++; reconnectAttempt = 0;
       seatWorkAbort.abort(); seatWorkAbort = new AbortController();
       resetSeatPlayback();
       currentSeatUrl = url; volumes = { ...DEFAULT_SEAT_VOLUMES }; volumesKnown = false;
       if (running && context?.state === "running") {
         closeLanes();
-        openLanes();
+        openSeat(); openRender();
         updateLaneGains();
       }
     },

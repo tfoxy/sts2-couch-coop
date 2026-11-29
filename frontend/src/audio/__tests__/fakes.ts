@@ -44,7 +44,7 @@ export class FakeSocket {
   close(): void { this.readyState = 3; }
   emit(type: string, data?: unknown): void {
     if (type === "open") this.readyState = 1;
-    for (const fn of this.listeners.get(type) ?? []) fn({ data } as MessageEvent);
+    for (const fn of this.listeners.get(type) ?? []) fn((type === "close" ? { code: 1006, reason: "", ...(data as object) } : { data }) as MessageEvent);
   }
 }
 

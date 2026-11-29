@@ -1,6 +1,7 @@
 import { hostWebSocketCtor } from "@/tunnel/hostTunnel";
-import { decodeAudioFrame, type AudioFrame, type RenderInbound, type RenderOutbound } from "./audioWire";
+import { AUDIO_HEADER_BYTES, decodeAudioFrame, type AudioFrame, type RenderInbound, type RenderOutbound } from "./audioWire";
 import type { AudioLaneMark } from "./seatAudioLane";
+import { LaneStaleness } from "./laneStaleness";
 
 export interface PlayRequestMark { seatTUs: number; requestOrder: number; }
 export interface RenderLaneHandle { request(message: RenderInbound, correlation?: PlayRequestMark): void; probeClock(): void; close(): void; }
@@ -12,6 +13,8 @@ export interface RenderLaneHandle { request(message: RenderInbound, correlation?
 export interface RenderLaneOptions<F extends AudioFrame> {
   decode?: (data: ArrayBuffer) => F;
   now?: () => number;
+  onClose?: (code: number, reason: string) => void;
+  staleLaneMs?: number;
 }
 export function openRenderLane<F extends AudioFrame = AudioFrame>(url: string, onFrame: (frame: F, callbackOrder?: number) => void,
   onMessage: (message: RenderOutbound, callbackOrder?: number) => void, WebSocketCtor: typeof WebSocket = hostWebSocketCtor(),
@@ -24,6 +27,8 @@ export function openRenderLane<F extends AudioFrame = AudioFrame>(url: string, o
   let closed = false;
   let clockSeq = 0;
   let callbackOrder = 0;
+  const staleness = new LaneStaleness();
+  let kept = 0, dropped = 0, dropRun = 0, maxLateMs = 0;
   const flush = (): void => {
     if (closed || socket.readyState !== WebSocketCtor.OPEN) return;
     for (const message of queue.splice(0)) {
@@ -41,11 +46,15 @@ export function openRenderLane<F extends AudioFrame = AudioFrame>(url: string, o
     flush();
     for (let i = 0; i < 8; i++) probeClock();
   });
-  socket.addEventListener("error", () => { if (!closed) onUnavailable?.(); });
-  socket.addEventListener("close", () => { if (!closed) onUnavailable?.(); });
+  socket.addEventListener("error", () => { if (!closed && !laneOptions.onClose) onUnavailable?.(); });
+  socket.addEventListener("close", event => {
+    if (closed) return;
+    if (laneOptions.onClose) { closed = true; queue.length = 0; laneOptions.onClose(event.code, event.reason); }
+    else onUnavailable?.();
+  });
   socket.addEventListener("message", event => {
     if (closed) return;
-    const entryMs = mark ? now() : 0;
+    const entryMs = mark || laneOptions.staleLaneMs !== undefined ? now() : 0;
     const order = mark ? ++callbackOrder : 0;
     const binary = event.data instanceof ArrayBuffer;
     const sampled = !mark || !binary || event.data.byteLength < 16 || (() => {
@@ -56,6 +65,22 @@ export function openRenderLane<F extends AudioFrame = AudioFrame>(url: string, o
       payloadKind: binary ? "frame" : "control" });
     if (binary) {
       try {
+        if (laneOptions.staleLaneMs !== undefined && event.data.byteLength >= AUDIO_HEADER_BYTES) {
+          const header = new DataView(event.data as ArrayBuffer);
+          if (header.getUint8(5) === 2) {
+            const lateMs = header.getUint8(6) & 4 ? 0 : staleness.lateness(entryMs, header.getBigUint64(20, true));
+            if (lateMs > laneOptions.staleLaneMs) {
+              dropped++; dropRun++; maxLateMs = Math.max(maxLateMs, lateMs);
+              return;
+            }
+            kept++;
+            if (dropRun > 0) {
+              mark?.("lane-stale-drop", { lane: header.getUint8(7), block: header.getUint32(12, true),
+                count: dropRun, maxLateMs, kept, dropped });
+              dropRun = 0; maxLateMs = 0;
+            }
+          }
+        }
         const frame = decode(event.data);
         if (mark && sampled)
           mark("render-frame-decoded", { connectionId, callbackOrder: order, kind: frame.kind,

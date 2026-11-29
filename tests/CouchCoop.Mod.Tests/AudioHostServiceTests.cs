@@ -19,6 +19,8 @@ internal static class AudioHostServiceTests
         await RouteHeadersAndRefusals();
         await AudioOffHasNoRoutes();
         await RenderLaneValidationAndDedup();
+        await PlayOverloadRefusesWithoutClosing();
+        await PolicyCloseIsLastFrame();
         await ProgressiveFirstBlock();
         await ProgressiveFirstBlockOverSocket();
         await DisconnectedListenerDoesNotAbortSharedTake();
@@ -310,6 +312,124 @@ internal static class AudioHostServiceTests
         public void Dispose() { }
     }
 
+    private static async Task PlayOverloadRefusesWithoutClosing()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "audio-overload-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var release = new ManualResetEventSlim();
+        using var service = new AudioService("unused", () => new BlockingBackend(release), banksetOverride: new string('a', 32));
+        try
+        {
+            await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root), new MissingAssets(),
+                bindAddress: IPAddress.Loopback, preferredPort: 0, isHeadlessClient: false, injectedAudioService: service);
+            var endpoint = new UriBuilder(await server.StartAsync()) { Scheme = "ws", Path = "/audio" }.Uri;
+            using var socket = new ClientWebSocket();
+            await socket.ConnectAsync(endpoint, CancellationToken.None);
+            string refusedId = "";
+            for (int i = 0; i < 9; i++)
+            {
+                string key = $"event:/sfx/overload_{i}";
+                refusedId = SoundKey.Id(key);
+                byte[] play = Encoding.UTF8.GetBytes($"{{\"kind\":\"play\",\"keyId\":\"{refusedId}\",\"key\":\"{key}\"}}");
+                await socket.SendAsync(play, WebSocketMessageType.Text, true, CancellationToken.None);
+            }
+            using var unavailable = await AwaitUnavailable(socket);
+            if (unavailable.RootElement.GetProperty("keyId").GetString() != refusedId ||
+                unavailable.RootElement.GetProperty("reason").GetString() != "audio-play-capacity" ||
+                socket.State != WebSocketState.Open)
+                throw new Exception("Play overload did not refuse only the ninth key on an open socket");
+            await socket.SendAsync("{\"kind\":\"clock\",\"seq\":7,\"clientPerfMs\":123}"u8.ToArray(),
+                WebSocketMessageType.Text, true, CancellationToken.None);
+            using var clock = await AwaitClock(socket, 7);
+            if (socket.State != WebSocketState.Open) throw new Exception("Play overload closed the audio socket");
+            release.Set();
+        }
+        finally { release.Set(); Directory.Delete(root, recursive: true); }
+    }
+
+    private static async Task PolicyCloseIsLastFrame()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "audio-close-order-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var release = new ManualResetEventSlim();
+        using var service = new AudioService("unused", () => new BlockingBackend(release, 64), banksetOverride: new string('a', 32));
+        try
+        {
+            await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root), new MissingAssets(),
+                bindAddress: IPAddress.Loopback, preferredPort: 0, isHeadlessClient: false, injectedAudioService: service);
+            Uri address = await server.StartAsync();
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, address.Port);
+            await using var stream = client.GetStream();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("GET /audio HTTP/1.1\r\nHost: localhost\r\n" +
+                "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"), deadline.Token);
+            string headers = "";
+            byte[] one = new byte[1];
+            while (!headers.EndsWith("\r\n\r\n"))
+            {
+                await stream.ReadExactlyAsync(one, deadline.Token);
+                headers += (char)one[0];
+            }
+            if (!headers.StartsWith("HTTP/1.1 101")) throw new Exception("Audio upgrade failed");
+            string key = "event:/sfx/close_order", id = SoundKey.Id(key);
+            await WriteClientFrame(stream, 1, Encoding.UTF8.GetBytes($"{{\"kind\":\"play\",\"keyId\":\"{id}\",\"key\":\"{key}\"}}"), deadline.Token);
+            bool streaming = false;
+            while (await ReadServerFrame(stream, deadline.Token) is { } first)
+            {
+                if (first.Opcode == 2) { streaming = true; break; }
+            }
+            if (!streaming) throw new Exception("Take did not start streaming before policy close");
+            release.Set();
+            await WriteClientFrame(stream, 2, [0], deadline.Token);
+            bool closed = false;
+            int binaryFrames = 1;
+            while (await ReadServerFrame(stream, deadline.Token) is { } frame)
+            {
+                if (closed && frame.Opcode != 8) throw new Exception("Audio data followed the policy close frame");
+                if (frame.Opcode == 8)
+                {
+                    if (System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(frame.Payload) != 1008)
+                        throw new Exception("Expected policy close status");
+                    closed = true;
+                    // Complete the handshake so an implementation waiting for it can tear down too.
+                    try { await WriteClientFrame(stream, 8, frame.Payload, deadline.Token); }
+                    catch (IOException) { /* server already closed its output */ }
+                }
+                else if (frame.Opcode == 2) binaryFrames++;
+            }
+            if (!closed || binaryFrames == 0) throw new Exception("Expected a streaming take and policy close");
+        }
+        finally { release.Set(); Directory.Delete(root, recursive: true); }
+    }
+
+    private static async Task WriteClientFrame(Stream stream, byte opcode, byte[] payload, CancellationToken token)
+    {
+        byte[] bytes = new byte[6 + payload.Length];
+        bytes[0] = (byte)(0x80 | opcode); bytes[1] = (byte)(0x80 | payload.Length);
+        payload.CopyTo(bytes, 6);
+        await stream.WriteAsync(bytes, token);
+    }
+
+    private static async Task<(int Opcode, byte[] Payload)?> ReadServerFrame(Stream stream, CancellationToken token)
+    {
+        byte[] header = new byte[2];
+        if (await stream.ReadAsync(header.AsMemory(0, 1), token) == 0) return null;
+        await stream.ReadExactlyAsync(header.AsMemory(1), token);
+        int length = header[1] & 0x7f;
+        if (length == 126)
+        {
+            byte[] extended = new byte[2];
+            await stream.ReadExactlyAsync(extended, token);
+            length = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(extended);
+        }
+        if (length == 127 || (header[1] & 0x80) != 0) throw new Exception("Unexpected server frame header");
+        byte[] payload = new byte[length];
+        await stream.ReadExactlyAsync(payload, token);
+        return (header[0] & 0xf, payload);
+    }
+
     private static async Task ProgressiveFirstBlock()
     {
         using var release = new ManualResetEventSlim();
@@ -332,14 +452,14 @@ internal static class AudioHostServiceTests
         finally { release.Set(); }
     }
 
-    private sealed class BlockingBackend(ManualResetEventSlim release) : IFmodRenderBackend
+    private sealed class BlockingBackend(ManualResetEventSlim release, int blocks = 2) : IFmodRenderBackend
     {
         public TakeResult Render(TakeRequest request, IAudioBlockSink sink)
         {
             sink.OnBlock(new byte[512 * 4], 0, false);
             if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Progressive render release timed out");
-            sink.OnBlock(new byte[512 * 4], 1, true);
-            return new TakeResult(request.KeyId, 1024, 100, 0, 0, 0, false);
+            for (int i = 1; i < blocks; i++) sink.OnBlock(new byte[512 * 4], i, i == blocks - 1);
+            return new TakeResult(request.KeyId, blocks * 512, 100, 0, 0, 0, false);
         }
         public void Dispose() { }
     }

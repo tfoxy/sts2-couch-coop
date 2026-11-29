@@ -16,6 +16,7 @@ internal static class AudioRenderLaneConnection
     internal const int MaxInboundBytes = 1024;
     internal const int RatePerSecond = 64;
     internal const int Burst = 128;
+    internal const int MaxOutstandingPlays = 8;
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
     internal static async Task AcceptAsync(Stream stream, CouchCoopHttpRequest request, AudioService audio, CancellationToken token)
@@ -35,6 +36,7 @@ internal static class AudioRenderLaneConnection
         long connectionId = AudioDiagnostics.ConnectionId();
         using var sendGate = new SemaphoreSlim(1, 1);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        int closing = 0;
         async Task Send(byte[] bytes, WebSocketMessageType type, CancellationToken ct)
         {
             AudioFrame frame = default;
@@ -53,6 +55,7 @@ internal static class AudioRenderLaneConnection
             Mark("gate-acquire");
             try
             {
+                if (Volatile.Read(ref closing) != 0) return;
                 Mark("render-send-start");
                 await socket.SendAsync(bytes.AsMemory(), type, true, ct).ConfigureAwait(false);
                 Mark("render-send-done");
@@ -61,11 +64,13 @@ internal static class AudioRenderLaneConnection
         }
         Task SendControl(object message, CancellationToken ct) => Send(JsonSerializer.SerializeToUtf8Bytes(message,
             message.GetType(), WireJson), WebSocketMessageType.Text, ct);
-        async Task SendClock(ulong hostUs, long? seq, double? clientPerfMs, CancellationToken ct)
+        async Task SendClock(ulong hostUs, long? seq, double? clientPerfMs, CancellationToken ct, bool wait = true)
         {
-            await sendGate.WaitAsync(ct).ConfigureAwait(false);
+            if (wait) await sendGate.WaitAsync(ct).ConfigureAwait(false);
+            else if (!sendGate.Wait(0)) return;
             try
             {
+                if (Volatile.Read(ref closing) != 0) return;
                 ulong sentUs = DeadlineSender.HostMicroseconds();
                 byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new AudioClock(hostUs, sentUs, seq, clientPerfMs),
                     WireJson);
@@ -99,6 +104,18 @@ internal static class AudioRenderLaneConnection
                 else if (lanes.Remove(lane, out var old)) old.Dispose();
             }
         }
+        async Task CloseAsync(string reason)
+        {
+            Volatile.Write(ref closing, 1);
+            lock (lanes)
+            {
+                foreach (var lane in lanes.Values) lane.Dispose();
+                lanes.Clear();
+            }
+            await sendGate.WaitAsync(stop.Token).ConfigureAwait(false);
+            try { await socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, reason, CancellationToken.None).ConfigureAwait(false); }
+            finally { sendGate.Release(); }
+        }
         void OnStreamFailed(string reason)
         {
             _ = Task.Run(async () =>
@@ -124,14 +141,14 @@ internal static class AudioRenderLaneConnection
                 ulong receivedUs = DeadlineSender.HostMicroseconds();
                 if (result.MessageType == WebSocketMessageType.Close) break;
                 if (result.MessageType != WebSocketMessageType.Text || !result.EndOfMessage || result.Count > MaxInboundBytes)
-                { await ClosePolicy(socket, "invalid-audio-message"); break; }
+                { await CloseAsync("invalid-audio-message"); break; }
                 ulong current = receivedUs;
                 tokens = Math.Min(Burst, tokens + (current - last) * (RatePerSecond / 1_000_000d)); last = current;
-                if (tokens < 1) { await ClosePolicy(socket, "audio-rate-limit"); break; }
+                if (tokens < 1) { await CloseAsync("audio-rate-limit"); break; }
                 tokens--;
                 using var document = JsonDocument.Parse(buffer.AsMemory(0, result.Count));
                 var root = document.RootElement;
-                if (!root.TryGetProperty("kind", out var kind)) { await ClosePolicy(socket, "invalid-audio-message"); break; }
+                if (!root.TryGetProperty("kind", out var kind)) { await CloseAsync("invalid-audio-message"); break; }
                 switch (kind.GetString())
                 {
                     case "clock":
@@ -141,7 +158,7 @@ internal static class AudioRenderLaneConnection
                             !root.TryGetProperty("clientPerfMs", out var clientPerf) ||
                             !clientPerf.TryGetDouble(out double clientPerfMs) ||
                             !double.IsFinite(clientPerfMs) || clientPerfMs < 0)
-                        { await ClosePolicy(socket, "invalid-audio-clock"); return; }
+                        { await CloseAsync("invalid-audio-clock"); return; }
                         await SendClock(receivedUs, seq, clientPerfMs, stop.Token).ConfigureAwait(false);
                         continue;
                     }
@@ -150,7 +167,7 @@ internal static class AudioRenderLaneConnection
                         string? keyId = root.GetProperty("keyId").GetString();
                         string? key = root.GetProperty("key").GetString();
                         if (keyId is null || key is null || !SoundKey.IsId(keyId) || SoundKey.Id(key) != keyId)
-                        { await ClosePolicy(socket, "invalid-sound-key"); return; }
+                        { await CloseAsync("invalid-sound-key"); return; }
                         if (!AudioService.TryParseKey(key, out string path, out _) ||
                             path.StartsWith("event:/music", StringComparison.OrdinalIgnoreCase) ||
                             path.StartsWith("event:/ambience", StringComparison.OrdinalIgnoreCase))
@@ -167,8 +184,15 @@ internal static class AudioRenderLaneConnection
                             AudioDiagnostics.Trace(new AudioDiagnostics.Mark("request-parse", AudioDiagnostics.NowUs(),
                                 Conn: connectionId, KeyId: keyId, Stream: id, Order: order));
                         }
-                        if (Interlocked.Increment(ref outstanding) > 8)
-                        { Interlocked.Decrement(ref outstanding); await ClosePolicy(socket, "audio-play-capacity"); return; }
+                        if (Interlocked.Increment(ref outstanding) > MaxOutstandingPlays)
+                        {
+                            Interlocked.Decrement(ref outstanding);
+                            if (AudioDiagnostics.Enabled)
+                                AudioDiagnostics.Trace(new AudioDiagnostics.Mark("request-refused", AudioDiagnostics.NowUs(),
+                                    Conn: connectionId, KeyId: keyId, Stream: id, Order: order));
+                            await SendControl(new AudioUnavailable(keyId, "audio-play-capacity"), stop.Token).ConfigureAwait(false);
+                            break;
+                        }
                         _ = DeliverTakeAsync(audio, keyId, key, id, connectionId, order, sender, SendControl, stop.Token)
                             .ContinueWith(_ => Interlocked.Decrement(ref outstanding), TaskScheduler.Default);
                         break;
@@ -185,9 +209,9 @@ internal static class AudioRenderLaneConnection
                             await SendControl(new AudioUnavailable("", "stream-unavailable"), stop.Token).ConfigureAwait(false);
                         }
                         break;
-                    default: await ClosePolicy(socket, "invalid-audio-message"); return;
+                    default: await CloseAsync("invalid-audio-message"); return;
                 }
-                await SendClock(receivedUs, null, null, stop.Token).ConfigureAwait(false);
+                await SendClock(receivedUs, null, null, stop.Token, wait: false).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is WebSocketException or IOException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException) { }
@@ -236,7 +260,4 @@ internal static class AudioRenderLaneConnection
         catch (Exception) when (!token.IsCancellationRequested)
         { await control(new AudioUnavailable(keyId, "render-failed"), token).ConfigureAwait(false); }
     }
-
-    private static Task ClosePolicy(WebSocket socket, string reason)
-        => socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, reason, CancellationToken.None);
 }
