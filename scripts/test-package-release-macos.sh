@@ -65,7 +65,8 @@ mkdir -p "$out"
 case "$target" in
   linux) printf 'module\n' > "$out/libgrc_fmod.so" ;;
   windows) printf 'module\n' > "$out/grc_fmod.dll" ;;
-  macos) cp "$4/libgrc_fmod.dylib" "$out/" ;;
+  macos) [[ -s "$4/libgrc_fmod.dylib" ]] || { echo 'render capture: macos bundle is missing libgrc_fmod.dylib' >&2; exit 1; }
+         cp "$4/libgrc_fmod.dylib" "$out/" ;;
 esac
 SHBUILD
 chmod +x "$scratch/couch/scripts/build-render-capture.sh"
@@ -125,6 +126,17 @@ run_reject fmod-import 'package-release: windows FMOD host module import check f
   bash -euo pipefail -c "$(declare -f run_captures); run_captures"
 grep -Fq 'fixture import failure' "$scratch/fmod-import.log"
 run_captures >/dev/null
+# Once the GSW checkout ships the module's builder, a macOS bundle without the module fails closed.
+fmod_builder="$source_parent/godot-scene-web/experiments/render-stream/scripts/build-fmod-bundle.sh"
+printf '#!/usr/bin/env bash\n' > "$fmod_builder"
+mv "$scratch/bundle/libgrc_fmod.dylib" "$scratch/libgrc_fmod.dylib.kept"
+run_reject fmod-macos-required 'macos bundle is missing libgrc_fmod.dylib' \
+  bash -euo pipefail -c "$(declare -f run_captures); run_captures"
+! grep -Fq 'falls back' "$scratch/fmod-macos-required.log"
+mv "$scratch/libgrc_fmod.dylib.kept" "$scratch/bundle/libgrc_fmod.dylib"
+run_captures >/dev/null
+cmp "$scratch/bundle/libgrc_fmod.dylib" "$scratch/couch/.sts2/render-capture/macos/libgrc_fmod.dylib"
+rm "$fmod_builder"
 # The staging loop must copy the module but leave its build metadata behind.
 awk '/^for target in "\$\{capture_targets\[@\]\}"/ { selected = 1 }
   selected && /^$/ { exit }
@@ -158,4 +170,4 @@ printf '# No licence paragraph\n' > "$capture_license_source/fmod/README.md"
 run_reject missing-notice 'licence paragraph is missing' bash -euo pipefail -c \
   'capture_license_source="$1"; license_dir="$2"; source "$3"' \
   fixture "$capture_license_source" "$license_dir" "$scratch/notice.sh"
-echo 'test-package-release-macos: 17 cases passed'
+echo 'test-package-release-macos: 18 cases passed'

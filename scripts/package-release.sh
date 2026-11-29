@@ -312,8 +312,10 @@ for manifest in experiments/render-stream/web/gsw-rs/Cargo.toml experiments/rend
 done
 COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-stream-client.sh"
 capture_targets=(linux windows)
-# Flip to 1 once GSW's macOS bundle builds the optional host module.
+# The release workflows build the optional host module into the macOS bundle whenever the GSW checkout ships
+# its builder, so from then on a bundle without it is an error rather than a legacy-audio fallback.
 macos_fmod_required=0
+[[ ! -f "$source_parent/godot-scene-web/experiments/render-stream/scripts/build-fmod-bundle.sh" ]] || macos_fmod_required=1
 if [[ -n "$macos_capture_dir" ]]; then
   capture_targets+=(macos)
   COUCHCOOP_STREAM_AUDIO= COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target macos --from "$macos_capture_dir"

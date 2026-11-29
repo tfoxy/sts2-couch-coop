@@ -93,11 +93,20 @@ jobs:
           bash ../godot-scene-web/experiments/render-stream/scripts/build-capture.sh --target macos
           bash ../godot-scene-web/experiments/render-stream/scripts/build-rs-net.sh --target macos
           bundle=../godot-scene-web/experiments/render-stream/capture/build/macos/bundle
+          files=(librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt)
           mkdir -p ../macos-capture
-          for name in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt; do
+          for name in "${files[@]}"; do
             cp "$bundle/$name" ../macos-capture/
           done
-          (cd ../macos-capture && shasum -a 256 librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt > SHA256SUMS)
+          # The optional FMOD host module ships once the pinned checkout can build it; package-release.sh then
+          # requires it instead of falling back to legacy audio on macOS.
+          fmod_builder=../godot-scene-web/experiments/render-stream/scripts/build-fmod-bundle.sh
+          if [[ -f "$fmod_builder" ]]; then
+            bash "$fmod_builder" --target macos --out ../macos-fmod
+            cp ../macos-fmod/libgrc_fmod.dylib ../macos-capture/
+            files+=(libgrc_fmod.dylib)
+          fi
+          (cd ../macos-capture && shasum -a 256 "${files[@]}" > SHA256SUMS)
 
       - name: Upload the macOS capture with checksums
         timeout-minutes: 5
@@ -176,10 +185,12 @@ jobs:
           set -euo pipefail
           cd macos-capture
           sha256sum --check --strict SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 4
           for name in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt; do
             awk -v name="$name" '$2 == name { found = 1 } END { exit !found }' SHA256SUMS
           done
+          # Beyond the four capture files, only the optional FMOD host module may be handed over.
+          test "$(awk '$2 != "libgrc_fmod.dylib"' SHA256SUMS | wc -l)" -eq 4
+          test "$(wc -l < SHA256SUMS)" -le 5
 
       - name: Build and validate the production snapshot package
         timeout-minutes: 55
