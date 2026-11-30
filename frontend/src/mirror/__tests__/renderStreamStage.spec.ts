@@ -19,7 +19,7 @@ import { createRenderStreamClient } from "@godot-scene-web/render-stream-client"
 
 import RenderStreamStage from "@/mirror/RenderStreamStage.vue";
 import MirrorConfirmButton from "@/mirror/MirrorConfirmButton.vue";
-import { __resetConfirmTapForTest, __setConfirmSpritesForTest, confirmTap } from "@/mirror/confirmTap";
+import { __resetConfirmTapForTest, __setConfirmSpritesForTest, confirmButtonReady, confirmTap } from "@/mirror/confirmTap";
 import type { MirrorInputMessage } from "@/mirror/mirrorClient";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
 import { __resetHandRaiseUiForTest, handRaiseUi } from "@/mirror/handRaiseUi";
@@ -122,6 +122,60 @@ const mountStage = (props: Record<string, unknown> = {}) =>
 const status = () => wrapper!.find('[data-testid="render-stream-status"]');
 
 describe("RenderStreamStage", () => {
+  describe("confirm art priming", () => {
+    let fetchScene: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      __resetConfirmTapForTest();
+      const nodes = [["Image", "."], ["Outline", "."], ["Icon", "Image"]].map(([name, parent]) => ({
+        name, parent, type: "TextureRect", groups: [],
+        properties: [{ name: "texture", value: { type: "ExtResource", path: `res://test/${name}.tres` } }]
+      }));
+      fetchScene = vi.fn(async () => new Response(JSON.stringify({ kind: "scene", nodes, extResources: [] })));
+      vi.stubGlobal("fetch", fetchScene);
+      mirrorSettings.confirmTap = true;
+    });
+
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    it("fetches once after the first drawn frame, across reconnects and remounts", async () => {
+      mountStage({ sendInput: vi.fn(), inputEnabled: false });
+      await flushPromises();
+      expect(fetchScene).not.toHaveBeenCalled();
+      expect(confirmButtonReady()).toBe(false);
+      clients[0].emit({ kind: "streaming", firstFrame: false });
+      await flushPromises();
+      expect(fetchScene).not.toHaveBeenCalled();
+
+      clients[0].emit({ kind: "streaming", firstFrame: true });
+      expect(fetchScene).toHaveBeenCalledTimes(1);
+      expect(decodeURIComponent(String(fetchScene.mock.calls[0]?.[0])))
+        .toContain("/res/scenes/ui/confirm_button.tscn");
+      expect(confirmButtonReady()).toBe(false);
+      await flushPromises();
+      expect(confirmButtonReady()).toBe(true);
+
+      clients[0].emit({ kind: "reconnecting", attempt: 1, inMs: 1000 });
+      clients[0].emit({ kind: "streaming", firstFrame: true });
+      await wrapper!.setProps({ endpoint: { ...endpoint, presentation: [2340, 1080] } });
+      await flushPromises();
+      expect(clients).toHaveLength(2);
+      clients[1].emit({ kind: "streaming", firstFrame: true });
+      wrapper!.unmount();
+      mountStage({ sendInput: vi.fn() });
+      clients[2].emit({ kind: "streaming", firstFrame: true });
+      await flushPromises();
+      expect(fetchScene).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not prime art for a view-only stage", async () => {
+      mountStage();
+      clients[0].emit({ kind: "streaming", firstFrame: true });
+      await flushPromises();
+      expect(fetchScene).not.toHaveBeenCalled();
+    });
+  });
+
   describe("pacing", () => {
     it("creates with balanced and changes pacing without replacing the client", async () => {
       mirrorSettings.streamPacing = "balanced";

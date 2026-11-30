@@ -2004,6 +2004,7 @@ onBeforeUnmount(() => {
         :access-generation="hostAccess?.generation"
         :scene-ready="mirrorSceneReady"
         :context-suspended="!showScene && showStream && renderStreamContext.firstFrame"
+        :defer-confirm-sprites="streamRendererOn || seatRendererDemand === 'stream'"
         :send-input="viewControls.sendInput"
         :send-action="viewControls.sendAction"
         :send-scroll="viewControls.sendScroll"

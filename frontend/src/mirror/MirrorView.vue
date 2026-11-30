@@ -113,6 +113,8 @@ const props = withDefaults(defineProps<{
   accessGeneration?: number;
   sceneReady?: boolean;
   contextSuspended?: boolean;
+  // A pending or active stream owns confirm-art priming after its first frame.
+  deferConfirmSprites?: boolean;
   connectionAttemptId?: string | null;
   connected?: boolean;
   onFirstSceneFramePresented?: (attemptId: string) => void;
@@ -757,8 +759,8 @@ function attachInput(): void {
     // CONFIRM TAP: resolve the button's three sprites now, not on the first tap — a tap that finds them missing
     // falls back to the ordinary two-step, and the whole point is that the reward screens never behave that way.
     // Only a CONTROLLING client needs them (a receive-only mirror has no gestures), and only while the setting is
-    // on; flipping it on later primes then. Idempotent, so both callers can be unconditional.
-    if (mirrorSettings.confirmTap) {
+    // on; flipping it on later primes then. A pending stream defers this to its first drawn frame.
+    if (mirrorSettings.confirmTap && !props.deferConfirmSprites) {
       void primeConfirmSprites();
     }
   }
@@ -773,8 +775,8 @@ watch(() => [props.accessGeneration, props.sceneReady] as const, () => {
   if (props.sceneReady !== false) scheduleRender();
 }, { flush: "sync" });
 
-watch(() => mirrorSettings.confirmTap, (on) => {
-  if (on && inputCapture) void primeConfirmSprites();
+watch(() => [mirrorSettings.confirmTap, props.deferConfirmSprites] as const, ([on, defer]) => {
+  if (on && !defer && inputCapture) void primeConfirmSprites();
   else if (!on) hideConfirmTap();
 });
 

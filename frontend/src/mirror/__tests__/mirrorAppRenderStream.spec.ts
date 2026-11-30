@@ -66,6 +66,7 @@ import { resourceLifecycleClient } from "./resourceLifecycleClient";
 
 import MirrorApp from "@/mirror/MirrorApp.vue";
 import MirrorView from "@/mirror/MirrorView.vue";
+import { __resetConfirmTapForTest } from "@/mirror/confirmTap";
 import { DEFAULT_REFRESH_RATE, mirrorSettings } from "@/mirror/mirrorSettings";
 import {
   RENDER_STREAM_STAGE_LOAD_TIMEOUT_MS,
@@ -1616,6 +1617,53 @@ describe("MirrorApp — switching renderers with a mirror on screen", () => {
     seat.emit(seatSession());
     await settle();
   }
+
+  it("leaves confirm art to the stream's first frame while its stage chunk loads", async () => {
+    __resetConfirmTapForTest();
+    const previousConfirmTap = mirrorSettings.confirmTap;
+    mirrorSettings.confirmTap = false;
+    const fetchMock = vi.fn((_input: RequestInfo | URL) => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const confirmRequests = () => fetchMock.mock.calls.filter(([input]) =>
+      decodeURIComponent(String(input)).includes("/res/scenes/ui/confirm_button.tscn"));
+    let resolveImport!: (module: Awaited<ReturnType<typeof realStageImport>>) => void;
+    fake.stageImport = () => new Promise((resolve) => { resolveImport = resolve; });
+    try {
+      const seat = await showMirror();
+      const view = app!.getComponent(MirrorView);
+      expect(view.props("deferConfirmSprites")).toBe(false);
+      await app!.get('[data-testid="mirror-renderer"]').setValue(true);
+      await settle();
+      seat.emit(seatSession({ renderStream: null, rendererState: { state: "arming" } }));
+      await settle();
+      expect(view.props("deferConfirmSprites")).toBe(true);
+      mirrorSettings.confirmTap = true;
+      await settle();
+      expect(confirmRequests()).toHaveLength(0);
+
+      seat.emit(seatSession());
+      await settle();
+      expect(view.props("deferConfirmSprites")).toBe(true);
+      expect(app!.find('[data-testid="render-stream-stage"]').exists()).toBe(false);
+      expect(confirmRequests()).toHaveLength(0);
+      resolveImport(await realStageImport());
+      await settle();
+      expect(confirmRequests()).toHaveLength(0);
+      fail({ kind: "streaming", firstFrame: false });
+      await settle();
+      expect(confirmRequests()).toHaveLength(0);
+      fail({ kind: "streaming", firstFrame: true });
+      await settle();
+      expect(confirmRequests()).toHaveLength(1);
+      expect(view.props("deferConfirmSprites")).toBe(true);
+      fail({ kind: "streaming", firstFrame: true });
+      await settle();
+      expect(confirmRequests()).toHaveLength(1);
+    } finally {
+      mirrorSettings.confirmTap = previousConfirmTap;
+      __resetConfirmTapForTest();
+    }
+  });
 
   it.each(["switch", "failed", "ended"] as const)("suspends only after the stream draws and restores on %s", async (ending) => {
     const seat = await showMirror();

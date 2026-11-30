@@ -265,6 +265,8 @@ function onStatus(status: RenderStreamStatus): void {
         refreshAsked = false;
         if (!firstFrameReported) {
           firstFrameReported = true;
+          // Keep confirm-art extraction out of stream startup; two-step tap covers the load.
+          if (confirmController.value && props.sendInput) void primeConfirmSprites();
           if (props.inputEnabled && streamInput === null && keyPadInput === null) {
             attachStreamInput();
             attachKeyPad(true);
@@ -360,7 +362,6 @@ function mountClient(): void {
     }
   });
   confirmController.value = built.confirmTap;
-  if (built.confirmTap && props.sendInput) void primeConfirmSprites();
   const create = props.createClient ?? createRenderStreamClient;
   const protocol = streamProtocolFor(props.endpoint.protocol, mirrorSettings.streamClientTweens);
   try {
