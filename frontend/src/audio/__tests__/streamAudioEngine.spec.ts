@@ -4,7 +4,7 @@ import { createStreamAudioEngine } from "../streamAudioEngine";
 import type { AudioContextLike } from "../audioUnlock";
 import { FakeContext, FakeSocket } from "./fakes";
 
-function rig(audioDiag = false) {
+function rig(audioDiag = false, search?: string) {
   const context = new FakeContext();
   const sockets: FakeSocket[] = [];
   const Ctor = class extends FakeSocket { constructor(url: string) { super(url); sockets.push(this); } } as unknown as typeof WebSocket;
@@ -22,11 +22,76 @@ function rig(audioDiag = false) {
     endpoint: { url: "ws://host/render-stream/R/ws", resourceBase: "http://host/render-stream/R",
       token: "a".repeat(64), viewToken: "b".repeat(64) },
     demandUrl: "ws://host/ws?seat=R&lane=stream-audio", seatUrl: "ws://host/ws?seat=R&lane=audio", WebSocketCtor: Ctor, audioEnv, openTrack,
-    fetcher: fetcher as unknown as typeof fetch, onUnavailable, onGestureRequired, audioDiag
+    fetcher: fetcher as unknown as typeof fetch, onUnavailable, onGestureRequired, audioDiag,
+    ...(search === undefined ? {} : { search })
   });
   return { engine, context, sockets, openTrack, close, store, fetcher, onUnavailable, onGestureRequired, audioEnv, createContext };
 }
-afterEach(() => { vi.restoreAllMocks(); delete window.__couchCoopStreamAudioDiag; });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); delete window.__couchCoopStreamAudioDiag; });
+
+describe("GSW stream audio negotiation", () => {
+  it("advertises supported native sample codecs", async () => {
+    const canPlayType = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const r = await openedRig();
+    expect(r.trackOptions.codecs).toEqual(["ogg-vorbis", "mp3"]);
+    expect(canPlayType).toHaveBeenCalledWith('audio/ogg; codecs="vorbis"');
+    expect(canPlayType).toHaveBeenCalledWith("audio/mpeg");
+    r.engine.dispose();
+  });
+
+  it("omits codecs when neither native sample codec is supported", async () => {
+    const canPlayType = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("");
+    const r = await openedRig();
+    expect(r.trackOptions).not.toHaveProperty("codecs");
+    expect(canPlayType).toHaveBeenCalledWith('audio/ogg; codecs="vorbis"');
+    expect(canPlayType).toHaveBeenCalledWith("audio/mpeg");
+    r.engine.dispose();
+  });
+
+  it.each([
+    ['audio/ogg; codecs="vorbis"', "ogg-vorbis"], ["audio/mpeg", "mp3"]
+  ])("advertises only the supported codec for %s", async (mime, codec) => {
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation(type => type === mime ? "maybe" : "");
+    const r = await openedRig();
+    expect(r.trackOptions.codecs).toEqual([codec]);
+    r.engine.dispose();
+  });
+
+  it.each([[undefined, true], ["?audioCredit=0", false]] as const)(
+    "resolves search %s to take credit %s", async (search, credit) => {
+      const r = await openedRig(false, search);
+      expect(r.trackOptions.credit).toBe(credit);
+      r.engine.dispose();
+    });
+
+  it("reads the credit opt-out from the page when search is not injected", async () => {
+    vi.stubGlobal("location", { search: "?audioCredit=0" });
+    const r = await openedRig();
+    expect(r.trackOptions.credit).toBe(false);
+    r.engine.dispose();
+  });
+
+  it("omits codecs outside a DOM environment", async () => {
+    vi.stubGlobal("document", undefined);
+    const r = await openedRig();
+    expect(r.trackOptions).not.toHaveProperty("codecs");
+    r.engine.dispose();
+  });
+
+  it("retains credit and codecs across a render-ahead rebuild without probing again", async () => {
+    const canPlayType = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const r = await openedRig(false, "?audioCredit=0");
+    r.createContext.mockReturnValueOnce(new FakeContext() as unknown as AudioContextLike);
+    r.trackOptions.onRenderAheadStep!(renderAheadStep);
+    await flush();
+    expect(r.openTrack).toHaveBeenCalledTimes(2);
+    for (const [options] of r.openTrack.mock.calls) {
+      expect(options).toMatchObject({ credit: false, codecs: ["ogg-vorbis", "mp3"] });
+    }
+    expect(canPlayType).toHaveBeenCalledTimes(2);
+    r.engine.dispose();
+  });
+});
 
 describe("GSW stream audio lifecycle", () => {
   it("captures page-aligned stage rows in the legacy diagnostic snapshot shape when enabled", async () => {
@@ -178,8 +243,8 @@ const trackClosed = (willReconnect = false) => ({ code: 1000, reason: "closed", 
   by: "transport" as const, opened: true, willReconnect, reconnectInMs: willReconnect ? 100 : null });
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
-async function openedRig(audioDiag = false) {
-  const r = rig(audioDiag);
+async function openedRig(audioDiag = false, search?: string) {
+  const r = rig(audioDiag, search);
   await r.engine.unlock(); r.engine.start();
   r.sockets[0].emit("message", '{"kind":"ready"}');
   return { ...r, trackOptions: r.openTrack.mock.calls[0][0] };

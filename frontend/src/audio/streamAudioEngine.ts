@@ -5,6 +5,7 @@ import { hostWebSocketCtor } from "@/tunnel/hostTunnel";
 import { createTunnelRenderStreamTransport } from "@/tunnel/renderStreamTransport";
 import { browserAudioEnv, createAudioUnlock, type AudioContextLike, type AudioUnlockEnv } from "./audioUnlock";
 import { AudioDiagRing } from "./audioDiagRing";
+import { resolveAudioCredit } from "./audioPath";
 import { createMainAudioEngine, type AudioEngineHandle } from "./mainEngine";
 
 declare global { interface Window {
@@ -23,6 +24,7 @@ interface StreamAudioOptions {
   demandUrl: string;
   seatUrl: string;
   audioDiag?: boolean;
+  search?: string;
   onUnavailable?: () => void;
   onGestureRequired?: () => void;
   audioEnv?: AudioUnlockEnv;
@@ -31,9 +33,20 @@ interface StreamAudioOptions {
   fetcher?: typeof fetch;
 }
 
+function sampleCodecs(): OpenAudioTrackOptions["codecs"] {
+  if (typeof document === "undefined") return undefined;
+  const audio = document.createElement("audio");
+  const codecs: ("ogg-vorbis" | "mp3")[] = [];
+  if (audio.canPlayType('audio/ogg; codecs="vorbis"')) codecs.push("ogg-vorbis");
+  if (audio.canPlayType("audio/mpeg")) codecs.push("mp3");
+  return codecs.length ? codecs : undefined;
+}
+
 /** GSW plays captured audio; a seat-only TmpSfx engine covers refused Godot capture. */
 export function createStreamAudioEngine(options: StreamAudioOptions): AudioEngineHandle {
   const unlocker = createAudioUnlock(options.audioEnv ?? browserAudioEnv());
+  const search = options.search ?? globalThis.location?.search ?? "";
+  const codecs = sampleCodecs();
   let track: AudioTrack | null = null;
   let demand: WebSocket | null = null;
   let fallback: AudioEngineHandle | null = null;
@@ -103,6 +116,8 @@ export function createStreamAudioEngine(options: StreamAudioOptions): AudioEngin
               ...(endpoint.webTransport ? { webTransport: { ...endpoint.webTransport, features: 2 } } : {}),
               ...(tunnel ? { transport: createTunnelRenderStreamTransport(tunnel) } : {}),
               workerUrl, workletUrl,
+              credit: resolveAudioCredit(search),
+              ...(codecs ? { codecs } : {}),
               ...(store ? { store } : {}),
               ...(onStage ? { onStage } : {}),
               onRenderAheadStep: async ({ stepMs }) => {
