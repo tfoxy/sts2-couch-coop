@@ -56,6 +56,7 @@ internal static class RenderStreamSelf
             }
             try
             {
+                RenderStreamWarmup.Start();
                 defer(() =>
                 {
                     lock (_gate)

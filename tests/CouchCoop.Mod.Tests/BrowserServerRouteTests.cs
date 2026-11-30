@@ -68,6 +68,14 @@ if (args is ["stream-spine", ..])
     return;
 }
 
+if (args is ["render-stream-warmup", ..])
+{
+    await RenderStreamWarmupTests.RunAsync();
+    RenderStreamWarmupInventoryTests.Run();
+    if (args.Length > 1) RenderStreamWarmupInventoryTests.Report(args[1]);
+    return;
+}
+
 if (args is ["stream-tweens", ..])
 {
     StreamTweenAnnouncerTests.Run();
@@ -1022,6 +1030,8 @@ Environment.SetEnvironmentVariable(
     "COUCHCOOP_CACHE_ROOT",
     Path.Combine(Path.GetTempPath(), "couchcoop-mod-tests-" + Guid.NewGuid().ToString("N")));
 
+await RenderStreamWarmupTests.RunAsync();
+RenderStreamWarmupInventoryTests.Run();
 HotReloadInteropTests.Run();
 CouchCoopFeatureCompatibilityTests.Run();
 SpirectlEmbeddedAssemblyBoundaryTests.Run();
