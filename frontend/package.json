@@ -5,17 +5,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "rust:build": "bash ../scripts/build-rust-prototype.sh",
+    "rust:build": "../scripts/heavy.sh frontend:rust:build -- bash ../scripts/build-rust-prototype.sh",
     "prebuild": "npm run rust:build",
     "prebuild:watch": "npm run rust:build",
     "predev": "npm run rust:build",
-    "build": "vue-tsc --noEmit && vite build",
+    "build": "../scripts/heavy.sh frontend:build -- bash -c 'vue-tsc --noEmit && vite build \"$@\"' build",
     "build:watch": "vite build --watch",
     "dev": "vite --host 127.0.0.1",
-    "test": "vitest run",
+    "test": "../scripts/heavy.sh frontend:test -- vitest run",
     "test:e2e": "playwright test",
     "test:iphone-webkit": "node ./iphone-webkit/run.mjs",
-    "build:pages": "vue-tsc --noEmit && vite build --config vite.pages.config.ts",
+    "build:pages": "../scripts/heavy.sh frontend:build:pages -- bash -c 'vue-tsc --noEmit && vite build --config vite.pages.config.ts \"$@\"' build:pages",
     "preview:pages": "vite preview --config vite.pages.config.ts --host 127.0.0.1 --port 4173"
   },
   "dependencies": {

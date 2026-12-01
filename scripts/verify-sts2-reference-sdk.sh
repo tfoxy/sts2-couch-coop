@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+[ -n "${RIG_EXEC_HELD:-}${STS2_HEAVY_REENTRY:-}" ] || STS2_HEAVY_REENTRY=1 exec "$(dirname "${BASH_SOURCE[0]}")/heavy.sh" verify-sts2-reference-sdk -- bash "$0" "$@"
+unset STS2_HEAVY_REENTRY
 
 # Audit the pinned STS2 reference lanes. Needs no game install and no bridge: a lane is a NuGet pin
 # plus a reviewed assembly allowlist, which is the whole point -- CI can build a release for a game

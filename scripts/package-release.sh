@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+[ -n "${RIG_EXEC_HELD:-}${STS2_HEAVY_REENTRY:-}" ] || STS2_HEAVY_REENTRY=1 exec "$(dirname "${BASH_SOURCE[0]}")/heavy.sh" package-release -- bash "$0" "$@"
+unset STS2_HEAVY_REENTRY
 
 # Build a reviewable release archive without reading sts2.local.yaml or a game
 # installation.  The outer invocation creates a clean three-repository workspace; the inner

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Hermetic build/deploy guard checks: copied scripts, fake installs and stubbed build tools only.
 set -uo pipefail
+export RIG_EXEC_HELD=fixture
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 command -v jq >/dev/null 2>&1 || { echo "test-build-local-mod-guard: jq is required" >&2; exit 1; }
 

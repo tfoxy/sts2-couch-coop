@@ -2,6 +2,8 @@
 # Build a target's capture and net module into ignored .sts2/render-capture/<target>/.
 # Calibration records are extensionless: STS2 scans every *.json as a mod manifest.
 set -euo pipefail
+[ -n "${RIG_EXEC_HELD:-}${STS2_HEAVY_REENTRY:-}" ] || STS2_HEAVY_REENTRY=1 exec "$(dirname "${BASH_SOURCE[0]}")/heavy.sh" build-render-capture -- bash "$0" "$@"
+unset STS2_HEAVY_REENTRY
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$repo_root/scripts/lib/render-capture-stamp.sh"

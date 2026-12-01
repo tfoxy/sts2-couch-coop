@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+[ -n "${RIG_EXEC_HELD:-}${STS2_HEAVY_REENTRY:-}" ] || STS2_HEAVY_REENTRY=1 exec "$(dirname "${BASH_SOURCE[0]}")/heavy.sh" validate -- bash "$0" "$@"
+unset STS2_HEAVY_REENTRY
 
 json=false
 if [[ "${1:-}" == "--json" ]]; then

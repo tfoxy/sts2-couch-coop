@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Scoped worker checks. C# suites are executable runners; no frontend build or deployment.
 set -euo pipefail
+[ -n "${RIG_EXEC_HELD:-}${STS2_HEAVY_REENTRY:-}" ] || STS2_HEAVY_REENTRY=1 exec "$(dirname "${BASH_SOURCE[0]}")/heavy.sh" codex-check -- bash "$0" "$@"
+unset STS2_HEAVY_REENTRY
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 stage="frontend typecheck"

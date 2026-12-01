@@ -46,7 +46,8 @@ if os.environ.get('CHECK_FAIL') in sys.argv[1:]:
 """)
             stub.chmod(0o755)
         self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                    "CHECK_LOG": str(self.log), "CODEX_CHECK_BASE": "main"}
+                    "CHECK_LOG": str(self.log), "CODEX_CHECK_BASE": "main",
+                    "RIG_EXEC_HELD": "fixture"}
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.repo, check=True,

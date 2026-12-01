@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Synthetic Mach-O fixtures exercise Linux staging without Apple tools or a GSW build.
 set -euo pipefail
+export RIG_EXEC_HELD=fixture
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 make_bundle() {
   python3 -I - "$1" "${2:-valid}" <<'PY'

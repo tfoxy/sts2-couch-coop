@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the release/snapshot macOS requirement before any build or network access.
 set -euo pipefail
+export RIG_EXEC_HELD=fixture
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT

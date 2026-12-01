@@ -40,6 +40,9 @@ Full rules, and the release runbook, in [docs/commit-and-release.md](docs/commit
 
 ## Verify What You Touched
 
+Heavy scripts queue through `scripts/heavy.sh` (rig's machine-wide admission queue); you don't need to do anything.
+If a command seems stuck, run `rig queue`. Exit 75 is a queue timeout, not a failure: retry.
+
 Run the suite(s) covering the files you changed; full suites run once before a change lands. Three facts about them
 are counter-intuitive enough to state here:
 
