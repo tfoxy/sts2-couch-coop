@@ -1437,21 +1437,22 @@ export function fxHostIsProvablySilent(node: MirrorNode, kind: OverlayKind, node
 }
 
 /**
- * `nodeStyle`'s `paintsTexture` gate, restated over the same predicates.
+ * `nodeStyle`'s texture gate, with an unshaded relic-art fallback for the canvas stage.
  *
  * THE SHADERS-OFF LEG IS LOAD-BEARING and was missing here until it was caught on screen. `isWebglShaderNode`
  * answers FALSE on the shaders-disabled tier (that is its documented behaviour: "the node's raw paint is
  * suppressed instead"), so without the second test a shader node stops being an overlay AND starts painting its
  * own texture as a plain quad. That texture is shader INPUT — an SDF field, not a picture — and the result was
  * every card's `NCardHighlight` glow rendering as an opaque cyan rectangle behind the hand, exactly the "gray
- * blob" `isShaderInputNode` exists to prevent. `nodeStyles.nodePaintsContent` has carried this leg all along;
- * this is the same rule, not a new one.
+ * blob" `isShaderInputNode` exists to prevent.
  */
-function paintsTexture(node: MirrorNode): boolean {
+export function paintsTexture(node: MirrorNode): boolean {
   if (!node.textureUrl || node.clipChildren === 1 || isWebglShaderNode(node) || node.particleSpec != null) {
     return false;
   }
-  return effectiveMirrorQuality().shadersEnabled || !isShaderInputNode(node);
+  // Relic icons carry ordinary artwork, so disabling their material must retain the icon.
+  // Keep other shader inputs suppressed: an SDF or mask is not a usable picture.
+  return effectiveMirrorQuality().shadersEnabled || node.shaderId === "res://shaders/relic.gdshader" || !isShaderInputNode(node);
 }
 
 /** Godot `CanvasItem.BlendMode` IS the draw list's `BlendMode` (0 Mix / 1 Add / 2 Sub / 3 Mul) — no mapping. */

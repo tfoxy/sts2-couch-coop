@@ -131,6 +131,28 @@ function animatedColorScene() {
   return state;
 }
 
+function treasureRelicNodes() {
+  const node = (id: string, parentId: string | null, name: string, nodeType: string, x = 0, y = 0) => ({
+    id, parentId, name, nodeType, visible: true,
+    transform: { xAxis: { x: 1, y: 0 }, yAxis: { x: 0, y: 1 }, origin: { x, y } },
+    localRect: { position: { x: 0, y: 0 }, size: { x: 100, y: 100 } }
+  });
+  return ["pen_nib", "strike_dummy"].flatMap((relic, i) => [
+    node(`holder${i}`, "chest", "TreasureRelicHolder", "NTreasureRoomRelicHolder", 400 + i * 200, 300),
+    { ...node(`relic${i}`, `holder${i}`, "Relic", "Control"), sceneFilePath: "res://scenes/relics/relic.tscn" },
+    { ...node(`icon${i}`, `relic${i}`, "Icon", "TextureRect"),
+      texture: { resourcePath: `res://images/relics/${relic}.png` }, textureStretchMode: 5,
+      shader: { resourcePath: "res://shaders/relic.gdshader" },
+      shaderParameters: [{ name: "pulse", kind: "number", number: 0 },
+        { name: "is_used", kind: "bool", bool: false }, { name: "is_wax", kind: "bool", bool: false }] },
+    { ...node(`outline${i}`, `icon${i}`, "Outline", "TextureRect"), visible: false,
+      texture: { resourcePath: "res://images/atlases/relic_outline_atlas.png" } },
+    { ...node(`uncommon${i}`, `relic${i}`, "UncommonGlow", "GpuParticles2D"), visible: false },
+    { ...node(`rare${i}`, `relic${i}`, "RareGlow", "GpuParticles2D"), visible: false },
+    node(`vote${i}`, `holder${i}`, "MultiplayerVoteContainer", "Control")
+  ]);
+}
+
 function cardEffectScene(width = 0.075) {
   const at = (x: number, y: number, sy = 1) => ({
     xAxis: { x: 1, y: 0 }, yAxis: { x: 0, y: sy }, origin: { x, y }
@@ -657,6 +679,42 @@ describe("Stage composition initialization", () => {
       expect((window as unknown as { __mirrorRendererDiagnostics(): { ready: boolean;
         omissions?: { nodes: Record<string, string> } } }).__mirrorRendererDiagnostics())
         .toMatchObject({ ready: true, omissions: { nodes: { unsupported: "no-font" } } });
+    } finally { renderer.dispose(); }
+  });
+
+  it.each(["snapshot", "delta"])("draws treasure relic artwork with shaders off from a %s", async (delivery) => {
+    const state = createMirrorState();
+    const chest = { id: "chest", parentId: null, name: "Chest", nodeType: "Control", visible: true,
+      transform: { xAxis: { x: 1, y: 0 }, yAxis: { x: 0, y: 1 }, origin: { x: 0, y: 0 } },
+      localRect: { position: { x: 0, y: 0 }, size: { x: 1920, y: 1080 } } };
+    const relics = treasureRelicNodes();
+    const upserts = delivery === "snapshot" ? [chest, ...relics] : [chest];
+    applySceneDelta(state, parseSceneDelta({ type: "scene-delta", full: true, screenType: "run",
+      orderedIds: upserts.map(node => node.id), upserts })!);
+    const adapter = fakeAdapter(true);
+    const renderer = createStageMirrorRenderer(stage(), document.createElementNS("http://www.w3.org/2000/svg", "defs"), null,
+      undefined, { createExecutor: async () => adapter as never });
+    try {
+      renderer.setUiScaling(true);
+      renderer.reconcile(state);
+      await vi.waitFor(() => expect(adapter.admitScene).toHaveBeenCalled());
+      if (delivery === "delta") {
+        const before = adapter.admitScene.mock.calls.length;
+        applySceneDelta(state, parseSceneDelta({ type: "scene-delta", full: false,
+          orderedIds: [chest.id, ...relics.map(node => node.id)], upserts: relics })!);
+        renderer.reconcile(state);
+        await vi.waitFor(() => expect(adapter.admitScene.mock.calls.length).toBeGreaterThan(before));
+      }
+      const list = adapter.admitScene.mock.calls.at(-1)?.[0] as DrawList<string>;
+      const textures = Array.from({ length: list.count }, (_, i) => list.textureAt(i));
+      expect(textures).toEqual(["/res/images/relics/pen_nib.png", "/res/images/relics/strike_dummy.png"]);
+      for (const texture of textures) expect(adapter.prefetch).toHaveBeenCalledWith(texture);
+      for (let i = 0; i < 2; i++) {
+        const q = list.readQuad(i, createQuadView());
+        expect([...q.m]).toEqual([1.25, 0, 0, 1.25, 387.5 + i * 200, 275]);
+        expect([q.w, q.h, q.a]).toEqual([100, 100, 1]);
+        expect(state.nodes.get(`icon${i}`)?.shaderId).toBe("res://shaders/relic.gdshader");
+      }
     } finally { renderer.dispose(); }
   });
 

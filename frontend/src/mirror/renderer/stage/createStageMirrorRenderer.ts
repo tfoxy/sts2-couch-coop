@@ -8,7 +8,7 @@ import { createColorValidator } from "@/mirror/canvas/richSimple";
 import { createPaintOrderCache } from "@/mirror/canvas/paintOrder";
 import { createHiddenSubtreeMemo } from "@/mirror/canvas/hiddenSubtreeMemo";
 import { createHitMemo, resolveSceneInfo, type ClipScope, type HitEntry } from "@/mirror/canvas/hitTest";
-import { canvasBlend, createPaintScratch, nodeIsPainting, normalizeFlip, type NodePaintInput, type OverlayRecord } from "@/mirror/canvas/paintSpec";
+import { canvasBlend, createPaintScratch, nodeIsPainting, normalizeFlip, paintsTexture, type NodePaintInput, type OverlayRecord } from "@/mirror/canvas/paintSpec";
 import { atlasFitAffine } from "@/mirror/nodeStyles";
 import { ensureNodeFonts, fontFaceInjectionVersion, loadMirrorFont } from "@/mirror/fonts";
 import { stageBackingSize } from "@/mirror/canvas/stageBacking";
@@ -30,7 +30,6 @@ import { createCanvasVisualState, type LandingPresentation, type SampleMark } fr
 import { CANVAS_FRAME_PARK_SLOP_MS, createCanvasFrameScheduler, type CanvasPatchSubmission } from "@/mirror/renderer/canvas/frameScheduler";
 import { effectiveMirrorQuality, effectiveMirrorRenderSettings, mirrorSettings } from "@/mirror/mirrorSettings";
 import { emitWarmAckTrace, warmAckTraceEnabled } from "@/mirror/warmAckTrace";
-import { isShaderInputNode } from "@/mirror/shaderAttributes";
 import { bakedStillForRust } from "@/mirror/bakedEffects";
 import { emittedPrimitiveRows } from "@/mirror/renderer/semanticPaint";
 import { semanticTextLayout } from "@/mirror/renderer/semanticTextLayout";
@@ -1023,7 +1022,7 @@ export function createStageMirrorRenderer(
       textureSize: (url) => executor?.textureSize(url) ?? null,
       semanticBegin: () => { semanticCandidate = []; },
       semanticNode: (input, cls, start, end) => {
-        if (executor && cls === "canvas" && !input.hidden && input.node.shaderId == null && !isShaderInputNode(input.node) && input.node.textureUrl && !executor.textureSize(input.node.textureUrl)) executor.prefetch(input.node.textureUrl);
+        if (executor && cls === "canvas" && !input.hidden && paintsTexture(input.node) && input.node.textureUrl && !executor.textureSize(input.node.textureUrl)) executor.prefetch(input.node.textureUrl);
         if (!semanticEnabled || deterministicClock === null) return;
         semanticCandidate.push({ order: input.order, id: input.node.id, type: input.node.nodeType, class: cls,
           transform: [...input.global], rect: input.node.localRect, alpha: input.ownOpacity,
