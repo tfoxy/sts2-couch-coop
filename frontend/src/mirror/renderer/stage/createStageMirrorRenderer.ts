@@ -19,7 +19,7 @@ import { rewardFocusSnapshotFromScene, type RewardFocusCandidates } from "@/mirr
 import { setStageOwnsEffectPixels } from "@/mirror/shaderResources";
 import { setUiScalingEnabled } from "@/mirror/uiScaling";
 import { mapPointerToGame } from "@/mirror/pointerMap";
-import { spineClipUrl } from "@/mirror/spineAttributes";
+import { isSpineSkelRequired, markSpineSkelRequired, spineClipUrl } from "@/mirror/spineAttributes";
 import { loadSpineClip, type LoadedSpineClip } from "@/mirror/spineClip";
 import { isStaticBackgroundSuppressibleRoot, spreadSceneIdentityEnv, staticBgTargetPathOf } from "@/mirror/renderer/staticBackgroundPolicy";
 import { createCanvasInteractionRuntime, type OffsetPatchFrame } from "@/mirror/renderer/canvas/interactionRuntime";
@@ -525,6 +525,7 @@ export function createStageMirrorRenderer(
   const failedRoleFamilies = new Set<string>();
   const textDegradations = new Map<string, string>();
   const spinePending = new Set<string>();
+  const spineSceneFailed = new Set<string>();
   const spineFailed = new Set<string>();
   const spineClips = new Map<string, LoadedSpineClip>();
   const semanticFailures = new Map<string, string>();
@@ -872,16 +873,23 @@ export function createStageMirrorRenderer(
       return;
     }
     if (record.kind !== "spine") return;
-    const url = spineClipUrl(input.node, { still: true });
-    if (!url) { semanticFailures.set(input.node.id, "unresolved-spine-still"); return; }
+    const sceneUrl = spineClipUrl(input.node, { still: true });
+    if (!sceneUrl) { semanticFailures.set(input.node.id, "unresolved-spine-still"); return; }
+    // A scene-only miss waits for the streamed skeleton path without requesting again on every build.
+    // Resource completion and scene updates already wake the next build, including a path arriving late.
+    const skel = input.node.spineSkelResPath && (isSpineSkelRequired(input.node) || spineSceneFailed.has(sceneUrl))
+      ? input.node.spineSkelResPath : null;
+    if (skel && spineSceneFailed.has(sceneUrl)) markSpineSkelRequired(input.node);
+    const url = skel ? spineClipUrl(input.node, { still: true, skel })! : sceneUrl;
+    const failed = skel ? spineFailed : spineSceneFailed;
     const clip = spineClips.get(url);
-    if (!clip && !spinePending.has(url) && !spineFailed.has(url)) {
+    if (!clip && !spinePending.has(url) && !failed.has(url)) {
       spinePending.add(url);
       void loadSpineClip(url, { stillImg: true }).then((loaded) => {
         if (disposed) return;
-        if (!loaded || !loaded.stillUrl || loaded.frames.length !== 1) { spineFailed.add(url); return; }
+        if (!loaded || !loaded.stillUrl || loaded.frames.length !== 1) { failed.add(url); return; }
         loaded.retain(); spineClips.set(url, loaded);
-      }).catch(() => { if (!disposed) spineFailed.add(url); })
+      }).catch(() => { if (!disposed) failed.add(url); })
         .finally(() => { spinePending.delete(url); wakeForResource(); });
       return;
     }
