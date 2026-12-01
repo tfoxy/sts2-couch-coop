@@ -8,7 +8,8 @@ internal static class CaptureRefusalTests
         RefusalNamesTheWindowsCauseAfterLoadingFails();
         TerminalReportPrecedesExitEvenWhenReportingFails();
         ForceExitUsesTheWindowsNativeRoute();
-        Console.WriteLine("capture refusal: 3 cases passed.");
+        RefusedAudioBindingReportsBeforeExit();
+        Console.WriteLine("capture refusal: 4 cases passed.");
     }
 
     private static void RefusalNamesTheWindowsCauseAfterLoadingFails()
@@ -55,6 +56,27 @@ internal static class CaptureRefusalTests
             HeadlessForceExit.Exit(windows, () => Native("windows"), () => Native("posix"), () => trace.Add("managed"));
             Check(trace.SequenceEqual([windows ? "windows" : "posix", "managed"]), "native route precedes managed fallback");
         }
+    }
+
+    private static void RefusedAudioBindingReportsBeforeExit()
+    {
+        var trace = new List<string>();
+        Check(StreamingSeatRole.BindSeatAudioOrRefuse(() => trace.Add("bind"), _ => trace.Add("refuse")),
+            "bound audio continues");
+        Check(trace.SequenceEqual(["bind"]), "bound audio never refuses");
+
+        trace.Clear();
+        var bound = StreamingSeatRole.BindSeatAudioOrRefuse(() => throw new DllNotFoundException("grc_fmod"), detail =>
+            StreamingSeatRole.ReportRefusalAndExit(detail, (code, reported, _) =>
+            {
+                Check(code == StreamingSeatRole.CaptureRefusedErrorCode, "refused binding uses the capture-refused code");
+                Check(reported.Contains("audio binding refused") && reported.Contains("DllNotFoundException")
+                    && reported.Contains("grc_fmod"), "refused binding names its cause");
+                trace.Add("report");
+                return Task.FromResult(true);
+            }, () => trace.Add("exit"), _ => trace.Add("stderr")));
+        Check(!bound, "refused binding stops the seat");
+        Check(trace.SequenceEqual(["report", "exit"]), "refused binding reports to the host before exiting");
     }
 
     private static void Check(bool condition, string message)

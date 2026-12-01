@@ -113,16 +113,15 @@ internal static class StreamingSeatRole
                 CouchCoopLog.Warn(outcome.Message!);
                 return;
             case CaptureOutcomeKind.Loaded:
-                try
-                {
-                    Audio.Seat.GrcAudioCue.Load(Environment.GetEnvironmentVariable(RenderCaptureExtensionLoader.EnvironmentVariable)!);
-                }
-                catch (Exception exception)
-                {
-                    CouchCoopLog.Stderr($"streaming seat audio binding refused: {exception.GetType().Name}: {exception.Message}");
-                    HeadlessForceExit.Now();
+                if (!BindSeatAudioOrRefuse(
+                        () => Audio.Seat.GrcAudioCue.Load(Environment.GetEnvironmentVariable(RenderCaptureExtensionLoader.EnvironmentVariable)!),
+                        detail =>
+                        {
+                            CouchCoopLog.Stderr(detail);
+                            ReportRefusalAndExit(detail, HeadlessConnectionReporter.ReportTerminalFailureAsync,
+                                HeadlessForceExit.Now, CouchCoopLog.Stderr);
+                        }))
                     return;
-                }
                 RenderStreamSelf.MarkLoaded();
                 CouchCoopLog.Info(outcome.Message!);
                 return;
@@ -134,6 +133,24 @@ internal static class StreamingSeatRole
                 ReportRefusalAndExit(outcome.Message!, HeadlessConnectionReporter.ReportTerminalFailureAsync,
                     HeadlessForceExit.Now, CouchCoopLog.Stderr);
                 return;
+        }
+    }
+
+    /// <summary>
+    /// Bind the seat's audio after its capture loaded. A refused binding is a capture refusal: the host must hear
+    /// the typed code so it stops offering streaming seats, instead of seeing a bare process exit.
+    /// </summary>
+    internal static bool BindSeatAudioOrRefuse(Action bind, Action<string> refuse)
+    {
+        try
+        {
+            bind();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            refuse($"streaming seat audio binding refused: {exception.GetType().Name}: {exception.Message}");
+            return false;
         }
     }
 
