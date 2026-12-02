@@ -811,7 +811,7 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     }
   );
 
-  async function joinStreamingSeat(): Promise<MockWebSocket> {
+  async function joinStreamingSeat(protocol = descriptor.protocol): Promise<MockWebSocket> {
     canStream();
     mirrorSettings.renderer = "stream";
     app = mount(MirrorApp);
@@ -823,7 +823,7 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     latest().emit(sessionMessage({ headlessMirrorPort: 14000 }));
     await settle();
     const seat = latest();
-    seat.emit(seatSession({ renderStream: descriptor }));
+    seat.emit(seatSession({ renderStream: { ...descriptor, protocol } }));
     await settle();
     return seat;
   }
@@ -1223,11 +1223,14 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     expect(host.ofType("join")[0]).not.toHaveProperty("renderer");
   });
 
-  it("streams from the seat's own descriptor, token included", async () => {
-    await joinStreamingSeat();
+  it.each([16, 21])("streams from the seat's own /%s descriptor, token included", async (protocol) => {
+    await joinStreamingSeat(protocol);
     expect(mirrorSettings.runtimeRenderer).toBe("stream");
     expect(fake.clients).toHaveLength(1);
-    expect(fake.clients[0].options.endpoint).toMatchObject({ url: descriptor.url, token: SEAT_TOKEN, protocol: 16 });
+    expect(fake.clients[0].options.endpoint).toMatchObject({ url: descriptor.url, token: SEAT_TOKEN, protocol });
+    expect(fake.clients[0].options.loadingPlaceholder).toBe(protocol >= 21 ? "preview" : "none");
+    if (protocol >= 21) expect(fake.clients[0].options.loadingPreview).toEqual({ page: 64, region: 32 });
+    else expect(fake.clients[0].options).not.toHaveProperty("loadingPreview");
   });
 
   it("answers the stage's unauthorized ask with a session-refresh on the seat socket", async () => {

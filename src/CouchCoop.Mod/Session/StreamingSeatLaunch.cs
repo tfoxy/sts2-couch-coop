@@ -79,10 +79,10 @@ internal static class StreamingSeatLaunch
     internal const string PerfTimelineMaxBytes = "8388608";
 
     /// <summary>
-    /// The seat offers render-stream/19 with optional node and shader-parameter tweens, alongside /18, /17 and /16
-    /// (godot-scene-web experiments/render-stream/protocol/render-stream-19.md).
+    /// The seat offers render-stream/21 with optional loading previews, alongside /20 through /16
+    /// (godot-scene-web experiments/render-stream/protocol/render-stream-21.md).
     /// </summary>
-    internal const int StreamVersion = 19;
+    internal const int StreamVersion = 21;
 
     /// <summary>
     /// The hub listens on the last port of the seat's 10-port band (<see cref="HeadlessClientManager.SlotToPort"/>

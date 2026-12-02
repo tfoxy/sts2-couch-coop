@@ -176,7 +176,8 @@ export function sessionRenderStreamEndpoint(raw: unknown, base = hostBase()): Re
   if (raw === null || raw === undefined) return null;
   try {
     const value = raw as Record<string, unknown>;
-    if ((value.protocol !== DEFAULT_RENDER_STREAM_PROTOCOL && value.protocol !== 17 && value.protocol !== 18 && value.protocol !== 19)
+    if ((value.protocol !== DEFAULT_RENDER_STREAM_PROTOCOL && value.protocol !== 17 && value.protocol !== 18 && value.protocol !== 19
+      && value.protocol !== 20 && value.protocol !== 21)
       || typeof value.url !== "string" || typeof value.resourceBase !== "string") return null;
     const url = hostRouteUrl(value.url, base);
     if (url.protocol === "http:") url.protocol = "ws:";
@@ -390,11 +391,13 @@ export function resolveRuntimeRenderer(
 }
 
 /**
- * The version a page speaks to a seat advertising `advertised`. /19 and /18 keep their advertised version: the credit
+ * The version a page speaks to a seat advertising `advertised`. /18 and later keep their advertised version: the credit
  * window keeps the stream at full rate when the round trip spans several frames, and client tweens stay a separate
  * opt-in on it. A /17 seat is used at /17 only for client tweens; otherwise the page keeps /16's bytes.
  */
 export function streamProtocolFor(advertised: number | undefined, clientTweens: boolean): RenderStreamWireVersion {
+  if (advertised === 21) return 21;
+  if (advertised === 20) return 20;
   if (advertised === 19) return 19;
   if (advertised === 18) return 18;
   if (advertised === 17 && clientTweens) return 17;

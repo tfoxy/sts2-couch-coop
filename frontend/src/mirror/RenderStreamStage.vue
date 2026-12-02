@@ -368,11 +368,13 @@ function mountClient(): void {
     client = create({
       canvas,
       core: props.core,
-      // Seats keep /19 and /18 with or without client tweens; /17 opts out through /16.
+      // Seats keep /18 and later with or without client tweens; /17 opts out through /16.
       endpoint: { ...props.endpoint, protocol },
       ...(mirrorSettings.streamClientTweens ? { clientTweens: true } : {}),
-      // A texture still in flight draws nothing rather than a white silhouette of its mesh.
-      loadingPlaceholder: "none",
+      // Pending textures use previews on /21, staying omitted until a preview or full payload arrives.
+      ...(protocol >= 21
+        ? { loadingPlaceholder: "preview" as const, loadingPreview: { page: 64 as const, region: 32 as const } }
+        : { loadingPlaceholder: "none" as const }),
       extensions: built.extensions,
       pacing: mirrorSettings.streamPacing,
       staticShaders: mirrorSettings.streamShaderMode === "static",

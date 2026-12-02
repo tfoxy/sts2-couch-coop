@@ -286,7 +286,7 @@ describe("RenderStreamStage", () => {
       expect(clients[0].options).toMatchObject({ endpoint: tweenEndpoint, clientTweens: true });
     });
 
-    it.each([[18, false], [18, true], [19, false], [19, true]] as const)(
+    it.each([[18, false], [18, true], [19, false], [19, true], [20, false], [20, true], [21, false], [21, true]] as const)(
       "uses fidelity pacing for a /%s seat (client tweens %s)", (protocol, tweens) => {
         mirrorSettings.streamClientTweens = tweens;
         const offered = { ...endpoint, protocol };
@@ -365,9 +365,18 @@ describe("RenderStreamStage", () => {
       expect(client.disposed).toBe(false);
     });
 
-    it("asks the client to draw nothing while a texture is in flight", () => {
-      mountStage();
+    it.each([false, true])("requests /21 loading previews (client tweens %s)", (tweens) => {
+      mirrorSettings.streamClientTweens = tweens;
+      mountStage({ endpoint: { ...endpoint, protocol: 21 } });
+      expect(clients[0].options).toMatchObject({
+        endpoint: { protocol: 21 }, loadingPlaceholder: "preview", loadingPreview: { page: 64, region: 32 }
+      });
+    });
+
+    it.each([16, 17, 18, 19, 20] as const)("omits pending textures without previews on /%s", (protocol) => {
+      mountStage({ endpoint: { ...endpoint, protocol } });
       expect(clients[0].options.loadingPlaceholder).toBe("none");
+      expect(clients[0].options).not.toHaveProperty("loadingPreview");
     });
 
     it("creates with static shaders and toggles the live client without recreating it", async () => {
