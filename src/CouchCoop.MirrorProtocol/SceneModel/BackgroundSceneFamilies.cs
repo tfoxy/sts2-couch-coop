@@ -113,6 +113,8 @@ public static class BackgroundSceneFamilies
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["res://scenes/rooms/merchant_room.tscn"] = "SceneContainer/BgContainer",
+            // The shop's scene name since game v0.114; same backdrop subtree.
+            ["res://scenes/rooms/standard_merchant_room.tscn"] = "SceneContainer/BgContainer",
         };
 
     private const string RoomScenePrefix = "res://scenes/rooms/";

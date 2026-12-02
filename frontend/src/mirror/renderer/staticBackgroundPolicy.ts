@@ -210,7 +210,9 @@ export function isEventBackgroundSceneRoot(node: MirrorNode): boolean {
 // (BackgroundSceneFamilies.RoomBackgroundSubtrees); the two must not drift.
 
 const ROOM_BG_SUBTREES: Record<string, string> = {
-  "res://scenes/rooms/merchant_room.tscn": "SceneContainer/BgContainer"
+  "res://scenes/rooms/merchant_room.tscn": "SceneContainer/BgContainer",
+  // The shop's scene name since game v0.114; same backdrop subtree.
+  "res://scenes/rooms/standard_merchant_room.tscn": "SceneContainer/BgContainer"
 };
 
 export function tryParseRoomBackgroundSceneId(path: string | null | undefined): string | null {

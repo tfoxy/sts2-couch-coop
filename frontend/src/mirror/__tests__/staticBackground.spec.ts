@@ -105,12 +105,14 @@ function eventNodes(bgId = "neowbg", scenePath = NEOW_BG): Record<string, unknow
 const EVENT_ORDER = ["eventroom", "layout", "neowbg", "fog", "options"];
 
 const MERCHANT_ROOM = "res://scenes/rooms/merchant_room.tscn";
+// The shop's scene name since game v0.114.
+const STANDARD_MERCHANT_ROOM = "res://scenes/rooms/standard_merchant_room.tscn";
 
 // The SHOP: the backdrop is an INLINE subtree (SceneContainer/BgContainer) of the room scene — the interactive
 // merchant button and inventory are OUTSIDE it and must stay live.
-function shopNodes(): Record<string, unknown>[] {
+function shopNodes(scenePath: string = MERCHANT_ROOM): Record<string, unknown>[] {
   return [
-    rawNode("mroom", null, { name: "MerchantRoom", sceneFilePath: MERCHANT_ROOM }),
+    rawNode("mroom", null, { name: "MerchantRoom", sceneFilePath: scenePath }),
     rawNode("scont", "mroom", { name: "SceneContainer" }),
     rawNode("mbgc", "scont", { name: "BgContainer" }),
     rawNode("mfire", "mbgc", { name: "fire" }),
@@ -1601,6 +1603,16 @@ describe("room backdrops — predicate + build hold + suppression", () => {
     expect(isRoomBackgroundSubtreeRoot(nodes.get("scont")!, nodes)).toBe(false);
     expect(isRoomBackgroundSubtreeRoot(nodes.get("mfire")!, nodes)).toBe(false);
 
+  });
+
+  it("matches the v0.114 shop scene (standard_merchant_room) the same way", () => {
+    const state = createMirrorState();
+    full(state, shopNodes(STANDARD_MERCHANT_ROOM), SHOP_ORDER);
+    const nodes = state.nodes;
+    expect(isRoomBackgroundSubtreeRoot(nodes.get("mbgc")!, nodes)).toBe(true);
+    expect(staticBgTargetPathOf(nodes.get("mbgc")!, nodes)).toBe(STANDARD_MERCHANT_ROOM);
+    expect(isRoomBackgroundSubtreeRoot(nodes.get("mfire")!, nodes)).toBe(false);
+    expect(isRoomBackgroundSubtreeRoot(nodes.get("mbutton")!, nodes)).toBe(false);
   });
 
   it("holds ONLY the backdrop subtree; the merchant button and inventory build live", () => {

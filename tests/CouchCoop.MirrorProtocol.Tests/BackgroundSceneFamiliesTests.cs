@@ -52,6 +52,18 @@ internal static class BackgroundSceneFamiliesTests
             BackgroundSceneFamilies.RoomBackgroundSubtrees["res://scenes/rooms/merchant_room.tscn"],
             "SceneContainer/BgContainer",
             "the committed subtree path is the one the shop mounts");
+        Check.Equal(
+            BackgroundSceneFamilies.TryParseRoomBackgroundId("res://scenes/rooms/standard_merchant_room.tscn"),
+            "standard_merchant_room",
+            "the v0.114 shop scene parses to its id");
+        Check.Equal(
+            BackgroundSceneFamilies.BuildRoomScenePath("standard_merchant_room"),
+            "res://scenes/rooms/standard_merchant_room.tscn",
+            "…and rebuilds byte-for-byte");
+        Check.Equal(
+            BackgroundSceneFamilies.RoomBackgroundSubtrees["res://scenes/rooms/standard_merchant_room.tscn"],
+            "SceneContainer/BgContainer",
+            "the v0.114 shop mounts the same backdrop subtree");
         Check.That(
             BackgroundSceneFamilies.TryParseRoomBackgroundId("res://scenes/rooms/rest_site_room.tscn") is null,
             "rooms OUTSIDE the table never parse (the table IS the membership)");
