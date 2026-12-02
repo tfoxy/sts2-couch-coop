@@ -3,11 +3,11 @@
   "dependencies": {
     "spirectl": {
       "repository": "https://github.com/tfoxy/spirectl.git",
-      "commit": "b67f4f5d6eec4c24e02804f48f2b06efde92d28b"
+      "commit": "6c50b6a4ccff408ff7ae87a783d1ee2627b2c9d3"
     },
     "godot-scene-web": {
       "repository": "https://github.com/tfoxy/godot-scene-web.git",
-      "commit": "54ea0550a2422e7026704ccb9a9fb860f02790c3"
+      "commit": "364bf2b0115135cdf33374223c07cf21e50108b8"
     }
   }
 }

@@ -9,6 +9,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-02
+
+### Added
+
+- Install or update CouchCoop from GitHub with one command on Windows, Linux or macOS.
+- Sound effects arrive on time on slow phones instead of queueing behind music downloads, and repeated ones start on time after a reconnect.
+
+### Fixed
+
+- Music, ambience and sound effects in the browser hold up much better on slow phones: they no longer go silent mid-session, fall seconds behind, or glitch as often, and they recover when Chrome suddenly starts playing them late.
+- Sound effects play for viewers of the experimental stream audio even when a seat cannot capture them.
+- Players whose game cannot load the new renderer, including Windows players with Smart App Control and games that cannot load its audio, get the classic view instead of a crash.
+- The treasure chest, and the relics inside an opened one, show again on iPhones and Safari instead of a black room.
+- A game texture no longer stays missing after the new renderer resyncs, and shader outlines stay in place on textures a phone shrinks to fit.
+- The native seat app's input indicator shows when a tap went through.
+
+### Changed
+
+- The host stutters less when the join code is opened and when a viewer's stream starts.
+- Phones use far less memory for game textures once they have been drawn.
+
 ## [0.7.2] - 2026-11-26
 
 ### Fixed
@@ -338,7 +359,8 @@ First public release. Turn the phones, tablets and laptops on your network into 
 a local Slay the Spire 2 co-op session — no app to install on the other devices, and no `sts2` CLI
 needed to run the mod.
 
-[Unreleased]: https://github.com/tfoxy/sts2-couch-coop/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/tfoxy/sts2-couch-coop/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/tfoxy/sts2-couch-coop/releases/tag/v0.7.3
 [0.7.2]: https://github.com/tfoxy/sts2-couch-coop/releases/tag/v0.7.2
 [0.7.1]: https://github.com/tfoxy/sts2-couch-coop/releases/tag/v0.7.1
 [0.7.0]: https://github.com/tfoxy/sts2-couch-coop/releases/tag/v0.7.0
