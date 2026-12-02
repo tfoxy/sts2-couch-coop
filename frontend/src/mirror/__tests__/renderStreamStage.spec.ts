@@ -365,6 +365,11 @@ describe("RenderStreamStage", () => {
       expect(client.disposed).toBe(false);
     });
 
+    it("asks the client to draw nothing while a texture is in flight", () => {
+      mountStage();
+      expect(clients[0].options.loadingPlaceholder).toBe("none");
+    });
+
     it("creates with static shaders and toggles the live client without recreating it", async () => {
       mirrorSettings.streamShaderMode = "static";
       mountStage();

@@ -371,6 +371,8 @@ function mountClient(): void {
       // Seats keep /19 and /18 with or without client tweens; /17 opts out through /16.
       endpoint: { ...props.endpoint, protocol },
       ...(mirrorSettings.streamClientTweens ? { clientTweens: true } : {}),
+      // A texture still in flight draws nothing rather than a white silhouette of its mesh.
+      loadingPlaceholder: "none",
       extensions: built.extensions,
       pacing: mirrorSettings.streamPacing,
       staticShaders: mirrorSettings.streamShaderMode === "static",
