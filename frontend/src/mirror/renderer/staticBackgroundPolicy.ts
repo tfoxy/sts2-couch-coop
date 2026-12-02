@@ -174,16 +174,9 @@ export function isCombatBackgroundSceneRoot(
   node: MirrorNode,
   nodesById: ReadonlyMap<string, MirrorNode>
 ): boolean {
-  const path = node.sceneFilePath;
-  if (!path || !COMBAT_BG_SCENE_RE.test(path)) {
-    return false;
-  }
   const parent = node.parentId != null ? nodesById.get(node.parentId) : undefined;
-  if (!parent || parent.name !== "BgContainer") {
-    return false;
-  }
-  const grandparent = parent.parentId != null ? nodesById.get(parent.parentId) : undefined;
-  return grandparent != null && grandparent.name === "CombatSceneContainer";
+  const grandparent = parent?.parentId != null ? nodesById.get(parent.parentId) : undefined;
+  return combatBackgroundIdentityMatches(node, parent, grandparent);
 }
 
 // The STRICT event-backdrop convention — `res://scenes/events/background_scenes/<id>.tscn`, the twin of the
@@ -241,16 +234,47 @@ function roomBackgroundTargetPathOf(
   node: MirrorNode,
   nodesById: ReadonlyMap<string, MirrorNode>
 ): string | null {
-  if (node.name !== "BgContainer") {
-    return null;
-  }
   const parent = node.parentId != null ? nodesById.get(node.parentId) : undefined;
-  if (!parent || parent.name !== "SceneContainer") {
-    return null;
-  }
-  const grandparent = parent.parentId != null ? nodesById.get(parent.parentId) : undefined;
+  const grandparent = parent?.parentId != null ? nodesById.get(parent.parentId) : undefined;
+  return roomBackgroundIdentityPath(node, parent, grandparent);
+}
+
+/** Minimal identity shared by the node mirror and render-stream metadata adapters. */
+export interface StaticBackgroundIdentity {
+  readonly name?: string | null;
+  /** Only populated on the scene root, not on every item owned by that scene. */
+  readonly sceneFilePath?: string | null;
+}
+
+function combatBackgroundIdentityMatches(
+  node: StaticBackgroundIdentity,
+  parent?: StaticBackgroundIdentity,
+  grandparent?: StaticBackgroundIdentity
+): boolean {
+  return node.sceneFilePath != null && COMBAT_BG_SCENE_RE.test(node.sceneFilePath) &&
+    parent?.name === "BgContainer" && grandparent?.name === "CombatSceneContainer";
+}
+
+function roomBackgroundIdentityPath(
+  node: StaticBackgroundIdentity,
+  parent?: StaticBackgroundIdentity,
+  grandparent?: StaticBackgroundIdentity
+): string | null {
+  if (node.name !== "BgContainer" || parent?.name !== "SceneContainer") return null;
   const path = grandparent?.sceneFilePath;
   return path != null && ROOM_BG_SUBTREES[path] !== undefined ? path : null;
+}
+
+/** Stream caching includes char-select; the old mirror's suppression keeps its existing families. */
+export function isStaticBackgroundIdentityRoot(
+  node: StaticBackgroundIdentity,
+  parent?: StaticBackgroundIdentity,
+  grandparent?: StaticBackgroundIdentity
+): boolean {
+  return combatBackgroundIdentityMatches(node, parent, grandparent) ||
+    tryParseEventBackgroundSceneId(node.sceneFilePath) !== null ||
+    roomBackgroundIdentityPath(node, parent, grandparent) !== null ||
+    tryParseCharacterSelectBackgroundSceneId(node.sceneFilePath) !== null;
 }
 
 // The scene path a node's still would be PUBLISHED under — the identity every static-bg gate keys on. A combat

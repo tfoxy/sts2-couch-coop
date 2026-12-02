@@ -105,7 +105,7 @@ function composedOverrides() {
 function fixture() {
   const values = new Map<number, Required<OverrideValues>>();
   const overrides: OverrideTable = {
-    set: vi.fn(), translate: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), clearAll: vi.fn(),
+    set: vi.fn(), translate: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false), clearAll: vi.fn(),
     scaleAbout: vi.fn((id, sx, sy, x, y) => {
       values.set(id, { transform: [sx, 0, 0, sy, x - sx * x, y - sy * y], modulate: [1, 1, 1, 1], visible: true, frozen: false, clipOutset: [0, 0, 0, 0] });
     }),

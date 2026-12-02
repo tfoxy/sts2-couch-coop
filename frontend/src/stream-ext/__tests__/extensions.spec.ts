@@ -36,7 +36,7 @@ function fixture() {
   const overrides: OverrideTable = {
     set: (id, value) => { values.set(id, value); },
     translate: (id, x, y) => { values.set(id, { transform: [1, 0, 0, 1, x, y] }); },
-    scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(),
+    scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false),
     clear: vi.fn((id) => { values.delete(id); }),
     clearAll: vi.fn(() => values.clear()),
     get: vi.fn(() => null),
@@ -63,7 +63,7 @@ describe("stream extension live settings", () => {
     try {
       expect(f.built.extensions.map((extension) => extension.id)).toEqual([
         "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.hoverTips",
-        "couchcoop.textScale", "couchcoop.decor", "couchcoop.confirmTap", "couchcoop.pointerTargets"
+        "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets"
       ]);
     } finally {
       f.dispose();

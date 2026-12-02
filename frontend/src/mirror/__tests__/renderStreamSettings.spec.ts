@@ -58,6 +58,32 @@ afterEach(() => {
 });
 
 describe("mirrorSettings — the renderer keys", () => {
+  it("defaults static backgrounds to client mode and persists only valid modes", () => {
+    expect(createMirrorSettings(undefined, "", { storage: null }).streamStaticBgMode).toBe("client");
+    const storage = memoryStorage();
+    persistMirrorSetting("streamStaticBgMode", "host", storage);
+    expect(createMirrorSettings(undefined, "", { storage }).streamStaticBgMode).toBe("host");
+    persistMirrorSetting("streamStaticBgMode", "client", storage);
+    expect(createMirrorSettings(undefined, "", { storage }).streamStaticBgMode).toBe("client");
+    expect(readStoredMirrorSettings(memoryStorage({ streamStaticBgMode: "auto" }))).toEqual({});
+    expect(createMirrorSettings(undefined, "", { storage: memoryStorage({ streamStaticBg: true }) }))
+      .toMatchObject({ streamStaticBg: true, streamStaticBgMode: "client" });
+  });
+
+  it.each(["client", "host"] as const)("sends host still settings only when enabled in %s mode", (mode) => {
+    const settings = createMirrorSettings(undefined, "", { storage: null });
+    settings.runtimeRenderer = "stream";
+    settings.streamStaticBgMode = mode;
+    for (const on of [false, true]) {
+      settings.streamStaticBg = on;
+      const host = on && mode === "host";
+      expect(serverSettingsPayload(settings, "/bg/host?v=1", "seat:id")).toMatchObject({
+        streamStaticBg: host, streamStaticBgSource: host ? "/bg/host?v=1" : "",
+        streamStaticBgSourceFor: host ? "seat:id" : "", staticBg: false
+      });
+    }
+  });
+
   it("defaults client decor and tweens on and persists independent wishes", () => {
     const settings = createMirrorSettings(undefined, "", { storage: null });
     expect(settings).toMatchObject({ streamClientDecor: true, streamClientTweens: true, streamDecorFrozen: false });
@@ -143,9 +169,10 @@ describe("mirrorSettings — the renderer keys", () => {
     expect(serverSettingsPayload(settings)).toEqual(old);
   });
 
-  it("sends stream background demand without page readiness", () => {
+  it("sends host-mode background demand without page readiness", () => {
     const settings = createMirrorSettings(undefined, "", { storage: null });
     settings.runtimeRenderer = "stream";
+    settings.streamStaticBgMode = "host";
     for (const enabled of [true, false]) {
       settings.streamStaticBg = enabled;
       expect(serverSettingsPayload(settings)).toMatchObject({ streamStaticBg: enabled, staticBg: false });
@@ -157,6 +184,7 @@ describe("mirrorSettings — the renderer keys", () => {
     const settings = createMirrorSettings(undefined, "", { storage: memoryStorage({}) });
     settings.runtimeRenderer = "stream";
     settings.streamStaticBg = true;
+    settings.streamStaticBgMode = "host";
     const source = "https://host.example/bg/host?frame=1,2,3&v=2#ignored";
     expect(serverSettingsPayload(settings, source, "seat:id")).toMatchObject({ streamStaticBgSource: "/bg/host?frame=1,2,3&v=2", streamStaticBgSourceFor: "seat:id" });
     expect(serverSettingsPayload(settings, null)).toMatchObject({ streamStaticBgSource: "", streamStaticBgSourceFor: "" });
@@ -202,7 +230,7 @@ describe("mirrorSettings — the renderer keys", () => {
     expect(effectivePanelSetting(settings, "staticBgEnabled")).toBe(true);
     expect(effectivePanelSetting(settings, "particleMode")).toBe("static");
     expect(effectivePanelSetting(settings, "freezeSpines")).toBe(true);
-    expect(serverSettingsPayload(settings)).toEqual({ ...streamPayload, streamFreezeSpines: true, streamStaticBg: true,
+    expect(serverSettingsPayload(settings)).toEqual({ ...streamPayload, streamFreezeSpines: true, streamStaticBg: false,
       streamStaticParticles: true });
     expect(streamPayload).toHaveProperty("streamFreezeSpines", false);
     expect(streamPayload).not.toHaveProperty("streamShaderMode");

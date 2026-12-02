@@ -186,7 +186,7 @@ beforeEach(() => {
   // Widescreen stretch off unless a test turns it on: a streaming-seat request then carries no `aspect` (PRES-A).
   Object.assign(mirrorSettings, { renderer: "mirror", runtimeRenderer: "mirror", renderStreamUrl: null,
     renderStreamProtocol: 16, refreshRate: DEFAULT_REFRESH_RATE, ...HEADLESS_FREEZES, staticBgEnabled: true,
-    stretchEnabled: false, streamFreezeSpines: false, streamStaticBg: false, streamParticleMode: "dynamic" });
+    stretchEnabled: false, streamFreezeSpines: false, streamStaticBg: false, streamStaticBgMode: "host", streamParticleMode: "dynamic" });
 });
 
 afterEach(() => {
@@ -195,7 +195,7 @@ afterEach(() => {
   app?.unmount();
   app = null;
   Object.assign(mirrorSettings, { renderer: "mirror", runtimeRenderer: "mirror", renderStreamUrl: null,
-    stretchEnabled: true, panelOpen: false, streamFreezeSpines: false, streamStaticBg: false, streamParticleMode: "dynamic" });
+    stretchEnabled: true, panelOpen: false, streamFreezeSpines: false, streamStaticBg: false, streamStaticBgMode: "client", streamParticleMode: "dynamic" });
   Object.assign(renderStreamContext, { directView: false, hostSelfStream: false, sessionEndpoint: null, rendererState: null, firstFrame: false, returningToMirror: false, coreLoadFailed: false, stopped: null,
     coreProblem: undefined, webgl2: undefined, pageLoopback: undefined, seatJoined: false,
     lanOffer: null, hostUnavailableReason: null, page: undefined });
@@ -204,6 +204,26 @@ afterEach(() => {
 });
 
 describe("MirrorApp — the new renderer's stream branch", () => {
+  it("keeps client backgrounds off the host and updates both sockets when the mode changes", async () => {
+    streamAvailable();
+    Object.assign(mirrorSettings, { renderer: "stream", streamStaticBg: true, streamStaticBgMode: "client" });
+    await joinSeat({}, { hostAccess: { allowed: false, reason: "host-view-disabled", generation: 1 } });
+    const host = MockWebSocket.instances[0];
+    const seat = MockWebSocket.instances[1];
+    expect(host.ofType("settings").every((payload) => !payload.streamStaticBg)).toBe(true);
+    expect(seat.ofType("settings").at(-1)).toMatchObject({ streamStaticBg: false, streamStaticBgSource: "" });
+    host.sent.length = seat.sent.length = 0;
+    mirrorSettings.streamStaticBgMode = "host";
+    await nextTick();
+    expect(host.ofType("settings")).toContainEqual(expect.objectContaining({ streamStaticBg: true }));
+    expect(seat.ofType("settings")).toContainEqual(expect.objectContaining({ streamStaticBg: true }));
+    host.sent.length = seat.sent.length = 0;
+    mirrorSettings.streamStaticBgMode = "client";
+    await nextTick();
+    expect(host.ofType("settings")).toContainEqual(expect.objectContaining({ streamStaticBg: false }));
+    expect(seat.ofType("settings")).toContainEqual(expect.objectContaining({ streamStaticBg: false, streamStaticBgSource: "" }));
+  });
+
   it("declares and retracts stream still demand through the gated host socket after a seat redirect", async () => {
     streamAvailable();
     Object.assign(mirrorSettings, { renderer: "stream", streamStaticBg: true });

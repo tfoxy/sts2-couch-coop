@@ -87,7 +87,7 @@ function layout(boxes: Rect[], owner: Rect | null = null, script = "NHandCardHol
   const effective = new Map<number, Affine2D>();
   const overrides: OverrideTable = {
     set: vi.fn((id, value) => { values.set(id, value); }),
-    translate: vi.fn(), scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(),
+    translate: vi.fn(), scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false),
     clear: vi.fn((id) => { values.delete(id); }), clearAll: vi.fn(),
     get: vi.fn(() => null), effective: vi.fn((id): Affine2D => effective.get(id) ?? [1, 0, 0, 1, 0, 0]),
     get size() { return values.size; }

@@ -35,7 +35,7 @@ const VIEWER: Partial<MirrorSettings> = {
   uiScaling: true, backstopOcclusion: true, reproRecorder: true, tweenReplay: true, freezeParticles: true,
   freezeSpines: true, freezeDecor: true, audio: true, safeAreaPaddingEnabled: true, refreshRate: 40,
   streamPacing: "fidelity", streamPacingFallback: false,
-  streamFreezeSpines: false, streamShaderMode: "dynamic", streamParticleMode: "dynamic", streamStaticBg: false,
+  streamFreezeSpines: false, streamShaderMode: "dynamic", streamParticleMode: "dynamic", streamStaticBg: false, streamStaticBgMode: "client",
   latencyOverlay: true
 };
 
@@ -88,6 +88,27 @@ afterEach(() => {
 });
 
 describe("SettingsPanel — Use new renderer (Beta)", () => {
+  it("shows static background source only for stream, defaults to client and persists host mode", async () => {
+    available();
+    mountPanel();
+    const selector = '[data-testid="mirror-stream-static-bg-mode"]';
+    expect(wrapper!.find(selector).exists()).toBe(false);
+    await wrapper!.get('[data-testid="mirror-renderer"]').setValue(true);
+    expect(el<HTMLSelectElement>("mirror-stream-static-bg-mode").value).toBe("client");
+    expect(el<HTMLSelectElement>("mirror-stream-static-bg-mode").disabled).toBe(true);
+    await wrapper!.get('[data-testid="mirror-static-bg"]').setValue(true);
+    expect(el<HTMLSelectElement>("mirror-stream-static-bg-mode").disabled).toBe(false);
+    expect(wrapper!.get(selector).findAll("option").map((o) => o.attributes("value"))).toEqual(["client", "host"]);
+    await wrapper!.get(selector).setValue("host");
+    expect(mirrorSettings.streamStaticBgMode).toBe("host");
+    expect(JSON.parse(localStorage.getItem(MIRROR_SETTINGS_STORAGE_KEY) ?? "{}"))
+      .toMatchObject({ streamStaticBg: true, streamStaticBgMode: "host" });
+    await wrapper!.get('[data-testid="mirror-help-streamStaticBgMode"]').trigger("click");
+    expect(wrapper!.text()).toContain("This device freezes the current background locally.");
+    await wrapper!.get('[data-testid="mirror-renderer"]').setValue(false);
+    expect(wrapper!.find(selector).exists()).toBe(false);
+  });
+
   it("shows pacing only while the stream is active and persists a selection", async () => {
     available();
     mountPanel();

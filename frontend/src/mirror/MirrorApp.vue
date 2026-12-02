@@ -626,7 +626,7 @@ const streamStaticParticlesDeclared = new WeakSet<MirrorClient>();
 function syncHostStaticBg(): void {
   if (!joined.value || hostClient === activeClient || hostClient.status !== "connected") return;
   const staticBg = staticBgWireValue(mirrorSettings);
-  const streamStaticBg = mirrorSettings.runtimeRenderer === "stream" && mirrorSettings.streamStaticBg;
+  const streamStaticBg = mirrorSettings.runtimeRenderer === "stream" && mirrorSettings.streamStaticBg && mirrorSettings.streamStaticBgMode === "host";
   const previousStreamStaticBg = streamStaticBgDeclared.get(hostClient) ?? false;
   if (staticBgDeclared.get(hostClient) === staticBg && previousStreamStaticBg === streamStaticBg) return;
   staticBgDeclared.set(hostClient, staticBg);
@@ -1536,7 +1536,7 @@ watch(
 // Watching the value list fires exactly when one of the fields changes; the client no-ops if the socket isn't
 // open yet (values are held; the on-connect push in makeClient carries them once connected).
 watch(
-  () => [mirrorSettings.runtimeRenderer, mirrorSettings.streamStaticBg, mirrorSettings.streamParticleMode, stageBackground.value?.url,
+  () => [mirrorSettings.runtimeRenderer, mirrorSettings.streamStaticBg, mirrorSettings.streamStaticBgMode, mirrorSettings.streamParticleMode, stageBackground.value?.url,
     streamStaticBgSourceFor.value,
     ...SERVER_SETTING_KEYS.map((key) => key === "staticBgEnabled"
     ? staticBgWireValue(mirrorSettings) : mirrorSettings[key])],
@@ -1548,7 +1548,7 @@ watch(
 );
 // …and a seat viewer's `staticBg` flip reaches the gated HOST socket as well, alone (see syncHostStaticBg).
 watch(
-  () => [staticBgWireValue(mirrorSettings), mirrorSettings.runtimeRenderer, mirrorSettings.streamStaticBg],
+  () => [staticBgWireValue(mirrorSettings), mirrorSettings.runtimeRenderer, mirrorSettings.streamStaticBg, mirrorSettings.streamStaticBgMode],
   () => syncHostStaticBg()
 );
 

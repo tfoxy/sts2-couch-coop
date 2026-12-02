@@ -23,7 +23,7 @@ function fixture() {
   const overrides: OverrideTable = {
     set: vi.fn((id, value) => { values.set(id, value); }),
     clear: vi.fn((id) => { values.delete(id); }),
-    clearAll: vi.fn(), translate: vi.fn(), scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(),
+    clearAll: vi.fn(), translate: vi.fn(), scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false),
     get: () => null, effective: () => [1, 0, 0, 1, 0, 0],
     get size() { return values.size; }
   };

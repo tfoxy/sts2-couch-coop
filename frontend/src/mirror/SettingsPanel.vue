@@ -276,6 +276,13 @@ const staticBgEnabled = computed<boolean>({
     }
   }
 });
+const streamStaticBgMode = computed<MirrorSettings["streamStaticBgMode"]>({
+  get: () => settings.streamStaticBgMode,
+  set: (value) => {
+    settings.streamStaticBgMode = value;
+    persistMirrorSetting("streamStaticBgMode", value);
+  }
+});
 const textMethod = computed<TextMethod>({
   get: () => settings.textMethod,
   set: (value) => {
@@ -397,6 +404,7 @@ type HelpId =
   | "shaders"
   | "particles"
   | "staticBg"
+  | "streamStaticBgMode"
   | "stretch"
   | "safeAreaPadding"
   | "raiseCard"
@@ -431,6 +439,7 @@ const HELP_KEYS: Record<HelpId, import("@/i18n").MessageKey> = {
   tapFocus: "settings.help.tapFocus", confirmTap: "settings.help.confirmTap", raiseHand: "settings.help.raiseHand",
   uiScaling: "settings.help.uiScaling", backstop: "settings.help.backstop", repro: "settings.help.repro",
   streamPacing: "settings.help.streamPacing",
+  streamStaticBgMode: "settings.help.streamStaticBgMode",
   refreshRate: "settings.help.refreshRate", tweenReplay: "settings.help.tweenReplay",
   freezeParticles: "settings.help.freezeParticles", freezeSpines: "settings.help.freezeSpines",
   freezeDecor: "settings.help.freezeDecor", networkRtt: "settings.help.networkRtt",
@@ -601,6 +610,16 @@ onBeforeUnmount(() => setHelpListeners(false));
             <span>{{ t('settings.staticBg') }}</span>
           </label>
           <SettingsHelpTip v-bind="help('staticBg', t('settings.staticBg'), 'below', streamActive ? t('settings.help.streamStaticBg') : undefined)" />
+        </div>
+        <div v-if="streamActive" class="settings-item">
+          <label class="settings-row settings-row-select">
+            <span>{{ t('settings.streamStaticBgMode') }}</span>
+            <select v-model="streamStaticBgMode" :disabled="!staticBgEnabled" data-testid="mirror-stream-static-bg-mode">
+              <option value="client">{{ t('settings.streamStaticBgClient') }}</option>
+              <option value="host">{{ t('settings.streamStaticBgHost') }}</option>
+            </select>
+          </label>
+          <SettingsHelpTip v-bind="help('streamStaticBgMode', t('settings.streamStaticBgMode'))" />
         </div>
         <div v-if="hasSafeArea" class="settings-item">
           <label class="settings-row">

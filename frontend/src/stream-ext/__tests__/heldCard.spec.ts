@@ -30,6 +30,8 @@ class FakeOverrides implements OverrideTable {
   scaleAbout(): void { this.writes++; }
   setGlobal(): void { this.writes++; }
   freeze(): void { this.writes++; }
+  cache(): void { this.writes++; }
+  invalidateStatic(): boolean { return false; }
   get(): null { return null; }
   effective(): Affine2D { return [1, 0, 0, 1, 0, 0]; }
   clear(id: number): void { this.writes++; this.cleared.push(id); this.written.delete(id); }

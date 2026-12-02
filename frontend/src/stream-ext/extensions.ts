@@ -13,6 +13,7 @@ import { createHandPresenceExtension, createRaisedHandExtension } from "@/stream
 import { createHoverTipsModule } from "@/stream-ext/hoverTips";
 import { createClipAxisExtension } from "@/stream-ext/clipAxis";
 import { createViewScaleExtension } from "@/stream-ext/viewScale";
+import { createStaticBackgroundExtension } from "@/stream-ext/staticBackground";
 import { createDecorExtension } from "@/stream-ext/decor";
 import { createTextScaleExtension } from "@/stream-ext/textScale";
 
@@ -67,6 +68,10 @@ export function buildStreamExtensions(options: StreamExtensionsOptions): StreamE
       () => options.settings.streamClientDecor && options.settings.streamDecorFrozen,
       () => decor.resetClocks()));
   }
+  const clientStaticBg = () => options.settings.streamStaticBg && options.settings.streamStaticBgMode === "client";
+  if (options.interactive === true || clientStaticBg()) {
+    extensions.push(settingGated(createStaticBackgroundExtension(), clientStaticBg));
+  }
   if (install("confirmTap")) {
     const confirm = createConfirmTapExtension();
     extensions.push(settingGated(confirm.extension, enabled("confirmTap"), () => confirm.controller.hide()));
@@ -88,6 +93,7 @@ function settingGated(
   deactivate?: () => void
 ): RenderStreamExtension {
   const written = new Set<number>();
+  const cached = new Set<number>();
   let session: ExtensionSession | null = null;
   let overrides: OverrideTable | null = null;
   let needsClear = false;
@@ -103,7 +109,8 @@ function settingGated(
   }, { flush: "sync" });
 
   // The client shares one override table across modules. Track this module's writes so disabling it cannot clear
-  // another module's transforms. The adapter is allocated once per session, never per idle frame.
+  // another module's transforms. Cache-only writes release their hold instead of removing the entry.
+  // The adapter is allocated once per session, never per idle frame.
   function track(table: OverrideTable): OverrideTable {
     return {
       set(id, value) { written.add(id); table.set(id, value); },
@@ -111,8 +118,14 @@ function settingGated(
       scaleAbout(id, sx, sy, x, y) { written.add(id); table.scaleAbout(id, sx, sy, x, y); },
       setGlobal(id, transform) { written.add(id); table.setGlobal(id, transform); },
       freeze(id, on) { written.add(id); table.freeze(id, on); },
-      clear(id) { written.delete(id); table.clear(id); },
-      clearAll() { for (const id of written) table.clear(id); written.clear(); },
+      cache(id, on) { if (on) cached.add(id); else cached.delete(id); table.cache(id, on); },
+      invalidateStatic: (id) => table.invalidateStatic(id),
+      clear(id) { written.delete(id); cached.delete(id); table.clear(id); },
+      clearAll() {
+        for (const id of cached) table.cache(id, false);
+        for (const id of written) table.clear(id);
+        cached.clear(); written.clear();
+      },
       get: (id) => table.get(id),
       effective: (id) => table.effective(id),
       get size() { return table.size; }
@@ -124,15 +137,18 @@ function settingGated(
     onSession(s) {
       session = s;
       overrides = null;
-      written.clear();
+      written.clear(); cached.clear();
+      needsClear = false;
       extension.onSession?.(s);
     },
     onItemsRemoved(ids) {
-      for (const id of ids) written.delete(id);
+      for (const id of ids) { written.delete(id); cached.delete(id); }
       extension.onItemsRemoved?.(ids);
     },
     beforeDraw(frame) {
       if (needsClear) {
+        for (const id of cached) if (frame.overrides.get(id)) frame.overrides.cache(id, false);
+        cached.clear();
         for (const id of written) frame.overrides.clear(id);
         written.clear();
         needsClear = false;
@@ -145,7 +161,7 @@ function settingGated(
       stop();
       session = null;
       overrides = null;
-      written.clear();
+      written.clear(); cached.clear();
       extension.dispose?.();
     }
   };

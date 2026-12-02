@@ -247,6 +247,7 @@ export interface MirrorSettings {
   streamShaderMode: StreamShaderMode;
   streamParticleMode: StreamParticleMode;
   streamStaticBg: boolean;
+  streamStaticBgMode: "client" | "host";
   streamClientDecor: boolean;
   streamClientTweens: boolean;
   /** Effective capture state, adopted on every seat session; never a saved vote. */
@@ -440,6 +441,7 @@ export type PersistedSettingKey =
   | "streamShaderMode"
   | "streamParticleMode"
   | "streamStaticBg"
+  | "streamStaticBgMode"
   | "streamClientDecor"
   | "streamClientTweens"
   | "safeAreaPaddingEnabled"
@@ -472,6 +474,7 @@ export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
   "streamShaderMode",
   "streamParticleMode",
   "streamStaticBg",
+  "streamStaticBgMode",
   "streamClientDecor",
   "streamClientTweens",
   "safeAreaPaddingEnabled",
@@ -603,6 +606,7 @@ const STORED_VALIDATORS: { [K in PersistedSettingKey]: (raw: unknown) => MirrorS
   streamShaderMode: (raw) => raw === "dynamic" || raw === "static" ? raw : undefined,
   streamParticleMode: (raw) => raw === "dynamic" || raw === "static" ? raw : undefined,
   streamStaticBg: boolValue,
+  streamStaticBgMode: (raw) => raw === "client" || raw === "host" ? raw : undefined,
   streamClientDecor: boolValue,
   streamClientTweens: boolValue,
   safeAreaPaddingEnabled: boolValue,
@@ -884,8 +888,9 @@ export function effectiveMirrorQuality(settings: MirrorSettings = mirrorSettings
 // instance's freezes and its tween replay.
 export function serverSettingsPayload(settings: MirrorSettings, staticBackgroundUrl?: string | null, seatStaticBackgroundId = ""): MirrorSettingsPayload {
   const stream = streamRendererActive(settings);
+  const hostStaticBg = settings.streamStaticBg && settings.streamStaticBgMode === "host";
   let source = "";
-  if (stream && settings.streamStaticBg && staticBackgroundUrl) {
+  if (stream && hostStaticBg && staticBackgroundUrl) {
     const url = tunnelRequestUrl(staticBackgroundUrl, hostBase() || "http://background.invalid");
     source = url.pathname + url.search;
   }
@@ -898,7 +903,7 @@ export function serverSettingsPayload(settings: MirrorSettings, staticBackground
     staticBg: staticBgWireValue(settings),
     trailDrive: settings.trailDriveCapable,
     ...(stream ? {
-      streamStaticBg: settings.streamStaticBg,
+      streamStaticBg: hostStaticBg,
       streamStaticBgSource: source,
       streamStaticBgSourceFor: source ? seatStaticBackgroundId : "",
       streamFreezeSpines: settings.streamFreezeSpines,
@@ -990,6 +995,7 @@ export function createMirrorSettings(
     streamShaderMode: saved.streamShaderMode ?? "dynamic",
     streamParticleMode: saved.streamParticleMode ?? "dynamic",
     streamStaticBg: saved.streamStaticBg ?? false,
+    streamStaticBgMode: saved.streamStaticBgMode ?? "client",
     streamClientDecor: saved.streamClientDecor ?? true,
     streamClientTweens: saved.streamClientTweens ?? true,
     streamDecorFrozen: false,

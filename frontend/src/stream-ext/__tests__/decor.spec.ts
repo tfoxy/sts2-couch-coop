@@ -31,7 +31,7 @@ function fixture(items: ItemMeta[], parents: Record<number, number> = {}) {
       values.set(id, { transform: identity, modulate: [1, 1, 1, 1], visible: true,
         frozen: false, clipOutset: [0, 0, 0, 0], ...value });
     },
-    translate: vi.fn(), scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(),
+    translate: vi.fn(), scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false),
     clear: vi.fn((id) => { values.delete(id); }), clearAll: vi.fn(() => values.clear()),
     get: (id) => values.get(id) ?? null, effective: () => identity,
     get size() { return values.size; }

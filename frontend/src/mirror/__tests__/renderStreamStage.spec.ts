@@ -787,9 +787,9 @@ describe("RenderStreamStage", () => {
       const original = clients[0];
       const canvas = original.options.canvas;
       expect(ids(original)).toEqual([
-        "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor", "couchcoop.confirmTap", "couchcoop.pointerTargets", "couchcoop.handRaiseChrome"
+        "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets", "couchcoop.handRaiseChrome"
       ]);
-      for (const key of ["raiseHandCards", "uiScaling", "raiseHeldCard", "confirmTap"] as const) {
+      for (const key of ["raiseHandCards", "uiScaling", "raiseHeldCard", "confirmTap", "streamStaticBg"] as const) {
         for (const enabled of [true, false, true]) {
           mirrorSettings[key] = enabled;
           await nextTick();
@@ -1221,7 +1221,7 @@ describe("stream hand-raise button", () => {
     const overrides: OverrideTable = {
       translate: (id, _x, y) => { offsets.set(id, y); },
       clear: (id) => { offsets.delete(id); },
-      set: vi.fn(), scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), clearAll: vi.fn(),
+      set: vi.fn(), scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false), clearAll: vi.fn(),
       get: () => null, effective: () => [1, 0, 0, 1, 0, 0], size: 0
     };
     const frame: ExtensionFrame = { seq: 1, now, query, overrides, requestRedraw: vi.fn() };

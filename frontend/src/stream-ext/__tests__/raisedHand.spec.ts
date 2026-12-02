@@ -104,6 +104,8 @@ class FakeOverrides implements OverrideTable {
   }
   setGlobal(): void { this.writes++; }
   freeze(): void { this.writes++; }
+  cache(): void { this.writes++; }
+  invalidateStatic(): boolean { return false; }
   clear(id: number): void { this.cleared.push(id); this.values.delete(id); }
   clearAll(): void { this.writes++; }
   get(): null { return null; }
