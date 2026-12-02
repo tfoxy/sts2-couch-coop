@@ -31,9 +31,9 @@ captured pixel, so the numbers in BAKES below are the numbers the browser places
 USAGE (this drives a real game, so it needs the live-QA lease — see the `couch-live-lock` skill):
 
     scripts/bring-up-gamescope-instance.sh --instance effectbake \\
-        --cache-root /tmp/effectbake-cache --i-hold-the-live-lock
+        --cache-root ~/.cache/couchcoop/effectbake-cache --i-hold-the-live-lock
     scripts/bake-effect-stills.py --instance effectbake \\
-        --config /tmp/geoclip-bringup-effectbake/sts2.effectbake.yaml
+        --config ~/.local/state/couchcoop/bringup/gamescope/effectbake/sts2.effectbake.yaml
     scripts/bring-up-gamescope-instance.sh --instance effectbake --teardown
 
 Run it from the repo root: the instance's IPC socket is resolved from the working directory, and pointing

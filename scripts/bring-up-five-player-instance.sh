@@ -30,8 +30,10 @@
 # anything that appears afterwards was written by this instance. The port file is then accepted only after
 # /proc/<pid>/environ proves the writer is a process running under THIS instance's XDG_DATA_HOME.
 #
-#   scripts/bring-up-five-player-instance.sh --instance mp5 --cache-root /tmp/mp5-cache \
-#     --record /tmp/mp5-bringup.json --i-hold-the-live-lock
+#   scripts/bring-up-five-player-instance.sh --instance mp5 --cache-root ~/.cache/couchcoop/mp5-cache \
+#     --record ~/.cache/couchcoop/mp5-bringup.json --i-hold-the-live-lock
+#
+# The run dir is $XDG_STATE_HOME/couchcoop/bringup/five-player/<name>, not /tmp (see the gamescope script).
 #
 # Teardown (idempotent):
 #   scripts/bring-up-five-player-instance.sh --instance mp5 --teardown
@@ -74,7 +76,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$INSTANCE" ] || die "--instance <name> is required"
-RUN_DIR="/tmp/mp5-bringup-$INSTANCE"
+RUN_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/couchcoop/bringup/five-player/$INSTANCE"
 CONFIG="$RUN_DIR/sts2.$INSTANCE.yaml"
 GS_LOG="$RUN_DIR/gamescope.log"
 GS_PIDFILE="$RUN_DIR/gamescope.pid"

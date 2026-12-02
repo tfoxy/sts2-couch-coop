@@ -16,7 +16,10 @@
 # a record a caller can fold into its own overhead accounting, so it is seen to be excluded rather than assumed.
 #
 #   scripts/bring-up-gamescope-instance.sh --instance <name> \
-#     --cache-root /tmp/<name>-cache --record /tmp/<name>-bringup.json
+#     --cache-root ~/.cache/couchcoop/<name>-cache --record ~/.cache/couchcoop/<name>-bringup.json
+#
+# The run dir (scratch config, instance, logs) is $XDG_STATE_HOME/couchcoop/bringup/gamescope/<name>, not /tmp:
+# /tmp shares the root filesystem here, and a few hundred MB per instance name filled it.
 #
 # Then, and only then, drive the game and run the check. Teardown:
 #   scripts/bring-up-gamescope-instance.sh --instance <name> --teardown
@@ -50,7 +53,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$INSTANCE" ] || die "--instance <name> is required"
-RUN_DIR="/tmp/geoclip-bringup-$INSTANCE"
+RUN_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/couchcoop/bringup/gamescope/$INSTANCE"
 CONFIG="$RUN_DIR/sts2.$INSTANCE.yaml"
 GS_LOG="$RUN_DIR/gamescope.log"
 GS_PIDFILE="$RUN_DIR/gamescope.pid"
