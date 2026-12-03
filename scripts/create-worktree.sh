@@ -4,11 +4,11 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/create-worktree.sh <name> [--spirectl-ref <ref>] [--godot-scene-web-ref <ref>]
+usage: scripts/create-worktree.sh <name> [--spirectl-ref <ref>] [--scenewire-ref <ref>] [--godot-scene-web-ref <ref>]
 
 Create a CouchCoop branch from local main. Without dependency refs, the checkout is
-.worktrees/<name>. With either dependency ref, create a bundle at .worktrees/<name>/
-containing the CouchCoop checkout and both dependency entries. Unspecified dependencies
+.worktrees/<name>. With any dependency ref, create a bundle at .worktrees/<name>/
+containing the CouchCoop checkout and all three dependency entries. Unspecified dependencies
 are relative links to the shared checkouts.
 
 No existing path or branch is refreshed or overwritten.
@@ -23,18 +23,25 @@ if [[ $# -lt 1 ]]; then usage >&2; exit 2; fi
 name="$1"
 shift
 [[ "$name" =~ ^[A-Za-z0-9._-]{1,64}$ && "$name" != .* ]] || die "invalid name '$name'; use 1-64 letters, digits, dots, underscores or hyphens, not starting with a dot"
-[[ "$name" != spirectl && "$name" != godot-scene-web ]] || die "'$name' is reserved for a shared dependency link"
+siblings=(spirectl godot-scenewire godot-scene-web)
+for sibling in "${siblings[@]}"; do
+  [[ "$name" != "$sibling" ]] || die "'$name' is reserved for a shared dependency link"
+done
 
 spirectl_ref=""
-gsw_ref=""
+scenewire_ref=""
+scene_web_ref=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --spirectl-ref)
       [[ $# -ge 2 && -n "$2" ]] || die "--spirectl-ref requires a commit or ref"
       spirectl_ref="$2"; shift 2 ;;
+    --scenewire-ref)
+      [[ $# -ge 2 && -n "$2" ]] || die "--scenewire-ref requires a commit or ref"
+      scenewire_ref="$2"; shift 2 ;;
     --godot-scene-web-ref)
       [[ $# -ge 2 && -n "$2" ]] || die "--godot-scene-web-ref requires a commit or ref"
-      gsw_ref="$2"; shift 2 ;;
+      scene_web_ref="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument '$1'" ;;
   esac
@@ -46,9 +53,8 @@ repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || die "run this from t
 [[ -z "$(git -C "$repo_root" status --porcelain --untracked-files=all)" ]] || die "the main checkout has tracked or untracked changes; clean it before creating a worktree"
 
 parent="$(dirname "$repo_root")"
-spirectl_root="$parent/spirectl"
-gsw_root="$parent/godot-scene-web"
-for dep in "$spirectl_root" "$gsw_root"; do
+for sibling in "${siblings[@]}"; do
+  dep="$parent/$sibling"
   [[ -d "$dep" ]] || die "missing sibling repository: $dep"
   [[ "$(git -C "$dep" rev-parse --show-toplevel 2>/dev/null)" == "$dep" ]] || die "not a repository root: $dep"
 done
@@ -56,12 +62,9 @@ done
 [[ -f "$repo_root/sts2.local.yaml" ]] || die "missing $repo_root/sts2.local.yaml"
 [[ -d "$repo_root/frontend/node_modules" ]] || die "missing $repo_root/frontend/node_modules; install frontend dependencies first"
 
-has_spirectl=0
-has_gsw=0
-[[ -z "$spirectl_ref" ]] || has_spirectl=1
-[[ -z "$gsw_ref" ]] || has_gsw=1
+refs=("$spirectl_ref" "$scenewire_ref" "$scene_web_ref")
 bundle=0
-(( has_spirectl || has_gsw )) && bundle=1
+[[ -z "$spirectl_ref" && -z "$scenewire_ref" && -z "$scene_web_ref" ]] || bundle=1
 
 worktrees_root="$repo_root/.worktrees"
 workspace="$worktrees_root/$name"
@@ -70,9 +73,7 @@ if (( bundle )); then
 else
   couch_path="$workspace"
 fi
-couch_branch="worktree/$name"
-spirectl_branch="worktree/$name"
-gsw_branch="worktree/$name"
+branch="worktree/$name"
 
 [[ ! -e "$workspace" && ! -L "$workspace" ]] || die "destination already exists: $workspace"
 
@@ -83,9 +84,13 @@ preflight_repo() {
     git -C "$root" rev-parse --verify --end-of-options "$ref^{commit}" >/dev/null 2>&1 || die "$label ref does not resolve to a commit: $ref"
   fi
 }
-preflight_repo "$repo_root" "$couch_branch" main CouchCoop
-(( has_spirectl )) && preflight_repo "$spirectl_root" "$spirectl_branch" "$spirectl_ref" spirectl
-(( has_gsw )) && preflight_repo "$gsw_root" "$gsw_branch" "$gsw_ref" godot-scene-web
+preflight_repo "$repo_root" "$branch" main CouchCoop
+for i in "${!siblings[@]}"; do
+  sibling="${siblings[$i]}"
+  if [[ -n "${refs[$i]}" ]]; then
+    preflight_repo "$parent/$sibling" "$branch" "${refs[$i]}" "$sibling"
+  fi
+done
 
 root_links_created=()
 workspace_links_created=()
@@ -121,8 +126,9 @@ ensure_shared_link() {
   ln -s "$relative" "$link"
   root_links_created+=("$link")
 }
-ensure_shared_link "$worktrees_root/spirectl" "$spirectl_root"
-ensure_shared_link "$worktrees_root/godot-scene-web" "$gsw_root"
+for sibling in "${siblings[@]}"; do
+  ensure_shared_link "$worktrees_root/$sibling" "$parent/$sibling"
+done
 
 # These are shared by all linked worktrees. Bare patterns also match symlinked node_modules.
 common_dir="$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)"
@@ -144,20 +150,17 @@ add_worktree() {
 }
 
 mkdir -p "$(dirname "$couch_path")"
-add_worktree "$repo_root" "$couch_branch" main "$couch_path"
+add_worktree "$repo_root" "$branch" main "$couch_path"
 if (( bundle )); then
-  if (( has_spirectl )); then
-    add_worktree "$spirectl_root" "$spirectl_branch" "$spirectl_ref" "$workspace/spirectl"
-  else
-    ln -s ../spirectl "$workspace/spirectl"
-    workspace_links_created+=("$workspace/spirectl")
-  fi
-  if (( has_gsw )); then
-    add_worktree "$gsw_root" "$gsw_branch" "$gsw_ref" "$workspace/godot-scene-web"
-  else
-    ln -s ../godot-scene-web "$workspace/godot-scene-web"
-    workspace_links_created+=("$workspace/godot-scene-web")
-  fi
+  for i in "${!siblings[@]}"; do
+    sibling="${siblings[$i]}"
+    if [[ -n "${refs[$i]}" ]]; then
+      add_worktree "$parent/$sibling" "$branch" "${refs[$i]}" "$workspace/$sibling"
+    else
+      ln -s "../$sibling" "$workspace/$sibling"
+      workspace_links_created+=("$workspace/$sibling")
+    fi
+  done
 fi
 
 # Worktree-local CouchCoop state: copy machine config, share npm and local agent/tool notes,
@@ -176,16 +179,22 @@ fi
 # A bundled spirectl worktree needs its own machine config too: spirectl's projects resolve
 # Sts2AssembliesDir from it, and without one its Full builds fail in couch's Directory.Build.targets,
 # which MSBuild finds by searching upward from the nested checkout.
-if (( bundle && has_spirectl )); then
-  [[ -f "$spirectl_root/sts2.local.yaml" ]] && cp "$spirectl_root/sts2.local.yaml" "$workspace/spirectl/sts2.local.yaml"
+if [[ -n "$spirectl_ref" ]]; then
+  [[ -f "$parent/spirectl/sts2.local.yaml" ]] && cp "$parent/spirectl/sts2.local.yaml" "$workspace/spirectl/sts2.local.yaml"
   (cd "$workspace/spirectl" && bash scripts/install-agent-config.sh)
 fi
 
 trap - EXIT
-printf 'created CouchCoop worktree: %s\nbranch: %s\n' "$couch_path" "$couch_branch"
+printf 'created CouchCoop worktree: %s\nbranch: %s\n' "$couch_path" "$branch"
 if (( bundle )); then
   printf 'workspace: %s\n' "$workspace"
-  (( has_spirectl )) && printf 'spirectl: %s (%s)\n' "$workspace/spirectl" "$spirectl_ref" || printf 'spirectl: %s -> shared main\n' "$workspace/spirectl"
-  (( has_gsw )) && printf 'godot-scene-web: %s (%s)\n' "$workspace/godot-scene-web" "$gsw_ref" || printf 'godot-scene-web: %s -> shared main\n' "$workspace/godot-scene-web"
+  for i in "${!siblings[@]}"; do
+    sibling="${siblings[$i]}"
+    if [[ -n "${refs[$i]}" ]]; then
+      printf '%s: %s (%s)\n' "$sibling" "$workspace/$sibling" "${refs[$i]}"
+    else
+      printf '%s: %s -> shared main\n' "$sibling" "$workspace/$sibling"
+    fi
+  done
 fi
 printf 'build safety: set COUCHCOOP_GAME_MODS_DIR=/tmp/cc-mods-%s before any C# build/run\n' "$name"

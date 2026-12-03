@@ -133,6 +133,7 @@ expect allow 'scripts/run-gpu.sh node scripts/bench-mirror-replay.mjs --headed -
 expect allow 'node scripts/validate-touch-live.mjs --checks H1,H3 --combos mouse-1920'
 expect allow 'node scripts/bench-mirror-replay.mjs --url http://127.0.0.1:5174 --repeats 5 --res-root'
 expect allow '../spirectl/scripts/validate.sh bridge-tests'
+expect allow 'cd ../godot-scenewire/ && pnpm run build'
 expect allow 'cd ../godot-scene-web && mise exec -- pnpm build'
 expect allow 'dotnet build CouchCoop.sln'
 expect allow 'COUCHCOOP_GAME_MODS_DIR=/tmp/scratch dotnet build CouchCoop.sln' "${WORKTREE:-$MAIN}"

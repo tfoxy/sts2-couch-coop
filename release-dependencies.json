@@ -5,9 +5,13 @@
       "repository": "https://github.com/tfoxy/spirectl.git",
       "commit": "6c50b6a4ccff408ff7ae87a783d1ee2627b2c9d3"
     },
+    "godot-scenewire": {
+      "repository": "https://github.com/tfoxy/godot-scenewire.git",
+      "commit": "364bf2b0115135cdf33374223c07cf21e50108b8"
+    },
     "godot-scene-web": {
       "repository": "https://github.com/tfoxy/godot-scene-web.git",
-      "commit": "364bf2b0115135cdf33374223c07cf21e50108b8"
+      "commit": "64c7c7c556f4d6eb5aa930790d4160c104da277f"
     }
   }
 }

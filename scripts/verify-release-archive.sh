@@ -78,7 +78,8 @@ is_allowed_payload_file() {
     frontend/manifest.webmanifest|frontend/manifest.*.webmanifest) return 0 ;;
     frontend/icons/icon.svg|frontend/icons/icon-*.png) return 0 ;;
     licenses/FontAwesome-Free-6.7.2-LICENSE.txt|licenses/FontAwesome-CC-BY-4.0.txt|licenses/QRCoder-1.6.0-MIT.txt|licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt|licenses/LiteDB-5.0.21-MIT.txt|licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt|licenses/Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt|licenses/System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt|licenses/YamlDotNet-18.1.0-MIT.txt|licenses/spirectl-LICENSE|licenses/spirectl-NOTICE|licenses/godot-scene-web-LICENSE|licenses/HarfBuzz-LICENSE|licenses/Emscripten-LICENSE|licenses/OpenSans-LICENSE|licenses/npm-dependencies.tsv) return 0 ;;
-    render-capture/linux/libgrc_fmod.so|render-capture/windows/grc_fmod.dll|render-capture/macos/libgrc_fmod.dylib|licenses/godot-scene-web-NOTICE|licenses/render-capture/grc_fmod-NOTICE.txt) return 0 ;;
+    licenses/godot-scenewire-LICENSE|licenses/godot-scenewire-NOTICE|licenses/godot-scene-web-NOTICE) return 0 ;;
+    render-capture/linux/libgrc_fmod.so|render-capture/windows/grc_fmod.dll|render-capture/macos/libgrc_fmod.dylib|licenses/render-capture/grc_fmod-NOTICE.txt) return 0 ;;
     render-capture/linux/librender_stream_capture.so|render-capture/linux/render_stream_capture.gdextension|render-capture/linux/librender_stream_net.so|render-capture/windows/render_stream_capture.dll|render-capture/windows/render_stream_capture.gdextension|render-capture/windows/render_stream_net.dll|render-capture/macos/librender_stream_capture.dylib|render-capture/macos/librender_stream_net.dylib|render-capture/macos/render_stream_capture.gdextension) return 0 ;;
     # Capture records are extensionless: STS2 scans every *.json as a mod manifest.
     render-capture/linux/calibration.*|render-capture/windows/calibration.*|render-capture/macos/calibration.*)
@@ -169,7 +170,6 @@ required_files=(
   render-capture/windows/render_stream_capture.gdextension
   render-capture/windows/render_stream_net.dll
   render-capture/windows/grc_fmod.dll
-  licenses/godot-scene-web-NOTICE
   licenses/render-capture/grc_fmod-NOTICE.txt
   licenses/render-capture/windows/llvm-mingw-LICENSE.txt
   licenses/render-capture/windows/mingw-w64-runtime-COPYING.txt
@@ -192,6 +192,7 @@ required_files=(
   licenses/spirectl-LICENSE
   licenses/spirectl-NOTICE
   licenses/godot-scene-web-LICENSE
+  licenses/godot-scene-web-NOTICE
   licenses/HarfBuzz-LICENSE
   licenses/Emscripten-LICENSE
   licenses/OpenSans-LICENSE
@@ -296,9 +297,20 @@ PYCAPTURE
 }
 
 verify_license_bundles() {
-  verify_capture_binaries "$1"
-  verify_crate_license_bundle "$1/licenses/msdf-generator" "MSDF generator"
-  verify_crate_license_bundle "$1/licenses/render-capture/net" "Render-stream net module"
+  local payload="$1" license
+  local scenewire_files=(licenses/godot-scenewire-LICENSE licenses/godot-scenewire-NOTICE)
+  verify_capture_binaries "$payload"
+  # Older releases verified by the Workshop uploader used one renderer repository.
+  if [[ -e "$payload/${scenewire_files[0]}" || -e "$payload/${scenewire_files[1]}" ]] \
+    || jq -e '.dependencies | has("godotScenewire")' "$payload/build-info.txt" >/dev/null; then
+    for license in "${scenewire_files[@]}"; do
+      [[ -s "$payload/$license" ]] || { echo "release payload is missing: $license" >&2; return 1; }
+    done
+    jq -e '.dependencies | [.spirectl, .godotScenewire, .godotSceneWeb] | all(type == "string" and test("^[a-f0-9]{40}$"))' \
+      "$payload/build-info.txt" >/dev/null || { echo "payload build-info.txt is invalid" >&2; return 1; }
+  fi
+  verify_crate_license_bundle "$payload/licenses/msdf-generator" "MSDF generator"
+  verify_crate_license_bundle "$payload/licenses/render-capture/net" "Render-stream net module"
 }
 
 verify_file_list() {

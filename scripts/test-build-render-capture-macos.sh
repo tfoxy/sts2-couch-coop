@@ -96,5 +96,5 @@ make_bundle "$gsw/render-stream/capture/build/macos/bundle"
 PATH="$scratch/bin:$PATH" COUCHCOOP_SCENEWIRE_ROOT="$gsw" bash "$couch/scripts/build-render-capture.sh" --target macos >/dev/null
 [[ "$(wc -l < "$gsw/builds" | tr -d ' ')" == 2 ]]
 python3 -I "$repo_root/scripts/lib/render-capture-macos-info.py" "$scratch/bundle" 0123456789abcdef > "$scratch/info.json"
-jq -e '.godotSceneWeb == "0123456789abcdef" and .xcode == "Xcode 16.4" and .sdk == "15.5" and .runnerImage == "macos-15-arm64" and (.sha256 | length == 2) and (.sha256["librender_stream_net.dylib"] | test("^[0-9a-f]{64}$"))' "$scratch/info.json" >/dev/null
+jq -e '.godotScenewire == "0123456789abcdef" and .xcode == "Xcode 16.4" and .sdk == "15.5" and .runnerImage == "macos-15-arm64" and (.sha256 | length == 2) and (.sha256["librender_stream_net.dylib"] | test("^[0-9a-f]{64}$"))' "$scratch/info.json" >/dev/null
 echo 'test-build-render-capture-macos: 16 cases passed'

@@ -1,7 +1,7 @@
 # Commits and releases
 
-How a change gets from a working tree into a release people can read. One document for all three
-repos — `sts2-couch-coop`, [`spirectl`](../../spirectl/docs/commit-and-release.md) and
+How a change gets from a working tree into a release people can read. `sts2-couch-coop`,
+[`spirectl`](../../spirectl/docs/commit-and-release.md), `godot-scenewire` and
 [`godot-scene-web`](../../godot-scene-web/docs/commit-and-release.md) share this convention and the
 same hook; only the changelog voice differs.
 
@@ -69,7 +69,7 @@ Rules that keep it cheap:
 - `Changelog: none` is a complete answer, and the hook accepts it. Writing the word is the point:
   it makes "is this user-visible?" a decision rather than an omission.
 - Write it for the reader of the release, not for the reviewer of the diff. Couch: what a player
-  notices at the table. spirectl and godot-scene-web: what an integrator notices in their build.
+  notices at the table. For the siblings, write what an integrator notices in their build.
 - **It may wrap.** Continuation lines are indented, and the collector rejoins them into one
   sentence. A trailer is not limited to what fits in the first line — v0.3.0 published
   "…so a player whose phone dropped out can", stopping mid-clause, because the collector used to
@@ -81,7 +81,7 @@ Rules that keep it cheap:
 - `Refs: spirectl@<sha>` is an optional second trailer for work that spans the sibling repos, which
   `release-dependencies.json` pins by commit.
 - **A sibling-repo fix earns no line here.** The collector walks this repo's commits only, so a fix
-  landed in spirectl or godot-scene-web reaches couch's notes only if a couch commit carries its own
+  landed in a sibling reaches CouchCoop's notes only if a CouchCoop commit carries its own
   trailer. When a sibling fix is what closes a user-facing issue here, write that line on the couch
   commit that picks it up — otherwise the release ships the fix and never tells anyone.
 
@@ -108,6 +108,18 @@ Whoever lands the branch writes the squash message, with the whole branch diff i
 
 ## Cutting a release
 
+Run `scripts/cut-release.sh major|minor|patch` from the root checkout. It verifies that the local
+`main` of each sibling matches its `origin/main` after fetching, then updates
+`release-dependencies.json` with all three commits. This pins spirectl's STS2 tooling, Scenewire's
+stream stack and godot-scene-web's scene packages. The script drafts the changelog and pauses for
+review before committing, tagging, building the archive and publishing.
+
+A manual `macos-check.yml` dispatch before the next `cut-release.sh` run uses the old-layout pins and is expected to fail.
+
+`bash scripts/test-cut-release.sh` exercises the pushed-main check and pin update with local fixtures.
+
+The manual steps use the same pins and release checks.
+
 1. Draft the notes from the trailers:
 
    ```bash
@@ -126,7 +138,9 @@ Whoever lands the branch writes the squash message, with the whole branch diff i
 2. Rewrite the draft in the reader's voice under a new `## [x.y.z] - YYYY-MM-DD` heading in
    `CHANGELOG.md`, and move `[Unreleased]` above it.
 
-3. Bump the version (`src/CouchCoop.Mod.Loader/couchcoop.json` here) and commit both together:
+3. Fetch `origin/main` in `spirectl`, `godot-scenewire` and `godot-scene-web`, and verify that each
+   local `main` matches the fetched tip. Record those commits in `release-dependencies.json` and
+   bump `src/CouchCoop.Mod.Loader/couchcoop.json`. Commit the pins, version and changelog together.
 
    ```bash
    git commit -m 'chore(release): v0.1.2'
@@ -181,7 +195,7 @@ The two lanes are `public-beta` (v0.111.0 floor, serving Steam stable v0.111.x) 
 (v0.113.0 floor, serving v0.113.0 and newer), shipping under `lanes/0.111.0/` and `lanes/0.113.0/`.
 The loader picks the highest floor at or below the running game version. Lane names stay unchanged.
 
-`scripts/package-release.sh` builds every lane in one invocation — it clones the two pinned sibling
+`scripts/package-release.sh` builds every lane in one invocation — it clones the three pinned sibling
 repositories once and then stages the lanes into one payload — because the workflow calls it once and
 publishes `dist/*` and attests `dist/*.zip` wholesale. That same wholesale publish is why it refuses
 to start while `dist/` still holds a lane-suffixed `.zip` or `.SHA256SUMS` from the retired

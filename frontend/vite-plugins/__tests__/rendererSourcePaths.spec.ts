@@ -9,8 +9,8 @@ const { options } = ts.convertCompilerOptionsFromJson(tsconfig.compilerOptions, 
 
 it.each([
   ["separate Scenewire checkout", ["godot-scenewire", "godot-scene-web"], "godot-scenewire"],
-  ["shared release checkout", ["godot-scene-web"], "godot-scene-web"],
-] as const)("typechecks stream aliases with a %s", (_layout, checkouts, expectedCheckout) => {
+  ["scene-only checkout", ["godot-scene-web"], undefined],
+] as const)("resolves stream aliases with a %s", (_layout, checkouts, expectedCheckout) => {
   const aliases = [
     ["@scenewire/direct-peer", "packages/direct-peer/src/index.ts"],
     ["@render-stream-test/loop", "packages/render-stream-client/src/loop.ts"],
@@ -22,6 +22,7 @@ it.each([
       fileExists: (file) => sources.has(file),
       readFile: () => undefined,
     });
-    expect(resolved.resolvedModule?.resolvedFileName).toBe(`/sources/${expectedCheckout}/${target}`);
+    const expectedPath = expectedCheckout ? `/sources/${expectedCheckout}/${target}` : undefined;
+    expect(resolved.resolvedModule?.resolvedFileName).toBe(expectedPath);
   }
 });

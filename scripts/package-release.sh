@@ -4,11 +4,9 @@ set -euo pipefail
 unset STS2_HEAVY_REENTRY
 
 # Build a reviewable release archive without reading sts2.local.yaml or a game
-# installation.  The outer invocation creates a clean three-repository workspace; the inner
-# invocation runs only in that workspace.  A tagged release sources spirectl and godot-scene-web
-# by cloning the commit release-dependencies.json pins; a --snapshot instead archives each
-# sibling's current (clean) commit directly from ../spirectl and ../godot-scene-web, so the pin
-# only has to move when preparing a tag release.
+# installation. The outer invocation creates a clean workspace and the inner invocation runs
+# only in that workspace. A tagged release clones the sibling commits pinned by
+# release-dependencies.json. A snapshot sources each sibling's current clean commit locally.
 
 usage() {
   cat >&2 <<'EOF'
@@ -18,9 +16,9 @@ At a clean vMAJOR.MINOR.PATCH tag, builds ONE archive carrying every pinned STS2
   dist/couchcoop-vMAJOR.MINOR.PATCH.zip        one payload, lanes/<floor>/ per game branch
   dist/couchcoop-vMAJOR.MINOR.PATCH.SHA256SUMS
 --snapshot permits a clean untagged commit and builds couchcoop-snapshot-<short-sha>.zip with
-version <manifest version>+snapshot.<short-sha>. It sources spirectl and godot-scene-web from the
-sibling checkouts beside this repo (../spirectl, ../godot-scene-web) at their current commit -- each
-must have a clean working tree -- rather than from the commits release-dependencies.json pins.
+version <manifest version>+snapshot.<short-sha>. It sources spirectl, godot-scenewire and
+godot-scene-web from the checkouts beside this repo at their current commits. Each must have
+a clean working tree. Tagged releases use the commits pinned in release-dependencies.json.
 
 Environment:
   COUCHCOOP_MACOS_CAPTURE_DIR prebuilt macOS bundle (required for releases; optional for snapshots).
@@ -36,6 +34,7 @@ source "$repo_root/scripts/lib/release-lanes.sh"
 # shellcheck source=lib/renderer-source-roots.sh
 source "$repo_root/scripts/lib/renderer-source-roots.sh"
 
+sibling_repos=(spirectl godot-scenewire godot-scene-web)
 sdk_root="$repo_root/eng/Sts2.ReferenceSdk"
 sts2_package_id="FuYnAloft.Sts2.References"
 lane_project() { printf '%s/%s/Sts2.ReferenceSdk.%s.csproj\n' "$sdk_root" "$1" "$1"; }
@@ -166,8 +165,9 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
 
   deps="$repo_root/release-dependencies.json"
   sibling_commit_spirectl=""
+  sibling_commit_godot_scenewire=""
   sibling_commit_godot_scene_web=""
-  for name in spirectl godot-scene-web; do
+  for name in "${sibling_repos[@]}"; do
     if [[ "$snapshot" == "1" ]]; then
       # A snapshot is a local dev/QA artifact, not a published release, so each sibling comes
       # straight from its own checkout beside this repo instead of the commit
@@ -179,7 +179,7 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
       [[ -z "$(git -C "$sibling_repo" status --porcelain)" ]] \
         || { echo "$name has uncommitted changes; commit before a snapshot build" >&2; exit 1; }
       commit="$(git -C "$sibling_repo" rev-parse HEAD)"
-      if [[ "$name" == godot-scene-web ]]; then
+      if [[ "$name" == godot-scenewire ]]; then
         # The render-stream client's build (packages/render-stream-client/scripts/{build-web,core-tree}.sh) names
         # its core by git tree ids, so this sibling needs a .git. A one-commit local clone gives it one without
         # copying the sibling's history (gigabytes) or touching the network.
@@ -200,6 +200,7 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
     fi
     case "$name" in
       spirectl) sibling_commit_spirectl="$commit" ;;
+      godot-scenewire) sibling_commit_godot_scenewire="$commit" ;;
       godot-scene-web) sibling_commit_godot_scene_web="$commit" ;;
     esac
   done
@@ -207,6 +208,7 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
   COUCHCOOP_RELEASE_STAGED=1 \
   COUCHCOOP_RELEASE_SNAPSHOT="$snapshot" \
   COUCHCOOP_RELEASE_SPIRECTL_COMMIT="$sibling_commit_spirectl" \
+  COUCHCOOP_RELEASE_GODOT_SCENEWIRE_COMMIT="$sibling_commit_godot_scenewire" \
   COUCHCOOP_RELEASE_GODOT_SCENE_WEB_COMMIT="$sibling_commit_godot_scene_web" \
   COUCHCOOP_RELEASE_SOURCE_COMMIT="$source_commit" \
   COUCHCOOP_RELEASE_TAG="$tag" \
@@ -233,9 +235,8 @@ for lane in "${lanes[@]}"; do
     || { echo "unknown STS2 reference lane: $lane" >&2; exit 1; }
 done
 source_parent="$(cd "$repo_root/.." && pwd)"
-# Both renderer stacks live in the staged checkout until the repository split lands.
 export COUCHCOOP_SCENE_WEB_ROOT="$source_parent/godot-scene-web"
-export COUCHCOOP_SCENEWIRE_ROOT="$source_parent/godot-scene-web"
+export COUCHCOOP_SCENEWIRE_ROOT="$source_parent/godot-scenewire"
 "$repo_root/scripts/check-render-capture-records.sh"
 lane_assemblies=()
 while IFS= read -r assembly; do lane_assemblies+=("$assembly"); done < <(release_lane_assembly_names)
@@ -262,9 +263,8 @@ tag="${COUCHCOOP_RELEASE_TAG:-}"
 deps="$repo_root/release-dependencies.json"
 
 if [[ "$snapshot" != "1" ]]; then
-  # A snapshot sources each sibling as a plain archived tree with no .git to check against a pin
-  # (see the outer pass); only a tag release clones and checks out a locked commit here.
-  for name in spirectl godot-scene-web; do
+  # Snapshots use the current local commits recorded by the outer pass.
+  for name in "${sibling_repos[@]}"; do
     expected="$(jq -er --arg name "$name" '.dependencies[$name].commit' "$deps")"
     actual="$(git -C "$source_parent/$name" rev-parse HEAD)"
     [[ "$actual" == "$expected" ]] || { echo "$name does not match release-dependencies.json" >&2; exit 1; }
@@ -289,16 +289,10 @@ mkdir -p "$sdk_root_dir" "$publish_root" "$references_dir" "$payload_dir" "$outp
 # in every one of these files -- so building them once per lane only bought a slower release.
 # ------------------------------------------------------------------------------------------------
 # Corepack selects a package-manager version before pnpm receives --dir. Run it
-# from each dependency instead, so Corepack finds a dependency's packageManager
-# pin (godot-scene-web currently requires pnpm 10.26.0).
-(
-  cd "$source_parent/godot-scene-web"
-  corepack pnpm install --frozen-lockfile
-)
-(
-  cd "$source_parent/spirectl/presentation/web"
-  corepack pnpm install --frozen-lockfile
-)
+# from each dependency so Corepack finds its packageManager pin.
+for node_root in "$COUCHCOOP_SCENE_WEB_ROOT" "$COUCHCOOP_SCENEWIRE_ROOT" "$source_parent/spirectl/presentation/web"; do
+  (cd "$node_root" && corepack pnpm install --frozen-lockfile)
+done
 npm --prefix "$repo_root/frontend" ci
 # PRODUCTION dependencies only. What ships is `frontend/package.json`'s `dependencies` (vue, vue-i18n); the dev
 # tree (vite, vitest, Playwright) never reaches the payload, so its advisories are not release blockers and this
@@ -311,7 +305,7 @@ npm --prefix "$repo_root/frontend" audit --omit=dev --audit-level=high
 
 # The "Use new renderer (Beta)" parts: the client's wasm core (the frontend build below emits it into
 # frontend/app/render-stream/, or warns and ships none), the streaming seat's capture extension and its net module
-# (WebTransport and wss, a Rust cdylib). All are built from the same godot-scene-web checkout, and the capture comes
+# (WebTransport and wss, a Rust cdylib). All are built from the same Scenewire checkout, and the capture comes
 # with the committed engine calibration record. Both Rust builds run cargo --offline from their Cargo.lock, so the
 # crates are fetched first (a no-op where they are cached; a fresh release runner has none).
 for manifest in render-stream/web/gsw-rs/Cargo.toml render-stream/rs-net/Cargo.toml; do
@@ -319,7 +313,7 @@ for manifest in render-stream/web/gsw-rs/Cargo.toml render-stream/rs-net/Cargo.t
 done
 "$repo_root/scripts/build-render-stream-client.sh"
 capture_targets=(linux windows)
-# The release workflows build the optional host module into the macOS bundle whenever the GSW checkout ships
+# The release workflows build the optional host module into the macOS bundle whenever the Scenewire checkout ships
 # its builder, so from then on a bundle without it is an error rather than a legacy-audio fallback.
 macos_fmod_required=0
 [[ ! -f "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/build-fmod-bundle.sh" ]] || macos_fmod_required=1
@@ -495,10 +489,10 @@ cp "$repo_root/licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt" "$license_dir/D
 for license in FontAwesome-Free-6.7.2-LICENSE.txt FontAwesome-CC-BY-4.0.txt LiteDB-5.0.21-MIT.txt Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt YamlDotNet-18.1.0-MIT.txt; do
   cp "$repo_root/licenses/$license" "$license_dir/$license"
 done
-cp "$source_parent/spirectl/LICENSE" "$license_dir/spirectl-LICENSE"
-cp "$source_parent/spirectl/NOTICE" "$license_dir/spirectl-NOTICE"
-cp "$source_parent/godot-scene-web/LICENSE" "$license_dir/godot-scene-web-LICENSE"
-cp "$source_parent/godot-scene-web/NOTICE" "$license_dir/godot-scene-web-NOTICE"
+for name in "${sibling_repos[@]}"; do
+  cp "$source_parent/$name/LICENSE" "$license_dir/$name-LICENSE"
+  cp "$source_parent/$name/NOTICE" "$license_dir/$name-NOTICE"
+done
 cp "$source_parent/godot-scene-web/packages/hb-gpu/vendor/LICENSE-harfbuzz" "$license_dir/HarfBuzz-LICENSE"
 cp "$source_parent/godot-scene-web/packages/hb-gpu/vendor/LICENSE-emscripten" "$license_dir/Emscripten-LICENSE"
 cp "$source_parent/godot-scene-web/packages/html/vendor/LICENSE-OpenSans" "$license_dir/OpenSans-LICENSE"
@@ -578,9 +572,11 @@ if [[ "$snapshot" == "1" ]]; then
   # No release-dependencies.json pin applies to a snapshot -- record the sibling commit the outer
   # pass actually archived (its own clean-tree check already ran).
   spirectl_commit="${COUCHCOOP_RELEASE_SPIRECTL_COMMIT:?missing spirectl commit}"
+  godot_scenewire_commit="${COUCHCOOP_RELEASE_GODOT_SCENEWIRE_COMMIT:?missing godot-scenewire commit}"
   godot_scene_web_commit="${COUCHCOOP_RELEASE_GODOT_SCENE_WEB_COMMIT:?missing godot-scene-web commit}"
 else
   spirectl_commit="$(jq -r '.dependencies.spirectl.commit' "$deps")"
+  godot_scenewire_commit="$(jq -r '.dependencies["godot-scenewire"].commit' "$deps")"
   godot_scene_web_commit="$(jq -r '.dependencies["godot-scene-web"].commit' "$deps")"
 fi
 
@@ -603,12 +599,13 @@ for record_source in "$repo_root"/eng/render-capture/windows/*.source.json; do
 done
 macos_info=null
 if [[ -n "$macos_capture_dir" ]]; then
-  macos_info="$(python3 -I "$repo_root/scripts/lib/render-capture-macos-info.py" "$macos_capture_dir" "$godot_scene_web_commit")"
+  macos_info="$(python3 -I "$repo_root/scripts/lib/render-capture-macos-info.py" "$macos_capture_dir" "$godot_scenewire_commit")"
 fi
 jq -n \
   --arg schema "couchcoop-release-build-info/v2" \
   --arg sourceCommit "$source_commit" --arg tag "$tag" --arg version "$version" \
   --arg spirectl "$spirectl_commit" \
+  --arg godotScenewire "$godot_scenewire_commit" \
   --arg godotSceneWeb "$godot_scene_web_commit" \
   --argjson sts2References "$sts2_references" \
   --argjson captureRecords "$(jq -s 'map({key: .engineId, value: {gameBuildsSeen, exeSha256, recordSha256}}) | from_entries' "${capture_sources[@]}")" \
@@ -618,8 +615,9 @@ jq -n \
   --arg dotnet "$(dotnet --version)" --arg node "$(node --version)" --arg pnpm "$(corepack pnpm --version)" \
   --arg frontendLock "$(release_sha256 "$repo_root/frontend/package-lock.json")" \
   --arg spirectlLock "$(release_sha256 "$source_parent/spirectl/presentation/web/pnpm-lock.yaml")" \
+  --arg godotScenewireLock "$(release_sha256 "$COUCHCOOP_SCENEWIRE_ROOT/pnpm-lock.yaml")" \
   --arg godotSceneWebLock "$(release_sha256 "$source_parent/godot-scene-web/pnpm-lock.yaml")" \
-  '{schemaVersion: $schema, sourceCommit: $sourceCommit, tag: ($tag | if length > 0 then . else null end), version: $version, dependencies: {spirectl: $spirectl, godotSceneWeb: $godotSceneWeb, sts2References: $sts2References}, toolchain: {dotnet: $dotnet, node: $node, pnpm: $pnpm}, renderCapture: ({windows: {llvmMingw: $llvmMingw, rustc: $rustc, rustTarget: "x86_64-pc-windows-gnullvm", records: $captureRecords} } + (if $macosCapture == null then {} else {macos: $macosCapture} end)), lockfileSha256: {frontendPackageLock: $frontendLock, spirectlPresentationPnpmLock: $spirectlLock, godotSceneWebPnpmLock: $godotSceneWebLock}}' > "$build_info"
+  '{schemaVersion: $schema, sourceCommit: $sourceCommit, tag: ($tag | if length > 0 then . else null end), version: $version, dependencies: {spirectl: $spirectl, godotScenewire: $godotScenewire, godotSceneWeb: $godotSceneWeb, sts2References: $sts2References}, toolchain: {dotnet: $dotnet, node: $node, pnpm: $pnpm}, renderCapture: ({windows: {llvmMingw: $llvmMingw, rustc: $rustc, rustTarget: "x86_64-pc-windows-gnullvm", records: $captureRecords} } + (if $macosCapture == null then {} else {macos: $macosCapture} end)), lockfileSha256: {frontendPackageLock: $frontendLock, spirectlPresentationPnpmLock: $spirectlLock, godotScenewirePnpmLock: $godotScenewireLock, godotSceneWebPnpmLock: $godotSceneWebLock}}' > "$build_info"
 
 # The payload is complete here, build-info.txt included, so the gate sees exactly what ships. The
 # lane expectations are stated, not inferred: every lane built must be present, and a full release

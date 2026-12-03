@@ -17,7 +17,7 @@ usage() {
   cat >&2 <<'EOF'
 usage: scripts/cut-release.sh major|minor|patch
 
-Runs the full CouchCoop release: verifies spirectl and godot-scene-web have pushed main,
+Runs the full CouchCoop release: verifies spirectl, godot-scenewire and godot-scene-web have pushed main,
 re-pins release-dependencies.json to their tips, drafts the CHANGELOG.md section (pausing for
 your review), bumps src/CouchCoop.Mod.Loader/couchcoop.json, commits, tags, builds and
 verifies the release archive locally, pushes, waits for the release workflow, and finally runs
@@ -64,20 +64,25 @@ dirty="$(git status --porcelain -- . \
 # have a different branch checked out, and it is main that release-dependencies.json pins.
 verify_sibling_pushed() {
   local name="$1" path="$2" local_sha remote_sha
-  [[ -d "$path/.git" ]] || { echo "no sibling checkout at $path" >&2; exit 1; }
-  git -C "$path" fetch origin main --quiet
-  local_sha="$(git -C "$path" rev-parse refs/heads/main)"
-  remote_sha="$(git -C "$path" rev-parse origin/main)"
+  [[ -d "$path/.git" ]] || { echo "no sibling checkout at $path" >&2; return 1; }
+  git -C "$path" fetch origin main --quiet || return 1
+  local_sha="$(git -C "$path" rev-parse refs/heads/main)" || return 1
+  remote_sha="$(git -C "$path" rev-parse origin/main)" || return 1
   [[ "$local_sha" == "$remote_sha" ]] || {
     echo "$name's local main ($local_sha) is not pushed to origin/main ($remote_sha)" >&2
     echo "Push $name's main branch before cutting a release." >&2
-    exit 1
+    return 1
   }
   printf '%s' "$local_sha"
 }
 
-echo "Verifying spirectl and godot-scene-web have pushed main..."
+echo "Verifying spirectl, godot-scenewire and godot-scene-web have pushed main..."
+if [[ "$repo_root/../godot-scenewire" -ef "$repo_root/../godot-scene-web" ]]; then
+  echo "godot-scenewire and godot-scene-web must be separate checkouts to cut a release." >&2
+  exit 1
+fi
 spirectl_commit="$(verify_sibling_pushed spirectl "$repo_root/../spirectl")"
+godot_scenewire_commit="$(verify_sibling_pushed godot-scenewire "$repo_root/../godot-scenewire")"
 godot_scene_web_commit="$(verify_sibling_pushed godot-scene-web "$repo_root/../godot-scene-web")"
 
 # ---- 3. compute the new version ------------------------------------------------------------
@@ -102,8 +107,10 @@ echo "Cutting $tag (bump: $bump_kind, from $current_version)"
 
 # ---- 4. re-pin release-dependencies.json ---------------------------------------------------
 deps_tmp="$work_dir/release-dependencies.json"
-jq --arg s "$spirectl_commit" --arg g "$godot_scene_web_commit" \
-  '.dependencies.spirectl.commit = $s | .dependencies["godot-scene-web"].commit = $g' \
+jq --arg spirectl "$spirectl_commit" --arg scenewire "$godot_scenewire_commit" --arg scene_web "$godot_scene_web_commit" \
+  '.dependencies.spirectl.commit = $spirectl
+   | .dependencies["godot-scenewire"].commit = $scenewire
+   | .dependencies["godot-scene-web"].commit = $scene_web' \
   release-dependencies.json > "$deps_tmp"
 mv "$deps_tmp" release-dependencies.json
 

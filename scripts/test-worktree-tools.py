@@ -69,6 +69,7 @@ def make_repos(base: Path, *, couch_files: dict[str, str] | None = None) -> dict
     return {
         "sts2-couch-coop": init_repo(base / "sts2-couch-coop", files=couch_files),
         "spirectl": init_repo(base / "spirectl"),
+        "godot-scenewire": init_repo(base / "godot-scenewire"),
         "godot-scene-web": init_repo(base / "godot-scene-web"),
     }
 
@@ -95,23 +96,35 @@ def test_prune_fixtures(base: Path) -> None:
     bundled_couch = add_worktree(couch, paired_parent / "sts2-couch-coop", "worktree/bundle-couch")
     spirectl = repos["spirectl"]
     bundled_spirectl = add_worktree(spirectl, paired_parent / "spirectl", "worktree/bundle-spirectl")
-    commit_change(bundled_spirectl, "dependency unmerged\n")
+    scenewire = repos["godot-scenewire"]
+    bundled_scenewire = add_worktree(scenewire, paired_parent / "godot-scenewire", "worktree/bundle-scenewire")
+    scenewire_commit = commit_change(bundled_scenewire, "dependency unmerged\n")
     bundled_gsw = add_worktree(repos["godot-scene-web"], paired_parent / "godot-scene-web", "worktree/bundle-gsw")
 
+    merged_bundle = couch / ".worktrees" / "merged-bundle"
+    add_worktree(couch, merged_bundle / "sts2-couch-coop", "worktree/merged-bundle")
+    add_worktree(scenewire, merged_bundle / "godot-scenewire", "worktree/merged-bundle")
+    for sibling in ("spirectl", "godot-scene-web"):
+        (merged_bundle.parent / sibling).symlink_to(repos[sibling])
+        (merged_bundle / sibling).symlink_to(f"../{sibling}")
+
     dry = run([sys.executable, str(SCRIPT_DIR / "worktree_admin.py"), "prune", "--root", str(couch)])
-    assert "CouchCoop linked worktrees: 6" in dry.stdout, dry.stdout
+    assert "CouchCoop linked worktrees: 7" in dry.stdout, dry.stdout
     assert "detached" in dry.stdout and "clean+unmerged" in dry.stdout, dry.stdout
-    assert "Eligible workspaces: 2 / 6" in dry.stdout, dry.stdout
-    assert clean.exists() and detached_clean.exists() and bundled_couch.exists() and bundled_spirectl.exists()
+    assert "KEEP sts2-couch-coop + spirectl + godot-scenewire + godot-scene-web" in dry.stdout, dry.stdout
+    assert "Eligible workspaces: 3 / 7" in dry.stdout, dry.stdout
+    assert clean.exists() and detached_clean.exists() and merged_bundle.exists()
 
     applied = run([sys.executable, str(SCRIPT_DIR / "worktree_admin.py"), "prune", "--root", str(couch), "--apply"])
     assert "Apply complete; removal errors: 0" in applied.stdout, applied.stdout
     assert not clean.exists() and not detached_clean.exists()
     assert not (clean / "ignored.fixture").exists()
     assert dirty.exists() and unmerged.exists() and detached_unmerged.exists()
-    assert bundled_couch.exists() and bundled_spirectl.exists() and bundled_gsw.exists()
+    assert bundled_couch.exists() and bundled_spirectl.exists() and bundled_scenewire.exists() and bundled_gsw.exists()
+    assert not merged_bundle.exists()
     assert run(["git", "-C", str(couch), "show-ref", "--verify", "--quiet", "refs/heads/worktree/clean"], check=False).returncode != 0
-    assert run(["git", "-C", str(spirectl), "show-ref", "--verify", "--quiet", "refs/heads/worktree/bundle-spirectl"], check=False).returncode == 0
+    assert run(["git", "-C", str(scenewire), "show-ref", "--verify", "--quiet", "refs/heads/worktree/merged-bundle"], check=False).returncode != 0
+    assert git(scenewire, "rev-parse", "refs/heads/worktree/bundle-scenewire") == scenewire_commit
     assert git(couch, "rev-parse", "refs/heads/worktree/unmerged") == unmerged_commit
 
 
@@ -131,6 +144,7 @@ def test_migration_fixtures(base: Path) -> None:
     paired_parent = base / "old-round" / "known-pair"
     paired_couch = add_worktree(couch, paired_parent / "sts2-couch-coop", "worktree/migrate-pair")
     paired_spirectl = add_worktree(repos["spirectl"], paired_parent / "spirectl", "worktree/migrate-spirectl")
+    paired_scenewire = add_worktree(repos["godot-scenewire"], paired_parent / "godot-scenewire", "worktree/migrate-scenewire")
     (paired_couch / "frontend").mkdir()
     (paired_couch / "frontend/node_modules").symlink_to("../../old-round/node_modules")
     (paired_couch / "tracked.txt").write_text("dirty survives\n", encoding="utf-8")
@@ -140,6 +154,7 @@ def test_migration_fixtures(base: Path) -> None:
     solo = add_worktree(couch, base / "old-round" / "solo-couch", "worktree/migrate-solo")
     flat_cc = add_worktree(couch, base / "cc", "worktree/migrate-flat-cc")
     standalone_spirectl = add_worktree(repos["spirectl"], base / "old-round" / "spirectl-only", "worktree/standalone-spirectl")
+    standalone_scenewire = add_worktree(repos["godot-scenewire"], base / "old-round" / "scenewire-only", "worktree/standalone-scenewire")
     standalone_gsw = add_worktree(repos["godot-scene-web"], base / "old-round" / "gsw-only", "worktree/standalone-gsw")
 
     worktrees_root = couch / ".worktrees"
@@ -152,15 +167,17 @@ def test_migration_fixtures(base: Path) -> None:
 
     dry = run([sys.executable, str(SCRIPT_DIR / "worktree_admin.py"), "migrate", "--root", str(couch)])
     assert "Migration workspaces: 3" in dry.stdout, dry.stdout
-    assert "Standalone sibling worktrees left untouched: 2" in dry.stdout, dry.stdout
+    assert "Standalone sibling worktrees left untouched: 3" in dry.stdout, dry.stdout
     assert paired_couch.exists() and solo.exists() and standalone_spirectl.exists() and standalone_gsw.exists()
 
     applied = run([sys.executable, str(SCRIPT_DIR / "worktree_admin.py"), "migrate", "--root", str(couch), "--apply"])
-    assert "Moved 4 CouchCoop and paired dependency worktrees" in applied.stdout, applied.stdout
+    assert "Moved 5 CouchCoop and paired dependency worktrees" in applied.stdout, applied.stdout
     new_couch = paired_destination / "sts2-couch-coop"
     new_spirectl = paired_destination / "spirectl"
+    new_scenewire = paired_destination / "godot-scenewire"
     assert new_couch.is_dir() and new_spirectl.is_dir() and solo_destination.is_dir() and flat_cc_destination.is_dir()
     assert not paired_couch.exists() and not paired_spirectl.exists() and not solo.exists() and not flat_cc.exists()
+    assert new_scenewire.is_dir() and not paired_scenewire.exists()
     assert (new_couch / "tracked.txt").read_text(encoding="utf-8") == "dirty survives\n"
     assert (new_couch / "untracked.fixture").read_text(encoding="utf-8") == "also survives\n"
     assert (new_couch / "ignored.fixture").read_text(encoding="utf-8") == "ignored survives\n"
@@ -174,16 +191,18 @@ def test_migration_fixtures(base: Path) -> None:
     assert {"node_modules", "frontend/node_modules"}.issubset(set(exclude.read_text().splitlines()))
     assert git(new_couch, "branch", "--show-current") == "worktree/migrate-pair"
     assert git(new_spirectl, "branch", "--show-current") == "worktree/migrate-spirectl"
+    assert git(new_scenewire, "branch", "--show-current") == "worktree/migrate-scenewire"
     assert os.readlink(paired_destination / "godot-scene-web") == "../godot-scene-web"
     assert (solo_destination / ".fixture-installed").exists()
     assert (worktrees_root / "spirectl").is_symlink()
+    assert (worktrees_root / "godot-scenewire").resolve() == repos["godot-scenewire"]
     assert (worktrees_root / "godot-scene-web").is_symlink()
-    assert standalone_spirectl.is_dir() and standalone_gsw.is_dir()
+    assert standalone_spirectl.is_dir() and standalone_scenewire.is_dir() and standalone_gsw.is_dir()
     assert git(repos["spirectl"], "worktree", "list", "--porcelain").find(str(standalone_spirectl)) >= 0
     after = run([sys.executable, str(SCRIPT_DIR / "worktree_admin.py"), "migrate", "--root", str(couch)])
     assert "CouchCoop worktrees outside " + str(worktrees_root) + ": 0" in after.stdout
     assert "Migration workspaces: 0" in after.stdout
-    assert "Standalone sibling worktrees left untouched: 2" in after.stdout
+    assert "Standalone sibling worktrees left untouched: 3" in after.stdout
 
 
 def test_couch_creator(base: Path) -> None:
@@ -200,7 +219,11 @@ def test_couch_creator(base: Path) -> None:
     (couch / ".ai").mkdir()
     (couch / ".ai/shared.fixture").write_text("shared notes\n", encoding="utf-8")
     deps = {
-        "spirectl": init_repo(base / "spirectl"),
+        "spirectl": init_repo(
+            base / "spirectl",
+            files={"scripts/install-agent-config.sh": "#!/usr/bin/env bash\nset -euo pipefail\ntouch .fixture-installed\n"},
+        ),
+        "godot-scenewire": init_repo(base / "godot-scenewire"),
         "godot-scene-web": init_repo(base / "godot-scene-web"),
     }
 
@@ -210,9 +233,18 @@ def test_couch_creator(base: Path) -> None:
     (worktrees_root / "blocked/keep.fixture").write_text("keep\n", encoding="utf-8")
     failed = run(["bash", str(couch / "scripts/create-worktree.sh"), "blocked"], cwd=couch, check=False)
     assert failed.returncode != 0 and (worktrees_root / "blocked/keep.fixture").exists()
-    assert not (worktrees_root / "spirectl").exists() and not (worktrees_root / "godot-scene-web").exists()
+    assert not any((worktrees_root / sibling).exists() for sibling in deps)
     assert run(["git", "-C", str(couch), "show-ref", "--verify", "--quiet", "refs/heads/worktree/blocked"], check=False).returncode != 0
     shutil.rmtree(worktrees_root / "blocked")
+    failed = run(["bash", str(couch / "scripts/create-worktree.sh"), "godot-scenewire"], cwd=couch, check=False)
+    assert failed.returncode != 0 and "reserved for a shared dependency link" in failed.stderr
+    failed = run(
+        ["bash", str(couch / "scripts/create-worktree.sh"), "bad-ref", "--scenewire-ref", "missing"],
+        cwd=couch,
+        check=False,
+    )
+    assert failed.returncode != 0 and "godot-scenewire ref does not resolve" in failed.stderr
+    assert not any(worktrees_root.iterdir())
     clean_status = git(couch, "status", "--porcelain", "--untracked-files=all")
     assert not clean_status, f"fixture main is not clean before creation: {clean_status}"
 
@@ -226,8 +258,8 @@ def test_couch_creator(base: Path) -> None:
     assert os.readlink(flat / ".ai") == os.path.relpath(couch / ".ai", flat)
     assert (flat / ".sts2").is_dir() and not (flat / ".sts2").is_symlink()
     assert (flat / ".codex/fixture-installed").exists()
-    assert os.readlink(worktrees_root / "spirectl") == os.path.relpath(deps["spirectl"], worktrees_root)
-    assert os.readlink(worktrees_root / "godot-scene-web") == os.path.relpath(deps["godot-scene-web"], worktrees_root)
+    for sibling, checkout in deps.items():
+        assert os.readlink(worktrees_root / sibling) == os.path.relpath(checkout, worktrees_root)
     exclude = Path(git(couch, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "info/exclude"
     assert {"node_modules", "frontend/node_modules"}.issubset(set(exclude.read_text().splitlines()))
 
@@ -238,10 +270,30 @@ def test_couch_creator(base: Path) -> None:
     assert git(bundled_couch, "branch", "--show-current") == "worktree/bundle"
     assert git(bundled_spirectl, "branch", "--show-current") == "worktree/bundle"
     assert git(bundled_spirectl, "rev-parse", "HEAD") == git(deps["spirectl"], "rev-parse", "main")
-    assert os.readlink(bundle / "godot-scene-web") == "../godot-scene-web"
-    assert (bundle / "godot-scene-web").resolve() == deps["godot-scene-web"]
+    assert (bundled_spirectl / ".fixture-installed").exists()
+    for sibling in ("godot-scenewire", "godot-scene-web"):
+        assert os.readlink(bundle / sibling) == f"../{sibling}"
+        assert (bundle / sibling).resolve() == deps[sibling]
     assert not (bundled_couch / "godot-client").exists()
     assert not (bundle / "sts2-couch-coop/.sts2/shared.fixture").exists()
+
+    renderer_refs = {
+        sibling: add_worktree(deps[sibling], base / f"{sibling}-topic", "renderer-topic")
+        for sibling in ("godot-scenewire", "godot-scene-web")
+    }
+    for sibling, checkout in renderer_refs.items():
+        commit_change(checkout, f"{sibling} topic\n")
+    run(
+        ["bash", str(couch / "scripts/create-worktree.sh"), "renderers",
+         "--scenewire-ref", "renderer-topic", "--godot-scene-web-ref", "renderer-topic"],
+        cwd=couch,
+    )
+    renderers = worktrees_root / "renderers"
+    assert os.readlink(renderers / "spirectl") == "../spirectl"
+    for sibling, checkout in renderer_refs.items():
+        assert not (renderers / sibling).is_symlink()
+        assert git(renderers / sibling, "branch", "--show-current") == "worktree/renderers"
+        assert git(renderers / sibling, "rev-parse", "HEAD") == git(checkout, "rev-parse", "HEAD")
 
 
 def test_spirectl_creator(base: Path) -> None:

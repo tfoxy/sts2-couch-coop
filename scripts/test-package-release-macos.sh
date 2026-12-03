@@ -39,7 +39,11 @@ awk '
 ' "$repo_root/scripts/package-release.sh" > "$scratch/net-licenses.sh"
 python3() { printf '%s\n' "$@" > "$scratch/license-args"; }
 source_parent="$scratch/sources"
-export COUCHCOOP_SCENEWIRE_ROOT="$source_parent/godot-scene-web"
+sed -n '/^export COUCHCOOP_SCENE_WEB_ROOT=/p; /^export COUCHCOOP_SCENEWIRE_ROOT=/p' \
+  "$repo_root/scripts/package-release.sh" > "$scratch/renderer-roots.sh"
+source "$scratch/renderer-roots.sh"
+[[ "$COUCHCOOP_SCENE_WEB_ROOT" == "$source_parent/godot-scene-web" ]]
+[[ "$COUCHCOOP_SCENEWIRE_ROOT" == "$source_parent/godot-scenewire" ]]
 license_dir="$scratch/licenses"
 macos_capture_dir=
 source "$scratch/net-licenses.sh"
@@ -73,11 +77,11 @@ case "$target" in
 esac
 SHBUILD
 chmod +x "$scratch/couch/scripts/build-render-capture.sh"
-mkdir -p "$source_parent/godot-scene-web/render-stream/scripts/lib"
-cat > "$source_parent/godot-scene-web/render-stream/scripts/lib/llvm-mingw.sh" <<'SHMINGW'
+mkdir -p "$source_parent/godot-scenewire/render-stream/scripts/lib"
+cat > "$source_parent/godot-scenewire/render-stream/scripts/lib/llvm-mingw.sh" <<'SHMINGW'
 llvm_mingw_ensure() { export LLVM_MINGW_ROOT="$source_parent/toolchain"; }
 SHMINGW
-cat > "$source_parent/godot-scene-web/render-stream/scripts/w-imports.py" <<'PYIMPORT'
+cat > "$source_parent/godot-scenewire/render-stream/scripts/w-imports.py" <<'PYIMPORT'
 import os
 from pathlib import Path
 import sys
@@ -88,7 +92,7 @@ Path(__file__).parents[2].joinpath("import-check").write_text(sys.argv[5])
 if os.environ.get("FMOD_IMPORT_FAIL") == "1":
     sys.exit("fixture import failure")
 PYIMPORT
-cat > "$source_parent/godot-scene-web/render-stream/scripts/check-fmod-licence.sh" <<'SHCHECK'
+cat > "$source_parent/godot-scenewire/render-stream/scripts/check-fmod-licence.sh" <<'SHCHECK'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$1" == --root && "$3" == --lib && -s "$4" ]]
@@ -107,10 +111,10 @@ printf 'stale\n' > "$scratch/couch/.sts2/render-capture/macos/libgrc_fmod.dylib"
 run_captures > "$scratch/captures.log" 2>&1
 grep -Fxq 'package-release: macos bundle has no libgrc_fmod.dylib; the macOS seat falls back to the legacy audio path' "$scratch/captures.log"
 [[ ! -e "$scratch/couch/.sts2/render-capture/macos/libgrc_fmod.dylib" ]]
-grep -Fxq -- '--target linux --fmod-only audio=gsw' "$source_parent/godot-scene-web/builds"
-grep -Fxq -- '--target windows --fmod-only audio=gsw' "$source_parent/godot-scene-web/builds"
-grep -Fq -- '--lib ' "$source_parent/godot-scene-web/licence-check"
-grep -Fq '/render-capture/windows/grc_fmod.dll' "$source_parent/godot-scene-web/import-check"
+grep -Fxq -- '--target linux --fmod-only audio=gsw' "$source_parent/godot-scenewire/builds"
+grep -Fxq -- '--target windows --fmod-only audio=gsw' "$source_parent/godot-scenewire/builds"
+grep -Fq -- '--lib ' "$source_parent/godot-scenewire/licence-check"
+grep -Fq '/render-capture/windows/grc_fmod.dll' "$source_parent/godot-scenewire/import-check"
 printf 'macos module\n' > "$scratch/bundle/libgrc_fmod.dylib"
 run_captures > "$scratch/captures-present.log" 2>&1
 cmp "$scratch/bundle/libgrc_fmod.dylib" "$scratch/couch/.sts2/render-capture/macos/libgrc_fmod.dylib"
@@ -129,8 +133,8 @@ run_reject fmod-import 'package-release: windows FMOD host module import check f
   bash -euo pipefail -c "$(declare -f run_captures); run_captures"
 grep -Fq 'fixture import failure' "$scratch/fmod-import.log"
 run_captures >/dev/null
-# Once the GSW checkout ships the module's builder, a macOS bundle without the module fails closed.
-fmod_builder="$source_parent/godot-scene-web/render-stream/scripts/build-fmod-bundle.sh"
+# Once the Scenewire checkout ships the module's builder, a macOS bundle without the module fails closed.
+fmod_builder="$source_parent/godot-scenewire/render-stream/scripts/build-fmod-bundle.sh"
 printf '#!/usr/bin/env bash\n' > "$fmod_builder"
 mv "$scratch/bundle/libgrc_fmod.dylib" "$scratch/libgrc_fmod.dylib.kept"
 run_reject fmod-macos-required 'macos bundle is missing libgrc_fmod.dylib' \
@@ -163,7 +167,7 @@ awk '/^# The host module.s licence paragraph/ { selected = 1; next }
   selected && /^cp / { exit }
   selected { print }
 ' "$repo_root/scripts/package-release.sh" > "$scratch/notice.sh"
-capture_license_source="$source_parent/godot-scene-web/render-stream"
+capture_license_source="$source_parent/godot-scenewire/render-stream"
 mkdir -p "$capture_license_source/fmod" "$license_dir/render-capture"
 printf '# Host module\n\nGSW does not include or license FMOD. Fixture text.\nSecond line.\n\nNot part of the notice.\n' > "$capture_license_source/fmod/README.md"
 source "$scratch/notice.sh"
@@ -173,4 +177,24 @@ printf '# No licence paragraph\n' > "$capture_license_source/fmod/README.md"
 run_reject missing-notice 'licence paragraph is missing' bash -euo pipefail -c \
   'capture_license_source="$1"; license_dir="$2"; source "$3"' \
   fixture "$capture_license_source" "$license_dir" "$scratch/notice.sh"
-echo 'test-package-release-macos: 18 cases passed'
+
+# Each sibling must ship its own licence and notice.
+awk '/^sibling_repos=/ { print }
+  /^for name in / { selected = 1; loop = "" }
+  selected { loop = loop $0 "\n" }
+  selected && /^done$/ {
+    if (loop ~ /cp .*\/NOTICE/) printf "%s", loop
+    selected = 0
+  }
+' "$repo_root/scripts/package-release.sh" > "$scratch/sibling-licenses.sh"
+for name in spirectl godot-scenewire godot-scene-web; do
+  mkdir -p "$source_parent/$name"
+  printf '%s licence\n' "$name" > "$source_parent/$name/LICENSE"
+  printf '%s notice\n' "$name" > "$source_parent/$name/NOTICE"
+done
+source "$scratch/sibling-licenses.sh"
+for name in spirectl godot-scenewire godot-scene-web; do
+  cmp "$source_parent/$name/LICENSE" "$license_dir/$name-LICENSE"
+  cmp "$source_parent/$name/NOTICE" "$license_dir/$name-NOTICE"
+done
+echo 'test-package-release-macos: 20 cases passed'

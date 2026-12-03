@@ -45,7 +45,7 @@ Verify the private display connection and compositor PID/start identity, and sto
 fi
 
 # A command that explicitly reaches into a sibling repo is that repo's business, not ours.
-targets_sibling() { has '(\.\./|/)(spirectl|godot-scene-web)(/|$)'; }
+targets_sibling() { has '(\.\./|/)(spirectl|godot-scenewire|godot-scene-web)(/|$)'; }
 
 # --- private companion guard (begin) ----------------------------------------------------------
 # BLOCK: force-adding the private companion. private/ (a worktree's `private` link) is gitignored

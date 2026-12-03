@@ -8,8 +8,9 @@ file.
 | Component | Version / revision | License |
 | --- | --- | --- |
 | spirectl | revision pinned in `release-dependencies.json` | Apache-2.0 (including NOTICE) |
+| godot-scenewire | revision pinned in `release-dependencies.json` | MIT (including NOTICE) |
 | godot-scene-web | revision pinned in `release-dependencies.json` | MIT (including NOTICE) |
-| GSW optional host audio module (`libgrc_fmod`) | revision pinned in `release-dependencies.json` | MIT; host-game FMOD use notice |
+| Scenewire optional host audio module (`libgrc_fmod`) | revision pinned in `release-dependencies.json` | MIT; host-game FMOD use notice |
 | QRCoder | 1.6.0 | MIT |
 | Font Awesome Free brand SVG icons | 6.7.2 | CC BY 4.0 |
 | DeviceDetector.NET | 6.5.2 | Apache-2.0 |
@@ -45,8 +46,8 @@ The net module's other Rust dependencies use the versions and per-crate licence 
 `licenses/render-capture/net/manifest.tsv`. Release `build-info.txt` records the actual
 llvm-mingw object, Rust compiler version and Rust target used for that archive.
 
-The optional `libgrc_fmod` host audio module is godot-scene-web code. Its upstream notice is included
-in `licenses/godot-scene-web-NOTICE`, and its licence paragraph is copied from the same revision's
+The optional `libgrc_fmod` host audio module is Scenewire code. Its upstream notice is included
+in `licenses/godot-scenewire-NOTICE`, and its licence paragraph is copied from the same revision's
 README into `licenses/render-capture/grc_fmod-NOTICE.txt`. CouchCoop ships no FMOD library, header,
 import library or bank. The module uses only the host game's already-loaded FMOD libraries inside
 that game's process.

@@ -24,8 +24,8 @@ commands = [shlex.split(line) for line in Path(sys.argv[1]).read_text().splitlin
 targets = next(i for i, args in enumerate(commands) if args[:3] == ["rustup", "target", "add"])
 assert {"aarch64-apple-darwin", "x86_64-apple-darwin"} <= set(commands[targets][3:])
 fetch = commands.index(["cargo", "fetch", "--locked", "--manifest-path",
-                        "../godot-scene-web/render-stream/rs-net/Cargo.toml"])
-build = commands.index(["bash", "../godot-scene-web/render-stream/scripts/build-rs-net.sh",
+                        "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/rs-net/Cargo.toml"])
+build = commands.index(["bash", "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/build-rs-net.sh",
                         "--target", "macos"])
 assert targets < build and fetch < build, "prepare both targets and crates before the offline build"
 PY

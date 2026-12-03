@@ -101,7 +101,12 @@ write_build_info() { # write_build_info <root> <version> <lane>...
     sourceCommit: "0000000000000000000000000000000000000000",
     tag: null,
     version: $version,
-    dependencies: {sts2References: $references}
+    dependencies: {
+      spirectl: "0000000000000000000000000000000000000001",
+      godotScenewire: "0000000000000000000000000000000000000002",
+      godotSceneWeb: "0000000000000000000000000000000000000003",
+      sts2References: $references
+    }
   }' > "$root/build-info.txt"
 }
 
@@ -185,7 +190,8 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
     QRCoder-1.6.0-MIT.txt DeviceDetector.NET-6.5.2-Apache-2.0.txt LiteDB-5.0.21-MIT.txt \
     Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt \
     System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt YamlDotNet-18.1.0-MIT.txt spirectl-LICENSE spirectl-NOTICE \
-    godot-scene-web-LICENSE godot-scene-web-NOTICE HarfBuzz-LICENSE Emscripten-LICENSE \
+    godot-scenewire-LICENSE godot-scenewire-NOTICE godot-scene-web-LICENSE godot-scene-web-NOTICE \
+    HarfBuzz-LICENSE Emscripten-LICENSE \
     OpenSans-LICENSE npm-dependencies.tsv; do
     printf 'fixture\n' > "$root/licenses/$file"
   done
@@ -448,6 +454,22 @@ jq '.schemaVersion = "couchcoop-release-build-info/v1"
   "$valid/build-info.txt" > "$v1_build_info/build-info.txt"
 expect_reject_saying v1-build-info 'build-info.txt is invalid' \
   "$verifier" --payload "$v1_build_info" --version 1.2.3 "${all_lane_args[@]}"
+
+missing_scenewire_record="$(clone_payload missing-scenewire-record)"
+jq 'del(.dependencies.godotScenewire)' "$valid/build-info.txt" > "$missing_scenewire_record/build-info.txt"
+expect_reject_saying missing-scenewire-record 'build-info.txt is invalid' \
+  "$verifier" --payload "$missing_scenewire_record" --version 1.2.3 "${all_lane_args[@]}"
+
+legacy_renderer="$(clone_payload legacy-renderer "$missing_scenewire_record")"
+rm "$legacy_renderer/licenses/"godot-scenewire-{LICENSE,NOTICE}
+"$verifier" --payload "$legacy_renderer" --version 1.2.3 "${all_lane_args[@]}" --complete >/dev/null
+
+for file in godot-scenewire-LICENSE godot-scenewire-NOTICE; do
+  bad="$(clone_payload "missing-$file")"
+  rm "$bad/licenses/$file"
+  expect_reject_saying "missing-$file" "release payload is missing: licenses/$file" \
+    "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+done
 
 missing_lane_record="$(clone_payload missing-lane-record)"
 write_build_info "$missing_lane_record" 1.2.3 public-beta

@@ -14,6 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+SIBLING_REPOS = ("spirectl", "godot-scenewire", "godot-scene-web")
+
+
 class AdminError(RuntimeError):
     pass
 
@@ -109,8 +112,7 @@ def repositories(couch_root: Path) -> dict[str, Path]:
     parent = couch_root.parent
     return {
         "sts2-couch-coop": require_repo(couch_root, "CouchCoop"),
-        "spirectl": require_repo(parent / "spirectl", "spirectl"),
-        "godot-scene-web": require_repo(parent / "godot-scene-web", "godot-scene-web"),
+        **{name: require_repo(parent / name, name) for name in SIBLING_REPOS},
     }
 
 
@@ -130,7 +132,7 @@ def match_sibling_worktrees(
     if couch.path.name != "sts2-couch-coop":
         return []
     siblings: list[Worktree] = []
-    for name in ("spirectl", "godot-scene-web"):
+    for name in SIBLING_REPOS:
         expected = canonical(couch.path.parent / name)
         matches = [wt for wt in dependency_worktrees[name] if wt.path == expected]
         if len(matches) > 1:
@@ -141,7 +143,7 @@ def match_sibling_worktrees(
 
 def linked_dependency_worktrees(repos: dict[str, Path]) -> dict[str, list[Worktree]]:
     result: dict[str, list[Worktree]] = {}
-    for name in ("spirectl", "godot-scene-web"):
+    for name in SIBLING_REPOS:
         main = main_checkout(repos[name])
         result[name] = [wt for wt in list_worktrees(repos[name]) if wt.path != main]
     return result
@@ -205,7 +207,7 @@ def clean_empty_bundle(unit: list[Worktree], couch_root: Path) -> None:
     worktrees_root = canonical(couch_root / ".worktrees")
     if not workspace.is_relative_to(worktrees_root) or not workspace.is_dir():
         return
-    for dependency in ("spirectl", "godot-scene-web"):
+    for dependency in SIBLING_REPOS:
         link = workspace / dependency
         if link.is_symlink() and os.readlink(link) == f"../{dependency}":
             link.unlink()
@@ -479,13 +481,10 @@ def migrate(couch_root: Path, apply: bool) -> int:
         for wt in migration.members:
             print(f"    {wt.path} -> {migration.destinations[wt.path]}")
         if migration.bundled:
-            for dependency in ("spirectl", "godot-scene-web"):
+            for dependency in SIBLING_REPOS:
                 if not any(member.repo.name == dependency for member in migration.members):
                     print(f"    {migration.workspace / dependency} -> ../{dependency} (shared checkout)")
-    dep_wts = {
-        name: [wt for wt in list_worktrees(repos[name]) if wt.path != main_checkout(repos[name])]
-        for name in ("spirectl", "godot-scene-web")
-    }
+    dep_wts = linked_dependency_worktrees(repos)
     assigned_deps = {
         member.path
         for migration in migrations
@@ -508,8 +507,8 @@ def migrate(couch_root: Path, apply: bool) -> int:
     created_links: list[Path] = []
     moved: list[tuple[Path, Path, Path]] = []
     try:
-        shared_link(worktrees_root, "spirectl", repos["spirectl"], created_links)
-        shared_link(worktrees_root, "godot-scene-web", repos["godot-scene-web"], created_links)
+        for dependency in SIBLING_REPOS:
+            shared_link(worktrees_root, dependency, repos[dependency], created_links)
         ensure_couch_shared_excludes(couch_root)
         for migration in migrations:
             moved_in_group: list[tuple[Path, Path, Path]] = []
@@ -527,7 +526,7 @@ def migrate(couch_root: Path, apply: bool) -> int:
                     moved.append(moved_item)
                     moved_in_group.append(moved_item)
                 if migration.bundled:
-                    for dependency in ("spirectl", "godot-scene-web"):
+                    for dependency in SIBLING_REPOS:
                         entry = migration.workspace / dependency
                         if not entry.exists() and not entry.is_symlink():
                             entry.symlink_to(f"../{dependency}")
@@ -568,7 +567,7 @@ def migrate(couch_root: Path, apply: bool) -> int:
             link.unlink(missing_ok=True)
         for migration in migrations:
             if migration.bundled:
-                for dependency in ("spirectl", "godot-scene-web"):
+                for dependency in SIBLING_REPOS:
                     entry = migration.workspace / dependency
                     if entry.is_symlink() and os.readlink(entry) == f"../{dependency}":
                         entry.unlink()
