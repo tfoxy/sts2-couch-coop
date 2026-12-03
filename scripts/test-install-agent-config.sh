@@ -93,11 +93,11 @@ export DSH_PRESET_FILE="$WT/scripts/test-support/dsh-standard.patch.yml"
 # ---------------------------------------------------------------------------------------------
 # Sibling repos live next to the checkout; each EXTRA_SKILLS path resolves beside $WT.
 mkdir -p "$TMP/spirectl/skills/spirectl" "$TMP/godot-qa/skills/godot-qa" \
-  "$TMP/godot-scene-web/private/skills/gsw-wgpu-renderer"
+  "$TMP/godot-scenewire/private/skills/gsw-wgpu-renderer"
 printf -- '---\nname: spirectl\ndescription: stub\n---\n' > "$TMP/spirectl/skills/spirectl/SKILL.md"
 printf -- '---\nname: godot-qa\ndescription: stub\n---\n' > "$TMP/godot-qa/skills/godot-qa/SKILL.md"
 printf -- '---\nname: gsw-wgpu-renderer\ndescription: stub\n---\n' \
-  > "$TMP/godot-scene-web/private/skills/gsw-wgpu-renderer/SKILL.md"
+  > "$TMP/godot-scenewire/private/skills/gsw-wgpu-renderer/SKILL.md"
 
 # A locally installed skill is a REAL directory and must never be replaced by a symlink.
 mkdir -p "$WT/.claude/skills/godot-qa"
