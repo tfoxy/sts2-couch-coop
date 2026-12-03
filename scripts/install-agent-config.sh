@@ -16,7 +16,7 @@
 #   Claude Code reads   .claude/agents/*.md, .claude/skills/*, .claude/settings*.json, /.mcp.json
 #   Codex CLI reads     .codex/agents/*.toml, .codex/config.toml, .codex/hooks.json, .agents/skills/*
 #   DeepSeek Harness    .dsh/profile.patch.yml (via scripts/dsh) and .agents/skills/*
-#   all read            AGENTS.md (CLAUDE.md is a symlink to it); Claude/Codex read the bash guard
+#   project rules      AGENTS.md (CLAUDE.md is a symlink to it); Codex and DSH prefer AGENTS.override.md
 #   git reads           scripts/githooks/commit-msg and .gitmessage, wired through git config
 #
 # /.mcp.json carries local filesystem paths, so it is gitignored here too and a fresh worktree has
@@ -31,7 +31,7 @@
 # Idempotent: safe to re-run, second run changes nothing. Symlinks whose target no longer exists —
 # a deleted agent or skill — are pruned.
 #
-#   scripts/install-agent-config.sh            repo-local only; never writes outside the checkout
+#   scripts/install-agent-config.sh            repo-local and shared checkout files
 #   scripts/install-agent-config.sh --user     also mirrors ~/.claude config into ~/.codex and the
 #                                              shared ~/.agents root (DeepSeek Harness)
 #
@@ -97,6 +97,26 @@ for f in "${PRIVATE_ROOT_LINKS[@]}"; do
     echo "    removed /$f (its private/ target is gone)"
   fi
 done
+SHARED_RULES="$PRIVATE_MAIN/../agent-rules/sts2-family.md"
+if [ -d "$REPO/private" ] && [ -f "$SHARED_RULES" ]; then
+  SHARED_DIR="$REPO/private/.shared"
+  SHARED_COPY="$SHARED_DIR/sts2-family.md"
+  if [ -L "$SHARED_DIR" ]; then
+    echo "error: $SHARED_DIR must be a real directory for Claude Code imports" >&2
+    exit 1
+  fi
+  mkdir -p "$SHARED_DIR"
+  if [ -L "$SHARED_COPY" ] || ! cmp -s "$SHARED_RULES" "$SHARED_COPY"; then
+    # Claude Code follows the import inside the project when the copy is a real file.
+    tmp="$(mktemp "$SHARED_DIR/.sts2-family.XXXXXX")"
+    if ! cp "$SHARED_RULES" "$tmp" ||
+       ! python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$tmp" "$SHARED_COPY"; then
+      rm -f "$tmp"
+      exit 1
+    fi
+  fi
+fi
+bash "$REPO/scripts/gen-agents-override.sh" "$REPO" "$PRIVATE_MAIN"
 # --- private companion (end) -----------------------------------------------------------------
 
 # Public agents and skills first, then the private companion's; a private one named like a public
@@ -176,7 +196,7 @@ if [ "$pruned" -eq 0 ]; then echo "    (none)"; fi
 # Preflight for the Codex half.
 # --------------------------------------------------------------------------------------------
 # Project memory is keyed by repository, so every worktree shares the MAIN checkout's store.
-MAIN="$(dirname "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)")"
+MAIN="$PRIVATE_MAIN"
 MEMORY="$MAIN/.agents/memory"
 
 if { [ -e "$REPO/.codex" ] || [ -L "$REPO/.codex" ]; } && [ ! -d "$REPO/.codex" ]; then

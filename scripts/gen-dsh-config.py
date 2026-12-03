@@ -5,7 +5,7 @@
 
 Source of truth (committed):  agents/*.md, skills/*/SKILL.md, /.mcp.json
 Also read when present:       private/agents/*.md (the private companion; a public agent of the
-                              same name wins)
+                              same name wins), AGENTS.override.md
 Generated (gitignored):       .dsh/profile.patch.yml
 
 Claude Code reads `agents/*.md` through symlinks in `.claude/agents/`; DSH mounts an
@@ -44,6 +44,7 @@ MCP_ROW_PREFIX = "agentcfg-mcp-"
 PRESET_ROW_PREFIX = "agentcfg-preset-"
 ROLE_TOOL_ROW_ID = "agentcfg-tool-subagent-role"
 ROLE_TOOL_NAME = "subagent_role"
+INSTRUCTIONS_OVERRIDE = "AGENTS.override.md"
 
 # Presets shipped by @deepseek-ai/dsh-web-app. A role with one of these ids would make
 # the registry reject the declaration, so it is skipped with a warning instead.
@@ -301,6 +302,8 @@ def find_preset_file() -> str | None:
         real = os.path.realpath(dsh)
         package = os.path.dirname(os.path.dirname(real))  # .../@deepseek-ai/dsh
         candidates += [
+            os.path.join(package, "node_modules", "@deepseek-ai", "dsh-web-app",
+                         "presets", "standard.patch.yml"),
             os.path.join(package, "..", "dsh-web-app", "presets", "standard.patch.yml"),
             os.path.join(os.path.dirname(dsh), "..", "@deepseek-ai", "dsh-web-app",
                          "presets", "standard.patch.yml"),
@@ -322,8 +325,10 @@ def find_preset_file() -> str | None:
     return None
 
 
-def extract_plugins(text: str, path: str) -> tuple[list[list[str]], int]:
-    """Return the `preset-standard` plugin chunks and their source indent."""
+def extract_standard_preset(
+    text: str, path: str
+) -> tuple[list[str], list[list[str]], list[str], int]:
+    """Split the standard preset around its plugin list and return its row indent."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     start = None
     for i, line in enumerate(lines):
@@ -352,15 +357,15 @@ def extract_plugins(text: str, path: str) -> tuple[list[list[str]], int]:
     item_indent = plugins_indent + 2
     chunks: list[list[str]] = []
     current: list[str] | None = None
-    for line in lines[plugins_i + 1 :]:
+    end_plugins = len(lines)
+    for i, line in enumerate(lines[plugins_i + 1 :], plugins_i + 1):
         if not line.strip():
             if current is not None:
                 current.append("")
             continue
         indent = len(line) - len(line.lstrip())
-        if indent <= base_indent and line.lstrip().startswith("- "):
-            break
         if indent < item_indent:
+            end_plugins = i
             break
         if indent == item_indent and line.lstrip().startswith("- "):
             if current is not None:
@@ -376,7 +381,13 @@ def extract_plugins(text: str, path: str) -> tuple[list[list[str]], int]:
             chunk.pop()
     if not chunks:
         raise ValueError(f"{path}: `preset-standard` has an empty `plugins:` list")
-    return chunks, item_indent
+    end_row = end_plugins
+    while end_row < len(lines):
+        line = lines[end_row]
+        if line.strip() and len(line) - len(line.lstrip()) <= base_indent:
+            break
+        end_row += 1
+    return lines[start : plugins_i + 1], chunks, lines[end_plugins:end_row], base_indent
 
 
 def reindent(lines: list[str], delta: int) -> list[str]:
@@ -391,6 +402,28 @@ def reindent(lines: list[str], delta: int) -> list[str]:
         else:
             out.append(line[-delta:])
     return out
+
+
+def set_instruction_override(chunks: list[list[str]]) -> None:
+    for chunk in chunks:
+        if not re.fullmatch(r"\s*-\s+id:\s*agent-instructions\s*", chunk[0]):
+            continue
+        item_indent = len(chunk[0]) - len(chunk[0].lstrip())
+        pad = " " * (item_indent + 4)
+        setting = f"{pad}instructionFileCandidates: [{yaml_scalar(INSTRUCTIONS_OVERRIDE)}]"
+        for i, line in enumerate(chunk):
+            if line.startswith(f"{pad}instructionFileCandidates:"):
+                end = i + 1
+                while end < len(chunk) and chunk[end].startswith(pad + " "):
+                    end += 1
+                chunk[i:end] = [setting]
+                return
+        config_line = " " * (item_indent + 2) + "config:"
+        if config_line in chunk:
+            chunk.insert(chunk.index(config_line) + 1, setting)
+            return
+        raise ValueError("`agent-instructions` has no block `config:` mapping")
+    raise ValueError("`preset-standard` has no `agent-instructions` plugin")
 
 
 def role_preset_lines(spec, chunks: list[list[str]], source_indent: int, order: int) -> list[str]:
@@ -440,17 +473,19 @@ def role_tool_lines(agents: list) -> list[str]:
 # --------------------------------------------------------------------------------------------
 
 
-def render_patch(rows: list[list[str]]) -> str:
+def render_patch(rows: list[list[str]], standard_patch: list[str]) -> str:
     header = [
         "# generated by scripts/install-agent-config.sh — do not edit by hand.",
         "# source of truth: agents/*.md and ~/.claude.json + /.mcp.json.",
         "# Launched by scripts/dsh as a repo-scoped --patch overlay.",
     ]
-    if not rows:
+    if not rows and not standard_patch:
         return "\n".join(header + ["[]", ""])
-    lines = header + ["- insert:"]
-    for row in rows:
-        lines.extend(row)
+    lines = header + standard_patch
+    if rows:
+        lines.append("- insert:")
+        for row in rows:
+            lines.extend(row)
     return "\n".join(lines) + "\n"
 
 
@@ -496,21 +531,36 @@ def main(argv: list[str]) -> int:
             rows.append(row)
 
     agents = collect_agents(repo, home)
-    if agents:
+    override = os.path.isfile(os.path.join(repo, INSTRUCTIONS_OVERRIDE))
+    standard_patch: list[str] = []
+    if agents or override:
         preset = find_preset_file()
         if preset:
             try:
                 with open(preset, encoding="utf-8") as fh:
-                    chunks, source_indent = extract_plugins(fh.read(), preset)
+                    prefix, chunks, suffix, base_indent = extract_standard_preset(fh.read(), preset)
             except (OSError, ValueError) as exc:
                 warn(f"{exc}; role presets skipped")
             else:
+                if override:
+                    try:
+                        set_instruction_override(chunks)
+                    except ValueError as exc:
+                        warn(f"{preset}: {exc}")
+                    else:
+                        # DSH replaces the whole preset config in a patch.
+                        plugins = [line for chunk in chunks for line in chunk]
+                        standard_patch = reindent(prefix + plugins + suffix, -base_indent)
+                source_indent = len(chunks[0][0]) - len(chunks[0][0].lstrip())
                 for i, spec in enumerate(agents):
                     rows.append(role_preset_lines(spec, chunks, source_indent, 100 + i))
-                rows.append(role_tool_lines(agents))
+                if agents:
+                    rows.append(role_tool_lines(agents))
+        if override and not standard_patch:
+            warn(f"{INSTRUCTIONS_OVERRIDE} will not be loaded by DSH")
 
     path = os.path.join(dsh_dir, "profile.patch.yml")
-    atomic_write(path, render_patch(rows))
+    atomic_write(path, render_patch(rows, standard_patch))
     server_count = sum(1 for r in rows if MCP_ROW_PREFIX in r[0])
     print(
         f"    {os.path.relpath(path, repo)}"

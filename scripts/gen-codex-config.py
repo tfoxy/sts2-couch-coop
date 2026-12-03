@@ -246,6 +246,8 @@ def main(argv: list[str]) -> int:
         "# source of truth: agents/*.md, /.mcp.json. Re-run the installer to regenerate.",
         "# The PreToolUse guard is registered separately, in .codex/hooks.json.",
         "",
+        "project_doc_max_bytes = 65536",
+        "",
     ]
     if is_inside(repo, memory):
         # Declaring a path that is already inside the workspace makes codex-cli 0.132.0 bind-mount

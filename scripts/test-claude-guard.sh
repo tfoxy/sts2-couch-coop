@@ -2,9 +2,9 @@
 # Self-test for scripts/claude-guard-bash.sh.
 #
 # Two-sided on purpose. A guard that blocks a documented workflow is worse than no guard, so the
-# MUST-ALLOW half is not a formality: it replays every shell line found in the fenced blocks of
-# docs/agents/*.md and docs/mirror-combat-bench.md and fails if the guard denies one that is not
-# on the expected-deny list below (the docs quote the footguns too, to say don't do them).
+# MUST-ALLOW half replays shell lines from the contributor docs and the private QA recipes.
+# It fails if the guard denies a command outside the expected-deny list, which covers examples
+# of commands the docs tell readers to avoid.
 #
 # Every case runs twice, once per HARNESS: the Claude Code envelope, and the Codex CLI envelope
 # (extra fields, no $CLAUDE_PROJECT_DIR, and a cwd one level down inside the repo, because Codex
@@ -143,12 +143,13 @@ expect allow '/tmp/gameroot/SlayTheSpire2 --headless'
 expect allow 'godot --headless --path scripts/transcode-godot --script res://transcode.gd -- --manifest /tmp/transcode.json'
 expect allow 'xvfb-run -a npx vitest run browser.test.ts'
 expect allow 'rg -n Xvfb agents docs'
-expect allow 'cat docs/agents/qa-recipes.md'
+expect allow 'cat AGENTS.md'
 
 echo "== must allow: every shell line in the agent and contributor docs =="
-# The agent docs live in the private companion when it is checked out at private/; the public docs are always read.
+# The public docs are always read. Include private docs at every depth when available.
+shopt -s globstar
 harvest_docs=()
-for doc in docs/*.md docs/workshop/*.md private/docs/agents/*.md private/docs/mirror-combat-bench.md; do
+for doc in docs/*.md docs/workshop/*.md private/docs/**/*.md; do
   [ -f "$doc" ] && harvest_docs+=("$doc")
 done
 # Expected-deny: the docs quote these to forbid them. Anything else denied here is a false positive.

@@ -11,6 +11,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parent
 FIXTURE = SCRIPTS / "test-support" / "dsh-standard.patch.yml"
@@ -43,25 +44,59 @@ class GenDshConfigTest(unittest.TestCase):
         self.home.mkdir()
 
     def test_extract_fixture(self) -> None:
-        chunks, indent = g.extract_plugins(FIXTURE.read_text(), str(FIXTURE))
-        self.assertEqual(indent, 10)
+        prefix, chunks, suffix, indent = g.extract_standard_preset(FIXTURE.read_text(), str(FIXTURE))
+        self.assertEqual(indent, 4)
+        self.assertEqual(prefix[0].strip(), "- id: preset-standard")
+        self.assertFalse(suffix)
         self.assertTrue(any("id: persona" in chunk[0] for chunk in chunks))
         joined = "\n".join("\n".join(chunk) for chunk in chunks)
         self.assertIn("!!js process.platform", joined)
         self.assertIn("cordis:group", joined)
 
     def test_role_preset_replaces_persona(self) -> None:
-        chunks, indent = g.extract_plugins(FIXTURE.read_text(), str(FIXTURE))
+        _, chunks, _, _ = g.extract_standard_preset(FIXTURE.read_text(), str(FIXTURE))
         agent = self.root / "agent.md"
         write_agent(agent, "test-role", "# Test role\n\nUse the standard tools.\n")
         spec = g.parse_agent(str(agent), lambda _msg: None)
-        text = "\n".join(g.role_preset_lines(spec, chunks, indent, 100))
+        text = "\n".join(g.role_preset_lines(spec, chunks, 10, 100))
         self.assertIn("# Test role", text)
         self.assertNotIn("You are a coding agent", text)
         self.assertEqual(text.count("- id: persona"), 1)
         self.assertIn("prefix: |", text)
         self.assertIn("!!js process.platform", text)
         self.assertIn("cordis:group", text)
+
+    def test_project_instruction_candidates(self) -> None:
+        write_agent(self.repo / "agents" / "first.md", "first")
+        write_agent(self.repo / "agents" / "second.md", "second")
+        preset = self.root / "standard.patch.yml"
+        preset.write_text(FIXTURE.read_text().replace(
+            "          - id: tool-bash\n",
+            "          - id: agent-instructions\n"
+            "            name: '@deepseek-ai/dsh-agent-instructions'\n"
+            "            config:\n"
+            "              maxBytes: 65536\n"
+            "              instructionFileCandidates:\n"
+            "                - AGENTS.md\n"
+            "                - CLAUDE.md\n"
+            "          - id: tool-bash\n",
+        ))
+        output = self.repo / ".dsh" / "profile.patch.yml"
+        with patch.dict(g.os.environ, {"HOME": str(self.home), "DSH_PRESET_FILE": str(preset)}):
+            self.assertEqual(g.main(["gen-dsh-config.py", str(self.repo)]), 0)
+            public = output.read_text()
+            (self.repo / "AGENTS.override.md").write_text("# Combined rules\n")
+            self.assertEqual(g.main(["gen-dsh-config.py", str(self.repo)]), 0)
+            combined = output.read_text()
+
+        self.assertNotIn("\n- id: preset-standard\n", public)
+        self.assertEqual(public.count("- AGENTS.md"), 2)
+        self.assertEqual(public.count("- CLAUDE.md"), 2)
+        self.assertIn("\n- id: preset-standard\n", combined)
+        self.assertEqual(combined.count('instructionFileCandidates: ["AGENTS.override.md"]'), 3)
+        self.assertEqual(combined.count("maxBytes: 65536"), 3)
+        self.assertNotIn("- AGENTS.md", combined)
+        self.assertNotIn("- CLAUDE.md", combined)
 
     def test_mcp_precedence_and_values(self) -> None:
         (self.home / ".claude.json").write_text(
@@ -107,11 +142,11 @@ class GenDshConfigTest(unittest.TestCase):
         self.assertIsNone(g.mcp_row("weird", servers["weird"][1], servers["weird"][0]))
 
     def test_empty_patch_and_determinism(self) -> None:
-        self.assertEqual(g.render_patch([]), g.render_patch([]))
-        self.assertTrue(g.render_patch([]).rstrip().endswith("[]"))
+        self.assertEqual(g.render_patch([], []), g.render_patch([], []))
+        self.assertTrue(g.render_patch([], []).rstrip().endswith("[]"))
         row = ["    - id: one", "      name: '@deepseek-ai/dsh-mcp-client'"]
-        self.assertEqual(g.render_patch([row]), g.render_patch([row]))
-        self.assertIn("- insert:", g.render_patch([row]))
+        self.assertEqual(g.render_patch([row], []), g.render_patch([row], []))
+        self.assertIn("- insert:", g.render_patch([row], []))
 
     def test_agent_precedence(self) -> None:
         write_agent(self.repo / "agents" / "repo-role.md", "repo-role")
@@ -156,7 +191,7 @@ class GenDshConfigTest(unittest.TestCase):
         preset = g.find_preset_file()
         if preset is None:
             self.skipTest("no installed DSH standard preset")
-        chunks, indent = g.extract_plugins(Path(preset).read_text(), preset)
+        _, chunks, _, indent = g.extract_standard_preset(Path(preset).read_text(), preset)
         self.assertGreaterEqual(indent, 2)
         self.assertTrue(any("id: persona" in chunk[0] for chunk in chunks))
         self.assertTrue(any("id: tool-web" in chunk[0] for chunk in chunks))

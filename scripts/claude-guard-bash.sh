@@ -2,8 +2,7 @@
 # PreToolUse(Bash) guard for sts2-couch-coop.
 #
 # Every rule here corresponds to a command that has silently destroyed work or produced a
-# confident-but-meaningless result in this repo, and that is documented in docs/agents/qa-recipes.md
-# section 7. Prose rules only help an agent that read the prose; this catches the rest.
+# confident-but-meaningless result in this repo. The private QA recipes document those cases.
 #
 # Contract (verified against https://code.claude.com/docs/en/hooks.md):
 #   stdin  = hook JSON, bash command at .tool_input.command
