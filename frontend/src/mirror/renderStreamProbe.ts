@@ -3,7 +3,7 @@
 // toggle) and RenderStreamStage, against the `?renderStream=` QA endpoint, with the same renderer rule MirrorApp
 // applies. `window.__renderStreamProbe` is the driver's seam: stats, statuses and the live renderer.
 import { createApp, defineComponent, h, ref, watch } from "vue";
-import type { RenderStreamStats, RenderStreamStatus } from "@godot-scene-web/render-stream-client";
+import type { RenderStreamStats, RenderStreamStatus } from "@scenewire/render-stream-client";
 
 import { createBrowserI18n } from "@/i18n";
 import type { MirrorLatency } from "@/mirror/mirrorClient";

@@ -10,7 +10,7 @@
 // frame's transforms, only on the rects the stamp reads), so the module recomputes only after a new item_meta record
 // or a new applied transaction, and never rewrites the values an item already has.
 
-import type { Affine2D, ItemMeta, ItemMetaBatch, ItemQuery, RenderStreamExtension } from "@godot-scene-web/render-stream-client";
+import type { Affine2D, ItemMeta, ItemMetaBatch, ItemQuery, RenderStreamExtension } from "@scenewire/render-stream-client";
 
 import { boxFullyOutsideDesign, computeAnchoredScaleStamp, type ScalePivot } from "@/mirror/hoverTipScaleMath";
 import {

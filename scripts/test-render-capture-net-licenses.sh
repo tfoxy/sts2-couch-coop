@@ -4,8 +4,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/bin" "$work/gsw/experiments/render-stream/rs-net"
-touch "$work/gsw/experiments/render-stream/rs-net/Cargo.toml"
+mkdir -p "$work/bin" "$work/gsw/render-stream/rs-net"
+touch "$work/gsw/render-stream/rs-net/Cargo.toml"
 cat > "$work/bin/cargo" <<'PY'
 #!/usr/bin/env python3
 import json, os, sys
@@ -15,7 +15,7 @@ args = sys.argv[1:]
 target = args[args.index('--filter-platform') + 1]
 features = ['--features', 'rtc'] if '--features' in args else []
 assert args == ['metadata', '--format-version', '1', '--locked', '--offline', '--filter-platform', target,
-                *features, '--manifest-path', str(work / 'gsw/experiments/render-stream/rs-net/Cargo.toml')]
+                *features, '--manifest-path', str(work / 'gsw/render-stream/rs-net/Cargo.toml')]
 with (work / 'calls').open('a') as calls:
     calls.write(target + (' rtc' if features else '') + '\n')
 print((work / (target + ('-rtc' if features else '') + '.json')).read_text())
@@ -129,7 +129,7 @@ assert all(t in notice for t in ('aarch64-apple-darwin', 'x86_64-apple-darwin',
                                 'render-capture/macos/librender_stream_net.dylib'))
 print('render capture macOS net licences: 23 checks passed')
 PY
-printf '[features]\nrtc = ["dep:rtc-only"]\n' > "$work/gsw/experiments/render-stream/rs-net/Cargo.toml"
+printf '[features]\nrtc = ["dep:rtc-only"]\n' > "$work/gsw/render-stream/rs-net/Cargo.toml"
 LICENSE_TEST_WORK="$work" PATH="$work/bin:$PATH" \
   python3 -I "$here/render-capture-net-licenses.py" "$work/gsw" "$work/out-rtc"
 python3 -I - "$work" <<'PY'

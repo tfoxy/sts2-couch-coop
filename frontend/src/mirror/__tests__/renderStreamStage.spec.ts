@@ -14,8 +14,8 @@ import type {
   RenderStreamEndpoint,
   RenderStreamStats,
   RenderStreamStatus
-} from "@godot-scene-web/render-stream-client";
-import { createRenderStreamClient } from "@godot-scene-web/render-stream-client";
+} from "@scenewire/render-stream-client";
+import { createRenderStreamClient } from "@scenewire/render-stream-client";
 
 import RenderStreamStage from "@/mirror/RenderStreamStage.vue";
 import MirrorConfirmButton from "@/mirror/MirrorConfirmButton.vue";

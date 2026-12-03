@@ -1,4 +1,4 @@
-import { openDirectPeer } from "@godot-scene-web/direct-peer";
+import { openDirectPeer } from "@scenewire/direct-peer";
 import { injectApp, probeHost, resolveHost, webKitPlatform, type BootOutcome, type BootPlatform, type BootSeams } from "./bootstrap";
 import { fingerprintFromUrl, hostFromUrl, readHosts } from "@/join/hostStore";
 import { createTunnelFetch, createTunnelWebSocketCtor, startServiceWorkerBridge } from "@/tunnel";

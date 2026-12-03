@@ -24,7 +24,7 @@
 // transactions, so there is no client-side ease to animate. Writing the values an item already has is already a no-op
 // in the core; recomputing per frame is the cost the "dirty only" spec forbids.
 
-import type { ItemMeta, ItemMetaBatch, ItemQuery, RenderStreamExtension } from "@godot-scene-web/render-stream-client";
+import type { ItemMeta, ItemMetaBatch, ItemQuery, RenderStreamExtension } from "@scenewire/render-stream-client";
 
 import {
   CREATURE_INTENT_GAP,

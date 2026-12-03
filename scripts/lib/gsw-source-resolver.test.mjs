@@ -14,6 +14,22 @@ test("resolves a bare renderer package to its development source", () => {
   assert.match(target, /packages\/canvas\/src\/index\.ts$/);
 });
 
+test("resolves Scenewire packages and their subpaths from the Scenewire checkout", () => {
+  const options = { repoRoot: REPO_ROOT };
+  assert.match(
+    resolveGodotSceneWebSpecifier("@scenewire/direct-peer", options),
+    /packages\/direct-peer\/src\/index\.ts$/
+  );
+  assert.match(
+    resolveGodotSceneWebSpecifier("@scenewire/input/keyboard", options),
+    /packages\/input\/src\/keyboard\.ts$/
+  );
+  assert.throws(
+    () => resolveGodotSceneWebSpecifier("@scenewire/no-such-package", options),
+    /unknown @scenewire package/
+  );
+});
+
 test("resolves explicit and ordinary exported subpaths", () => {
   assert.match(
     resolveGodotSceneWebSpecifier("@godot-scene-web/project/node", { sourceRoot: SOURCE_ROOT }),

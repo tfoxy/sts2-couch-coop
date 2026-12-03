@@ -10,7 +10,7 @@ import {
 } from "@/mirror/streamInput";
 import type { ConfirmTapController } from "@/stream-ext/confirmTap";
 import type { HeldCardController } from "@/stream-ext/heldCard";
-import type { ExtensionFrame, ItemMeta, ItemQuery } from "@godot-scene-web/render-stream-client";
+import type { ExtensionFrame, ItemMeta, ItemQuery } from "@scenewire/render-stream-client";
 import { createPointerTargetModule } from "@/stream-ext/pointerTargets";
 import { RS_GROUP_CARD_REWARD_CARD, RS_GROUP_HAND_HOLDER } from "@/stream-ext/groups";
 import { MULTIPLAYER_PLAYER_STATE_SCENE_FILE } from "@/mirror/renderer/interactionPolicy";

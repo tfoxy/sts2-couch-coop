@@ -197,11 +197,11 @@ describe("Rust execution phase diagnostic", () => {
 });
 
 describe("Rust image byte ownership", () => {
-  it.skipIf(!process.env.COUCHCOOP_GSW_ROOT)("packs only a nonzero-offset view with the real RSR1 serializer", async () => {
+  it.skipIf(!process.env.COUCHCOOP_SCENE_WEB_ROOT)("packs only a nonzero-offset view with the real RSR1 serializer", async () => {
     const source = new Uint8Array([201, 202, 10, 20, 30, 40, 203, 204]);
     const before = [...source];
     const view = new Uint8Array(source.buffer, 2, 4);
-    const modulePath = `${process.env.COUCHCOOP_GSW_ROOT}/packages/canvas/src/rust-prototype-scene.ts`;
+    const modulePath = `${process.env.COUCHCOOP_SCENE_WEB_ROOT}/packages/canvas/src/rust-prototype-scene.ts`;
     const { encodeRustResources } = await vi.importActual<{
       encodeRustResources(items: readonly { key: string; width: number; height: number; pixels: Uint8Array }[]): Uint8Array;
     }>(modulePath);

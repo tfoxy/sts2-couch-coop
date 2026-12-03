@@ -1,4 +1,4 @@
-// Where the new renderer's core (godot-scene-web's render-stream client wasm) is served, and whether the build
+// Where the new renderer's core (Scenewire's render-stream client wasm) is served, and whether the build
 // this page would load is usable.
 //
 // The three files (`rs_gsw_wasm_client.js`, `rs_gsw_wasm_bg.wasm`, `build.json`) are built by
@@ -7,12 +7,12 @@
 // in dev, and as emitted assets beside the app's chunks in a build. They are never imported through an alias or
 // bundled — the client imports the glue by URL so each mount gets its own instance (and gives its heap back).
 //
-// The plugin also states, through `virtual:couch-render-stream-core`, the source tree the aliased godot-scene-web
+// The plugin also states, through `virtual:couch-render-stream-core`, the source tree the aliased Scenewire
 // TypeScript was taken from (`expectedTree`) and whether the build is missing or stale. A stale core paired with
 // newer TS is a silent protocol mismatch, so it must never mount: availability reports `core-build` instead, and
 // the client itself refuses a `build.json` whose tree differs from `expectedTree`.
 
-import type { RenderStreamCore } from "@godot-scene-web/render-stream-client";
+import type { RenderStreamCore } from "@scenewire/render-stream-client";
 import coreStatus from "virtual:couch-render-stream-core";
 
 /** Why the core cannot be used: no build, a build from other sources, or a tree the plugin could not identify. */

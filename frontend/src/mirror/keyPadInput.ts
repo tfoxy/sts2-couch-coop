@@ -2,7 +2,7 @@
 // (inputCapture.ts for the old renderer, streamInput.ts for the new one). Both renderers create them through
 // `createKeyPadInput` below, so a key or a pad behaves the same whichever renderer draws the seat.
 //
-// THE CAPTURES ARE GODOT-SCENE-WEB'S. `@godot-scene-web/input/keyboard` and `./gamepad` own everything about reading
+// THE CAPTURES ARE SCENEWIRE'S. `@scenewire/input/keyboard` and `./gamepad` own everything about reading
 // the devices: the key latch, the focus and chord guards, auto-repeat, blur / hidden / pagehide release, the rAF pad
 // poll with its connect/disconnect lifecycle, the standard-mapping table, neutralize-on-start. They emit gsw-input/1
 // records in Godot's vocabulary (`key`, `joypad_button`, `joypad_motion`). This module is the ADAPTER that turns
@@ -14,7 +14,7 @@
 //             stick and the triggers turned into edges here through GSW's `latched()` hysteresis.
 //
 // Couch keeps its own `/ws` and its host's token vocabulary, so it implements GSW's `InputSink` itself and uses no
-// GSW session (docs/input.md "Consumer recipe: couch" in ../godot-scene-web). The host still turns a key into a
+// Scenewire session (../godot-scenewire/docs/input.md). The host still turns a key into a
 // real `InputEventKey` and a token into the game's own abstract controller input; nothing host-side changed.
 //
 // NOTHING MAY STICK DOWN. GSW releases on every path that can lose an up-edge (blur, hidden tab, pagehide, the
@@ -23,19 +23,19 @@
 //
 // Self-contained per the mirror decoupling rule: `@/mirror/*` plus the GSW input package.
 
-import { JoyAxis, JoyButton, type InputRecord, type InputSink, type ModifierFields } from "@godot-scene-web/input";
+import { JoyAxis, JoyButton, type InputRecord, type InputSink, type ModifierFields } from "@scenewire/input";
 import {
   createGamepadCapture,
   latched,
   type GamepadCapture,
   type GamepadCaptureOptions
-} from "@godot-scene-web/input/gamepad";
+} from "@scenewire/input/gamepad";
 import {
   createKeyboardCapture,
   type FocusedElementLike,
   type KeyboardCapture,
   type KeyboardCaptureOptions
-} from "@godot-scene-web/input/keyboard";
+} from "@scenewire/input/keyboard";
 
 import type { MirrorInputMessage } from "@/mirror/mirrorClient";
 

@@ -28,7 +28,7 @@
 
 import { computed, reactive } from "vue";
 
-import { validateEndpoint, type RenderStreamEndpoint } from "@godot-scene-web/render-stream-client";
+import { validateEndpoint, type RenderStreamEndpoint } from "@scenewire/render-stream-client";
 
 import { hostBase, hostRouteUrl } from "@/join/hostBase";
 

@@ -233,8 +233,8 @@ describe.each([false, true])("retained Stage composition (lazy patch index %s)",
     expect(omittedWire).toEqual(originalWire);
     expect(omittedWire.hits.find((hit) => hit.entry === staticHit)?.matrix[4]).toBe(5);
     expect(omittedWire.primitives.map((primitive) => primitive.id)).toContain("text:staticLabel");
-    if (process.env.COUCHCOOP_GSW_ROOT) {
-      const modulePath = `${process.env.COUCHCOOP_GSW_ROOT}/packages/canvas/src/rust-prototype-scene.ts`;
+    if (process.env.COUCHCOOP_SCENE_WEB_ROOT) {
+      const modulePath = `${process.env.COUCHCOOP_SCENE_WEB_ROOT}/packages/canvas/src/rust-prototype-scene.ts`;
       const { encodeRustScene } = await vi.importActual<{
         encodeRustScene(input: unknown): { scene: { commands: Record<string, unknown>[] } };
       }>(modulePath);

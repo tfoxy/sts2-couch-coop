@@ -347,7 +347,7 @@ describe("Website tunnel boot", () => {
     const seams = {
       platform: { userAgent, maxTouchPoints: 0 },
       serviceWorker: sw, RTCPeerConnection: class {} as typeof RTCPeerConnection,
-      openDirectPeer: vi.fn(async () => { order.push("peer"); return peer; }) as unknown as ReturnType<typeof vi.fn<typeof import("@godot-scene-web/direct-peer").openDirectPeer>>,
+      openDirectPeer: vi.fn(async () => { order.push("peer"); return peer; }) as unknown as ReturnType<typeof vi.fn<typeof import("@scenewire/direct-peer").openDirectPeer>>,
       createTunnelFetch: vi.fn(() => vi.fn(async (request: Request) => {
         order.push(new URL(request.url).pathname);
         return jsonResponse({ ...MANIFEST, tunnel: "couch-tunnel/1" });

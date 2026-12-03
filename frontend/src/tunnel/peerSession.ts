@@ -1,4 +1,4 @@
-import type { DirectPeer } from "@godot-scene-web/direct-peer";
+import type { DirectPeer } from "@scenewire/direct-peer";
 import type { OpenChannel } from "./framing";
 
 type Peer = Pick<DirectPeer, "openChannel" | "closed" | "close">;

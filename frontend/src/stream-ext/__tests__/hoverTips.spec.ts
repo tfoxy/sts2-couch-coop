@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { Affine2D, ExtensionFrame, ItemMeta, ItemQuery, OverrideTable, OverrideValues, Rect } from "@godot-scene-web/render-stream-client";
+import type { Affine2D, ExtensionFrame, ItemMeta, ItemQuery, OverrideTable, OverrideValues, Rect } from "@scenewire/render-stream-client";
 
 import { computeHoverTipScale, HOVER_TIP_SCALE } from "@/mirror/hoverTipScaleMath";
 import { scaleStampAffine } from "@/stream-ext/viewScale";

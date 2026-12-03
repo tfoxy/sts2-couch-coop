@@ -1,7 +1,7 @@
 // Hover tips under uiScaling: rigid panel scaling only; the stream cannot reproduce the mirror's text reflow.
 // Custom metadata is resolved once by capture; the seat publishes the owner synchronously before creation returns.
 
-import type { ExtensionFrame, ItemMeta, ItemQuery, Rect, RenderStreamExtension } from "@godot-scene-web/render-stream-client";
+import type { ExtensionFrame, ItemMeta, ItemQuery, Rect, RenderStreamExtension } from "@scenewire/render-stream-client";
 
 import { computeHoverTipScale, HOVER_TIP_SCALE, resolveTipOwnerKind } from "@/mirror/hoverTipScaleMath";
 import { designAabbOf } from "@/mirror/viewScaleLayout";

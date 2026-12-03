@@ -33,6 +33,8 @@ EOF
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=lib/release-lanes.sh
 source "$repo_root/scripts/lib/release-lanes.sh"
+# shellcheck source=lib/renderer-source-roots.sh
+source "$repo_root/scripts/lib/renderer-source-roots.sh"
 
 sdk_root="$repo_root/eng/Sts2.ReferenceSdk"
 sts2_package_id="FuYnAloft.Sts2.References"
@@ -231,7 +233,10 @@ for lane in "${lanes[@]}"; do
     || { echo "unknown STS2 reference lane: $lane" >&2; exit 1; }
 done
 source_parent="$(cd "$repo_root/.." && pwd)"
-COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/check-render-capture-records.sh"
+# Both renderer stacks live in the staged checkout until the repository split lands.
+export COUCHCOOP_SCENE_WEB_ROOT="$source_parent/godot-scene-web"
+export COUCHCOOP_SCENEWIRE_ROOT="$source_parent/godot-scene-web"
+"$repo_root/scripts/check-render-capture-records.sh"
 lane_assemblies=()
 while IFS= read -r assembly; do lane_assemblies+=("$assembly"); done < <(release_lane_assembly_names)
 # The merged manifest declares the LOWEST floor of the lanes actually built, so the one payload
@@ -302,27 +307,27 @@ npm --prefix "$repo_root/frontend" ci
 # (2026-11-01: vue-i18n ^11.4.13 -> ^11.4.17 clears the five high @intlify advisories this gate failed on.)
 npm --prefix "$repo_root/frontend" audit --omit=dev --audit-level=high
 
-COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-msdf-generator.sh"
+"$repo_root/scripts/build-msdf-generator.sh"
 
 # The "Use new renderer (Beta)" parts: the client's wasm core (the frontend build below emits it into
 # frontend/app/render-stream/, or warns and ships none), the streaming seat's capture extension and its net module
 # (WebTransport and wss, a Rust cdylib). All are built from the same godot-scene-web checkout, and the capture comes
 # with the committed engine calibration record. Both Rust builds run cargo --offline from their Cargo.lock, so the
 # crates are fetched first (a no-op where they are cached; a fresh release runner has none).
-for manifest in experiments/render-stream/web/gsw-rs/Cargo.toml experiments/render-stream/rs-net/Cargo.toml; do
-  cargo fetch --locked --manifest-path "$source_parent/godot-scene-web/$manifest"
+for manifest in render-stream/web/gsw-rs/Cargo.toml render-stream/rs-net/Cargo.toml; do
+  cargo fetch --locked --manifest-path "$COUCHCOOP_SCENEWIRE_ROOT/$manifest"
 done
-COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-stream-client.sh"
+"$repo_root/scripts/build-render-stream-client.sh"
 capture_targets=(linux windows)
 # The release workflows build the optional host module into the macOS bundle whenever the GSW checkout ships
 # its builder, so from then on a bundle without it is an error rather than a legacy-audio fallback.
 macos_fmod_required=0
-[[ ! -f "$source_parent/godot-scene-web/experiments/render-stream/scripts/build-fmod-bundle.sh" ]] || macos_fmod_required=1
+[[ ! -f "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/build-fmod-bundle.sh" ]] || macos_fmod_required=1
 if [[ -n "$macos_capture_dir" ]]; then
   capture_targets+=(macos)
-  COUCHCOOP_STREAM_AUDIO= COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target macos --from "$macos_capture_dir"
+  COUCHCOOP_STREAM_AUDIO= "$repo_root/scripts/build-render-capture.sh" --target macos --from "$macos_capture_dir"
   if [[ -s "$macos_capture_dir/libgrc_fmod.dylib" || "$macos_fmod_required" == 1 ]]; then
-    COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target macos --from "$macos_capture_dir" --fmod-only
+    "$repo_root/scripts/build-render-capture.sh" --target macos --from "$macos_capture_dir" --fmod-only
     [[ -s "$repo_root/.sts2/render-capture/macos/libgrc_fmod.dylib" ]] || {
       echo 'package-release: macos FMOD host module was not staged' >&2; exit 1;
     }
@@ -332,8 +337,8 @@ if [[ -n "$macos_capture_dir" ]]; then
   fi
 fi
 for target in linux windows; do
-  COUCHCOOP_STREAM_AUDIO= COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target "$target"
-  COUCHCOOP_GSW_ROOT="$source_parent/godot-scene-web" "$repo_root/scripts/build-render-capture.sh" --target "$target" --fmod-only || {
+  COUCHCOOP_STREAM_AUDIO= "$repo_root/scripts/build-render-capture.sh" --target "$target"
+  "$repo_root/scripts/build-render-capture.sh" --target "$target" --fmod-only || {
     echo "package-release: $target FMOD host module build failed" >&2; exit 1;
   }
   if [[ "$target" == linux ]]; then fmod_library=libgrc_fmod.so; else fmod_library=grc_fmod.dll; fi
@@ -341,12 +346,12 @@ for target in linux windows; do
     echo "package-release: $target FMOD host module is missing $fmod_library" >&2; exit 1;
   }
   if [[ "$target" == linux ]]; then
-    bash "$source_parent/godot-scene-web/experiments/render-stream/scripts/check-fmod-licence.sh" \
-      --root "$source_parent/godot-scene-web" --lib "$repo_root/.sts2/render-capture/linux/$fmod_library"
+    bash "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/check-fmod-licence.sh" \
+      --root "$COUCHCOOP_SCENEWIRE_ROOT" --lib "$repo_root/.sts2/render-capture/linux/$fmod_library"
   else
-    source "$source_parent/godot-scene-web/experiments/render-stream/scripts/lib/llvm-mingw.sh"
+    source "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/lib/llvm-mingw.sh"
     llvm_mingw_ensure
-    python3 -I "$source_parent/godot-scene-web/experiments/render-stream/scripts/w-imports.py" \
+    python3 -I "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/w-imports.py" \
       --objdump "$LLVM_MINGW_ROOT/bin/llvm-objdump" --expect-exports grc_fmod_get_v1 \
       "$repo_root/.sts2/render-capture/windows/$fmod_library" || {
         echo 'package-release: windows FMOD host module import check failed' >&2; exit 1;
@@ -501,9 +506,9 @@ msdf_license_source="$source_parent/godot-scene-web/packages/canvas/msdf-generat
 mkdir -p "$license_dir/msdf-generator"
 cp "$msdf_license_source/THIRD_PARTY_NOTICES.md" "$license_dir/msdf-generator/THIRD_PARTY_NOTICES.md"
 cp "$msdf_license_source/licenses/"* "$license_dir/msdf-generator/"
-# The capture library statically links these (godot-scene-web experiments/render-stream/capture): zstd, zlib,
+# The capture library statically links these (Scenewire render-stream/capture): zstd, zlib,
 # Godot's own gdextension header and basis_universal.
-capture_license_source="$source_parent/godot-scene-web/experiments/render-stream"
+capture_license_source="$COUCHCOOP_SCENEWIRE_ROOT/render-stream"
 mkdir -p "$license_dir/render-capture"
 # The host module's licence paragraph is sourced from the same checkout as its binary.
 awk '
@@ -527,7 +532,7 @@ net_license_args=()
 if [[ -n "$macos_capture_dir" ]]; then
   net_license_args+=(--macos)
 fi
-python3 "$repo_root/scripts/render-capture-net-licenses.py" "$source_parent/godot-scene-web" "$license_dir/render-capture/net" "${net_license_args[@]}"
+python3 "$repo_root/scripts/render-capture-net-licenses.py" "$COUCHCOOP_SCENEWIRE_ROOT" "$license_dir/render-capture/net" "${net_license_args[@]}"
 
 npm_license_manifest="$license_dir/npm-dependencies.tsv"
 printf 'package\tversion\tdeclared-license\tlicense-file\n' > "$npm_license_manifest"

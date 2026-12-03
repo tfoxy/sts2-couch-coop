@@ -1,8 +1,8 @@
-// The new renderer's core: serve godot-scene-web's render-stream client wasm as three static files side by side,
-// and tell the page whether that build matches the godot-scene-web sources this frontend aliases.
+// The new renderer's core: serve Scenewire's render-stream client wasm as three static files side by side,
+// and tell the page whether that build matches the Scenewire sources this frontend aliases.
 //
 // Modelled on `msdfGeneratorAssets()` (vite.config.ts). The files come from scripts/build-render-stream-client.sh
-// (GSW `packages/render-stream-client/scripts/build-web.sh`), written to ignored `.sts2/render-stream-client-web/`:
+// (Scenewire `packages/render-stream-client/scripts/build-web.sh`), written to ignored `.sts2/render-stream-client-web/`:
 //
 //   rs_gsw_wasm_client.js   the wasm-bindgen glue, wrapped in a factory so every mount gets a fresh instance
 //   rs_gsw_wasm_bg.wasm     the module
@@ -17,7 +17,7 @@
 // 0.5 GB heap be given back when it is disposed.
 //
 // STALENESS. `virtual:couch-render-stream-core` exports `{ expectedTree, problem }`: the tree id
-// `core-tree.sh` computes for the aliased GSW checkout, and why the served build cannot be used — `missing`,
+// `core-tree.sh` computes for the aliased Scenewire checkout, and why the served build cannot be used — `missing`,
 // `stale` (built from other sources) or `unverified` (the tree id could not be computed). The page treats any
 // problem as "unavailable: core-build" and keeps running; the client independently refuses a `build.json`
 // whose tree differs from `expectedTree`. Dev re-evaluates on every page load, so a rebuild needs no restart.
@@ -52,13 +52,13 @@ export interface RenderStreamCoreStatus {
 export interface RenderStreamClientAssetsOptions {
   /** The build output directory (`.sts2/render-stream-client-web`). */
   dir: string;
-  /** The godot-scene-web checkout whose sources are aliased. */
-  gswRoot: string;
-  /** Injectable for tests: the tree id of `gswRoot`, or null when it cannot be computed. */
-  coreTree?: (gswRoot: string) => string | null;
+  /** The Scenewire checkout whose sources are aliased. */
+  scenewireRoot: string;
+  /** Injectable for tests: the tree id of `scenewireRoot`, or null when it cannot be computed. */
+  coreTree?: (scenewireRoot: string) => string | null;
 }
 
-/** `core-tree.sh` on the GSW checkout: its 12-hex id (+`-dirty`), or null when the script or git is unavailable. */
+/** `core-tree.sh` on the Scenewire checkout: its 12-hex id (+`-dirty`), or null when the script or git is unavailable. */
 export function gswCoreTree(gswRoot: string): string | null {
   const script = resolve(gswRoot, "packages/render-stream-client/scripts/core-tree.sh");
   if (!existsSync(script)) return null;
@@ -88,7 +88,7 @@ export function renderStreamCoreStatus(dir: string, expectedTree: string | null)
 
 export function renderStreamClientAssets(options: RenderStreamClientAssetsOptions): Plugin {
   const coreTree = options.coreTree ?? gswCoreTree;
-  const status = () => renderStreamCoreStatus(options.dir, coreTree(options.gswRoot));
+  const status = () => renderStreamCoreStatus(options.dir, coreTree(options.scenewireRoot));
   let server: ViteDevServer | null = null;
   return {
     name: "couch-render-stream-client-assets",
@@ -117,7 +117,7 @@ export function renderStreamClientAssets(options: RenderStreamClientAssetsOption
         res.end(readFileSync(file));
       });
     },
-    // Dev: re-judge the build on every page load, so a rebuild (or a GSW checkout that moved) is seen without a
+    // Dev: re-judge the build on every page load, so a rebuild (or a Scenewire checkout that moved) is seen without a
     // restart. Invalidating the virtual module makes the page's next import of it run `load` again.
     transformIndexHtml() {
       const mod = server?.moduleGraph.getModuleById(RESOLVED_MODULE);

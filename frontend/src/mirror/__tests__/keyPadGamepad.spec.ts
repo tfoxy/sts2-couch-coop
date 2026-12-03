@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { JoyAxis, JoyButton } from "@godot-scene-web/input";
-import type { GamepadSnapshot } from "@godot-scene-web/input/gamepad";
+import { JoyAxis, JoyButton } from "@scenewire/input";
+import type { GamepadSnapshot } from "@scenewire/input/gamepad";
 
 import {
   createCouchGamepadCapture,

@@ -2,8 +2,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
-import type { RenderStreamClientOptions, RenderStreamStatus } from "@godot-scene-web/render-stream-client";
-import type { AudioTrack, OpenAudioTrackOptions } from "@godot-scene-web/render-stream-client/audio";
+import type { RenderStreamClientOptions, RenderStreamStatus } from "@scenewire/render-stream-client";
+import type { AudioTrack, OpenAudioTrackOptions } from "@scenewire/render-stream-client/audio";
 import type { AudioContextLike } from "@/audio/audioUnlock";
 import { FakeContext } from "@/audio/__tests__/fakes";
 
@@ -12,7 +12,7 @@ import { FakeContext } from "@/audio/__tests__/fakes";
 // stage, and falls back to the old renderer — watching again, saved choice kept — when the stream fails.
 
 const fake = vi.hoisted(() => ({
-  clientFactory: null as null | ((options: RenderStreamClientOptions) => import("@godot-scene-web/render-stream-client").RenderStreamClient),
+  clientFactory: null as null | ((options: RenderStreamClientOptions) => import("@scenewire/render-stream-client").RenderStreamClient),
   clients: [] as Array<{ options: RenderStreamClientOptions; connects: number; disposed: boolean }>,
   // The stage chunk's import (renderStreamStageLoader.ts): the real one unless a spec swaps it.
   stageImport: null as null | (() => Promise<unknown>)
@@ -36,8 +36,8 @@ vi.mock("@/mirror/renderStreamStageLoader", () => ({
   importRenderStreamStage: () => (fake.stageImport ?? realStageImport)()
 }));
 
-vi.mock("@godot-scene-web/render-stream-client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@godot-scene-web/render-stream-client")>()),
+vi.mock("@scenewire/render-stream-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@scenewire/render-stream-client")>()),
   createRenderStreamClient: (options: RenderStreamClientOptions) => {
     const client = { options, connects: 0, disposed: false };
     fake.clients.push(client);

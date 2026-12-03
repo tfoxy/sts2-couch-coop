@@ -8,7 +8,7 @@ import {
   type RenderStreamClient,
   type RenderStreamExtension,
   type RenderStreamPointerTargetResolver
-} from "@godot-scene-web/render-stream-client";
+} from "@scenewire/render-stream-client";
 
 import {
   POINTER_TARGET_GROUPS,

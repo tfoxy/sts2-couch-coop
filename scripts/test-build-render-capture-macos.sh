@@ -51,12 +51,12 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 couch="$scratch/couch"
 gsw="$scratch/gsw"
-mkdir -p "$couch/scripts/lib" "$gsw/experiments/render-stream/calibration/abi"
+mkdir -p "$couch/scripts/lib" "$gsw/render-stream/calibration/abi"
 cp "$repo_root/scripts/build-render-capture.sh" "$couch/scripts/"
-cp "$repo_root/scripts/lib/render-capture-stamp.sh" "$repo_root/scripts/lib/render-capture-macos.py" "$couch/scripts/lib/"
-printf 'table\n' > "$gsw/experiments/render-stream/calibration/abi/godot-4.5.1-rendering-server.json"
+cp "$repo_root/scripts/lib/"{renderer-source-roots.sh,render-capture-stamp.sh,render-capture-macos.py} "$couch/scripts/lib/"
+printf 'table\n' > "$gsw/render-stream/calibration/abi/godot-4.5.1-rendering-server.json"
 stage() {
-  COUCHCOOP_GSW_ROOT="$gsw" bash "$couch/scripts/build-render-capture.sh" --target macos --from "$scratch/bundle"
+  COUCHCOOP_SCENEWIRE_ROOT="$gsw" bash "$couch/scripts/build-render-capture.sh" --target macos --from "$scratch/bundle"
 }
 make_bundle "$scratch/bundle"
 stage > "$scratch/result"
@@ -82,18 +82,18 @@ done
 make_bundle "$scratch/bundle" capabilities
 stage >/dev/null
 # Native mode invokes both builders with the macOS target, then stages the same bundle.
-mkdir -p "$scratch/bin" "$gsw/experiments/render-stream/scripts" "$gsw/experiments/render-stream/capture/build/macos"
+mkdir -p "$scratch/bin" "$gsw/render-stream/scripts" "$gsw/render-stream/capture/build/macos"
 printf '#!/bin/sh\necho Darwin\n' > "$scratch/bin/uname"
 chmod +x "$scratch/bin/uname"
 for script in build-capture build-rs-net; do
-  cat > "$gsw/experiments/render-stream/scripts/$script.sh" <<'SH'
+  cat > "$gsw/render-stream/scripts/$script.sh" <<'SH'
 #!/usr/bin/env bash
 [[ "$*" == '--target macos' ]] || exit 1
-printf '%s\n' "$0" >> "$COUCHCOOP_GSW_ROOT/builds"
+printf '%s\n' "$0" >> "$COUCHCOOP_SCENEWIRE_ROOT/builds"
 SH
 done
-make_bundle "$gsw/experiments/render-stream/capture/build/macos/bundle"
-PATH="$scratch/bin:$PATH" COUCHCOOP_GSW_ROOT="$gsw" bash "$couch/scripts/build-render-capture.sh" --target macos >/dev/null
+make_bundle "$gsw/render-stream/capture/build/macos/bundle"
+PATH="$scratch/bin:$PATH" COUCHCOOP_SCENEWIRE_ROOT="$gsw" bash "$couch/scripts/build-render-capture.sh" --target macos >/dev/null
 [[ "$(wc -l < "$gsw/builds" | tr -d ' ')" == 2 ]]
 python3 -I "$repo_root/scripts/lib/render-capture-macos-info.py" "$scratch/bundle" 0123456789abcdef > "$scratch/info.json"
 jq -e '.godotSceneWeb == "0123456789abcdef" and .xcode == "Xcode 16.4" and .sdk == "15.5" and .runnerImage == "macos-15-arm64" and (.sha256 | length == 2) and (.sha256["librender_stream_net.dylib"] | test("^[0-9a-f]{64}$"))' "$scratch/info.json" >/dev/null

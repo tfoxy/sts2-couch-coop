@@ -4,9 +4,10 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/couch/scripts" "$work/couch/eng/render-capture/"{linux,windows,macos} "$work/gsw/experiments/render-stream/capture/tools"
+mkdir -p "$work/couch/scripts/lib" "$work/couch/eng/render-capture/"{linux,windows,macos} "$work/gsw/render-stream/capture/tools"
 cp "$here/check-render-capture-records.sh" "$work/couch/scripts/"
-calibrator="$work/gsw/experiments/render-stream/capture/tools/calibrate.py"
+cp "$here/lib/renderer-source-roots.sh" "$work/couch/scripts/lib/"
+calibrator="$work/gsw/render-stream/capture/tools/calibrate.py"
 cat > "$calibrator" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
@@ -22,7 +23,7 @@ if __name__ == '__main__':
         assert sys.argv[sys.argv.index('--arch') + 1] == engine['platform'][6:]
     print('verified: 14/14')
 PY
-canvas_calibrator="$work/gsw/experiments/render-stream/capture/tools/calibrate_canvas_textures.py"
+canvas_calibrator="$work/gsw/render-stream/capture/tools/calibrate_canvas_textures.py"
 cat > "$canvas_calibrator" <<'PY'
 import argparse, json, os
 from pathlib import Path
@@ -148,7 +149,7 @@ if mode != 'sha': source['recordSha256'] = hashlib.sha256(data).hexdigest()
 record_path.write_bytes(data); source_path.write_text(json.dumps(source))
 PY
 }
-run() { COUCHCOOP_GSW_ROOT="$work/gsw" bash "$work/couch/scripts/check-render-capture-records.sh" "$@" > "$work/output" 2>&1; }
+run() { COUCHCOOP_SCENEWIRE_ROOT="$work/gsw" bash "$work/couch/scripts/check-render-capture-records.sh" "$@" > "$work/output" 2>&1; }
 checks=0
 accept() { if ! run "$@"; then cat "$work/output"; exit 1; fi; checks=$((checks+1)); }
 reject() {
@@ -268,7 +269,7 @@ git -C "$work/gsw" init -q
 git -C "$work/gsw" -c user.email=t@t -c user.name=t add -A
 git -C "$work/gsw" -c user.email=t@t -c user.name=t commit -qm fixture
 calibrate() {
-  CAPTURE_TEST_RECORD="$work/calibration-template" COUCHCOOP_GSW_ROOT="$work/gsw" \
+  CAPTURE_TEST_RECORD="$work/calibration-template" COUCHCOOP_SCENEWIRE_ROOT="$work/gsw" \
     bash "$work/couch/scripts/calibrate-windows-capture.sh" --exe "$work/engine.exe" \
     --header "$work/header.h" --game-build "$1" --steam-build "$2" > "$work/output" 2>&1
 }

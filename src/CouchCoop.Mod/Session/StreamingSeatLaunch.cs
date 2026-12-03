@@ -80,7 +80,7 @@ internal static class StreamingSeatLaunch
 
     /// <summary>
     /// The seat offers render-stream/21 with optional loading previews, alongside /20 through /16
-    /// (godot-scene-web experiments/render-stream/protocol/render-stream-21.md).
+    /// (Scenewire render-stream/protocol/render-stream-21.md).
     /// </summary>
     internal const int StreamVersion = 21;
 

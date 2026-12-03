@@ -5,7 +5,9 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-real_gsw="${COUCHCOOP_GSW_ROOT:-$(cd "$here/../.." && pwd)/godot-scene-web}"
+# shellcheck source=lib/renderer-source-roots.sh
+source "$here/lib/renderer-source-roots.sh"
+real_gsw="$(couchcoop_scenewire_root "$here/..")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -14,7 +16,7 @@ gsw="$tmp/gsw"
 payload="$tmp/payload"
 mkdir -p "$couch/scripts/lib" "$couch/eng/render-capture/linux" "$couch/.sts2" "$payload"
 cp "$here/build-render-stream.sh" "$couch/scripts/"
-cp "$here/lib/render-capture-stamp.sh" "$couch/scripts/lib/"
+cp "$here/lib/render-capture-stamp.sh" "$here/lib/renderer-source-roots.sh" "$couch/scripts/lib/"
 printf '{"calibration":1}\n' > "$couch/eng/render-capture/linux/megadot-4.5.1-m12-9a404dfe.json"
 printf '{"calibration":14}\n' > "$couch/eng/render-capture/linux/megadot-4.5.1-m14-d5fc2677.json"
 printf '{"source":1}\n' > "$couch/eng/render-capture/linux/megadot-4.5.1-m12-9a404dfe.source.json"
@@ -27,7 +29,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 echo core >> "$repo_root/runs"
 out="$repo_root/.sts2/render-stream-client-web"; mkdir -p "$out"
 printf 'glue\n' > "$out/rs_gsw_wasm_client.js"; printf 'wasm\n' > "$out/rs_gsw_wasm_bg.wasm"
-printf '{"rs_core_tree":"%s"}\n' "$(bash "$COUCHCOOP_GSW_ROOT/packages/render-stream-client/scripts/core-tree.sh" "$COUCHCOOP_GSW_ROOT")" > "$out/build.json"
+printf '{"rs_core_tree":"%s"}\n' "$(bash "$COUCHCOOP_SCENEWIRE_ROOT/packages/render-stream-client/scripts/core-tree.sh" "$COUCHCOOP_SCENEWIRE_ROOT")" > "$out/build.json"
 EOF
 cat > "$couch/scripts/build-render-capture.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -37,31 +39,31 @@ source "$repo_root/scripts/lib/render-capture-stamp.sh"
 echo capture >> "$repo_root/runs"
 out="$COUCHCOOP_RENDER_CAPTURE_OUT/linux"; mkdir -p "$out"
 calibration="$(render_capture_calibration_source "$repo_root")"
-stamp="$(render_capture_stamp "$COUCHCOOP_GSW_ROOT" "$repo_root" "$calibration")"
+stamp="$(render_capture_stamp "$COUCHCOOP_SCENEWIRE_ROOT" "$repo_root" "$calibration")"
 for name in librender_stream_capture.so render_stream_capture.gdextension librender_stream_net.so; do
   printf '%s %s\n' "$name" "$stamp" > "$out/$name"
 done
 render_capture_stage_linux_records "$repo_root" "$out" "$calibration"
-render_capture_stage_abi_tables "$COUCHCOOP_GSW_ROOT" "$out"
+render_capture_stage_abi_tables "$COUCHCOOP_SCENEWIRE_ROOT" "$out"
 printf '%s\n' "$stamp" > "$out/source-stamp"
 EOF
 chmod +x "$couch/scripts/"*.sh
 
 # The GSW stand-in: the real core-tree.sh and every path either stamp reads.
-mkdir -p "$gsw/packages/render-stream-client/scripts" "$gsw/experiments/render-stream/scripts"
+mkdir -p "$gsw/packages/render-stream-client/scripts" "$gsw/render-stream/scripts"
 cp "$real_gsw/packages/render-stream-client/scripts/core-tree.sh" "$gsw/packages/render-stream-client/scripts/"
-for dir in experiments/render-stream/rs-core experiments/render-stream/web/gsw-rs packages/canvas/rust-draw-list \
-  packages/canvas/rust-prototype experiments/render-stream/capture experiments/render-stream/third_party/basis_universal \
-  experiments/render-stream/rs-net; do
+for dir in render-stream/rs-core render-stream/web/gsw-rs packages/canvas-rs/rust-draw-list \
+  packages/canvas-rs/rust-prototype render-stream/capture render-stream/third_party/basis_universal \
+  render-stream/rs-net; do
   mkdir -p "$gsw/$dir"; printf 'src\n' > "$gsw/$dir/file.txt"
 done
-printf 'build\n' > "$gsw/experiments/render-stream/scripts/build-rs-net.sh"
+printf 'build\n' > "$gsw/render-stream/scripts/build-rs-net.sh"
 git -C "$gsw" init -q
 git -C "$gsw" -c user.email=t@t -c user.name=t add -A
 git -C "$gsw" -c user.email=t@t -c user.name=t commit -qm init
 
 failures=0
-run() { COUCHCOOP_GSW_ROOT="$gsw" "$couch/scripts/build-render-stream.sh" --payload "$payload" "$@" 2>/dev/null; }
+run() { COUCHCOOP_SCENEWIRE_ROOT="$gsw" "$couch/scripts/build-render-stream.sh" --payload "$payload" "$@" 2>/dev/null; }
 expect() {
   local label="$1" want_core="$2" want_capture="$3" want_replaced="$4" summary
   : > "$couch/runs"
@@ -96,17 +98,17 @@ mkdir -p "$couch/eng/render-capture/windows"
 printf 'windows\n' > "$couch/eng/render-capture/windows/megadot-4.5.1-m12-e6ebf95c.json"
 expect "Windows records do not invalidate the Linux stamp" skipped skipped 0
 
-printf 'edit\n' >> "$gsw/experiments/render-stream/capture/file.txt"
+printf 'edit\n' >> "$gsw/render-stream/capture/file.txt"
 # A rebuild from different sources changes the three built files; the calibration is copied unchanged.
 expect "an uncommitted capture edit rebuilds the capture only" skipped built 3
 expect "the same dirty content is fresh" skipped skipped 0
-printf 'new\n' > "$gsw/experiments/render-stream/rs-net/new.rs"
+printf 'new\n' > "$gsw/render-stream/rs-net/new.rs"
 expect "an untracked net-module file rebuilds the capture" skipped built 3
 git -C "$gsw" -c user.email=t@t -c user.name=t add -A
 git -C "$gsw" -c user.email=t@t -c user.name=t commit -qm capture
 expect "committing it changes the tree ids: rebuild" skipped built 3
 
-printf 'edit\n' >> "$gsw/experiments/render-stream/rs-core/file.txt"
+printf 'edit\n' >> "$gsw/render-stream/rs-core/file.txt"
 expect "a dirty core path rebuilds the core (a -dirty tree names no exact source)" built skipped 0
 expect "and keeps rebuilding while dirty" built skipped 0
 git -C "$gsw" -c user.email=t@t -c user.name=t commit -qam core
@@ -140,7 +142,7 @@ rm "$couch/.sts2/render-capture/linux/librender_stream_net.so"
 expect "a missing staged file rebuilds the capture (same bytes: nothing to redeploy)" skipped built 0
 
 # Godot ABI tables: optional in godot-scene-web, staged extensionless, deployed and retired like the records.
-abi="$gsw/experiments/render-stream/calibration/abi"
+abi="$gsw/render-stream/calibration/abi"
 mkdir -p "$abi"
 printf '{"abi":1}\n' > "$abi/godot-4.5.1-rendering-server.json"
 printf '{"audioAbi":1}\n' > "$abi/godot-4.5.1-audio-driver.json"
@@ -157,7 +159,7 @@ rm "$couch/.sts2/render-capture/linux/abi-table.godot-4.5.1-rendering-server"
 expect "a missing staged ABI table rebuilds the capture" skipped built 0
 rm "$couch/.sts2/render-capture/linux/abi-table.godot-4.5.1-audio-driver"
 expect "a missing staged audio ABI table rebuilds the capture" skipped built 0
-git -C "$gsw" rm -q -r "experiments/render-stream/calibration"
+git -C "$gsw" rm -q -r "render-stream/calibration"
 git -C "$gsw" -c user.email=t@t -c user.name=t commit -qm "retire abi"
 expect "retiring the ABI table rebuilds the capture" skipped built 3
 [[ ! -e "$payload/render-capture/linux/abi-table.godot-4.5.1-rendering-server"
@@ -166,7 +168,7 @@ expect "retiring the ABI table rebuilds the capture" skipped built 3
 }
 
 ino_before="$(stat -c %i "$payload/render-capture/linux/librender_stream_capture.so")"
-printf 'edit\n' >> "$gsw/experiments/render-stream/third_party/basis_universal/file.txt"
+printf 'edit\n' >> "$gsw/render-stream/third_party/basis_universal/file.txt"
 expect "a basis_universal edit rebuilds and redeploys" skipped built 3
 ino_after="$(stat -c %i "$payload/render-capture/linux/librender_stream_capture.so")"
 if [[ "$ino_before" == "$ino_after" ]]; then
@@ -176,9 +178,9 @@ else
   echo "ok   a changed library is replaced by rename, never rewritten in place"
 fi
 
-mkdir -p "$gsw/experiments/render-stream/scripts/lib"
-printf 'pin\n' > "$gsw/experiments/render-stream/scripts/lib/llvm-mingw.sh"
-printf 'imports\n' > "$gsw/experiments/render-stream/scripts/w-imports.py"
+mkdir -p "$gsw/render-stream/scripts/lib"
+printf 'pin\n' > "$gsw/render-stream/scripts/lib/llvm-mingw.sh"
+printf 'imports\n' > "$gsw/render-stream/scripts/w-imports.py"
 git -C "$gsw" add -A
 git -C "$gsw" -c user.email=t@t -c user.name=t commit -qm windows
 source "$couch/scripts/lib/render-capture-stamp.sh"
@@ -186,8 +188,8 @@ calibration="$(render_capture_calibration_source "$couch")"
 windows_stamp() { render_capture_stamp "$gsw" "$couch" "$calibration" windows; }
 linux_stamp() { render_capture_stamp "$gsw" "$couch" "$calibration" linux; }
 for input in "$couch/eng/render-capture/windows/megadot-4.5.1-m12-e6ebf95c.json" \
-  "$gsw/experiments/render-stream/scripts/lib/llvm-mingw.sh" \
-  "$gsw/experiments/render-stream/scripts/w-imports.py"; do
+  "$gsw/render-stream/scripts/lib/llvm-mingw.sh" \
+  "$gsw/render-stream/scripts/w-imports.py"; do
   before_windows="$(windows_stamp)"; before_linux="$(linux_stamp)"
   printf 'changed\n' >> "$input"
   [[ "$(windows_stamp)" != "$before_windows" && "$(linux_stamp)" == "$before_linux" ]] || {
@@ -197,7 +199,7 @@ for input in "$couch/eng/render-capture/windows/megadot-4.5.1-m12-e6ebf95c.json"
 done
 
 : > "$couch/runs"
-skipped="$(COUCHCOOP_SKIP_RENDER_STREAM=1 COUCHCOOP_GSW_ROOT="$gsw" "$couch/scripts/build-render-stream.sh" --payload "$payload" 2>/dev/null)"
+skipped="$(COUCHCOOP_SKIP_RENDER_STREAM=1 COUCHCOOP_SCENEWIRE_ROOT="$gsw" "$couch/scripts/build-render-stream.sh" --payload "$payload" 2>/dev/null)"
 if [[ "$(jq -r .renderStream <<<"$skipped")" == skipped && ! -s "$couch/runs" ]]; then
   echo "ok   COUCHCOOP_SKIP_RENDER_STREAM=1 builds nothing"
 else

@@ -42,7 +42,7 @@ describe("renderStreamCoreStatus", () => {
   });
 
   it("states the verdict through the virtual module", async () => {
-    const plugin = renderStreamClientAssets({ dir: buildDir("abc"), gswRoot: "/gsw", coreTree: () => "abc" });
+    const plugin = renderStreamClientAssets({ dir: buildDir("abc"), scenewireRoot: "/scenewire", coreTree: () => "abc" });
     const resolveId = plugin.resolveId as (id: string) => string | undefined;
     const load = plugin.load as (id: string) => string | undefined;
     const id = resolveId("virtual:couch-render-stream-core");
@@ -52,7 +52,7 @@ describe("renderStreamCoreStatus", () => {
   });
 
   it("emits the build record without a .json extension, so the game never reads it as a mod manifest", () => {
-    const plugin = renderStreamClientAssets({ dir: buildDir("abc"), gswRoot: "/gsw", coreTree: () => "abc" });
+    const plugin = renderStreamClientAssets({ dir: buildDir("abc"), scenewireRoot: "/scenewire", coreTree: () => "abc" });
     const emitted: string[] = [];
     const generateBundle = plugin.generateBundle as (this: unknown) => void;
     generateBundle.call({ emitFile: (file: { fileName: string }) => { emitted.push(file.fileName); }, warn: () => {} });
@@ -62,7 +62,7 @@ describe("renderStreamCoreStatus", () => {
   });
 
   it("serves the build record as core-build in dev", () => {
-    const plugin = renderStreamClientAssets({ dir: buildDir("abc"), gswRoot: "/gsw", coreTree: () => "abc" });
+    const plugin = renderStreamClientAssets({ dir: buildDir("abc"), scenewireRoot: "/scenewire", coreTree: () => "abc" });
     let middleware: ((req: { url: string }, res: Record<string, unknown>, next: () => void) => void) | null = null;
     (plugin.configureServer as (dev: unknown) => void)({ middlewares: { use: (fn: typeof middleware) => { middleware = fn; } } });
     const headers: Record<string, string> = {};

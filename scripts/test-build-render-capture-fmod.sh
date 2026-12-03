@@ -4,8 +4,8 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-mkdir -p "$scratch/gsw/experiments/render-stream/scripts/lib" "$scratch/bin"
-cat > "$scratch/gsw/experiments/render-stream/scripts/lib/llvm-mingw.sh" <<'MINGW'
+mkdir -p "$scratch/gsw/render-stream/scripts/lib" "$scratch/bin"
+cat > "$scratch/gsw/render-stream/scripts/lib/llvm-mingw.sh" <<'MINGW'
 llvm_mingw_ensure() { export LLVM_MINGW_ROOT="$FMOD_FIXTURE_TOOLCHAIN"; }
 MINGW
 cat > "$scratch/bin/uname" <<'UNAME'
@@ -38,7 +38,7 @@ CMAKE
 chmod +x "$scratch/bin/cmake" "$scratch/bin/uname"
 stage() {
   PATH="$scratch/bin:$PATH" FMOD_FIXTURE_TOOLCHAIN="$scratch/toolchain" CMAKE="$scratch/bin/cmake" \
-    COUCHCOOP_GSW_ROOT="$scratch/gsw" COUCHCOOP_RENDER_CAPTURE_OUT="$scratch/out" \
+    COUCHCOOP_SCENEWIRE_ROOT="$scratch/gsw" COUCHCOOP_RENDER_CAPTURE_OUT="$scratch/out" \
     bash "$repo_root/scripts/build-render-capture.sh" --target "${1:-linux}" --fmod-only
 }
 stage
@@ -61,11 +61,11 @@ FMOD_FIXTURE_MACOS=1 stage macos
 [[ "$(find "$scratch/out/macos" -type f -printf '%f\n')" == libgrc_fmod.dylib ]]
 mkdir -p "$scratch/bundle"
 printf 'module\n' > "$scratch/bundle/libgrc_fmod.dylib"
-COUCHCOOP_GSW_ROOT="$scratch/gsw" COUCHCOOP_RENDER_CAPTURE_OUT="$scratch/out" \
+COUCHCOOP_SCENEWIRE_ROOT="$scratch/gsw" COUCHCOOP_RENDER_CAPTURE_OUT="$scratch/out" \
   bash "$repo_root/scripts/build-render-capture.sh" --target macos --from "$scratch/bundle" --fmod-only
 cmp "$scratch/bundle/libgrc_fmod.dylib" "$scratch/out/macos/libgrc_fmod.dylib"
 rm "$scratch/bundle/libgrc_fmod.dylib"
-if COUCHCOOP_GSW_ROOT="$scratch/gsw" COUCHCOOP_RENDER_CAPTURE_OUT="$scratch/out" \
+if COUCHCOOP_SCENEWIRE_ROOT="$scratch/gsw" COUCHCOOP_RENDER_CAPTURE_OUT="$scratch/out" \
   bash "$repo_root/scripts/build-render-capture.sh" --target macos --from "$scratch/bundle" --fmod-only >"$scratch/missing-macos.log" 2>&1; then
   echo 'FAIL: accepted missing macos module' >&2; exit 1
 fi

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery, OverrideTable, OverrideValues } from "@godot-scene-web/render-stream-client";
+import type { Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery, OverrideTable, OverrideValues } from "@scenewire/render-stream-client";
 
 import { createMirrorSettings } from "@/mirror/mirrorSettings";
 import { buildStreamExtensions } from "@/stream-ext/extensions";

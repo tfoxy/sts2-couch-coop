@@ -2,17 +2,18 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { mergeConfig, defineConfig } from "vitest/config";
 
+import { rendererSourceRoots } from "../scripts/lib/renderer-source-roots.mjs";
 import viteConfig from "./vite.config";
 
-const gswRoot = process.env.COUCHCOOP_GSW_ROOT
-  ?? fileURLToPath(new URL("../../godot-scene-web", import.meta.url));
-const streamClientTestSource = (path: string) => resolve(gswRoot, "packages/render-stream-client", path);
+const { scenewireRoot } = rendererSourceRoots(fileURLToPath(new URL("..", import.meta.url)));
+const streamClientTestSource = (path: string) => resolve(scenewireRoot, "packages/render-stream-client", path);
 
 export default mergeConfig(
   viteConfig,
   defineConfig({
     resolve: {
       alias: {
+        "@render-stream-test/extensions": streamClientTestSource("src/extensions.ts"),
         "@render-stream-test/loop": streamClientTestSource("src/loop.ts"),
         "@render-stream-test/fakes": streamClientTestSource("test/fakes.ts")
       }

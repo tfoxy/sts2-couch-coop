@@ -14,7 +14,7 @@
 // authored bottom-right presentation slot. Nothing here reaches the game: the commit is a plain left
 // click re-sent at the coordinate the focus hover already went to, owned by the input channel.
 
-import type { ItemMeta, ItemQuery, Rect, RenderStreamExtension } from "@godot-scene-web/render-stream-client";
+import type { ItemMeta, ItemQuery, Rect, RenderStreamExtension } from "@scenewire/render-stream-client";
 import { reactive } from "vue";
 
 import type { ConfirmTapKind } from "@/mirror/confirmTap";

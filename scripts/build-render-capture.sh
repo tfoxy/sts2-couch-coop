@@ -6,6 +6,8 @@ set -euo pipefail
 unset STS2_HEAVY_REENTRY
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/renderer-source-roots.sh
+source "$repo_root/scripts/lib/renderer-source-roots.sh"
 source "$repo_root/scripts/lib/render-capture-stamp.sh"
 target=linux
 from=""
@@ -30,10 +32,10 @@ if [[ "$target" == macos ]]; then
 elif [[ "$(uname -sm)" != 'Linux x86_64' ]]; then
   echo "render capture: target $target needs a Linux x86_64 build host" >&2; exit 1
 fi
-gsw_root="${COUCHCOOP_GSW_ROOT:-$repo_root/../godot-scene-web}"
+gsw_root="$(couchcoop_scenewire_root "$repo_root")"
 gsw_root="$(cd "$gsw_root" 2>/dev/null && pwd -P || printf '%s' "$gsw_root")"
-capture_src="$gsw_root/experiments/render-stream/capture"
-net_build="$gsw_root/experiments/render-stream/scripts/build-rs-net.sh"
+capture_src="$gsw_root/render-stream/capture"
+net_build="$gsw_root/render-stream/scripts/build-rs-net.sh"
 out_root="${COUCHCOOP_RENDER_CAPTURE_OUT:-$repo_root/.sts2/render-capture}"
 out="$out_root/$target"
 calibration_src="$(render_capture_calibration_source "$repo_root" || true)"
@@ -43,7 +45,7 @@ build_fmod() {
   [[ -x "$cmake_bin" ]] || cmake_bin=/snap/bin/cmake
   local args=(-DCMAKE_BUILD_TYPE=RelWithDebInfo)
   if [[ "$target" == windows ]]; then
-    source "$gsw_root/experiments/render-stream/scripts/lib/llvm-mingw.sh"
+    source "$gsw_root/render-stream/scripts/lib/llvm-mingw.sh"
     llvm_mingw_ensure
     args+=(-DCMAKE_TOOLCHAIN_FILE="$capture_src/cmake/llvm-mingw-x86_64.cmake" -DGRC_LLVM_MINGW_ROOT="$LLVM_MINGW_ROOT" -DBUILD_TESTING=OFF)
   elif [[ "$target" == macos ]]; then
@@ -55,7 +57,7 @@ build_fmod() {
     fi
     args+=('-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DBUILD_TESTING=OFF)
   fi
-  if ! "$cmake_bin" -S "$gsw_root/experiments/render-stream/fmod" -B "$fmod_build" "${args[@]}" \
+  if ! "$cmake_bin" -S "$gsw_root/render-stream/fmod" -B "$fmod_build" "${args[@]}" \
     || ! "$cmake_bin" --build "$fmod_build" --target grc_fmod -j"${COUCHCOOP_BUILD_JOBS:-2}"; then
     echo "render capture: $target FMOD host module build failed" >&2; return 1
   fi
@@ -75,7 +77,7 @@ if [[ "$fmod_only" == 1 || "${COUCHCOOP_STREAM_AUDIO:-}" == gsw ]]; then build_f
 if [[ "$fmod_only" == 1 ]]; then exit 0; fi
 if [[ "$target" == macos ]]; then
   if [[ -z "$from" ]]; then
-    bash "$gsw_root/experiments/render-stream/scripts/build-capture.sh" --target macos
+    bash "$gsw_root/render-stream/scripts/build-capture.sh" --target macos
     bash "$net_build" --target macos
     from="$capture_src/build/macos/bundle"
   fi
@@ -112,7 +114,7 @@ PYEXT
   exit 0
 fi
 [[ -f "$capture_src/CMakeLists.txt" && -f "$net_build" ]] || {
-  echo "render-stream capture sources missing: $gsw_root (set COUCHCOOP_GSW_ROOT)" >&2; exit 1;
+  echo "render-stream capture sources missing: $gsw_root (set COUCHCOOP_SCENEWIRE_ROOT)" >&2; exit 1;
 }
 cmake_bin="${CMAKE:-$(command -v cmake || true)}"
 [[ -x "$cmake_bin" ]] || cmake_bin=/snap/bin/cmake
@@ -123,7 +125,7 @@ build_dir="$out_root/build-$target"
 mkdir -p "$out"
 rm -f "$out/source-stamp"
 if [[ "$target" == windows ]]; then
-  source "$gsw_root/experiments/render-stream/scripts/lib/llvm-mingw.sh"
+  source "$gsw_root/render-stream/scripts/lib/llvm-mingw.sh"
   llvm_mingw_ensure
   "$cmake_bin" -S "$capture_src" -B "$build_dir" \
     -DCMAKE_TOOLCHAIN_FILE="$capture_src/cmake/llvm-mingw-x86_64.cmake" \
@@ -134,7 +136,7 @@ if [[ "$target" == windows ]]; then
   sed 's#^windows.x86_64 = .*#windows.x86_64 = "render_stream_capture.dll"#' \
     "$build_dir/render_stream_capture.gdextension" > "$out/render_stream_capture.gdextension"
   grep -qx 'windows.x86_64 = "render_stream_capture.dll"' "$out/render_stream_capture.gdextension"
-  python3 -I "$gsw_root/experiments/render-stream/scripts/w-imports.py" \
+  python3 -I "$gsw_root/render-stream/scripts/w-imports.py" \
     --objdump "$LLVM_MINGW_ROOT/bin/llvm-objdump" \
     --expect-exports grc_library_init,grc_carrier_register,grc_audio_cue_get_v1,grc_audio_link_attach_v1,grc_audio_link_in \
     "$out/render_stream_capture.dll"

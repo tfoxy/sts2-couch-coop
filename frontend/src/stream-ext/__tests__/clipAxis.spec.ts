@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ExtensionFrame, ItemMeta, ItemQuery, OverrideTable, OverrideValues } from "@godot-scene-web/render-stream-client";
+import type { ExtensionFrame, ItemMeta, ItemQuery, OverrideTable, OverrideValues } from "@scenewire/render-stream-client";
 
 import * as clipAxis from "@/mirror/clipAxis";
 import { createMirrorSettings } from "@/mirror/mirrorSettings";

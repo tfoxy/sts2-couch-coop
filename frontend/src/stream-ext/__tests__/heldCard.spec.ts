@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Affine2D, ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, OverrideTable, OverrideValues } from "@godot-scene-web/render-stream-client";
+import type { Affine2D, ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, OverrideTable, OverrideValues } from "@scenewire/render-stream-client";
 
 import { HELD_CARD_DRAG_LIFT_PX, HELD_CARD_PEEK_LIFT_PX } from "@/mirror/raise/constants";
 import { createHeldCardExtension } from "@/stream-ext/heldCard";

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AudioTrack, OpenAudioTrackOptions } from "@godot-scene-web/render-stream-client/audio";
+import type { AudioTrack, OpenAudioTrackOptions } from "@scenewire/render-stream-client/audio";
 import { createStreamAudioEngine } from "../streamAudioEngine";
 import type { AudioContextLike } from "../audioUnlock";
 import { FakeContext, FakeSocket } from "./fakes";

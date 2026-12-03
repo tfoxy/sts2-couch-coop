@@ -32,6 +32,8 @@ set -euo pipefail
 # Self-test: scripts/test-stamp-local-mod.sh
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/renderer-source-roots.sh
+source "$repo_root/scripts/lib/renderer-source-roots.sh"
 output_dir=""
 configuration="${COUCHCOOP_CONFIGURATION:-Debug}"
 
@@ -95,11 +97,9 @@ jq --arg version "$dev_version" '.version = $version' "$manifest" > "$manifest.t
 mv "$manifest.tmp" "$manifest"
 
 # The sibling checkouts are live working trees for a dev build, not pinned commits, so record what is
-# actually used — including whether it is dirty, because an unpushed sibling edit is
-# live in this deploy with no build step (see AGENTS.md "Architecture Rules"). godot-scene-web is read
-# from COUCHCOOP_GSW_ROOT when it is set, the same checkout scripts/build-local-mod.sh built the
-# frontend and the render stream from; otherwise the record names a sibling this deploy never used.
-gsw_root="${COUCHCOOP_GSW_ROOT:-$repo_root/../godot-scene-web}"
+# actually used, including whether they are dirty. The roots match the build scripts and the frontend aliases.
+gsw_root="$(couchcoop_scene_web_root "$repo_root")"
+scenewire_root="$(couchcoop_scenewire_root "$repo_root")"
 sibling_commit() { # sibling_commit <path>
   local path="$1" commit
   [[ -d "$path/.git" || -f "$path/.git" ]] || { printf 'unavailable'; return; }
@@ -143,6 +143,7 @@ jq -n \
   --arg builtAtUtc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg spirectl "$(sibling_commit "$spirectl_root")" \
   --arg godotSceneWeb "$(sibling_commit "$gsw_root")" \
+  --arg godotScenewire "$(sibling_commit "$scenewire_root")" \
   --arg sts2Lane "${lane:-unknown}" \
   --arg sts2GameVersion "${game_version:-unknown}" \
   --arg dotnet "$(dotnet --version 2>/dev/null || echo unknown)" \
@@ -160,6 +161,7 @@ jq -n \
      dependencies: {
        spirectl: $spirectl,
        godotSceneWeb: $godotSceneWeb,
+       godotScenewire: $godotScenewire,
        sts2References: { lane: $sts2Lane, id: "local-install", version: $sts2GameVersion }
      },
      toolchain: { dotnet: $dotnet, node: $node }

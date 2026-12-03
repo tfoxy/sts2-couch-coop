@@ -2,11 +2,13 @@
 set -euo pipefail
 ulimit -c 0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-: "${COUCHCOOP_GSW_ROOT:?Set COUCHCOOP_GSW_ROOT to a GSW checkout}"
-RECEIVER="$COUCHCOOP_GSW_ROOT/experiments/render-stream/receiver"
+REPO_ROOT="$(cd "$HERE/.." && pwd)"
+# shellcheck source=../scripts/lib/renderer-source-roots.sh
+source "$REPO_ROOT/scripts/lib/renderer-source-roots.sh"
+RECEIVER="$(couchcoop_scenewire_root "$REPO_ROOT")/render-stream/receiver"
 EDITOR="${COUCH_PACK_GODOT:-$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64}"
 [[ "$("$EDITOR" --version)" = 4.5.1.stable.official.* ]] || { echo 'non-mono Godot 4.5.1 required' >&2; exit 1; }
-[[ -f "$RECEIVER/rs_live_client.gd" ]] || { echo 'GSW receiver scripts unavailable' >&2; exit 1; }
+[[ -f "$RECEIVER/rs_live_client.gd" ]] || { echo 'Scenewire receiver scripts unavailable (set COUCHCOOP_SCENEWIRE_ROOT)' >&2; exit 1; }
 mkdir -p "$HERE/build"
 python3 - "$HERE" "$RECEIVER" <<'PY'
 import hashlib, json, shutil, sys

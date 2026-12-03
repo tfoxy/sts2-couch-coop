@@ -18,7 +18,7 @@ by name and version; procedural macros are included conservatively. A crate whos
 gets its declared licence's standard text (MIT where the expression offers it), with the authors Cargo.toml names
 as the copyright holders, and the notice lists it.
 
-usage: scripts/render-capture-net-licenses.py <godot-scene-web root> <output dir> [--macos]
+usage: scripts/render-capture-net-licenses.py <godot-scenewire root> <output dir> [--macos]
 """
 
 import argparse
@@ -62,7 +62,7 @@ def main() -> int:
     gsw = args.gsw.resolve()
     out = args.out
     targets = TARGETS + MACOS_TARGETS if args.macos else TARGETS
-    manifest_path = gsw / "experiments/render-stream/rs-net/Cargo.toml"
+    manifest_path = gsw / "render-stream/rs-net/Cargo.toml"
     # The shipped module is built with the WebRTC feature whenever rs-net declares it, so that feature's
     # optional dependencies are linked into what ships and need their licences too.
     declared = tomllib.loads(manifest_path.read_text()).get("features", {})
@@ -132,7 +132,7 @@ def main() -> int:
         "`render-capture/linux/librender_stream_net.so` and `render-capture/windows/render_stream_net.dll`" +
         (", plus `render-capture/macos/librender_stream_net.dylib`, are" if args.macos else " are"),
         "godot-scene-web's `rs-net` (the WebTransport carrier and the",
-        "TLS for wss of the new renderer's streaming seat), built from `experiments/render-stream/rs-net/Cargo.lock`.",
+        "TLS for wss of the new renderer's streaming seat), built from `render-stream/rs-net/Cargo.lock`.",
         f"The modules statically link the {len(rows)} third-party crates in `manifest.tsv`: the union of the normal",
         f"dependency graphs of `render-stream-net` for `{'` and `'.join(targets)}`, deduplicated by name and version,",
         "procedural macros included conservatively. Each crate's",

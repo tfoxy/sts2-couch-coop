@@ -1,6 +1,6 @@
 // Open the horizontal clip around enlarged options, using the same identity table as the mirror.
 
-import type { RenderStreamExtension } from "@godot-scene-web/render-stream-client";
+import type { RenderStreamExtension } from "@scenewire/render-stream-client";
 
 import { resolveClipAxisOutset } from "@/mirror/clipAxis";
 

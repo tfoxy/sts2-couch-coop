@@ -2,6 +2,8 @@
 # Calibrate and verify an executable offline; no game process is launched.
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/renderer-source-roots.sh
+source "$repo_root/scripts/lib/renderer-source-roots.sh"
 exe= game_build= steam_build= header= platform= arch= version_name=MegaDot refresh=false
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == --refresh ]]; then refresh=true; shift; continue; fi
@@ -24,10 +26,10 @@ else
 fi
 [[ "$refresh" == true || -n "$game_build" ]] || { echo '--game-build is required for provenance' >&2; exit 2; }
 [[ -f "$exe" && -f "$header" ]] || { echo '--exe and --header must name existing files' >&2; exit 2; }
-gsw_root="${COUCHCOOP_GSW_ROOT:-$repo_root/../godot-scene-web}"
+gsw_root="$(couchcoop_scenewire_root "$repo_root")"
 gsw_root="$(cd "$gsw_root" && pwd -P)"
-calibrator="$gsw_root/experiments/render-stream/capture/tools/calibrate.py"
-gsw_tools_status="$(git -C "$gsw_root" status --porcelain -- experiments/render-stream/capture/tools/)"
+calibrator="$gsw_root/render-stream/capture/tools/calibrate.py"
+gsw_tools_status="$(git -C "$gsw_root" status --porcelain -- render-stream/capture/tools/)"
 if [[ -n "$gsw_tools_status" ]]; then
   echo 'calibrate capture: modified GSW calibrator tools; refusing to record commit provenance' >&2
   exit 1

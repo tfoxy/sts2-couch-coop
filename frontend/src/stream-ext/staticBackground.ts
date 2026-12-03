@@ -1,4 +1,4 @@
-import type { ItemMeta, RenderStreamExtension } from "@godot-scene-web/render-stream-client";
+import type { ItemMeta, RenderStreamExtension } from "@scenewire/render-stream-client";
 
 import { isStaticBackgroundIdentityRoot, staticBgCoversScenePath, type StaticBackgroundIdentity } from "@/mirror/renderer/staticBackgroundPolicy";
 

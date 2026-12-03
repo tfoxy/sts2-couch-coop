@@ -1,6 +1,6 @@
 # Couch seat client pack
 
-This GDScript pack joins a CouchCoop seat and displays its render-stream through GSW's native
+This GDScript pack joins a CouchCoop seat and displays its render-stream through Scenewire's native
 receiver. It sends taps as left-button press/release pairs with the current presentation epoch.
 The overlay shows connection status and the last input result. Reconnect, settings and hand
 raising are outside this spike.
@@ -8,19 +8,19 @@ raising are outside this spike.
 ## Build and offline tests
 
 Prerequisites: the non-mono Godot 4.5.1 editor installed through mise, Python 3, Node.js with
-TypeScript module support, and the repository's installed frontend dependencies. Point
-`COUCHCOOP_GSW_ROOT` at a GSW checkout; its `experiments/render-stream/` holds the Android shell
-spike and the native receiver:
+TypeScript module support, and the repository's installed frontend dependencies. The Android shell
+spike and native receiver live under `render-stream/` in the sibling `../godot-scenewire` checkout.
+Set `COUCHCOOP_SCENEWIRE_ROOT` to use a different checkout:
 
 ```sh
-export COUCHCOOP_GSW_ROOT=/path/to/godot-scene-web
+export COUCHCOOP_SCENEWIRE_ROOT=/path/to/godot-scenewire
 client-pack/build.sh
 client-pack/test.sh
 ```
 
 `COUCH_PACK_GODOT` can override the editor executable. The build copies receiver scripts from
-`$COUCHCOOP_GSW_ROOT/experiments/render-stream/receiver/` into ignored staging; it never writes to
-GSW. It exports `client-pack/build/manifest.json` and `client-pack/build/<sha256>.pck`, then checks
+`$COUCHCOOP_SCENEWIRE_ROOT/render-stream/receiver/` into ignored staging; it never writes to
+Scenewire. It exports `client-pack/build/manifest.json` and `client-pack/build/<sha256>.pck`, then checks
 that the pack contains no native binaries or test scripts. Receiver source hashes and the pack
 file listing are also saved under `build/`.
 
@@ -40,16 +40,16 @@ node frontend/node_modules/vitest/vitest.mjs run --config client-pack/tests/vite
 Offline tests replace only the receiver view with a signal-driven fake; they do not prove live
 rendering, device input mapping or host admission. Logs and captures stay in ignored `build/`.
 
-## Run in the GSW shell
+## Run in the Scenewire shell
 
-GSW's shell and native receiver artifacts are built in GSW
-(`experiments/render-stream/scripts/build-android-shell.sh`). Serve this pack with GSW's static pack
+Scenewire's shell and native receiver artifacts are built in Scenewire
+(`render-stream/scripts/build-android-shell.sh`). Serve this pack with Scenewire's static pack
 server, leaving its checkout untouched:
 
 ```sh
 mkdir -p client-pack/build/serve/client-pack
 cp client-pack/build/manifest.json client-pack/build/*.pck client-pack/build/serve/client-pack/
-python3 "$COUCHCOOP_GSW_ROOT/experiments/render-stream/scripts/serve-android-pack.py" \
+python3 "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/serve-android-pack.py" \
   --directory "$PWD/client-pack/build/serve" --port 8765
 ```
 
@@ -58,7 +58,7 @@ The shell fetches `/client-pack/manifest.json`, verifies the named pack's SHA-25
 
 ```sh
 GODOT_EDITOR="${COUCH_PACK_GODOT:-$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64}"
-"$GODOT_EDITOR" --path "$COUCHCOOP_GSW_ROOT/experiments/render-stream/android-shell/build/shell" -- \
+"$GODOT_EDITOR" --path "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/android-shell/build/shell" -- \
   --pack-base=http://127.0.0.1:8765 \
   --rs-env=COUCH_HOST_ORIGIN=http://127.0.0.1:13337 \
   '--rs-env=COUCH_PLAYER_NAME=Native client'
@@ -73,7 +73,7 @@ Pack configuration uses environment variables first, then `--rs-env=NAME=VALUE` 
 `COUCH_PACK_DIAGNOSTICS=1` enables per-message type/size and input-result logs (default off).
 The control socket uses `watch=0` for sessions and join coordination without a scene feed; the
 seat socket retains `watch=1` for renderer admission and input. Both keep the host's required selectors.
-GSW's `RS_RECEIVER_*` options remain available. The pack requires a receiver with `fit_presentation`
+Scenewire's `RS_RECEIVER_*` options remain available. The pack requires a receiver with `fit_presentation`
 support. It enables that option before mounting one receiver directly under the pack root, drawing
 into the shell window without an intermediate viewport or texture presenter. The receiver fits the
 host content to the window with centered black bars and updates the fit on resize. Taps stay in full

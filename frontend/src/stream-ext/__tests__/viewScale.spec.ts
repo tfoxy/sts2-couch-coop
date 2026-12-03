@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, OverrideTable, Rect } from "@godot-scene-web/render-stream-client";
+import type { ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, OverrideTable, Rect } from "@scenewire/render-stream-client";
 
 import { buildStreamExtensions } from "@/stream-ext/extensions";
 import { RS_GROUP_CARD_REWARD_CARD, RS_GROUP_CARD_REWARD_ROOT, RS_GROUP_TREASURE_RELIC } from "@/stream-ext/groups";

@@ -210,7 +210,7 @@ export interface BrowserSessionEnvelope extends BrowserEnvelopeBase {
   atlasManifest?: BrowserAtlasManifestDescriptor | null;
   // "Use new renderer (Beta)": where THIS connection's instance streams its render-stream (MIR-3, the streaming
   // seat). Present only on the streaming seat's own connection, and only for a page origin the hub allows; absent
-  // ⇒ the new renderer is unavailable here. Mirrors `@godot-scene-web/render-stream-client`'s endpoint descriptor
+  // ⇒ the new renderer is unavailable here. Mirrors `@scenewire/render-stream-client`'s endpoint descriptor
   // and is validated by it before use (mirror/renderStreamAvailability.ts). The token is a credential: never log
   // it, never put it in a URL.
   renderStream?: BrowserRenderStreamDescriptor | null;

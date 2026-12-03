@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
   Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery, OverrideTable, OverrideValues
-} from "@godot-scene-web/render-stream-client";
+} from "@scenewire/render-stream-client";
 
 import { flameFlickerPose, flamePhaseMs, spinDurationMs } from "@/mirror/animAttributes";
 import { createMirrorSettings } from "@/mirror/mirrorSettings";

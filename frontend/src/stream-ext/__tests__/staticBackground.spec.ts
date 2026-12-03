@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery } from "@godot-scene-web/render-stream-client";
+import type { Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery } from "@scenewire/render-stream-client";
 // Exercise the real shared override table, including cache's non-replacing write semantics.
-import { ExtensionHost } from "../../../../../godot-scene-web/packages/render-stream-client/src/extensions";
+import { ExtensionHost } from "@render-stream-test/extensions";
 
 import { createMirrorSettings } from "@/mirror/mirrorSettings";
 import { createStaticBackgroundExtension } from "@/stream-ext/staticBackground";

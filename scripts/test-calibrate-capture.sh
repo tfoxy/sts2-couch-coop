@@ -4,9 +4,10 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/couch/scripts" "$work/gsw/experiments/render-stream/capture/tools" "$work/bin"
+mkdir -p "$work/couch/scripts/lib" "$work/gsw/render-stream/capture/tools" "$work/bin"
 cp "$here/calibrate-capture.sh" "$here/calibrate-windows-capture.sh" "$work/couch/scripts/"
-cat > "$work/gsw/experiments/render-stream/capture/tools/calibrate.py" <<'PY'
+cp "$here/lib/renderer-source-roots.sh" "$work/couch/scripts/lib/"
+cat > "$work/gsw/render-stream/capture/tools/calibrate.py" <<'PY'
 import json, os, sys
 from pathlib import Path
 CALIBRATOR_VERSION = "9"
@@ -30,7 +31,7 @@ if __name__ == '__main__':
     else:
         print(os.environ.get('CAPTURE_TEST_VERIFICATION', 'verified: 37/37'))
 PY
-cat > "$work/gsw/experiments/render-stream/capture/tools/calibrate_canvas_textures.py" <<'PY'
+cat > "$work/gsw/render-stream/capture/tools/calibrate_canvas_textures.py" <<'PY'
 import argparse, json, os
 from pathlib import Path
 from calibrate import CALIBRATOR_VERSION
@@ -68,7 +69,7 @@ git -C "$work/gsw" -c user.email=t@t -c user.name=t add -A
 git -C "$work/gsw" -c user.email=t@t -c user.name=t commit -qm fixture
 printf 'exe' > "$work/engine"
 printf 'header' > "$work/header.h"
-export CAPTURE_TEST_IDENTITY="$work/identity" CAPTURE_TEST_RECORD="$work/template" COUCHCOOP_GSW_ROOT="$work/gsw"
+export CAPTURE_TEST_IDENTITY="$work/identity" CAPTURE_TEST_RECORD="$work/template" COUCHCOOP_SCENEWIRE_ROOT="$work/gsw"
 export PATH="$work/bin:$PATH"
 checks=0
 arch_args=()
@@ -148,17 +149,17 @@ path.write_text(json.dumps(source, indent=2) + '\n')
 PY
   cp "$record" "$work/record-before"
   cp "$source" "$work/source-before"
-  calibrator="$work/gsw/experiments/render-stream/capture/tools/calibrate.py"
+  calibrator="$work/gsw/render-stream/capture/tools/calibrate.py"
   cp "$calibrator" "$work/calibrator-clean"
   printf '\n# Local edit.\n' >> "$calibrator"
   reject 'modified GSW calibrator tools' --refresh
-  git -C "$work/gsw" add experiments/render-stream/capture/tools/calibrate.py
+  git -C "$work/gsw" add render-stream/capture/tools/calibrate.py
   reject 'modified GSW calibrator tools' --refresh
   cp "$work/calibrator-clean" "$calibrator"
-  git -C "$work/gsw" add experiments/render-stream/capture/tools/calibrate.py
-  printf '# Local helper.\n' > "$work/gsw/experiments/render-stream/capture/tools/helper.py"
+  git -C "$work/gsw" add render-stream/capture/tools/calibrate.py
+  printf '# Local helper.\n' > "$work/gsw/render-stream/capture/tools/helper.py"
   reject 'modified GSW calibrator tools' --refresh
-  rm "$work/gsw/experiments/render-stream/capture/tools/helper.py"
+  rm "$work/gsw/render-stream/capture/tools/helper.py"
   python3 -I - "$work/template" <<'PY'
 import json, sys
 from pathlib import Path

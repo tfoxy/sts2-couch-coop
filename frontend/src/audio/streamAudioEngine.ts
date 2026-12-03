@@ -1,6 +1,6 @@
-import { openAudioTrack, type AudioTrack, type OpenAudioTrackOptions } from "@godot-scene-web/render-stream-client/audio";
-import workerUrl from "@godot-scene-web/render-stream-client/audio/runtime/transport.worker.ts?worker&url";
-import workletUrl from "@godot-scene-web/render-stream-client/audio/runtime/mixer.worklet.ts?worker&url";
+import { openAudioTrack, type AudioTrack, type OpenAudioTrackOptions } from "@scenewire/render-stream-client/audio";
+import workerUrl from "@scenewire/render-stream-client/audio/runtime/transport.worker.ts?worker&url";
+import workletUrl from "@scenewire/render-stream-client/audio/runtime/mixer.worklet.ts?worker&url";
 import { hostWebSocketCtor } from "@/tunnel/hostTunnel";
 import { createTunnelRenderStreamTransport } from "@/tunnel/renderStreamTransport";
 import { browserAudioEnv, createAudioUnlock, type AudioContextLike, type AudioUnlockEnv } from "./audioUnlock";

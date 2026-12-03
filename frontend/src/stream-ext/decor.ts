@@ -1,6 +1,6 @@
 import type {
   Affine2D, ItemMeta, ItemQuery, RenderStreamExtension
-} from "@godot-scene-web/render-stream-client";
+} from "@scenewire/render-stream-client";
 
 import { flameFlickerPose, flamePhaseMs, nodeAnimBinding, spinDurationMs } from "@/mirror/animAttributes";
 

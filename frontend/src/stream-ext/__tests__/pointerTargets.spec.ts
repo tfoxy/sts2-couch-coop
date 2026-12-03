@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { ExtensionSession, ItemMeta, ItemMetaBatch, ItemQuery } from "@godot-scene-web/render-stream-client";
+import type { ExtensionSession, ItemMeta, ItemMetaBatch, ItemQuery } from "@scenewire/render-stream-client";
 
 import {
   POINTER_TARGET_GROUPS,

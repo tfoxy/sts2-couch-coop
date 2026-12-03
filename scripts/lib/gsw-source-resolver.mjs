@@ -4,26 +4,18 @@
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { rendererSourceRoots } from "./renderer-source-roots.mjs";
 
-const PACKAGE_PREFIX = "@godot-scene-web/";
 const ACTIVE_CONDITIONS = new Set(["node", "development"]);
 
 export function defaultGodotSceneWebRoot(repoRoot) {
-  return process.env.GODOT_SCENE_WEB_SOURCE_ROOT
-    ? resolve(process.env.GODOT_SCENE_WEB_SOURCE_ROOT)
-    : resolve(repoRoot, "../godot-scene-web");
+  const { sceneWebRoot } = rendererSourceRoots(repoRoot);
+  return resolve(process.env.GODOT_SCENE_WEB_SOURCE_ROOT || sceneWebRoot);
 }
 
-function packageAndSubpath(specifier) {
-  if (!specifier.startsWith(PACKAGE_PREFIX)) {
-    return null;
-  }
-  const rest = specifier.slice(PACKAGE_PREFIX.length);
-  const [packageName, ...parts] = rest.split("/");
-  if (!packageName) {
-    throw new Error(`mirror-probe: invalid renderer specifier ${JSON.stringify(specifier)}`);
-  }
-  return { packageName, subpath: parts.length === 0 ? "." : `./${parts.join("/")}` };
+export function defaultScenewireRoot(repoRoot) {
+  const { scenewireRoot } = rendererSourceRoots(repoRoot);
+  return resolve(process.env.SCENEWIRE_SOURCE_ROOT || scenewireRoot);
 }
 
 function matchingExport(exports, subpath) {
@@ -57,7 +49,7 @@ function matchingExport(exports, subpath) {
   return { pattern: exports[pattern.key], star: pattern.star };
 }
 
-function conditionalTarget(entry, packageName, subpath, underDevelopment = false) {
+function conditionalTarget(entry, specifier, underDevelopment = false) {
   if (typeof entry === "string") {
     if (underDevelopment) {
       return entry;
@@ -66,7 +58,7 @@ function conditionalTarget(entry, packageName, subpath, underDevelopment = false
   if (Array.isArray(entry)) {
     for (const alternative of entry) {
       try {
-        return conditionalTarget(alternative, packageName, subpath, underDevelopment);
+        return conditionalTarget(alternative, specifier, underDevelopment);
       } catch (error) {
         if (!String(error.message).includes("missing development export")) {
           throw error;
@@ -80,12 +72,12 @@ function conditionalTarget(entry, packageName, subpath, underDevelopment = false
     // a package that declares development first selects it directly.
     for (const [condition, nested] of Object.entries(entry)) {
       if (ACTIVE_CONDITIONS.has(condition)) {
-        return conditionalTarget(nested, packageName, subpath, underDevelopment || condition === "development");
+        return conditionalTarget(nested, specifier, underDevelopment || condition === "development");
       }
     }
   }
   throw new Error(
-    `mirror-probe: @godot-scene-web/${packageName}${subpath === "." ? "" : subpath.slice(1)} has no development export (looked under node + development)`
+    `mirror-probe: ${specifier} has no development export (looked under node + development)`
   );
 }
 
@@ -95,21 +87,26 @@ function inside(parent, child) {
 }
 
 /**
- * Map a @godot-scene-web specifier to an existing TypeScript source target.
+ * Map a renderer package specifier to an existing TypeScript source target.
  *
  * `sourceRoot` is the checkout root, not its `packages/` directory. It is optional
  * solely so tests and one-off probes can point at a disposable checkout.
  */
-export function resolveGodotSceneWebSpecifier(specifier, { sourceRoot } = {}) {
-  const parsed = packageAndSubpath(specifier);
-  if (!parsed) {
+export function resolveGodotSceneWebSpecifier(specifier, { sourceRoot, repoRoot = process.cwd() } = {}) {
+  const [scope, packageName, ...parts] = specifier.split("/");
+  if (scope !== "@godot-scene-web" && scope !== "@scenewire") {
     return null;
   }
-  const root = resolve(sourceRoot ?? defaultGodotSceneWebRoot(process.cwd()));
-  const packageRoot = resolve(root, "packages", parsed.packageName);
+  if (!packageName) {
+    throw new Error(`mirror-probe: invalid renderer specifier ${JSON.stringify(specifier)}`);
+  }
+  const defaultRoot = scope === "@scenewire" ? defaultScenewireRoot : defaultGodotSceneWebRoot;
+  const root = resolve(sourceRoot ?? defaultRoot(repoRoot));
+  const subpath = parts.length === 0 ? "." : `./${parts.join("/")}`;
+  const packageRoot = resolve(root, "packages", packageName);
   const manifestPath = resolve(packageRoot, "package.json");
   if (!existsSync(manifestPath)) {
-    throw new Error(`mirror-probe: unknown @godot-scene-web package ${JSON.stringify(parsed.packageName)} in ${root}`);
+    throw new Error(`mirror-probe: unknown ${scope} package ${JSON.stringify(packageName)} in ${root}`);
   }
 
   let manifest;
@@ -118,13 +115,13 @@ export function resolveGodotSceneWebSpecifier(specifier, { sourceRoot } = {}) {
   } catch (error) {
     throw new Error(`mirror-probe: could not read ${manifestPath}: ${error.message}`);
   }
-  const match = matchingExport(manifest.exports, parsed.subpath);
+  const match = matchingExport(manifest.exports, subpath);
   if (match === undefined) {
     throw new Error(
-      `mirror-probe: @godot-scene-web/${parsed.packageName}${parsed.subpath === "." ? "" : parsed.subpath.slice(1)} is not exported by ${manifestPath}`
+      `mirror-probe: ${specifier} is not exported by ${manifestPath}`
     );
   }
-  const target = conditionalTarget(match.pattern ?? match, parsed.packageName, parsed.subpath);
+  const target = conditionalTarget(match.pattern ?? match, specifier);
   const expanded = match.star == null ? target : target.replaceAll("*", match.star);
   if (typeof expanded !== "string" || !expanded.startsWith(".")) {
     throw new Error(`mirror-probe: invalid development target for ${specifier}: ${JSON.stringify(expanded)}`);

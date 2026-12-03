@@ -1,4 +1,4 @@
-import type { RenderStreamTransportFactory } from "@godot-scene-web/render-stream-client";
+import type { RenderStreamTransportFactory } from "@scenewire/render-stream-client";
 import type { HostTunnel } from "./hostTunnel";
 
 /** Keep stream control and resource reads on the same host tunnel as the rest of the app. */

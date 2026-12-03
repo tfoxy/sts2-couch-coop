@@ -1,6 +1,6 @@
 import { MessageChannel as NodeMessageChannel } from "node:worker_threads";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DirectPeer } from "@godot-scene-web/direct-peer";
+import type { DirectPeer } from "@scenewire/direct-peer";
 import { bootWebsite } from "../websiteBoot";
 import { connectMirrorClient, type MirrorClient } from "@/mirror/mirrorClient";
 import { hostUrl } from "@/join/hostBase";

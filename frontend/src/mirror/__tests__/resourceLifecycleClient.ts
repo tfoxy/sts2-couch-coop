@@ -1,4 +1,4 @@
-import type { RenderStreamClient, RenderStreamClientOptions } from "@godot-scene-web/render-stream-client";
+import type { RenderStreamClient, RenderStreamClientOptions } from "@scenewire/render-stream-client";
 import { StreamLoop } from "@render-stream-test/loop";
 import { FakeClock, FakeCore, FakeTransport, session, tx } from "@render-stream-test/fakes";
 

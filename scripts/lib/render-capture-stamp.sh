@@ -4,7 +4,7 @@
 # matches. Sourced, not run.
 #
 # Inputs, in order:
-#   - the git tree ids at HEAD of godot-scene-web's capture sources (capture/, third_party/basis_universal/ it
+#   - the git tree ids at HEAD of Scenewire's capture sources (capture/, third_party/basis_universal/ it
 #     compiles in), the net module (rs-net/, its vendored wtransport included) and build-rs-net.sh;
 #   - a hash of their uncommitted state (`git diff HEAD --binary`, then every untracked, unignored file), so a
 #     dirty GSW checkout is stamped by its content rather than by HEAD alone;
@@ -12,17 +12,17 @@
 # Ignored output (capture/build/, rs-net/target/) is outside git's view and so outside the stamp.
 
 render_capture_gsw_paths=(
-  experiments/render-stream/capture
-  experiments/render-stream/third_party/basis_universal
-  experiments/render-stream/rs-net
-  experiments/render-stream/scripts/build-rs-net.sh
+  render-stream/capture
+  render-stream/third_party/basis_universal
+  render-stream/rs-net
+  render-stream/scripts/build-rs-net.sh
 )
 
 # The Godot ABI tables the capture can derive a calibration from when no record matches the executable
-# (render_capture_stage_abi_tables). Optional: an older godot-scene-web checkout has none, and the stamp
+# (render_capture_stage_abi_tables). Optional: an older Scenewire checkout has none, and the stamp
 # then records the path as absent instead of failing.
 render_capture_gsw_optional_paths=(
-  experiments/render-stream/calibration/abi
+  render-stream/calibration/abi
 )
 
 # render_capture_stamp <gsw_root> <couch_repo_root> <calibration_file>: prints `render-capture-stamp/1 <sha256>`,
@@ -38,7 +38,7 @@ render_capture_stamp_inputs() {
   local gsw_root="$1" repo_root="$2" calibration="$3" target="${4:-linux}" path id untracked diff_hash
   local paths=("${render_capture_gsw_paths[@]}")
   if [[ "$target" == windows ]]; then
-    paths+=(experiments/render-stream/scripts/lib/llvm-mingw.sh experiments/render-stream/scripts/w-imports.py)
+    paths+=(render-stream/scripts/lib/llvm-mingw.sh render-stream/scripts/w-imports.py)
   fi
   printf 'target %s\n' "$target"
   for path in "${paths[@]}"; do
@@ -104,7 +104,7 @@ render_capture_stage_linux_records() {
 render_capture_stage_abi_tables() {
   local gsw_root="$1" out="$2" table
   rm -f "$out"/abi-table.*
-  for table in "$gsw_root"/experiments/render-stream/calibration/abi/*.json; do
+  for table in "$gsw_root"/render-stream/calibration/abi/*.json; do
     [[ -f "$table" ]] || continue
     cp "$table" "$out/abi-table.$(basename "$table" .json)"
   done

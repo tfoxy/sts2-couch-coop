@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Affine2D, ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, OverrideTable, Rect } from "@godot-scene-web/render-stream-client";
+import type { Affine2D, ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, OverrideTable, Rect } from "@scenewire/render-stream-client";
 
 import { confirmKindFor, createConfirmTapExtension } from "@/stream-ext/confirmTap";
 import {

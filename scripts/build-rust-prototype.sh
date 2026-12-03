@@ -4,13 +4,15 @@ set -euo pipefail
 unset STS2_HEAVY_REENTRY
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-gsw_root="${COUCHCOOP_GSW_ROOT:-$repo_root/../godot-scene-web}"
-# Physical path: from a worktree the default goes through the .worktrees/godot-scene-web symlink, and cargo keys its
+# shellcheck source=lib/renderer-source-roots.sh
+source "$repo_root/scripts/lib/renderer-source-roots.sh"
+gsw_root="$(couchcoop_scenewire_root "$repo_root")"
+# Physical path: from a worktree the default goes through the .worktrees/godot-scenewire symlink, and cargo keys its
 # units on the path it is handed, so the same crates built via both paths poison one shared target dir.
 gsw_root="$(cd "$gsw_root" 2>/dev/null && pwd -P || printf '%s' "$gsw_root")"
-build_script="$gsw_root/packages/canvas/rust-prototype/scripts/build-web.sh"
+build_script="$gsw_root/packages/canvas-rs/rust-prototype/scripts/build-web.sh"
 if [[ ! -f "$build_script" ]]; then
-  echo "Rust renderer source missing: $build_script (set COUCHCOOP_GSW_ROOT to the GSW checkout)" >&2
+  echo "Rust renderer source missing: $build_script (set COUCHCOOP_SCENEWIRE_ROOT to the Scenewire checkout)" >&2
   exit 1
 fi
 

@@ -2,8 +2,10 @@
 # Check committed engine records against their identities and calibrator inputs before release builds.
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-gsw_root="${COUCHCOOP_GSW_ROOT:-$repo_root/../godot-scene-web}"
-calibrator="$gsw_root/experiments/render-stream/capture/tools/calibrate.py"
+# shellcheck source=lib/renderer-source-roots.sh
+source "$repo_root/scripts/lib/renderer-source-roots.sh"
+gsw_root="$(couchcoop_scenewire_root "$repo_root")"
+calibrator="$gsw_root/render-stream/capture/tools/calibrate.py"
 header= exes=()
 while [[ $# -gt 0 ]]; do
   [[ $# -ge 2 ]] || { echo 'usage: check-render-capture-records.sh [--exe ENGINE_ID=PATH]... [--header H]' >&2; exit 2; }

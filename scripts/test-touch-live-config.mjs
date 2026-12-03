@@ -22,7 +22,8 @@ test("scratch config routes every game command and retains absolute fixture path
     writeFileSync(config, "game: {}\n");
     const result = run(["--plan", "--sts2-config", config, "--sts2-cwd", scratch,
       "--asset-origin", "http://127.0.0.1:13437/"], {
-      ...process.env, COUCHCOOP_GSW_ROOT: "/tmp/isolated-gsw"
+      ...process.env, COUCHCOOP_SCENEWIRE_ROOT: "/tmp/isolated-scenewire",
+      COUCHCOOP_SCENE_WEB_ROOT: "/tmp/isolated-scene-web"
     });
     assert.equal(result.status, 0, result.stderr);
     const plan = JSON.parse(result.stdout);
@@ -34,7 +35,8 @@ test("scratch config routes every game command and retains absolute fixture path
     }
     assert.equal(plan.gameLaunch.args.at(-1), "--headless");
     assert.equal(plan.fixtureLoad.args.at(-1), resolve(dirname(harness), "fixtures/touch-live-combat.sts2.fixture.yaml"));
-    assert.equal(plan.vite.gswRoot, "/tmp/isolated-gsw");
+    assert.equal(plan.vite.scenewireRoot, "/tmp/isolated-scenewire");
+    assert.equal(plan.vite.sceneWebRoot, "/tmp/isolated-scene-web");
     assert.equal(plan.vite.assetOrigin, "http://127.0.0.1:13437");
     assert.equal(plan.gameLaunchIdentity.COUCHCOOP_HEADLESS_CLIENT, "1");
   } finally {

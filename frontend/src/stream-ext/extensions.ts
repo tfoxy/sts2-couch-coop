@@ -3,7 +3,7 @@
 
 import { watch } from "vue";
 
-import type { ExtensionSession, OverrideTable, RenderStreamExtension } from "@godot-scene-web/render-stream-client";
+import type { ExtensionSession, OverrideTable, RenderStreamExtension } from "@scenewire/render-stream-client";
 
 import type { MirrorSettings } from "@/mirror/mirrorSettings";
 import { createConfirmTapExtension, type ConfirmTapController } from "@/stream-ext/confirmTap";

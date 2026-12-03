@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// "Use new renderer (Beta)" — the stage that shows the game through godot-scene-web's render-stream client: the
+// "Use new renderer (Beta)" — the stage that shows the game through Scenewire's render-stream client: the
 // game's own draw calls, replayed on one canvas. Couch chrome only; the protocol loop, the wasm and its teardown
-// all belong to `@godot-scene-web/render-stream-client`.
+// all belong to `@scenewire/render-stream-client`.
 //
 // What this component owns:
 //   * the <canvas>: a W×1080 backing store, W being the seat's presentation width (`GRC_ROOT_SIZE=presentation:<W>x1080`,
@@ -23,7 +23,7 @@
 //
 // VIEW ONLY when `sendInput` is absent (the dev probe, a receive-only page). With `sendInput`, the stage also owns
 // the input channel: pointer events over the canvas → the pointer mapping → the seat socket's `input` message
-// (streamInput.ts: godot-scene-web's pointer capture behind couch's adapter); and the keyboard and gamepad
+// (streamInput.ts: Scenewire's pointer capture behind couch's adapter); and the keyboard and gamepad
 // (keyPadInput.ts: the same package's captures behind couch's adapter), on the same socket.
 import { createTunnelRenderStreamTransport } from "@/tunnel/renderStreamTransport";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -36,7 +36,7 @@ import {
   type RenderStreamEndpoint,
   type RenderStreamStats,
   type RenderStreamStatus
-} from "@godot-scene-web/render-stream-client";
+} from "@scenewire/render-stream-client";
 
 import { translate as t } from "@/i18n";
 import FullscreenButton from "@/components/FullscreenButton.vue";

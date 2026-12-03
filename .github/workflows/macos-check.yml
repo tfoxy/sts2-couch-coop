@@ -88,11 +88,13 @@ jobs:
           git clone --quiet "$url" ../godot-scene-web
           git -C ../godot-scene-web checkout --quiet --detach "$commit"
           test "$(git -C ../godot-scene-web rev-parse HEAD)" = "$commit"
+          export COUCHCOOP_SCENE_WEB_ROOT="$(cd ../godot-scene-web && pwd)"
+          export COUCHCOOP_SCENEWIRE_ROOT="$COUCHCOOP_SCENE_WEB_ROOT"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo fetch --locked --manifest-path ../godot-scene-web/experiments/render-stream/rs-net/Cargo.toml
-          bash ../godot-scene-web/experiments/render-stream/scripts/build-capture.sh --target macos
-          bash ../godot-scene-web/experiments/render-stream/scripts/build-rs-net.sh --target macos
-          bundle=../godot-scene-web/experiments/render-stream/capture/build/macos/bundle
+          cargo fetch --locked --manifest-path ../godot-scene-web/render-stream/rs-net/Cargo.toml
+          bash ../godot-scene-web/render-stream/scripts/build-capture.sh --target macos
+          bash ../godot-scene-web/render-stream/scripts/build-rs-net.sh --target macos
+          bundle=../godot-scene-web/render-stream/capture/build/macos/bundle
           files=(librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt)
           mkdir -p ../macos-capture
           for name in "${files[@]}"; do
@@ -100,7 +102,7 @@ jobs:
           done
           # The optional FMOD host module ships once the pinned checkout can build it; package-release.sh then
           # requires it instead of falling back to legacy audio on macOS.
-          fmod_builder=../godot-scene-web/experiments/render-stream/scripts/build-fmod-bundle.sh
+          fmod_builder=../godot-scene-web/render-stream/scripts/build-fmod-bundle.sh
           if [[ -f "$fmod_builder" ]]; then
             bash "$fmod_builder" --target macos --out ../macos-fmod
             cp ../macos-fmod/libgrc_fmod.dylib ../macos-capture/
@@ -196,6 +198,8 @@ jobs:
         timeout-minutes: 55
         working-directory: sources/sts2-couch-coop
         env:
+          COUCHCOOP_SCENE_WEB_ROOT: ${{ github.workspace }}/sources/godot-scene-web
+          COUCHCOOP_SCENEWIRE_ROOT: ${{ github.workspace }}/sources/godot-scene-web
           COUCHCOOP_MACOS_CAPTURE_DIR: ${{ github.workspace }}/macos-capture
         run: scripts/package-release.sh --snapshot
 
@@ -267,6 +271,8 @@ jobs:
         timeout-minutes: 30
         working-directory: sources/sts2-couch-coop
         env:
+          COUCHCOOP_SCENE_WEB_ROOT: ${{ github.workspace }}/sources/godot-scene-web
+          COUCHCOOP_SCENEWIRE_ROOT: ${{ github.workspace }}/sources/godot-scene-web
           PLAYWRIGHT_HTML_OPEN: never
         run: |
           COUCHCOOP_IPHONE_ARTIFACT_DIR="$GITHUB_WORKSPACE/sources/sts2-couch-coop/.ci-artifacts/iphone-webkit" \

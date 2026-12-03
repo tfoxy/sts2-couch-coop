@@ -21,13 +21,12 @@ import { createRequire, registerHooks } from "node:module";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { defaultGodotSceneWebRoot, resolveGodotSceneWebSpecifier } from "./gsw-source-resolver.mjs";
+import { resolveGodotSceneWebSpecifier } from "./gsw-source-resolver.mjs";
 import { defaultPresentationWebRoot, resolvePresentationSpecifier } from "./presentation-source-resolver.mjs";
 import { PRIMARY_REPO_ROOT, REPO_ROOT } from "./repo-layout.mjs";
 
 export { REPO_ROOT };
 const FRONTEND_SRC = resolve(REPO_ROOT, "frontend/src");
-const GSW_SOURCE_ROOT = defaultGodotSceneWebRoot(REPO_ROOT);
 const PRESENTATION_SOURCE_ROOT = defaultPresentationWebRoot(REPO_ROOT);
 
 // The recordings live in the PRIMARY checkout — a worktree's own `.sts2/` is empty (it is gitignored and
@@ -99,8 +98,8 @@ async function installHooks() {
           }
         }
       }
-      if (spec.startsWith("@godot-scene-web/")) {
-        const target = resolveGodotSceneWebSpecifier(spec, { sourceRoot: GSW_SOURCE_ROOT });
+      if (spec.startsWith("@godot-scene-web/") || spec.startsWith("@scenewire/")) {
+        const target = resolveGodotSceneWebSpecifier(spec, { repoRoot: REPO_ROOT });
         return { url: pathToFileURL(target).href, shortCircuit: true };
       }
       if (spec.startsWith("@spirectl/presentation/")) {

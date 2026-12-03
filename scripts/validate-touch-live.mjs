@@ -91,7 +91,7 @@ import { localFixturePlayerId, installLocalFixtureJoin } from "./lib/touch-live-
 // For a private live run, pass BOTH scratch options. The config must give this instance an isolated
 // `instances.dir` of `<scratch-cwd>/.sts2/instances`, a short `transport.ipcPath`, and
 // `instances.symlinkUserDataDirs: []`. All sts2 calls then run from that cwd with that explicit config.
-// `COUCHCOOP_GSW_ROOT` is inherited by the Vite child and selects an isolated renderer source worktree.
+// `COUCHCOOP_SCENEWIRE_ROOT` and `COUCHCOOP_SCENE_WEB_ROOT` select renderer source worktrees for the Vite child.
 //
 // `--observe` (BRING-UP WITHOUT GESTURES)
 // ---------------------------------------
@@ -179,8 +179,10 @@ import { CORRECTION_PX, freshLandingRows, scoreCorrections } from "./lib/handLan
 import { classifyProducerCatchup, classifyRestCommit, RESTING_TOLERANCE_PX } from "./lib/handLandingRestFence.mjs";
 import { createH15NativeArrivalProbe } from "./lib/h15-native-arrival.mjs";
 import { h15CoordinateVerdict, h15FocusedGrabFailure, planH15FifthPlay } from "./lib/h15-plan.mjs";
+import { rendererSourceRoots } from "./lib/renderer-source-roots.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const { scenewireRoot, sceneWebRoot } = rendererSourceRoots(REPO_ROOT);
 const require = createRequire(`${REPO_ROOT}/frontend/package.json`);
 const { chromium } = require("@playwright/test");
 
@@ -401,7 +403,7 @@ if (args.plan) {
     fixtureLoad: sts2Invocation(["--mode", "dangerous", "dev", "fixture", "load", resolve(REPO_ROOT, FIXTURES.combat)]),
     gameState: sts2Invocation(["--json", "state"]),
     gameClose: sts2Invocation(["game", "close"]),
-    vite: { cwd: `${REPO_ROOT}/frontend`, gswRoot: process.env.COUCHCOOP_GSW_ROOT ?? null, assetOrigin: args.assetOrigin }
+    vite: { cwd: `${REPO_ROOT}/frontend`, scenewireRoot, sceneWebRoot, assetOrigin: args.assetOrigin }
   }, null, 2));
   process.exit(0);
 }
@@ -533,7 +535,8 @@ async function ensureVite() {
   // (`process.kill(-pid)`), and lets `--keep` walk away from a server that stays up.
   const child = spawn("npx", ["vite", "--port", String(args.vitePort), "--strictPort"], {
     cwd: `${REPO_ROOT}/frontend`,
-    env: { ...process.env, COUCHCOOP_DEV_PROXY_TARGET: `http://127.0.0.1:${args.gamePort}`,
+    env: { ...process.env, COUCHCOOP_SCENEWIRE_ROOT: scenewireRoot, COUCHCOOP_SCENE_WEB_ROOT: sceneWebRoot,
+      COUCHCOOP_DEV_PROXY_TARGET: `http://127.0.0.1:${args.gamePort}`,
       COUCHCOOP_DEV_ASSET_TARGET: args.assetOrigin ?? `http://127.0.0.1:${args.gamePort}` },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true

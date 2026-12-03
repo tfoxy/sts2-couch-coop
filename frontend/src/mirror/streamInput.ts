@@ -1,4 +1,4 @@
-// streamInput.ts — the render-stream POINTER channel (INP2, rebuilt on godot-scene-web's capture in C2). Mouse, pen,
+// streamInput.ts — the render-stream POINTER channel (INP2, rebuilt on Scenewire's capture in C2). Mouse, pen,
 // touch and wheel over the stream canvas reach the seat as the SAME coordinate-only `MirrorInputMessage`s the old
 // mirror's inputCapture emits, so nothing host-side changed:
 //   * hover           {kind:"hover", coordX, coordY}                                  (one per animation frame)
@@ -6,7 +6,7 @@
 //   * full click      {kind:"click", button, coordX, coordY}                          (a tap, a confirm commit)
 //   * wheel tick      {kind:"click", button:"wheel-up"|"wheel-down", coordX, coordY}
 //
-// THE CAPTURE IS GODOT-SCENE-WEB'S: `@godot-scene-web/input/pointer` in `mode: "mouse"` owns reading the pointer —
+// THE CAPTURE IS SCENEWIRE'S: `@scenewire/input/pointer` in `mode: "mouse"` owns reading the pointer —
 // button edges from the `buttons` diff (chords included), the one-mouse state, hover-first presses, the touch slop,
 // tap / drag / two-finger wheel, and every release guarantee (a press that went out is released on pointerup off the
 // picture at the last mapped point, on pointercancel, lost capture, blur, a hidden tab, pagehide and dispose). Its
@@ -20,10 +20,10 @@
 //   * THE STAGE GSW listens on is a thin proxy over the canvas that repairs `buttons` on script-made events (a
 //     pointerdown always holds its own button, a pointerup never does, an untrusted move that reports no buttons
 //     keeps the held ones), which a trusted event already satisfies. Moves need no help: GSW buffers them raw and
-//     calls `map` once per motion record at its frame flush (godot-scene-web docs/input.md "When `map` is called"),
+//     calls `map` once per motion record at its frame flush (Scenewire docs/input.md "When `map` is called"),
 //     so INP1's `clientToGame` (a hit test) runs once per frame, not per event, and an edge still maps at its own
 //     event.
-//   * COUCH'S STS2 GESTURES are GSW `intercept` hooks (docs/input.md "Mouse mode" recipes in ../godot-scene-web):
+//   * COUCH'S STS2 GESTURES are GSW `intercept` hooks (docs/input.md "Mouse mode" recipes in ../godot-scenewire):
 //       - TAP TO FOCUS (`tapToFocus`, live): a tap on a hover-first widget not yet armed only hovers it; a re-tap
 //         of the armed item past TAP_ARM_DEBOUNCE_MS commits (a sooner one is a finger bounce, swallowed); a tap on
 //         clear colour commits at once.
@@ -39,14 +39,14 @@
 //     (the keyboard's menu key) stays what it was before: one full right click at the mapped point.
 //   * POINTER TARGETS (C3, with `resolveTarget`): GSW's capture runs `targets: "all"`, resolving the node under each
 //     press, release, wheel event and coalesced motion frame (stream-ext/pointerTargets.ts: couch's identity climb
-//     over godot-scene-web's render-stream resolver). The sink keeps GSW's `target` declarations (handle → scene +
+//     over Scenewire's render-stream resolver). The sink keeps GSW's `target` declarations (handle → scene +
 //     path) and stamps the named node and the point in it (`targetScene`, `targetPath`, `localX`, `localY`) on the
 //     hover/click it sends; the seat keeps the coordinate when it still lands on that node and otherwise moves the
 //     event onto it. A full click carries its press's target. No resolver, or no node: the message is unchanged.
 //
 // Self-contained per the mirror decoupling rule: `@/mirror/*`, `@/stream-ext/*` and the GSW input package.
 
-import { MouseButton, type InputRecord, type InputSink, type InputVec2 } from "@godot-scene-web/input";
+import { MouseButton, type InputRecord, type InputSink, type InputVec2 } from "@scenewire/input";
 import {
   createPointerCapture,
   type PointerTargetResolver,
@@ -55,7 +55,7 @@ import {
   type PointerGesture,
   type PointerGestureDecision,
   type PointerStageLike
-} from "@godot-scene-web/input/pointer";
+} from "@scenewire/input/pointer";
 
 import type { MirrorInputMessage } from "@/mirror/mirrorClient";
 import type { ConfirmTapController } from "@/stream-ext/confirmTap";
@@ -102,7 +102,7 @@ export interface StreamInputOptions {
   /** Missing button art falls back to the ordinary two-step tap, as in the node mirror. */
   confirmButtonReady?: () => boolean;
   /**
-   * POINTER TARGETS (C3): which node a client point is on (godot-scene-web's `pointerTargetResolver` with couch's
+   * POINTER TARGETS (C3): which node a client point is on (Scenewire's `pointerTargetResolver` with couch's
    * climb, over the live client). Given, hover/click messages carry that node; absent, they are coordinate-only.
    */
   resolveTarget?: (clientX: number, clientY: number) => ReturnType<PointerTargetResolver>;

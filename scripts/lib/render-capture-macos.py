@@ -2,7 +2,7 @@
 """Validate the signed universal macOS capture payload without Apple tools.
 
 Mach-O parsing ported from godot-scene-web's
-experiments/render-stream/scripts/m-imports.py (MIT).
+render-stream/scripts/m-imports.py (MIT).
 """
 
 from pathlib import Path

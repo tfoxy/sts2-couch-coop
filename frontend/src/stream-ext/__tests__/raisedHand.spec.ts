@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { Affine2D, ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, OverrideTable, Rect } from "@godot-scene-web/render-stream-client";
+import type { Affine2D, ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, OverrideTable, Rect } from "@scenewire/render-stream-client";
 
 import { creatureHudMeasure } from "@/mirror/raise/creatureHud";
 import { parseSceneDelta } from "@/mirror/sceneTree";

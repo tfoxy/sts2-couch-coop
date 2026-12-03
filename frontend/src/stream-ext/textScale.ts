@@ -1,7 +1,7 @@
 // Rigid label enlargement from the mirror's readability table. Label leaves compose under
 // view-scale widgets and hover-tip roots, which own different item ids.
 
-import type { Affine2D, ItemMeta, ItemQuery, OverrideTable, Rect, RenderStreamExtension } from "@godot-scene-web/render-stream-client";
+import type { Affine2D, ItemMeta, ItemQuery, OverrideTable, Rect, RenderStreamExtension } from "@scenewire/render-stream-client";
 
 import {
   resolveTextScaleClasses,

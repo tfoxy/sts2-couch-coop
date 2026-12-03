@@ -14,11 +14,11 @@ import { fileURLToPath, URL } from "node:url";
 
 import { defineConfig } from "vite";
 
-const godotSceneWebRoot = process.env.COUCHCOOP_GSW_ROOT
-  ?? fileURLToPath(new URL("../../godot-scene-web", import.meta.url));
-const gsw = (p: string) => resolve(godotSceneWebRoot, `packages/${p}`);
+import { rendererSourceRoots } from "../scripts/lib/renderer-source-roots.mjs";
 
 const fromHere = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+const { scenewireRoot } = rendererSourceRoots(fromHere(".."));
+const scenewire = (p: string) => resolve(scenewireRoot, `packages/${p}`);
 
 // Pages and the host-served SPA deliberately have different workers, but they share
 // the install icons and localized manifests. Keep that set in `public/`, then emit
@@ -63,7 +63,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": fromHere("./src"),
-      "@godot-scene-web/direct-peer": gsw("direct-peer/src/index.ts")
+      "@scenewire/direct-peer": scenewire("direct-peer/src/index.ts")
     }
   },
   plugins: [sharedPwaAssets]

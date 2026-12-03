@@ -3,7 +3,7 @@
 # build what the new renderer needs, ONLY when stale, and optionally deploy the streaming seat's capture into a mod
 # payload exactly as scripts/package-release.sh lays it out.
 #
-#   core     godot-scene-web's render-stream client wasm (scripts/build-render-stream-client.sh, into ignored
+#   core     Scenewire's render-stream client wasm (scripts/build-render-stream-client.sh, into ignored
 #            .sts2/render-stream-client-web/). Fresh when its build.json `rs_core_tree` equals what
 #            packages/render-stream-client/scripts/core-tree.sh says for the GSW checkout -- the same verdict the
 #            frontend's renderStreamClientAssets() plugin gives. A `-dirty` tree id names no exact source, so a
@@ -18,14 +18,16 @@
 # one is replaced by rename, never rewritten in place, so a running seat that mapped the old library keeps it.
 #
 # COUCHCOOP_SKIP_RENDER_STREAM=1 skips all of it: the dev build then carries no new renderer (the panel says so).
-# Honours COUCHCOOP_GSW_ROOT like the two build scripts. Prints one JSON summary line on stdout.
+# Honours COUCHCOOP_SCENEWIRE_ROOT like the two build scripts. Prints one JSON summary line on stdout.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/renderer-source-roots.sh
+source "$repo_root/scripts/lib/renderer-source-roots.sh"
 # shellcheck source=lib/render-capture-stamp.sh
 source "$repo_root/scripts/lib/render-capture-stamp.sh"
-gsw_root="${COUCHCOOP_GSW_ROOT:-$repo_root/../godot-scene-web}"
-# Physical path: from a worktree the default goes through the .worktrees/godot-scene-web symlink, and cargo keys its
+gsw_root="$(couchcoop_scenewire_root "$repo_root")"
+# Physical path: from a worktree the default goes through the .worktrees/godot-scenewire symlink, and cargo keys its
 # units on the path it is handed, so the same crates built via both paths poison one shared target dir.
 gsw_root="$(cd "$gsw_root" 2>/dev/null && pwd -P || printf '%s' "$gsw_root")"
 core_dir="$repo_root/.sts2/render-stream-client-web"
@@ -74,7 +76,7 @@ if [[ "$core_before" == fresh ]]; then
 else
   core_action=built
   echo "render-stream: client core $core_before; building" >&2
-  COUCHCOOP_GSW_ROOT="$gsw_root" "$repo_root/scripts/build-render-stream-client.sh" >&2
+  COUCHCOOP_SCENEWIRE_ROOT="$gsw_root" "$repo_root/scripts/build-render-stream-client.sh" >&2
 fi
 core_ms=$(( $(now_ms) - core_started ))
 
@@ -94,7 +96,7 @@ done
 if [[ -n "$calibration" ]]; then
   cmp -s "$calibration" "$capture_dir/calibration.0-operator" || capture_complete=0
 fi
-for table in "$gsw_root"/experiments/render-stream/calibration/abi/*.json; do
+for table in "$gsw_root"/render-stream/calibration/abi/*.json; do
   [[ -f "$table" ]] || continue
   cmp -s "$table" "$capture_dir/abi-table.$(basename "$table" .json)" || capture_complete=0
 done
@@ -108,7 +110,7 @@ else
   else
     echo "render-stream: capture sources changed; building" >&2
   fi
-  COUCHCOOP_GSW_ROOT="$gsw_root" COUCHCOOP_RENDER_CAPTURE_OUT="$capture_root" "$repo_root/scripts/build-render-capture.sh" >&2
+  COUCHCOOP_SCENEWIRE_ROOT="$gsw_root" COUCHCOOP_RENDER_CAPTURE_OUT="$capture_root" "$repo_root/scripts/build-render-capture.sh" >&2
 fi
 capture_ms=$(( $(now_ms) - capture_started ))
 

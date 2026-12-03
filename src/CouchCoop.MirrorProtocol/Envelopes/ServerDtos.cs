@@ -271,7 +271,7 @@ public sealed record BrowserHostAccess(bool Allowed, string Reason, long Generat
 
 public sealed record BrowserHostAccessEnvelope(string Type, BrowserHostAccess HostAccess);
 
-// The `renderStream` wire shape, @godot-scene-web/render-stream-client's endpoint descriptor:
+// The `renderStream` wire shape, @scenewire/render-stream-client's endpoint descriptor:
 // { "url": "ws://127.0.0.1:13366/render-stream", "resourceBase": "http://127.0.0.1:13366", "token": "<64 hex>",
 //   "protocol": 12, "presentation": [1920, 1080],
 //   "webTransport": { "url": "https://127.0.0.1:13366/render-stream", "certificateHashes": ["<64 hex>"] } }
