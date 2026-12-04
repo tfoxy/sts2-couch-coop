@@ -242,6 +242,7 @@ public static class CouchCoopMod
             // with no protection installed. Nothing above it here but EnsureMonoModCanPatch(), which it needs;
             // everything that can fail belongs below the protection, not above it.
             if (IsHeadlessClient) HeadlessSeatCloudIsolationGuard.EnforceOrExit();
+            CouchCoopStreamSpineStills.ConfigureInstance(IsHeadlessClient, IsHeadlessDisplay());
             // Seats and headless hosts load in standby; windowed hosts prepare for loading on demand.
             // A host can keep serving the old renderer if capture loading fails.
             RenderStreamSelf.StartCaptureOrExit(IsHeadlessClient, IsHeadlessDisplay());

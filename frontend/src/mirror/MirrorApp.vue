@@ -67,6 +67,7 @@ import {
   staticBgWireValue,
   SERVER_SETTING_KEYS
 } from "@/mirror/mirrorSettings";
+import { isBrowserTouchDevice } from "@/mirror/touchDevice";
 import {
   findAutoRejoinSeat,
   nextReconnectDelayMs,
@@ -542,8 +543,28 @@ const settingsPushed = new WeakSet<MirrorClient>();
 // `session`). Per CONNECTION, because the host socket and a redirected headless socket are different games with
 // different answers — see seedServerSettingsFromSession.
 const hostPerfSeeded = new WeakSet<MirrorClient>();
-// Stream spine stills are seat truth even while native capture overrides the old freezes.
-const streamSpinesSeeded = new WeakSet<MirrorClient>();
+const streamStillsDefault = isBrowserTouchDevice() ? true : undefined;
+const streamStillsSeeded = new WeakSet<MirrorClient>();
+const streamStillsRequests = new WeakMap<MirrorClient, { value: boolean; refreshId?: string }>();
+let streamStillsSequence = 0;
+
+function adoptStreamStills(c: MirrorClient): void {
+  const session = c.session;
+  if (!session) return;
+  const request = streamStillsRequests.get(c);
+  if (request?.refreshId !== undefined) {
+    // Only the reply ordered after the latest write can settle a pending edit.
+    if (session.requestId !== request.refreshId) return;
+    delete request.refreshId;
+  } else if (streamStillsSeeded.has(c) || session.requestId?.startsWith("stream-stills:")) {
+    // A roster update may have sampled stills before our write and arrived after its reply.
+    return;
+  }
+  if (typeof session.streamFreezeSpines === "boolean") {
+    mirrorSettings.streamFreezeSpines = session.streamFreezeSpines;
+    streamStillsSeeded.add(c);
+  }
+}
 
 // ORDER CONTRACT for the server-side settings, in one place because getting it wrong is invisible until a host
 // silently un-freezes:
@@ -569,19 +590,14 @@ function adoptTextEffects(c: MirrorClient): void {
 function seedHostPerf(c: MirrorClient): void {
   adoptTextEffects(c);
   mirrorSettings.streamDecorFrozen = c.session?.streamDecorFrozen === true;
-  if (!streamSpinesSeeded.has(c) && typeof c.session?.streamFreezeSpines === "boolean") {
-    mirrorSettings.streamFreezeSpines = c.session.streamFreezeSpines;
-    streamSpinesSeeded.add(c);
-  }
+  adoptStreamStills(c);
   if (hostPerfSeeded.has(c)) return;
   // Capture reports effective suspension, not the viewer's preference.
   const renderer = c.session?.rendererState;
   if (renderer?.restoreComplete === false || ["arming", "disarming", "armed"].includes(renderer?.state ?? "")) return;
   // Only a reported state counts as seeded; an unavailable measurement leaves the local defaults in place and stays
   // eligible, so a later reported state still wins.
-  // The stream preference has its own once-per-connection seed above. A later capture restore must not
-  // replace a viewer edit with a stale echo when the old freezes become readable again.
-  if (seedServerSettingsFromSession(mirrorSettings, { ...c.session, streamFreezeSpines: undefined })) {
+  if (seedServerSettingsFromSession(mirrorSettings, c.session)) {
     hostPerfSeeded.add(c);
   }
 }
@@ -593,6 +609,7 @@ function seedHostPerf(c: MirrorClient): void {
 // arriving while the game is mid-freeze-walk is noise worth not making.)
 const lastSettingsSent = new WeakMap<MirrorClient, string>();
 function pushServerSettings(c: MirrorClient): boolean {
+  if (c.status !== "connected" || !c.session) return false;
   // A direct-view grant requests watching before it authorizes host mutations. Do not consume the
   // initial push (or its deduplication entry) until the watch acknowledgement permits it.
   if (c === hostClient && (!c.watching || !c.hostAccess.allowed)) return false;
@@ -601,13 +618,28 @@ function pushServerSettings(c: MirrorClient): boolean {
   // Omit the new vote on the faithful path; retract it explicitly after this socket opted in.
   if (!payload.streamStaticParticles && streamStaticParticlesDeclared.has(c)) payload.streamStaticParticles = false;
   const encoded = JSON.stringify(payload);
-  if (lastSettingsSent.get(c) === encoded) return true;
+  const stills = mirrorSettings.streamStillsPreference ?? streamStillsDefault;
+  const requestStills = mirrorSettings.runtimeRenderer === "stream" && stills !== undefined &&
+    streamStillsRequests.get(c)?.value !== stills;
+  if (!requestStills && lastSettingsSent.get(c) === encoded) return true;
   lastSettingsSent.set(c, encoded);
   staticBgDeclared.set(c, payload.staticBg ?? false);
   streamStaticBgDeclared.set(c, payload.streamStaticBg ?? false);
   if (payload.streamStaticParticles) streamStaticParticlesDeclared.add(c);
-  c.sendSettings(payload);
+  if (requestStills) {
+    const refreshId = `stream-stills:${++streamStillsSequence}`;
+    streamStillsRequests.set(c, { value: stills, refreshId });
+    c.sendSettings({ ...payload, streamFreezeSpines: stills });
+    c.requestSession(refreshId);
+  } else c.sendSettings(payload);
   return true;
+}
+
+function onStreamStillsChange(): void {
+  if (!joined.value && !directView.value) return;
+  // An edit may repeat a refused value. Keep it eligible for a push even if access is temporarily blocked.
+  streamStillsRequests.delete(activeClient);
+  if (!pushServerSettings(activeClient)) settingsPushed.delete(activeClient);
 }
 
 // The `staticBg` value each connection was last told — its connect URL's, then any `settings` message since.
@@ -2184,7 +2216,8 @@ onBeforeUnmount(() => {
     <ReproBadge v-if="showReproBadge" />
     <!-- Browser-only chrome: settings panel + dual (network / game) latency readout. Fixed in browser space
          (a sibling of the letterboxed stage), visible regardless of join state. -->
-    <SettingsPanel :latency="latency" :direct-view="directView" :audio-unavailable="audioUnavailable" @audio-gesture="unlockAudioFromGesture" />
+    <SettingsPanel :latency="latency" :direct-view="directView" :audio-unavailable="audioUnavailable"
+      @audio-gesture="unlockAudioFromGesture" @stream-stills-change="onStreamStillsChange" />
     <!-- WS1: armed by the seat tap, and self-gating on "iOS Safari, not already a home-screen app, not already
          dismissed" — so it renders nothing at all on Android, on desktop, and in the installed app.
          `openRequest` is the re-open pill's manual channel (@/components/IosInstallButton.vue), which lives in

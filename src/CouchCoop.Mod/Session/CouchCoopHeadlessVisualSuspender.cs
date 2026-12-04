@@ -300,11 +300,19 @@ public static class CouchCoopHeadlessVisualSuspender
     // Mutable + volatile so the browser Settings panel can toggle it at runtime (SetFreezeSpines).
     private static volatile bool _freezeSpine = true;
 
-    // Stream-specific seat preference. Stored independently; the stream renderer owns applying it.
+    // Effective stream stills setting, independent of the mirror freezes.
     private static volatile bool _streamFreezeSpines;
+    private static int _streamStillsRefused;
     public static bool StreamFreezeSpines => _streamFreezeSpines;
     public static void SetStreamFreezeSpines(bool on)
     {
+        if (!CouchCoopStreamSpineStills.AcceptsStills)
+        {
+            var wasRefused = Interlocked.Exchange(ref _streamStillsRefused, on ? 1 : 0) != 0;
+            if (on && !wasRefused) CouchCoopLog.Info("[stream-spine] stills refused because the game has a window");
+            on = false;
+        }
+
         if (_streamFreezeSpines == on) return;
         _streamFreezeSpines = on;
         CouchCoopStreamSpineStills.Reconcile();

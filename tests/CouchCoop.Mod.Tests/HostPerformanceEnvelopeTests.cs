@@ -34,7 +34,9 @@ internal static class HostPerformanceEnvelopeTests
         SettingsMessageCarriesTheThreeFreezes();
         StreamDecorReportsEffectiveState();
         StreamFreezeSpinesDefaultsOff();
-        StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently();
+        StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently(isHeadlessClient: true, isHeadlessDisplay: false);
+        StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently(isHeadlessClient: false, isHeadlessDisplay: true);
+        HeadedGameRefusesStreamFreezeSpines();
     }
 
     // THE user-visible bug, as a rule: a windowed host holds `_freeze* = true` (env defaults) and has no Timer, no
@@ -171,15 +173,17 @@ internal static class HostPerformanceEnvelopeTests
         Assert(!CouchCoopHeadlessVisualSuspender.StreamFreezeSpines, "stream spine stills default off");
     }
 
-    private static void StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently()
+    private static void StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently(bool isHeadlessClient, bool isHeadlessDisplay)
     {
         using var restore = SuspenderState.Push(installed: true, particles: true, spines: true, decor: true);
         var previous = CouchCoopHeadlessVisualSuspender.StreamFreezeSpines;
+        var acceptedStills = CouchCoopStreamSpineStills.AcceptsStills;
         var engineAvailable = CouchCoopMod.EngineAvailable;
         var apply = typeof(CouchCoopWebSocketConnection).GetMethod("ApplyBrowserSettings",
             BindingFlags.Static | BindingFlags.NonPublic)!;
         try
         {
+            CouchCoopStreamSpineStills.ConfigureInstance(isHeadlessClient, isHeadlessDisplay);
             // These payloads only reach the store-only setter, never native Godot calls.
             foreach (var value in new[] { true, false })
             {
@@ -212,6 +216,33 @@ internal static class HostPerformanceEnvelopeTests
         finally
         {
             CouchCoopMod.EngineAvailable = engineAvailable;
+            CouchCoopStreamSpineStills.ConfigureInstance(isHeadlessClient: false, isHeadlessDisplay: acceptedStills);
+            CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(previous);
+        }
+    }
+
+    private static void HeadedGameRefusesStreamFreezeSpines()
+    {
+        using var restore = SuspenderState.Push(installed: false, particles: true, spines: true, decor: true);
+        var previous = CouchCoopHeadlessVisualSuspender.StreamFreezeSpines;
+        var acceptedStills = CouchCoopStreamSpineStills.AcceptsStills;
+        try
+        {
+            CouchCoopStreamSpineStills.ConfigureInstance(isHeadlessClient: false, isHeadlessDisplay: false);
+            var parsed = BrowserJson.Deserialize<BrowserSettingsRequestEnvelope>(
+                """{"type":"settings","streamFreezeSpines":true}""")!;
+            CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(parsed.StreamFreezeSpines!.Value);
+
+            Assert(!CouchCoopHeadlessVisualSuspender.StreamFreezeSpines, "the headed game refuses stills");
+            var envelope = CreateSessionEnvelope();
+            Assert(envelope.StreamFreezeSpines == false, "the session reports stills off after a refusal");
+            var json = JsonSerializer.SerializeToElement(envelope, BrowserJson.Options);
+            Assert(!json.GetProperty("streamFreezeSpines").GetBoolean(), "the wire reports the effective value");
+        }
+        finally
+        {
+            CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(false);
+            CouchCoopStreamSpineStills.ConfigureInstance(isHeadlessClient: false, isHeadlessDisplay: acceptedStills);
             CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(previous);
         }
     }

@@ -609,18 +609,20 @@ function resolveTier(signals: RenderQualitySignals): { tier: RenderQualityTier; 
   return { tier, source: tier === "high" ? "default" : "auto" };
 }
 
-function readSignals(): RenderQualitySignals {
-  const nav: Navigator & {
-    deviceMemory?: number;
-    userAgentData?: { mobile?: boolean };
-  } = typeof navigator !== "undefined" ? navigator : ({} as Navigator);
+type MobileNavigator = {
+  userAgent?: string;
+  userAgentData?: { mobile?: boolean };
+};
+
+export function readMobileSignal(nav: MobileNavigator = typeof navigator === "undefined" ? {} : navigator): boolean {
   // Prefer UA-Client-Hints `mobile` (accurate, where available); fall back to a UA-string sniff.
-  const mobile =
-    typeof nav.userAgentData?.mobile === "boolean"
-      ? nav.userAgentData.mobile
-      : /Mobi|Android|iPhone|iPad|iPod/i.test(nav.userAgent ?? "");
-  // No UA-CH equivalent to prefer: `navigator.userAgentData` is Chromium-only, so on Safari the branch above is
-  // always `undefined` and the regex is what runs — which is exactly the device population this seed is about.
+  return typeof nav.userAgentData?.mobile === "boolean"
+    ? nav.userAgentData.mobile
+    : /Mobi|Android|iPhone|iPad|iPod/i.test(nav.userAgent ?? "");
+}
+
+function readSignals(): RenderQualitySignals {
+  const nav: Navigator & { deviceMemory?: number } = typeof navigator !== "undefined" ? navigator : ({} as Navigator);
   // `maxTouchPoints` is not optional here: an iPadOS 13+ tablet sends a desktop `Macintosh` UA and that is the
   // only term that catches it.
   const ios = isIosPlatform(nav.userAgent, nav.maxTouchPoints);
@@ -629,7 +631,7 @@ function readSignals(): RenderQualitySignals {
     gpu: describeGpu(),
     hardwareConcurrency: nav.hardwareConcurrency,
     deviceMemory: nav.deviceMemory,
-    mobile,
+    mobile: readMobileSignal(nav),
     ios,
     // The panel's saved `quality`, read straight out of the mirror-settings blob. Deliberately NOT an import of
     // `@/mirror/mirrorSettings` (that module imports this one): `settingsStorage` is a leaf with no imports of

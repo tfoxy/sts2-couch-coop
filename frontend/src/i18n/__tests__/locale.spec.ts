@@ -4,6 +4,8 @@ import { __resetComposerForTest, createBrowserI18n, installLocaleSync, plainTran
 import { en, messages } from "@/i18n/messages";
 import { negotiateLocale, localeOverride, selectLocale, supportedLocaleFor } from "@/i18n/locale";
 
+const rawCatalogs = import.meta.glob<Record<string, string>>("../catalogs/*.json", { eager: true, import: "default" });
+
 describe("browser locale negotiation", () => {
   it("uses navigator.languages in order before navigator.language", () => {
     expect(negotiateLocale({ languages: ["fr-FR", "zh_SG"], language: "en-US" })).toBe("fr");
@@ -66,6 +68,29 @@ describe("catalogue integrity", () => {
     }
   });
 
+  it("ships the screen restriction in every raw stream spine stills help string", () => {
+    const restrictions = {
+      en: "This setting is unavailable when the game you're watching is shown on a TV or monitor.",
+      "zh-Hans": "如果你正在观看的游戏显示在电视或显示器上，此设置不可用。",
+      de: "Diese Einstellung ist nicht verfügbar, wenn das Spiel, das du gerade ansiehst, auf einem Fernseher oder Monitor angezeigt wird.",
+      "es-419": "Esta opción no está disponible si el juego que estás viendo se muestra en un televisor o monitor.",
+      "es-ES": "Esta opción no está disponible si el juego que estás viendo se muestra en un televisor o monitor.",
+      fr: "Ce réglage est indisponible lorsque le jeu que vous regardez est affiché sur un téléviseur ou un moniteur.",
+      it: "Questa impostazione non è disponibile quando il gioco che stai guardando è visualizzato su un televisore o un monitor.",
+      ja: "視聴中のゲームがテレビやモニターに表示されている場合、この設定は利用できません。",
+      ko: "보고 있는 게임이 TV나 모니터에 표시되는 경우 이 설정을 사용할 수 없습니다.",
+      pl: "To ustawienie jest niedostępne, gdy oglądana gra jest wyświetlana na telewizorze lub monitorze.",
+      "pt-BR": "Esta opção não está disponível quando o jogo que você está vendo é exibido em uma TV ou monitor.",
+      ru: "Эта настройка недоступна, если игра, которую вы смотрите, отображается на телевизоре или мониторе.",
+      th: "ใช้การตั้งค่านี้ไม่ได้หากเกมที่คุณกำลังดูแสดงอยู่บนทีวีหรือจอภาพ",
+      tr: "İzlediğiniz oyun bir televizyonda veya monitörde gösteriliyorsa bu ayar kullanılamaz."
+    } satisfies Record<keyof typeof messages, string>;
+    for (const [locale, restriction] of Object.entries(restrictions)) {
+      const catalog = locale === "en" ? en : locale === "zh-Hans" ? messages["zh-Hans"] : rawCatalogs[`../catalogs/${locale}.json`];
+      expect(catalog["settings.help.streamFreezeSpines"], locale).toContain(restriction);
+    }
+  });
+
   it("has exact nonblank key and placeholder parity", () => {
     expect(Object.keys(messages)).toHaveLength(14);
     for (const catalog of Object.values(messages)) {
@@ -83,10 +108,9 @@ describe("catalogue integrity", () => {
   // the English one — and whose ASCII `\w` never even sees `{値}`, so that token rendered literally. Every
   // catalogue once shipped translated token names past it ({Wert}, {rótulo}, {ラベル}). Assert on what ships.
   it("ships every placeholder under its English name, in any alphabet", () => {
-    const raw = import.meta.glob<Record<string, string>>("../catalogs/*.json", { eager: true, import: "default" });
-    expect(Object.keys(raw)).toHaveLength(12);
+    expect(Object.keys(rawCatalogs)).toHaveLength(12);
     const tokens = (text: string) => [...new Set([...text.matchAll(/\{([^\s{}]+)\}/g)].map((match) => match[1]))].sort();
-    for (const [file, catalog] of Object.entries({ ...raw, zhHans: messages["zh-Hans"] })) {
+    for (const [file, catalog] of Object.entries({ ...rawCatalogs, zhHans: messages["zh-Hans"] })) {
       for (const key of Object.keys(en) as Array<keyof typeof en>) {
         expect(tokens(catalog[key] ?? ""), `${file} ${key}`).toEqual(tokens(en[key]));
       }

@@ -67,7 +67,7 @@ import { resourceLifecycleClient } from "./resourceLifecycleClient";
 import MirrorApp from "@/mirror/MirrorApp.vue";
 import MirrorView from "@/mirror/MirrorView.vue";
 import { __resetConfirmTapForTest } from "@/mirror/confirmTap";
-import { DEFAULT_REFRESH_RATE, mirrorSettings } from "@/mirror/mirrorSettings";
+import { createMirrorSettings, DEFAULT_REFRESH_RATE, MIRROR_SETTINGS_STORAGE_KEY, mirrorSettings } from "@/mirror/mirrorSettings";
 import {
   RENDER_STREAM_STAGE_LOAD_TIMEOUT_MS,
   renderStreamAvailability,
@@ -146,6 +146,12 @@ function streamAvailable(): void {
   mirrorSettings.renderStreamUrl = "ws://127.0.0.1:14861/render-stream";
 }
 
+function touchPrimary(): void {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(any-pointer: coarse)", addEventListener: vi.fn(), removeEventListener: vi.fn()
+  }));
+}
+
 /** Mount, pick Alice's seat, follow the redirect, and let the seat's own instance report. Returns the seat socket. */
 async function joinSeat(over: Record<string, unknown> = {}, redirect: Record<string, unknown> = {}): Promise<MockWebSocket> {
   app = mount(MirrorApp);
@@ -186,7 +192,8 @@ beforeEach(() => {
   // Widescreen stretch off unless a test turns it on: a streaming-seat request then carries no `aspect` (PRES-A).
   Object.assign(mirrorSettings, { renderer: "mirror", runtimeRenderer: "mirror", renderStreamUrl: null,
     renderStreamProtocol: 16, refreshRate: DEFAULT_REFRESH_RATE, ...HEADLESS_FREEZES, staticBgEnabled: true,
-    stretchEnabled: false, streamFreezeSpines: false, streamStaticBg: false, streamStaticBgMode: "host", streamParticleMode: "dynamic" });
+    stretchEnabled: false, streamFreezeSpines: false, streamStillsPreference: undefined,
+    streamStaticBg: false, streamStaticBgMode: "host", streamParticleMode: "dynamic" });
 });
 
 afterEach(() => {
@@ -200,6 +207,7 @@ afterEach(() => {
     coreProblem: undefined, webgl2: undefined, pageLoopback: undefined, seatJoined: false,
     lanOffer: null, hostUnavailableReason: null, page: undefined });
   globalThis.localStorage?.clear();
+  vi.unstubAllGlobals();
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = realWebSocket;
 });
 
@@ -408,26 +416,93 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     expect(mirrorSettings.streamDecorFrozen).toBe(false);
   });
 
-  it.each(["mirror", "arming", "armed", "disarming"])("seeds stream spine truth while %s and forwards later viewer changes", async (state) => {
+  it("requests stills once from the seat on touch and adopts its reply without persisting the default", async () => {
+    touchPrimary();
+    streamAvailable();
+    mirrorSettings.renderer = "stream";
+    const seat = await joinSeat({ streamFreezeSpines: false });
+    expect(seat.ofType("settings").filter((message) => "streamFreezeSpines" in message))
+      .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
+    expect(MockWebSocket.instances[0].ofType("settings").every((message) => !("streamFreezeSpines" in message))).toBe(true);
+    const refresh = seat.ofType("session-refresh");
+    expect(refresh).toEqual([{ type: "session-refresh", requestId: expect.any(String) }]);
+    expect(seat.sent.indexOf(refresh[0])).toBeGreaterThan(seat.sent.findIndex((message) => message.streamFreezeSpines === true));
+    expect(mirrorSettings.streamFreezeSpines).toBe(false);
+
+    seat.sent.length = 0;
+    seat.emit(sessionMessage({ requestId: refresh[0].requestId, streamFreezeSpines: true }));
+    await settle();
+    expect(mirrorSettings.streamFreezeSpines).toBe(true);
+    expect(seat.ofType("settings")).toEqual([]);
+    expect(seat.ofType("session-refresh")).toEqual([]);
+    expect(localStorage.getItem(MIRROR_SETTINGS_STORAGE_KEY)).toBeNull();
+  });
+
+  it("honors a saved off preference on a touch device", async () => {
+    touchPrimary();
+    streamAvailable();
+    localStorage.setItem(MIRROR_SETTINGS_STORAGE_KEY, JSON.stringify({ streamStillsPreference: false }));
+    mirrorSettings.streamStillsPreference = createMirrorSettings().streamStillsPreference;
+    mirrorSettings.renderer = "stream";
+    const seat = await joinSeat({ streamFreezeSpines: true });
+    expect(seat.ofType("settings").filter((message) => "streamFreezeSpines" in message))
+      .toEqual([expect.objectContaining({ streamFreezeSpines: false })]);
+  });
+
+  it("requests stills on desktop when the viewer saved on", async () => {
+    streamAvailable();
+    localStorage.setItem(MIRROR_SETTINGS_STORAGE_KEY, JSON.stringify({ streamStillsPreference: true }));
+    mirrorSettings.streamStillsPreference = createMirrorSettings().streamStillsPreference;
+    mirrorSettings.renderer = "stream";
+    const seat = await joinSeat({ streamFreezeSpines: false });
+    expect(seat.ofType("settings").filter((message) => "streamFreezeSpines" in message))
+      .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
+  });
+
+  it.each(["mirror", "arming", "armed", "disarming"])("shows the seat report while %s and sends a desktop request only after an edit", async (state) => {
     streamAvailable();
     mirrorSettings.renderer = "stream";
     const seat = await joinSeat({ streamFreezeSpines: true, rendererState: { state } });
     expect(mirrorSettings.runtimeRenderer).toBe("stream");
     expect(mirrorSettings.streamFreezeSpines).toBe(true);
-    expect(seat.ofType("settings")[0]).toMatchObject({ streamFreezeSpines: true, freezeSpines: true });
+    expect(seat.ofType("settings").every((message) => !("streamFreezeSpines" in message))).toBe(true);
+    expect(seat.ofType("session-refresh")).toEqual([]);
 
     seat.sent.length = 0;
-    mirrorSettings.streamFreezeSpines = false;
+    mirrorSettings.panelOpen = true;
+    await settle();
+    const checkbox = app!.get<HTMLInputElement>('[data-testid="mirror-freeze-spines"]');
+    await checkbox.setValue(false);
     await settle();
     expect(seat.ofType("settings")).toHaveLength(1);
     expect(seat.ofType("settings")[0]).toMatchObject({ streamFreezeSpines: false, freezeSpines: true });
+    const firstRefresh = seat.ofType("session-refresh")[0];
 
     seat.emit(sessionMessage({
       session: { joined: true, name: "Alice", status: "assigned", playerId: "p:1003", connectionCount: 1 },
       rendererState: { state: "mirror" }, streamFreezeSpines: true, ...HEADLESS_FREEZES
     }));
     await settle();
-    expect(mirrorSettings.streamFreezeSpines).toBe(false);
+    expect(checkbox.element.checked).toBe(false);
+
+    await checkbox.setValue(true);
+    await settle();
+    const secondRefresh = seat.ofType("session-refresh")[1];
+    expect(firstRefresh.requestId).not.toBe(secondRefresh.requestId);
+    seat.emit(sessionMessage({ requestId: firstRefresh.requestId, streamFreezeSpines: false }));
+    await settle();
+    expect(checkbox.element.checked).toBe(true);
+
+    seat.emit(sessionMessage({ requestId: secondRefresh.requestId, streamFreezeSpines: false }));
+    await settle();
+    expect(checkbox.element.checked).toBe(false);
+    seat.emit(sessionMessage({ streamFreezeSpines: true }));
+    await settle();
+    expect(checkbox.element.checked).toBe(false);
+    expect(seat.ofType("settings").filter((message) => "streamFreezeSpines" in message)).toHaveLength(2);
+    expect(seat.ofType("session-refresh")).toHaveLength(2);
+    expect(JSON.parse(localStorage.getItem(MIRROR_SETTINGS_STORAGE_KEY) ?? "{}")).toEqual({ streamStillsPreference: true });
+    expect(createMirrorSettings()).toMatchObject({ streamStillsPreference: true, streamFreezeSpines: false });
 
     mirrorSettings.renderer = "mirror";
     await settle();
@@ -1045,6 +1120,53 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     await settle();
     expect(host.ofType("renderer")).toEqual([]);
     expect(renderStreamAvailability.value.reason).toBe("host-view");
+  });
+
+  it("waits for host access before requesting touch stills and shows a refusal without saving it", async () => {
+    touchPrimary();
+    canStream();
+    mirrorSettings.renderer = "stream";
+    app = mount(MirrorApp);
+    await settle();
+    const host = latest();
+    host.emit(sessionMessage());
+    await settle();
+    await app.findAll('[data-testid="player-picker"] button')[0].trigger("click");
+    host.emit(sessionMessage({ directView: true, requestId: host.ofType("join").at(-1)!.requestId,
+      rendererState: { state: "mirror" }, streamFreezeSpines: false,
+      hostAccess: { allowed: false, reason: "transitioning", generation: 1 } }));
+    await settle();
+    expect(host.ofType("watch")).toContainEqual(expect.objectContaining({ on: true }));
+    expect(host.ofType("settings").every((message) => !("streamFreezeSpines" in message))).toBe(true);
+
+    const allowed = { allowed: true, reason: "allowed", generation: 2 };
+    const streaming = { hostAccess: allowed, rendererState: { state: "armed" }, renderStream: descriptor };
+    host.emit(sessionMessage({ ...streaming, streamFreezeSpines: false }));
+    host.emit({ type: "host-access", hostAccess: allowed });
+    await settle();
+    expect(host.ofType("settings").filter((message) => "streamFreezeSpines" in message))
+      .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
+    const refresh = host.ofType("session-refresh");
+    expect(refresh).toEqual([{ type: "session-refresh", requestId: expect.any(String) }]);
+    host.sent.length = 0;
+
+    host.emit(sessionMessage({ ...streaming, requestId: refresh[0].requestId, streamFreezeSpines: false }));
+    mirrorSettings.panelOpen = true;
+    await settle();
+    const checkbox = app.get<HTMLInputElement>('[data-testid="mirror-freeze-spines"]');
+    expect(checkbox.element.checked).toBe(false);
+    expect(host.ofType("settings")).toEqual([]);
+    expect(host.ofType("session-refresh")).toEqual([]);
+    expect(localStorage.getItem(MIRROR_SETTINGS_STORAGE_KEY)).toBeNull();
+
+    host.emit({ type: "host-access", hostAccess: { allowed: false, reason: "transitioning", generation: 3 } });
+    await settle();
+    await checkbox.setValue(true);
+    expect(host.ofType("settings")).toEqual([]);
+    host.emit(sessionMessage({ ...streaming, hostAccess: { ...allowed, generation: 4 }, streamFreezeSpines: false }));
+    await settle();
+    expect(host.ofType("settings").filter((message) => "streamFreezeSpines" in message))
+      .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
   });
 
   it.each(["ended", "connect-failed"])("keeps a host self-stream through a rearm after %s", async (ending) => {

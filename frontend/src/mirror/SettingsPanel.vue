@@ -94,7 +94,7 @@ const props = withDefaults(
     audioUnavailable: false
   }
 );
-const emit = defineEmits<{ audioGesture: [] }>();
+const emit = defineEmits<{ audioGesture: []; streamStillsChange: [] }>();
 
 const settings = mirrorSettings;
 const { hasSafeArea } = useSafeArea();
@@ -341,8 +341,12 @@ const freezeParticles = forcedBind("freezeParticles", false);
 const freezeSpines = computed<boolean>({
   get: () => effectivePanelSetting(settings, "freezeSpines"),
   set: (value) => {
-    if (streamActive.value) settings.streamFreezeSpines = value;
-    else settings.freezeSpines = value;
+    if (streamActive.value) {
+      settings.streamFreezeSpines = value;
+      settings.streamStillsPreference = value;
+      persistMirrorSetting("streamStillsPreference", value);
+      emit("streamStillsChange");
+    } else settings.freezeSpines = value;
   }
 });
 const freezeDecor = computed<boolean>({

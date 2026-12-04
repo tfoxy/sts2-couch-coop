@@ -25,8 +25,14 @@ internal static class CouchCoopStreamSpineStills
     private static volatile bool _active;
     private static int _generation;
 
+    // Latch the instance role at startup so settings requests can read it off the game thread.
+    internal static bool AcceptsStills { get; private set; } = true;
+
+    internal static void ConfigureInstance(bool isHeadlessClient, bool isHeadlessDisplay)
+        => AcceptsStills = isHeadlessClient || isHeadlessDisplay;
+
     internal static bool IsActive => _active;
-    internal static bool ShouldFreeze(bool armed, bool streamFreezeSpines) => armed && streamFreezeSpines;
+    internal static bool ShouldFreeze(bool armed, bool streamFreezeSpines) => armed && streamFreezeSpines && AcceptsStills;
 
     internal static Sts2SpineAnimationSchedules.Schedule? ResolveFreezeSchedule(
         Sts2SpineAnimationSchedules.Schedule? recorded, ulong id, ulong nowMsec,

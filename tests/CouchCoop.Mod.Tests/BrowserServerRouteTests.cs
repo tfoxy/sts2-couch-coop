@@ -57,7 +57,7 @@ if (args is ["player-names", ..])
 if (args is ["host-performance", ..])
 {
     HostPerformanceEnvelopeTests.Run();
-    Console.WriteLine("host performance: ok (9 cases)");
+    Console.WriteLine("host performance: ok (11 cases)");
     return;
 }
 

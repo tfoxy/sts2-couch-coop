@@ -12,6 +12,7 @@ internal static class StreamSpineStillsTests
         Assert(!CouchCoopStreamSpineStills.ShouldFreeze(true, false), "armed + off stays live");
         Assert(!CouchCoopStreamSpineStills.ShouldFreeze(false, true), "disarm releases even when the preference is on");
         Assert(!CouchCoopStreamSpineStills.ShouldFreeze(false, false), "not armed stays on the old path");
+        ArmedHeadedGameStaysLive();
         NewUnreadySpineStaysLive();
         FirstSuccessfulPoseFreezesTheNewSpine();
         ReadyNewSpineFreezesAndPosesImmediately();
@@ -40,7 +41,21 @@ internal static class StreamSpineStillsTests
         DisarmCancelsEveryDeadline();
         DeferredDeadlineUsesTheNewestSchedule();
         QueuedClipSelectionIncludesTheSameAnimationName();
-        Console.WriteLine("stream spine: 32 tests passed");
+        Console.WriteLine("stream spine: 33 tests passed");
+    }
+
+    private static void ArmedHeadedGameStaysLive()
+    {
+        var acceptedStills = CouchCoopStreamSpineStills.AcceptsStills;
+        try
+        {
+            CouchCoopStreamSpineStills.ConfigureInstance(isHeadlessClient: false, isHeadlessDisplay: false);
+            Assert(!CouchCoopStreamSpineStills.ShouldFreeze(true, true), "headed capture stays live even with stills on");
+        }
+        finally
+        {
+            CouchCoopStreamSpineStills.ConfigureInstance(isHeadlessClient: false, isHeadlessDisplay: acceptedStills);
+        }
     }
 
     private static void NewUnreadySpineStaysLive()

@@ -15,7 +15,8 @@
 //      quality.ts — the one device-dependent part of a static mode is the backing-store scale it renders its
 //      single frame at). Note what this means for the QUALITY row: `auto` decides the device levers only and
 //      never pushes rows, so detection cannot silently change what a viewer sees.
-//   2. device seed — the WebKit first-visit canvas stage, iPhone safe-area padding, and two effect decisions.
+//   2. device seed — the WebKit first-visit canvas stage, iPhone safe-area padding, stream lite options, and two
+//      old-renderer effect decisions.
 //      The hard-off FLOOR (`?debug` /
 //      `?quality=minimum` / a software-WebGL phone has no usable GPU path, so both effect modes read `off` there
 //      and the panel says so honestly), which layers 3 and 4 cannot lift; and the iOS EFFECT SEED (both families
@@ -40,6 +41,7 @@ import { reactive, toRaw } from "vue";
 import { isIphonePlatform, isWebKitBrowser } from "@/platform";
 
 import { REPRO_UI_ENABLED } from "@/mirror/buildFlags";
+import { isBrowserTouchDevice } from "@/mirror/touchDevice";
 import {
   defaultSettingsStorage,
   MIRROR_SETTINGS_STORAGE_KEY,
@@ -238,9 +240,9 @@ export interface MirrorSettings {
    * prove wss on a page that would otherwise choose WebTransport (CAR9).
    */
   renderStreamCarrier: RenderStreamCarrierChoice;
-  // Stream-only opt-ins; never inherit the old renderer's lite defaults.
-  // Spine freeze is seat truth (never persisted); shaders, particles and background are viewer preferences.
+  // Stream-only settings. Keep the instance's spine stills report separate from the viewer's request.
   streamFreezeSpines: boolean;
+  streamStillsPreference: boolean | undefined;
   streamPacing: StreamPacing;
   /** Whether balanced fell back for the current connection; never saved. */
   streamPacingFallback: boolean;
@@ -410,7 +412,6 @@ export const SERVER_SETTING_KEYS = [
   "refreshRate",
   "freezeParticles",
   "freezeSpines",
-  "streamFreezeSpines",
   "streamClientDecor",
   "streamClientTweens",
   "freezeDecor",
@@ -437,6 +438,7 @@ export type PersistedSettingKey =
   | "quality"
   | "shaderMode"
   | "particleMode"
+  | "streamStillsPreference"
   | "streamPacing"
   | "streamShaderMode"
   | "streamParticleMode"
@@ -470,6 +472,7 @@ export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
   "quality",
   "shaderMode",
   "particleMode",
+  "streamStillsPreference",
   "streamPacing",
   "streamShaderMode",
   "streamParticleMode",
@@ -602,6 +605,7 @@ const STORED_VALIDATORS: { [K in PersistedSettingKey]: (raw: unknown) => MirrorS
   quality: qualityChoiceValue,
   shaderMode: effectModeValue,
   particleMode: effectModeValue,
+  streamStillsPreference: boolValue,
   streamPacing: (raw) => raw === "fidelity" || raw === "balanced" ? raw : undefined,
   streamShaderMode: (raw) => raw === "dynamic" || raw === "static" ? raw : undefined,
   streamParticleMode: (raw) => raw === "dynamic" || raw === "static" ? raw : undefined,
@@ -701,7 +705,6 @@ export function clearStoredMirrorSettings(storage: MirrorSettingsStorage | null 
 export interface ReportedHostFreezes {
   freezeParticles?: boolean | null;
   freezeSpines?: boolean | null;
-  streamFreezeSpines?: boolean | null;
   freezeDecor?: boolean | null;
   // Not a freeze and not seeded with them — same envelope, same tri-state contract, different lifetime. See
   // `adoptGameTextEffects`.
@@ -736,10 +739,6 @@ export function seedServerSettingsFromSession(
   }
   if (typeof reported.freezeSpines === "boolean") {
     settings.freezeSpines = reported.freezeSpines;
-    seeded = true;
-  }
-  if (typeof reported.streamFreezeSpines === "boolean") {
-    settings.streamFreezeSpines = reported.streamFreezeSpines;
     seeded = true;
   }
   if (typeof reported.freezeDecor === "boolean") {
@@ -906,7 +905,6 @@ export function serverSettingsPayload(settings: MirrorSettings, staticBackground
       streamStaticBg: hostStaticBg,
       streamStaticBgSource: source,
       streamStaticBgSourceFor: source ? seatStaticBackgroundId : "",
-      streamFreezeSpines: settings.streamFreezeSpines,
       streamClientDecor: settings.streamClientDecor,
       streamClientTweens: settings.streamClientTweens
     } : {}),
@@ -963,6 +961,7 @@ export function createMirrorSettings(
   // `?renderer=` wins for the session, then the saved checkbox. `runtimeRenderer` starts on the old renderer and is
   // promoted by `syncRuntimeRenderer` (renderStreamAvailability.ts) once the feature is known to be available.
   const renderer = parseMirrorRenderer(params.get("renderer")) ?? saved.renderer ?? "mirror";
+  const streamLite = isBrowserTouchDevice();
   return reactive<MirrorSettings>({
     renderer,
     runtimeRenderer: "mirror",
@@ -990,11 +989,12 @@ export function createMirrorSettings(
       ? "off"
       : (effectModeOverride(search, "particles") ?? saved.particleMode ?? seededParticleMode(quality)),
     streamFreezeSpines: false,
+    streamStillsPreference: saved.streamStillsPreference,
     streamPacing: STORED_VALIDATORS.streamPacing(params.get("pacing")) ?? saved.streamPacing ?? "fidelity",
     streamPacingFallback: false,
-    streamShaderMode: saved.streamShaderMode ?? "dynamic",
-    streamParticleMode: saved.streamParticleMode ?? "dynamic",
-    streamStaticBg: saved.streamStaticBg ?? false,
+    streamShaderMode: saved.streamShaderMode ?? (streamLite ? "static" : "dynamic"),
+    streamParticleMode: saved.streamParticleMode ?? (streamLite ? "static" : "dynamic"),
+    streamStaticBg: saved.streamStaticBg ?? streamLite,
     streamStaticBgMode: saved.streamStaticBgMode ?? "client",
     streamClientDecor: saved.streamClientDecor ?? true,
     streamClientTweens: saved.streamClientTweens ?? true,

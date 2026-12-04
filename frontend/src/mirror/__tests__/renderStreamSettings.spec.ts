@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BrowserRenderStreamDescriptor } from "@/protocol/browserEnvelope";
 
@@ -11,7 +11,6 @@ import {
   PERSISTED_SETTING_KEYS,
   readStoredMirrorSettings,
   serverSettingsPayload,
-  seedServerSettingsFromSession,
   staticBgWireValue,
   STREAM_RENDER_OVERRIDES,
   type MirrorSettingsStorage
@@ -55,6 +54,66 @@ function memoryStorage(initial: Record<string, unknown> = {}): MirrorSettingsSto
 afterEach(() => {
   Object.assign(renderStreamContext, { directView: false, hostSelfStream: false, sessionEndpoint: null, coreLoadFailed: false, stopped: null,
     coreProblem: undefined, webgl2: undefined, pageLoopback: undefined, lanOffer: null, page: undefined });
+});
+
+describe("stream lite defaults", () => {
+  function browserDevice({ userAgent, mobileHint, coarse, fine }: {
+    userAgent: string; mobileHint?: boolean; coarse: boolean; fine: boolean;
+  }) {
+    vi.stubGlobal("navigator", { userAgent, userAgentData: mobileHint === undefined ? undefined : { mobile: mobileHint } });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: (query === "(any-pointer: coarse)" && coarse) || (query === "(any-pointer: fine)" && fine)
+    }));
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    { name: "iPhone", userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", coarse: true, fine: false, lite: true },
+    { name: "iPadOS", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", coarse: true, fine: false, lite: true },
+    { name: "Android phone", userAgent: "Mozilla/5.0 (Linux; Android 15) Chrome/131.0 Mobile", mobileHint: true, coarse: true, fine: true, lite: true },
+    { name: "Android tablet", userAgent: "Mozilla/5.0 (Linux; Android 15) Chrome/131.0", mobileHint: false, coarse: true, fine: false, lite: true },
+    { name: "touch laptop", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0", mobileHint: false, coarse: true, fine: true, lite: false },
+    { name: "desktop Chrome", userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0", coarse: false, fine: true, lite: false }
+  ])("seeds the stream rows on $name", ({ lite, ...device }) => {
+    browserDevice(device);
+    const storage = memoryStorage();
+    const settings = createMirrorSettings(undefined, "", { storage });
+    const mode = lite ? "static" : "dynamic";
+    expect(settings).toMatchObject({ streamShaderMode: mode, streamParticleMode: mode, streamStaticBg: lite,
+      streamStaticBgMode: "client" });
+    expect(storage.raw()).toEqual({});
+  });
+
+  it("keeps explicit dynamic and off choices on a phone and sends static particles by default", () => {
+    browserDevice({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", coarse: false, fine: false });
+    const defaults = createMirrorSettings(undefined, "", { storage: null });
+    defaults.runtimeRenderer = "stream";
+    expect(serverSettingsPayload(defaults)).toHaveProperty("streamStaticParticles", true);
+
+    const settings = createMirrorSettings(undefined, "", { storage: memoryStorage({
+      streamShaderMode: "dynamic", streamParticleMode: "dynamic", streamStaticBg: false, streamStaticBgMode: "host"
+    }) });
+    expect(settings).toMatchObject({ streamShaderMode: "dynamic", streamParticleMode: "dynamic", streamStaticBg: false,
+      streamStaticBgMode: "host" });
+  });
+
+  it("keeps explicit static and on choices on desktop", () => {
+    browserDevice({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0", coarse: false, fine: true });
+    const settings = createMirrorSettings(undefined, "", { storage: memoryStorage({
+      streamShaderMode: "static", streamParticleMode: "static", streamStaticBg: true
+    }) });
+    expect(settings).toMatchObject({ streamShaderMode: "static", streamParticleMode: "static", streamStaticBg: true });
+  });
+
+  it("keeps URL seeds session-only and applies old-renderer effect overrides only to their own rows", () => {
+    browserDevice({ userAgent: "Mozilla/5.0 (Linux; Android 15) Mobile", coarse: true, fine: false });
+    const storage = memoryStorage({ streamPacing: "fidelity" });
+    const settings = createMirrorSettings(undefined, "?pacing=balanced&quality=minimum&shaders=off&particles=off&staticBg=off", { storage });
+    expect(settings).toMatchObject({ streamPacing: "balanced", quality: "minimum", shaderMode: "off",
+      particleMode: "off", staticBgEnabled: false, streamShaderMode: "static", streamParticleMode: "static", streamStaticBg: true });
+    expect(storage.raw()).toEqual({ streamPacing: "fidelity" });
+  });
 });
 
 describe("mirrorSettings — the renderer keys", () => {
@@ -158,7 +217,7 @@ describe("mirrorSettings — the renderer keys", () => {
     settings.runtimeRenderer = "stream";
     expect(serverSettingsPayload(settings)).toEqual({
       refreshRate: 40, freezeParticles: true, freezeSpines: true, freezeDecor: true, tweenReplay: false,
-      staticBg: false, trailDrive: true, streamFreezeSpines: false, streamStaticBg: false, streamStaticBgSource: "", streamStaticBgSourceFor: "",
+      staticBg: false, trailDrive: true, streamStaticBg: false, streamStaticBgSource: "", streamStaticBgSourceFor: "",
       streamClientDecor: true, streamClientTweens: true
     });
     expect(staticBgWireValue(settings)).toBe(false);
@@ -230,9 +289,9 @@ describe("mirrorSettings — the renderer keys", () => {
     expect(effectivePanelSetting(settings, "staticBgEnabled")).toBe(true);
     expect(effectivePanelSetting(settings, "particleMode")).toBe("static");
     expect(effectivePanelSetting(settings, "freezeSpines")).toBe(true);
-    expect(serverSettingsPayload(settings)).toEqual({ ...streamPayload, streamFreezeSpines: true, streamStaticBg: false,
+    expect(serverSettingsPayload(settings)).toEqual({ ...streamPayload, streamStaticBg: false,
       streamStaticParticles: true });
-    expect(streamPayload).toHaveProperty("streamFreezeSpines", false);
+    expect(streamPayload).not.toHaveProperty("streamFreezeSpines");
     expect(streamPayload).not.toHaveProperty("streamShaderMode");
     expect(effectivePanelSetting(settings, "shaderMode")).toBe("static");
     expect(streamPayload).not.toHaveProperty("streamStaticParticles");
@@ -246,32 +305,18 @@ describe("mirrorSettings — the renderer keys", () => {
     expect(effectivePanelSetting(settings, "freezeSpines")).toBe(true);
   });
 
-  it("re-seeds stream spine truth independently on each connection and ignores unknown values", () => {
-    const settings = createMirrorSettings(undefined, "", { storage: null });
-    expect(seedServerSettingsFromSession(settings, { streamFreezeSpines: null })).toBe(false);
-    expect(settings.streamFreezeSpines).toBe(false);
-    expect(seedServerSettingsFromSession(settings, { streamFreezeSpines: true })).toBe(true);
-    expect(settings.streamFreezeSpines).toBe(true);
-    expect(settings.freezeSpines).toBe(true);
-    expect(seedServerSettingsFromSession(settings, {})).toBe(false);
-    expect(settings.streamFreezeSpines).toBe(true);
-    expect(seedServerSettingsFromSession(settings, { freezeSpines: false, streamFreezeSpines: false })).toBe(true);
-    expect(settings.streamFreezeSpines).toBe(false);
-    expect(settings.freezeSpines).toBe(false);
-    expect(serverSettingsPayload(settings)).not.toHaveProperty("streamFreezeSpines");
-  });
-
   it("restores page opt-ins but never restores or persists stream spine freeze", () => {
-    const storage = memoryStorage({ streamFreezeSpines: true, streamParticleMode: "static", streamStaticBg: true });
+    const storage = memoryStorage({ streamFreezeSpines: true, streamStillsPreference: false,
+      streamParticleMode: "static", streamStaticBg: true });
     expect(createMirrorSettings(undefined, "", { storage }))
-      .toMatchObject({ streamFreezeSpines: false, streamParticleMode: "static", streamStaticBg: true });
-    expect(readStoredMirrorSettings(storage)).toEqual({ streamParticleMode: "static", streamStaticBg: true });
+      .toMatchObject({ streamFreezeSpines: false, streamStillsPreference: false, streamParticleMode: "static", streamStaticBg: true });
+    expect(readStoredMirrorSettings(storage)).toEqual({ streamStillsPreference: false, streamParticleMode: "static", streamStaticBg: true });
     expect(NEVER_PERSISTED_SETTING_KEYS).toContain("streamFreezeSpines");
     expect(PERSISTED_SETTING_KEYS).not.toContain("streamFreezeSpines");
     // A panel write also drops stale host-truth entries from the stored blob.
     persistMirrorSetting("streamStaticBg", false, storage);
     persistMirrorSetting("streamParticleMode", "dynamic", storage);
-    expect(storage.raw()).toEqual({ streamParticleMode: "dynamic", streamStaticBg: false });
+    expect(storage.raw()).toEqual({ streamStillsPreference: false, streamParticleMode: "dynamic", streamStaticBg: false });
     expect(createMirrorSettings(undefined, "", { storage }))
       .toMatchObject({ streamFreezeSpines: false, streamShaderMode: "dynamic", streamParticleMode: "dynamic", streamStaticBg: false });
   });

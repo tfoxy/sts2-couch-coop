@@ -527,6 +527,12 @@ listener on loopback. Explicit direct capture endpoints remain available for QA.
 To enable that direct QA mode, set `COUCHCOOP_RENDER_STREAM_DIRECT=1` before launching the host; normal viewing
 does not require it.
 
+On phones and tablets, the new renderer defaults to static shaders and particles and uses a still background
+created on your device where supported. It also asks for still character poses when you join. Desktop browsers
+start with animated effects and backgrounds and leave character animations alone. Saved choices in Settings
+override these defaults. Freeze spines is available for a hidden game, such as a browser player's own game.
+A game shown on a TV or monitor keeps its character animations.
+
 `COUCHCOOP_STREAM_AUDIO=gsw` opts streaming seats into the experimental GSW audio track; it is off by
 default. The host grants a separate audio credential to viewers of the stream renderer.
 `COUCHCOOP_AUDIO=off` takes precedence. Mirror viewers keep the existing audio lane. On the stream renderer,

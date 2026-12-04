@@ -17,7 +17,7 @@ import { renderStreamContext, sessionRenderStreamEndpoint, stopRenderStream } fr
 
 // "Use new renderer (Beta)" in the panel: the
 // checkbox is first, every row the stream does not support yet is disabled and SHOWS its forced value, the
-// supported rows stay the viewer's, nothing but `renderer` is ever written, and every unavailability reason shows.
+// supported rows stay the viewer's, and every unavailability reason shows.
 
 const latency: MirrorLatency = {
   lastMs: 20, p50: 20, p95: 30, count: 3, gameLastMs: 80, gameP50: 80, gameP95: 90, gameCount: 4
@@ -35,7 +35,7 @@ const VIEWER: Partial<MirrorSettings> = {
   uiScaling: true, backstopOcclusion: true, reproRecorder: true, tweenReplay: true, freezeParticles: true,
   freezeSpines: true, freezeDecor: true, audio: true, safeAreaPaddingEnabled: true, refreshRate: 40,
   streamPacing: "fidelity", streamPacingFallback: false,
-  streamFreezeSpines: false, streamShaderMode: "dynamic", streamParticleMode: "dynamic", streamStaticBg: false, streamStaticBgMode: "client",
+  streamFreezeSpines: false, streamStillsPreference: undefined, streamShaderMode: "dynamic", streamParticleMode: "dynamic", streamStaticBg: false, streamStaticBgMode: "client",
   latencyOverlay: true
 };
 
@@ -278,7 +278,7 @@ describe("SettingsPanel — Use new renderer (Beta)", () => {
     mountPanel();
     await wrapper!.get('[data-testid="mirror-renderer"]').setValue(true);
     await wrapper!.get('[data-testid="mirror-freeze-spines"]').setValue(true);
-    expect(mirrorSettings).toMatchObject({ streamFreezeSpines: true, streamParticleMode: "dynamic", streamStaticBg: false,
+    expect(mirrorSettings).toMatchObject({ streamFreezeSpines: true, streamStillsPreference: true, streamParticleMode: "dynamic", streamStaticBg: false,
       freezeSpines: false, particleMode: "off", staticBgEnabled: false });
     await wrapper!.get('[data-testid="mirror-particle-mode"]').setValue("static");
     expect(mirrorSettings).toMatchObject({ streamFreezeSpines: true, streamParticleMode: "static", streamStaticBg: false,
@@ -287,7 +287,7 @@ describe("SettingsPanel — Use new renderer (Beta)", () => {
     expect(mirrorSettings).toMatchObject({ streamFreezeSpines: true, streamParticleMode: "static", streamStaticBg: true,
       freezeSpines: false, particleMode: "off", staticBgEnabled: false });
     expect(JSON.parse(localStorage.getItem(MIRROR_SETTINGS_STORAGE_KEY) ?? "{}"))
-      .toEqual({ renderer: "stream", streamParticleMode: "static", streamStaticBg: true });
+      .toEqual({ renderer: "stream", streamStillsPreference: true, streamParticleMode: "static", streamStaticBg: true });
     expect(el("mirror-freeze-particles").disabled).toBe(true);
 
     await wrapper!.get('[data-testid="mirror-renderer"]').setValue(false);
