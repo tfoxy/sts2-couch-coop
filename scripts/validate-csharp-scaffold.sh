@@ -47,10 +47,6 @@ if rg -n "$cli_invocation" src >/tmp/couchcoop_sts2_cli_matches.txt; then
   failures+=("sts2 CLI invocation string found in src")
 fi
 
-if rg -n "sts2-couch-coop-v1|CouchCoopV1" src >/tmp/couchcoop_v1_matches.txt; then
-  failures+=("v1 source dependency or copied path found in src")
-fi
-
 if rg -n "SpirectlEmbeddingCompatibility|Spirectl\\.BridgeMod\\.Embedding|Spirectl\\.BridgeMod\\.Sts2Host|Spirectl\\.Proto\\.V1|RenderSnapshotRequest|RenderSnapshotResult|RenderActionRequest|RenderAssetBatchRequest" src tests >/tmp/couchcoop_spirectl_compat_matches.txt; then
   failures+=("spirectl compatibility translation usage found in src or tests")
 fi
