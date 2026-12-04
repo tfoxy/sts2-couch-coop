@@ -89,6 +89,9 @@ class GenDshConfigTest(unittest.TestCase):
             self.assertEqual(g.main(["gen-dsh-config.py", str(self.repo)]), 0)
             combined = output.read_text()
 
+        self.assertIn("\n# AGENTS.override.md: absent\n", public)
+        self.assertIn("\n# AGENTS.override.md: present\n", combined)
+        self.assertIn(f"\n# dsh preset: {preset.resolve()}\n", combined)
         self.assertNotIn("\n- id: preset-standard\n", public)
         self.assertEqual(public.count("- AGENTS.md"), 2)
         self.assertEqual(public.count("- CLAUDE.md"), 2)
@@ -97,6 +100,18 @@ class GenDshConfigTest(unittest.TestCase):
         self.assertEqual(combined.count("maxBytes: 65536"), 3)
         self.assertNotIn("- AGENTS.md", combined)
         self.assertNotIn("- CLAUDE.md", combined)
+
+    def test_header_markers_without_preset(self) -> None:
+        (self.repo / "AGENTS.override.md").write_text("# Combined rules\n")
+        output = self.repo / ".dsh" / "profile.patch.yml"
+        missing = self.root / "missing.patch.yml"
+        with patch.dict(g.os.environ, {"HOME": str(self.home), "DSH_PRESET_FILE": str(missing)}):
+            self.assertEqual(g.main(["gen-dsh-config.py", str(self.repo)]), 0)
+        text = output.read_text()
+        # The marker records what the generator saw, so a missing preset cannot make the hooks
+        # regenerate on every run.
+        self.assertIn("\n# AGENTS.override.md: present\n", text)
+        self.assertNotIn("# dsh preset:", text)
 
     def test_mcp_precedence_and_values(self) -> None:
         (self.home / ".claude.json").write_text(

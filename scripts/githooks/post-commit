@@ -11,4 +11,19 @@ if [ "${0##*/}" = post-rewrite ] && [ ! -t 0 ]; then
   cat >/dev/null
 fi
 bash "$root/scripts/gen-agents-override.sh" "$root" "${common%/*}" </dev/null
+
+# The DSH overlay picks its instruction files by whether the override exists. Regenerate it only when
+# that no longer matches the header marker, and only where the installer already wrote one.
+patch="$root/.dsh/profile.patch.yml"
+if [ -f "$patch" ] && [ -f "$root/scripts/gen-dsh-config.py" ]; then
+  want=absent
+  [ -f "$root/AGENTS.override.md" ] && want=present
+  if ! grep -qxF "# AGENTS.override.md: $want" "$patch"; then
+    preset="$(sed -n 's/^# dsh preset: //p' "$patch")"
+    if [ -z "${DSH_PRESET_FILE:-}" ] && [ -n "$preset" ] && [ -f "$preset" ]; then
+      export DSH_PRESET_FILE="$preset"
+    fi
+    python3 "$root/scripts/gen-dsh-config.py" "$root" </dev/null
+  fi
+fi
 exit 0
