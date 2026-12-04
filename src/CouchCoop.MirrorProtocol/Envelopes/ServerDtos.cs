@@ -72,11 +72,13 @@ public sealed record BrowserAssignmentNotice(
     string? ScreenTitle = null);
 
 // Echo reply to a client `{type:"ping", t0}` latency probe. `T0` is echoed verbatim so the client computes RTT.
-// `MainThread` is echoed for the "game end-to-end" probe (answered from the game main thread); omitted otherwise.
+// `MainThread` is echoed for the "game end-to-end" probe (answered from the game main thread).
+// `SeatMonoUs` carries the seat's monotonic clock only while input-to-screen measurement is enabled.
 public sealed record BrowserPongEnvelope(
     string Type,
     double T0,
-    bool? MainThread = null);
+    bool? MainThread = null,
+    long? SeatMonoUs = null);
 
 /// <summary>
 /// Host → browser JOIN PROGRESS, sent roughly once a second while a `join` request is still being resolved, and

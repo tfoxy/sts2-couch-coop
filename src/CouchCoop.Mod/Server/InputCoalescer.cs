@@ -1,4 +1,5 @@
 using CouchCoop.Mod.Protocol;
+using CouchCoop.Mod.Diagnostics;
 
 namespace CouchCoop.Mod.Server;
 
@@ -20,22 +21,25 @@ internal sealed class InputCoalescer
     // hands the game thread a message it would only truncate anyway.
     internal const int MaxWheelCount = 20;
 
-    public bool Enqueue(BrowserInputRequestEnvelope input)
+    public bool Enqueue(BrowserInputRequestEnvelope input, SeatLatProbe? probe = null)
     {
         if (IsHover(input) && _queue.Last is { } tail && IsHover(tail.Value)
             && tail.Value.PresentationEpoch == input.PresentationEpoch && tail.Value.AccessGeneration == input.AccessGeneration && tail.Value.WatchEpoch == input.WatchEpoch)
         {
+            probe?.Enqueued(input, tail.Value);
             tail.Value = input;
             return false;
         }
         else if (_queue.Last is { } wheelTail && TryMergeWheel(wheelTail.Value, input, out var merged))
         {
+            probe?.Enqueued(input, wheelTail.Value);
             wheelTail.Value = merged;
             return false;
         }
         else
         {
             _queue.AddLast(input);
+            probe?.Enqueued(input);
             return true;
         }
     }
@@ -110,13 +114,14 @@ internal sealed class BoundedInputQueue(int capacity = 256)
     private readonly InputCoalescer _queue = new();
     private readonly SemaphoreSlim _capacity = new(capacity, capacity);
 
-    public async Task EnqueueAsync(BrowserInputRequestEnvelope input, CancellationToken cancellationToken)
+    public async Task EnqueueAsync(
+        BrowserInputRequestEnvelope input, CancellationToken cancellationToken, SeatLatProbe? probe = null)
     {
         lock (_gate)
         {
             if (_queue.WouldCoalesce(input))
             {
-                _queue.Enqueue(input);
+                _queue.Enqueue(input, probe);
                 return;
             }
         }
@@ -124,7 +129,7 @@ internal sealed class BoundedInputQueue(int capacity = 256)
         await _capacity.WaitAsync(cancellationToken).ConfigureAwait(false);
         lock (_gate)
         {
-            if (!_queue.Enqueue(input)) _capacity.Release();
+            if (!_queue.Enqueue(input, probe)) _capacity.Release();
         }
     }
 

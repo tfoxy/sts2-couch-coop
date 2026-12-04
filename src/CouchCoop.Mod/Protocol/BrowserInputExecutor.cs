@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using CouchCoop.Mod.Runtime;
+using CouchCoop.Mod.Diagnostics;
 using CouchCoop.Mod.Session;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.HostUi;
@@ -35,6 +36,17 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
     }
 
     public BrowserActionResultEnvelope? Execute(BrowserInputRequestEnvelope request)
+        => Execute(request, SeatLatProbe.Current);
+
+    internal BrowserActionResultEnvelope? Execute(BrowserInputRequestEnvelope request, SeatLatProbe? probe)
+    {
+        if (probe is null || request.RequestId is not { Length: > 0 } id) return ExecuteCore(request, null);
+        probe.MainStart(id);
+        try { return ExecuteCore(request, probe); }
+        finally { probe.ExecDone(id); }
+    }
+
+    private BrowserActionResultEnvelope? ExecuteCore(BrowserInputRequestEnvelope request, SeatLatProbe? probe)
     {
         // Any input (hover/click/key/pad) counts as activity — resumes a headless client's idle-suspended spine +
         // particle simulation. Cheap Volatile write; a no-op reader on the host.
@@ -80,6 +92,7 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
         EmbeddableActionResult result;
         try
         {
+            probe?.BeginDelivery(action);
             result = _actions.ExecuteAction(action);
         }
         catch (Exception ex)
@@ -87,6 +100,7 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
             FailureLog.Write("input-failed", $"input failed: {ex}");
             return Error(requestId, BrowserActionErrorCodes.InternalFailure, "The game could not apply the input.");
         }
+        finally { probe?.EndDelivery(); }
 
         // Match the queue's hover classification: continuous pointer motion needs no acknowledgement.
         if (result.Success) return request.Kind == BrowserInputKinds.Hover

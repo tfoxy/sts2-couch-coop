@@ -215,6 +215,12 @@ if (args is ["root-window", ..])
     return;
 }
 
+if (args is ["lat-probe", ..])
+{
+    await SeatLatProbeTests.RunAsync();
+    return;
+}
+
 if (args is ["headless-input", ..])
 {
     HeadlessJoypadInputMapIsolationTests.Run();
@@ -1228,6 +1234,7 @@ SpineBakeMetricsTests.Run();
 GeoclipBakeMetricsTests.Run();
 SceneOrderDiffTests.Run();
 InputCoalescerTests.Run();
+await SeatLatProbeTests.RunAsync();
 await NetworkHardeningTests.RunAsync();
 // WS4 macOS: the "listener is up, nothing has ever connected" observation — the only signal a host has when
 // the macOS Local Network permission or the application firewall is silently eating inbound connections.

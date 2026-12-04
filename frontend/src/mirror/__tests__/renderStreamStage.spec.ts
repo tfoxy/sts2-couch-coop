@@ -532,6 +532,7 @@ describe("RenderStreamStage", () => {
     expect(options.canvas.width).toBe(1920);
     expect(options.canvas.height).toBe(1080);
     expect((options.extensions ?? []).map((e) => e.id)).toEqual(["couchcoop.decor"]);
+    expect(options).not.toHaveProperty("pacingObserver");
     expect(options.endpoint).toEqual(endpoint);
     expect(options.core).toEqual(core);
     expect(options.carrier).toBe("auto");

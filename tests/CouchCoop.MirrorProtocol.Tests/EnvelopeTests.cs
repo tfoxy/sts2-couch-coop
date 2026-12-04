@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using CouchCoop.MirrorProtocol.Envelopes;
 
 namespace CouchCoop.MirrorProtocol.Tests;
@@ -19,6 +20,23 @@ internal static class EnvelopeTests
         StreamStaticBackgroundReadyRoundTrips();
         StreamStaticParticlesRoundTrips();
         StreamClientSettingsRoundTrip();
+        PongSeatClockIsOptional();
+    }
+
+    private static void PongSeatClockIsOptional()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        };
+        const string oldWire = """{"type":"pong","t0":12.5}""";
+        var oldPong = JsonSerializer.Deserialize<BrowserPongEnvelope>(oldWire, options)!;
+        Check.Equal(oldPong.SeatMonoUs, null, "legacy pong has no seat clock");
+        Check.Equal(JsonSerializer.Serialize(oldPong, options), oldWire, "omitted clock keeps legacy pong bytes");
+        var stamped = oldPong with { SeatMonoUs = 12345678910 };
+        var json = JsonSerializer.Serialize(stamped, options);
+        Check.Equal(json, """{"type":"pong","t0":12.5,"seatMonoUs":12345678910}""", "clock is a camel-case integer");
+        Check.Equal(JsonSerializer.Deserialize<BrowserPongEnvelope>(json, options), stamped, "stamped pong round trips");
     }
 
     private static void ParsesAFullSessionEnvelope()

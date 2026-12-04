@@ -25,6 +25,7 @@ import { publishAtlasManifest } from "@/mirror/imagePrefetch";
 import { reproRecorder } from "@/mirror/reproRecorder";
 import { sceneAblation } from "@/mirror/sceneAblation";
 import { emitWarmAckTrace, warmAckTraceEnabled } from "@/mirror/warmAckTrace";
+import { latInput, pageLatProbe, type LatInput } from "@/mirror/latProbe";
 import { wirePhase, wirePhaseFlushTail } from "@/mirror/wirePhaseTrace";
 import { publishAssetVersion } from "@/join/assetVersion";
 import { hostWebSocketCtor } from "@/tunnel/hostTunnel";
@@ -54,6 +55,8 @@ let nextWarmTraceClientId = 0;
 // comma-separated `modifiers`, `pressed`: down/up, omitted = a tap). Mirrors the host's BrowserInputRequestEnvelope
 // (which still ALSO accepts `elementId`/offset for the spirectl CLI — the mirror client just never sends them).
 export interface MirrorInputMessage {
+  // The stage and app forward this symbol through their spreads. JSON omits it from the wire.
+  [latInput]?: LatInput;
   // `pad` is the BROWSER GAMEPAD leg (keyPadInput.ts): a device-neutral controller token in `input` plus the
   // `pressed` edge, and nothing else — no coordinate, because a pad press is not a place on the stage. The host
   // names the game's own abstract controller input from the token, so the seat enters native controller mode.
@@ -220,6 +223,7 @@ export interface MirrorClient {
   session: BrowserSessionEnvelope | null;
   // Send an upstream input message (no-op when the socket isn't open). This client ignores input results.
   sendInput(message: MirrorInputMessage): void;
+  requestClockSamples?(n: number): number;
   // Send a SEMANTIC action (`{type:"action"}`). The mirror drives gameplay with REAL INPUT, not semantic
   // actions; this channel is for the narrow cases the
   // maintainer has signed off — map travel (`select-map-node`, which also carries the run-global vote a synthetic
@@ -435,6 +439,10 @@ export function connectMirrorClient(options: {
   // Cleared in exact lockstep with `joinPending` — the two answer the same question from different angles.
   let joinRequestId: string | null = null;
   let inputSequence = 0;
+  const inputRequestPrefix = pageLatProbe
+    ? `input:${crypto.getRandomValues(new Uint32Array(4)).join("-")}:`
+    : "input:";
+  const clockSamples = pageLatProbe ? new Map<number, number>() : undefined;
   let settingsSequence = 0;
   let actionSequence = 0;
   // How many scene deltas have been APPLIED since the last `scene-ack` left this client — the flow-control
@@ -465,7 +473,7 @@ export function connectMirrorClient(options: {
 
   // A suspended phone may resume with an OPEN socket that never produces close/error. Validate the round trip
   // once when the page returns or the network comes back; ordinary connected time adds no recurring probe.
-  // Negative echo tokens cannot collide with the optional latency probe's performance.now() timestamps.
+  // Negative echo tokens cannot collide with RTT timestamps or clock-sample tokens.
   function checkConnectionAfterWake(): void {
     if (closed || client.status !== "connected" || wakeDocument?.visibilityState === "hidden") return;
     if (socket.readyState !== WebSocketCtor.OPEN) {
@@ -566,6 +574,28 @@ export function connectMirrorClient(options: {
     }
   }
 
+  if (clockSamples) {
+    let nextClockToken = 2 ** 48;
+    client.requestClockSamples = (n) => {
+      if (socket.readyState !== WebSocketCtor.OPEN || !Number.isFinite(n)) return 0;
+      let sent = 0;
+      const limit = Math.min(Math.floor(n), 256 - clockSamples.size);
+      while (sent < limit) {
+        const tSend = performance.now();
+        // Reserve tokens above the page clock to keep this burst separate from the RTT panel.
+        const token = nextClockToken++;
+        try {
+          socket.send(JSON.stringify({ type: "ping", t0: token }));
+        } catch {
+          break;
+        }
+        clockSamples.set(token, tSend);
+        sent += 1;
+      }
+      return sent;
+    };
+  }
+
   function sendPing(): void {
     sendProbe(networkBucket, false);
     sendProbe(gameBucket, true);
@@ -625,7 +655,12 @@ export function connectMirrorClient(options: {
     }
     inputSequence += 1;
     try {
-      socket.send(JSON.stringify({ type: "input", requestId: `input:${inputSequence}`, ...message }));
+      const requestId = `${inputRequestPrefix}${inputSequence}`;
+      const payload = JSON.stringify({ type: "input", requestId, ...message });
+      const probe = pageLatProbe && message[latInput];
+      const sendMs = probe ? performance.now() : 0;
+      socket.send(payload);
+      if (probe) probe.stream.sent(requestId, probe, sendMs);
     } catch {
       // A racing close between the readyState check and send — drop it; input is best-effort.
     }
@@ -878,6 +913,7 @@ export function connectMirrorClient(options: {
 
   socket.addEventListener("message", (event) => {
     if (closed) return;
+    const clockRecvMs = clockSamples?.size ? performance.now() : 0;
     const data = String((event as MessageEvent).data);
     // REPRO RECORDER — the INCOMING tap, deliberately the first statement after the string coercion: ABOVE the
     // JSON.parse (a malformed frame is evidence too) and ABOVE the `watching` gate below, so the stragglers a
@@ -903,6 +939,14 @@ export function connectMirrorClient(options: {
     if (raw && typeof raw === "object" && (raw as { type?: unknown }).type === "pong") {
       const t0 = (raw as { t0?: unknown }).t0;
       if (typeof t0 === "number") {
+        const tSend = clockSamples?.get(t0);
+        if (tSend !== undefined && clockSamples?.delete(t0)) {
+          const seatMonoUs = (raw as { seatMonoUs?: unknown }).seatMonoUs;
+          if (typeof seatMonoUs === "number" && Number.isFinite(seatMonoUs)) {
+            pageLatProbe?.recordClock({ t_send: tSend, t_recv: clockRecvMs, seatMonoUs });
+          }
+          return;
+        }
         const mainThread = (raw as { mainThread?: unknown }).mainThread === true;
         if (t0 < 0) {
           if (!mainThread && t0 === wakeToken) cancelWakeProbe();

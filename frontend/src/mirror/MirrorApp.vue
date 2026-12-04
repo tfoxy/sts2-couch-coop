@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pageLatProbe } from "@/mirror/latProbe";
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch, type Component } from "vue";
 import { translate as t } from "@/i18n";
 
@@ -960,6 +961,8 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
 }
 
 activeClient = makeClient();
+const sendLatClockSamples = pageLatProbe && ((n: number) => activeClient.requestClockSamples?.(n) ?? 0);
+if (pageLatProbe) pageLatProbe.sendClockSamples = sendLatClockSamples;
 mirrorState.value = activeClient.state;
 status.value = activeClient.status;
 revision.value = activeClient.state.revision;
@@ -1951,6 +1954,7 @@ if (typeof window !== "undefined") {
 }
 
 onBeforeUnmount(() => {
+  if (pageLatProbe && pageLatProbe.sendClockSamples === sendLatClockSamples) pageLatProbe.sendClockSamples = undefined;
   stopAudioEngine();
   if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onAudioVisibilityChange);
   // Closing a socket can synchronously notify a disconnect; teardown must not start another connection.

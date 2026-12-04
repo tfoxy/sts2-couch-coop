@@ -31,7 +31,7 @@ import { naturalSize, textureSizeVersion } from "@/mirror/textureCache";
 const props = defineProps<{
   /** A stream owns its confirm state and input; the node mirror uses the defaults. */
   state?: { readonly targetId: string | number | null; readonly belowOverlay: boolean };
-  commit?: () => void;
+  commit?: (event: PointerEvent) => void;
 }>();
 const buttonState = computed(() => props.state ?? confirmTap);
 
@@ -224,12 +224,12 @@ function onDown(): void {
   pressed.value = true;
 }
 
-function onUp(): void {
+function onUp(event: PointerEvent): void {
   if (!pressed.value) {
     return;
   }
   pressed.value = false;
-  if (props.commit) props.commit();
+  if (props.commit) props.commit(event);
   else commitConfirmTap();
 }
 

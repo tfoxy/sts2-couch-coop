@@ -1,3 +1,4 @@
+using CouchCoop.Mod.Diagnostics;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
@@ -1010,6 +1011,8 @@ public sealed class CouchCoopWebSocketConnection
             // Parse the occupied UTF-8 memory directly. The document is disposed before this pooled array is
             // reused or returned, including every continue and exception path below.
             string? inboundRequestId = null;
+            var latProbe = SeatLatProbe.Current;
+            var receivedUs = latProbe is null ? 0 : SeatLatProbe.MonoUs();
             try
             {
                 using var document = JsonDocument.Parse(buffer.AsMemory(0, messageLength));
@@ -1207,7 +1210,7 @@ public sealed class CouchCoopWebSocketConnection
                     }
                     else
                     {
-                        await SendBytesAsync(Encoding.UTF8.GetBytes(BrowserJson.Serialize(new BrowserPongEnvelope("pong", t0)))).ConfigureAwait(false);
+                        await SendPongAsync(t0).ConfigureAwait(false);
                     }
 
                     continue;
@@ -1295,6 +1298,7 @@ public sealed class CouchCoopWebSocketConnection
                         continue;
                     }
 
+                    latProbe?.Received(inboundRequestId, receivedUs);
                     var input = document.Deserialize<BrowserInputRequestEnvelope>(BrowserJson.Options);
                     if (input is null)
                     {
@@ -1647,9 +1651,12 @@ public sealed class CouchCoopWebSocketConnection
             // Timed out — answer anyway; the measured RTT will simply be large.
         }
 
-        await SendBytesAsync(Encoding.UTF8.GetBytes(BrowserJson.Serialize(
-            new BrowserPongEnvelope("pong", t0, true)))).ConfigureAwait(false);
+        await SendPongAsync(t0, true).ConfigureAwait(false);
     }
+
+    private Task SendPongAsync(double t0, bool? mainThread = null)
+        => SendBytesAsync(Encoding.UTF8.GetBytes(BrowserJson.Serialize(
+            new BrowserPongEnvelope("pong", t0, mainThread, SeatLatProbe.Enabled ? SeatLatProbe.MonoUs() : null))));
 
     // One join-progress frame, serialized exactly like the pong above (BrowserJson: web camelCase, nulls omitted)
     // and pushed through the same send gate, so it interleaves safely with the join's own reply.
@@ -1763,7 +1770,7 @@ public sealed class CouchCoopWebSocketConnection
             return;
         }
         input = input with { AccessGeneration = access.Generation, WatchEpoch = Interlocked.Read(ref _watchEpoch) };
-        await _inputQueue.EnqueueAsync(input, cancellationToken).ConfigureAwait(false);
+        await _inputQueue.EnqueueAsync(input, cancellationToken, SeatLatProbe.Current).ConfigureAwait(false);
         lock (_inputLock)
         {
             if (_inputPumpRunning)
@@ -1801,6 +1808,7 @@ public sealed class CouchCoopWebSocketConnection
 
             try
             {
+                SeatLatProbe.Current?.DrainStart(input.RequestId);
                 // The slow part (game-thread injection) runs here, OFF the receive loop. Discrete successes
                 // and injection failures receive an input-result; successful hovers and dropped work stay silent.
                 if (!ConnectionInputAvailability.IsAvailable) continue;

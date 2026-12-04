@@ -57,6 +57,7 @@ import {
   type PointerStageLike
 } from "@scenewire/input/pointer";
 
+import { latInput, LatPointerSamples, type LatStreamProbe } from "@/mirror/latProbe";
 import type { MirrorInputMessage } from "@/mirror/mirrorClient";
 import type { ConfirmTapController } from "@/stream-ext/confirmTap";
 import type { HeldCardController } from "@/stream-ext/heldCard";
@@ -83,6 +84,7 @@ export interface StreamInputOptions {
   /** The live client (recreated on reconnect); null before it is mounted or after dispose. */
   getClient: () => StreamInputClient | null;
   send: (message: MirrorInputMessage) => void;
+  latProbe?: LatStreamProbe;
   /** TAP TO FOCUS (read live, so a settings flip takes effect mid-session): two-step play on touch. */
   tapToFocus?: () => boolean;
   /** Shared widget policy over the stream's item metadata. Unclassified hits click immediately. */
@@ -111,7 +113,7 @@ export interface StreamInputOptions {
 export interface StreamInput {
   dispose(): void;
   /** CONFIRM TAP: commit the focused widget (a left click at the focus coordinate). No-op with no button up. */
-  commitConfirm(): void;
+  commitConfirm(event?: PointerEvent): void;
 }
 
 /** A re-tap of the armed item within this long is a finger-bounce, swallowed (the old mirror's debounce). */
@@ -170,7 +172,24 @@ interface TouchState {
 }
 
 export function createStreamInput(options: StreamInputOptions): StreamInput {
-  const { stage, getClient, send, tapToFocus, heldCard, confirmTap } = options;
+  const { stage, getClient, send: upstream, tapToFocus, heldCard, confirmTap, latProbe } = options;
+  const samples = latProbe && new LatPointerSamples();
+  let confirmItem: number | null = null;
+  const send = latProbe && samples ? (message: MirrorInputMessage) => {
+    const gameX = message.coordX!;
+    const gameY = message.coordY!;
+    const mapped = samples.at(gameX, gameY);
+    const kind = message.kind === "hover" ? "hover"
+      : message.button === "wheel-up" || message.button === "wheel-down" ? "wheel"
+      : message.pressed === true ? "press" : message.pressed === false ? "release" : "click";
+    message[latInput] = {
+      stream: latProbe, kind, gameX, gameY,
+      sample: kind === "hover" ? samples.hoverSample(mapped) : samples.current ?? mapped?.sample ?? null,
+      item: kind === "hover" ? mapped?.item ?? null : confirmItem ?? mapped?.item ?? null
+    };
+    if (message.button === "left" && message.pressed !== undefined) samples.leftButtonHeld = message.pressed;
+    upstream(message);
+  } : upstream;
   const raiseHeldCard = options.raiseHeldCard ?? (() => true);
   const unfocusOnRelease = options.unfocusOnRelease ?? (() => true);
   const confirmTapEnabled = options.confirmTapEnabled ?? (() => false);
@@ -201,10 +220,10 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
 
   function lookup(clientX: number, clientY: number): StreamGamePoint | null {
     const client = getClient();
-    if (turnDepth === 0) return client?.clientToGame(clientX, clientY) ?? null;
-    if (memo !== null && memo.client === client && memo.x === clientX && memo.y === clientY) return memo.game;
+    if (turnDepth !== 0 && memo !== null && memo.client === client && memo.x === clientX && memo.y === clientY) return memo.game;
     const game = client?.clientToGame(clientX, clientY) ?? null;
-    memo = { client, x: clientX, y: clientY, game };
+    if (samples && game) samples.map(clientX, clientY, game.point.x, game.point.y, game.item);
+    if (turnDepth !== 0) memo = { client, x: clientX, y: clientY, game };
     return game;
   }
 
@@ -375,19 +394,25 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   }
 
   function wrap(type: string, listener: Listener): Listener {
-    if (type.startsWith("pointer") || type === "lostpointercapture") {
-      return (raw) => {
-        if (disposed) return;
-        const event = view(raw as PointerEvent);
-        turn(() => {
-          noteDelivered(event);
-          listener(event);
-        });
-      };
-    }
+    const pointer = type.startsWith("pointer") || type === "lostpointercapture";
+    const handle: Listener = pointer
+      ? (raw) => {
+          if (disposed) return;
+          const event = view(raw as PointerEvent);
+          turn(() => {
+            noteDelivered(event);
+            listener(event);
+          });
+        }
+      : (raw) => {
+          if (disposed) return;
+          turn(() => listener(raw));
+        };
+    if (!samples || (!pointer && type !== "wheel")) return handle;
     return (raw) => {
-      if (disposed) return;
-      turn(() => listener(raw));
+      const previous = samples.enter(raw as PointerEvent);
+      try { handle(raw); }
+      finally { samples.current = previous; }
     };
   }
 
@@ -671,29 +696,42 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
     event.preventDefault();
     const pointerType = (event as Partial<PointerEvent>).pointerType;
     if (event.button === 2 || pointerType === "touch" || pointerType === "pen" || touchesDown.size > 0) return;
-    turn(() => {
-      const game = lookup(event.clientX, event.clientY);
-      if (game === null) return;
-      const at: InputVec2 = [game.point.x, game.point.y];
-      inClickScope(() => capture.click(MouseButton.RIGHT, at, [event.clientX, event.clientY]));
-    });
+    const previous = samples?.enter(event) ?? null;
+    try {
+      turn(() => {
+        const game = lookup(event.clientX, event.clientY);
+        if (game === null) return;
+        const at: InputVec2 = [game.point.x, game.point.y];
+        inClickScope(() => capture.click(MouseButton.RIGHT, at, [event.clientX, event.clientY]));
+      });
+    } finally {
+      if (samples) samples.current = previous;
+    }
   }
   stage.addEventListener("contextmenu", onContextMenu);
 
-  function commitConfirm(): void {
+  function commitConfirm(event?: PointerEvent): void {
     const at = confirmCoord;
     const client = confirmClient;
     if (at === null || disposed) return;
     confirmCoord = null;
     confirmClient = null;
     removalArm = null;
+    const item = samples ? confirmTap?.state.targetId ?? null : null;
     if (confirmTap?.commit() === false) return;
     // The client point names the widget the focus tap was on, so the commit reaches it even if it moved since.
-    turn(() =>
-      inClickScope(() =>
-        client === null ? capture.click(MouseButton.LEFT, at) : capture.click(MouseButton.LEFT, at, client)
-      )
-    );
+    const previous = event ? samples?.enter(event) ?? null : null;
+    confirmItem = item;
+    try {
+      turn(() =>
+        inClickScope(() =>
+          client === null ? capture.click(MouseButton.LEFT, at) : capture.click(MouseButton.LEFT, at, client)
+        )
+      );
+    } finally {
+      confirmItem = null;
+      if (samples && event) samples.current = previous;
+    }
   }
 
   return {

@@ -1,6 +1,7 @@
 using CouchCoop.Mod.Localization;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Contracts;
+using CouchCoop.Mod.Diagnostics;
 using CouchCoop.Mod.Patches;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
@@ -405,6 +406,8 @@ public static class CouchCoopMod
             if (IsHeadlessClient) Session.HeadlessConnectionReporter.Initialize(
                 _runtime,
                 reason => HeadlessDisconnectExitPatch.RequestExit(reason));
+            if (SeatLatProbe.Enabled)
+                GameDeferred.Post(() => TryFeature("latency-probe", SeatLatProbe.Install));
             TryFeature("host-ui-services", () => StartHostUiServices(_runtime));
             TryFeature("spine-prerender", () => StartSpinePrerenderIfRequested(_runtime));
             TryFeature("geoclip-prerender", () => StartGeoclipPrerenderIfRequested(_runtime));

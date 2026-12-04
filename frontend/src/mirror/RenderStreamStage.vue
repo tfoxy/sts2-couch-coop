@@ -51,6 +51,7 @@ import { mirrorSettings } from "@/mirror/mirrorSettings";
 import { streamChromeGeometry } from "@/mirror/streamChrome";
 import { RENDER_STREAM_HIDDEN_DISPOSE_MS, streamProtocolFor } from "@/mirror/renderStreamAvailability";
 import { createKeyPadInput, type KeyPadInput } from "@/mirror/keyPadInput";
+import { pageLatProbe, type LatStreamProbe } from "@/mirror/latProbe";
 import { createStreamInput, type StreamInput } from "@/mirror/streamInput";
 import { buildStreamExtensions } from "@/stream-ext/extensions";
 import type { ConfirmTapController } from "@/stream-ext/confirmTap";
@@ -126,6 +127,7 @@ const carrier = ref<RenderStreamStats["carrier"]>(null);
 const pacing = ref<RenderStreamStats["pacing"]>(null);
 const pacingFallback = ref(false);
 let client: RenderStreamClient | null = null;
+let streamProbe: LatStreamProbe | undefined;
 // INP2: the pointer channel, created/disposed alongside the client (the canvas is re-keyed per client generation, so a
 // fresh client gets a fresh capture on the fresh canvas), and recreated on a new access generation like the pair
 // below. `streamInputEpoch` retires a replaced channel's sends the same way `keyPadEpoch` does.
@@ -239,8 +241,8 @@ const handRaiseStageStyle = computed(() => pictureStageStyle.value && ({
   filter: handCovered.value ? "brightness(0.15)" : undefined
 }));
 
-function commitConfirm(): void {
-  streamInput?.commitConfirm();
+function commitConfirm(event: PointerEvent): void {
+  streamInput?.commitConfirm(event);
 }
 
 function syncPacingStats(): void {
@@ -364,6 +366,7 @@ function mountClient(): void {
   confirmController.value = built.confirmTap;
   const create = props.createClient ?? createRenderStreamClient;
   const protocol = streamProtocolFor(props.endpoint.protocol, mirrorSettings.streamClientTweens);
+  streamProbe = pageLatProbe?.stream();
   try {
     client = create({
       canvas,
@@ -375,7 +378,8 @@ function mountClient(): void {
       ...(protocol >= 21
         ? { loadingPlaceholder: "preview" as const, loadingPreview: { page: 64 as const, region: 32 as const } }
         : { loadingPlaceholder: "none" as const }),
-      extensions: built.extensions,
+      extensions: streamProbe ? [...built.extensions, streamProbe.extension] : built.extensions,
+      ...(streamProbe ? { pacingObserver: streamProbe.observer } : undefined),
       pacing: mirrorSettings.streamPacing,
       staticShaders: mirrorSettings.streamShaderMode === "static",
       // Damage-limited redraw is exact; it pays on a weak GPU once shader time is pinned, so it follows
@@ -419,6 +423,7 @@ function attachStreamInput(): void {
   const presentationEpoch = props.presentationEpoch;
   streamInput = createStreamInput({
     stage: canvas,
+    latProbe: streamProbe,
     getClient: () => client,
     send: (message) => {
       if (epoch === streamInputEpoch) props.sendInput?.({ ...message,
@@ -484,6 +489,7 @@ function disposeClient(): void {
   mirrorSettings.streamPacingFallback = false;
   const current = client;
   client = null;
+  streamProbe = undefined;
   if (current) {
     emit("frame-reset");
     canvasGeneration.value += 1;
