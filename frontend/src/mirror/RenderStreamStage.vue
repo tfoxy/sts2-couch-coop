@@ -439,8 +439,18 @@ function attachStreamInput(): void {
     confirmButtonReady,
     ...(inputModules?.pointerTargets
       ? { resolveTarget: targetResolver(inputModules.pointerTargets) }
-      : {})
+      : {}),
+    ...(moveFlushFromUrl() === "event" ? { moveFlush: "event" as const } : {})
   });
+}
+
+// Latency experiment switch: `?moveFlush=event` sends pointer motion at the end of its input event.
+function moveFlushFromUrl(): "frame" | "event" {
+  try {
+    return new URLSearchParams(window.location.search).get("moveFlush") === "event" ? "event" : "frame";
+  } catch {
+    return "frame";
+  }
 }
 
 function detachStreamInput(silent: boolean): void {

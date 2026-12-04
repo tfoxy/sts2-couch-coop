@@ -108,6 +108,34 @@ export interface StreamInputOptions {
    * climb, over the live client). Given, hover/click messages carry that node; absent, they are coordinate-only.
    */
   resolveTarget?: (clientX: number, clientY: number) => ReturnType<PointerTargetResolver>;
+  /**
+   * When pointer motion (hover and drag samples) leaves for the seat. "frame" (default) batches it to the next
+   * animation frame, as Scenewire's capture does. "event" sends the newest sample at the end of the input event
+   * that produced it (a microtask), so a move does not wait for the page's next frame.
+   */
+  moveFlush?: "frame" | "event";
+}
+
+/** A capture scheduler that runs its callback at the end of the current task instead of the next frame. */
+export function endOfEventScheduler(clock: () => number): {
+  requestAnimationFrame: (callback: (time: number) => void) => number;
+  cancelAnimationFrame: (handle: number) => void;
+} {
+  let next = 0;
+  const live = new Set<number>();
+  return {
+    requestAnimationFrame(callback) {
+      const handle = ++next;
+      live.add(handle);
+      queueMicrotask(() => {
+        if (live.delete(handle)) callback(clock());
+      });
+      return handle;
+    },
+    cancelAnimationFrame(handle) {
+      live.delete(handle);
+    }
+  };
 }
 
 export interface StreamInput {
@@ -661,6 +689,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       intercept,
       onGesture
     },
+    ...(options.moveFlush === "event" ? endOfEventScheduler(clock) : {}),
     now: clock
   });
 

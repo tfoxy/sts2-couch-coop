@@ -93,6 +93,7 @@ function makeInput(options: {
   confirmTapEnabled?: () => boolean;
   confirmButtonReady?: () => boolean;
   resolveTarget?: StreamInputOptions["resolveTarget"];
+  moveFlush?: StreamInputOptions["moveFlush"];
 } = {}): void {
   const map = options.map ?? ((x, y) => ({ x, y, item: null }));
   let client: StreamInputClient | null = stubClient(map);
@@ -118,7 +119,8 @@ function makeInput(options: {
     confirmTap: options.confirmTap,
     confirmTapEnabled: options.confirmTapEnabled,
     confirmButtonReady: options.confirmButtonReady,
-    ...(options.resolveTarget ? { resolveTarget: options.resolveTarget } : {})
+    ...(options.resolveTarget ? { resolveTarget: options.resolveTarget } : {}),
+    ...(options.moveFlush ? { moveFlush: options.moveFlush } : {})
   });
   void client;
 }
@@ -266,6 +268,39 @@ describe("createStreamInput — mapping + send path", () => {
     stage.dispatchEvent(touch("pointerdown", { clientX: 640, clientY: 360 }));
     stage.dispatchEvent(touch("pointerup", { clientX: 640, clientY: 360 }));
     expect(sent).toEqual([{ kind: "hover", coordX: 640, coordY: 360 }]);
+  });
+
+  it("with moveFlush 'event', sends each move's hover at the end of its event without waiting for a frame", async () => {
+    makeInput({ map: (x, y) => ({ x, y, item: null }), moveFlush: "event" });
+    stage.dispatchEvent(pointerEvent("pointermove", { clientX: 10, clientY: 10 }));
+    stage.dispatchEvent(pointerEvent("pointermove", { clientX: 20, clientY: 20 }));
+    expect(sent).toEqual([]);
+    await Promise.resolve();
+    expect(sent).toEqual([{ kind: "hover", coordX: 20, coordY: 20 }]);
+    stage.dispatchEvent(pointerEvent("pointermove", { clientX: 30, clientY: 30 }));
+    await Promise.resolve();
+    expect(sent.at(-1)).toEqual({ kind: "hover", coordX: 30, coordY: 30 });
+    expect(frames).toEqual([]);
+  });
+
+  it("with moveFlush 'event', a touch drag sends press then each move without a frame, and releases last", async () => {
+    makeInput({ map: (x, y) => ({ x, y, item: 7 }), moveFlush: "event" });
+    stage.dispatchEvent(touch("pointerdown", { clientX: 100, clientY: 100 }));
+    stage.dispatchEvent(touch("pointermove", { clientX: 200, clientY: 100 }));
+    await Promise.resolve();
+    expect(sent.slice(0, 3)).toEqual([
+      { kind: "hover", coordX: 100, coordY: 100 },
+      { kind: "click", button: "left", pressed: true, coordX: 100, coordY: 100 },
+      { kind: "hover", coordX: 200, coordY: 100 }
+    ]);
+    stage.dispatchEvent(touch("pointermove", { clientX: 240, clientY: 100 }));
+    stage.dispatchEvent(touch("pointerup", { clientX: 240, clientY: 100 }));
+    await Promise.resolve();
+    expect(sent.slice(3)).toEqual([
+      { kind: "hover", coordX: 240, coordY: 100 },
+      { kind: "click", button: "left", pressed: false, coordX: 240, coordY: 100 }
+    ]);
+    expect(frames).toEqual([]);
   });
 
   it("a touch drag past the slop sends hover + press at the start, the hover stream, then release", () => {
