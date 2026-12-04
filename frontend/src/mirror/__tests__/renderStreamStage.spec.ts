@@ -967,6 +967,37 @@ describe("RenderStreamStage", () => {
       canvas.dispatchEvent(event);
     };
 
+    it("sends pointer motion at the end of its event by default, and batches it per frame with ?moveFlush=frame", async () => {
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+      vi.stubGlobal("cancelAnimationFrame", () => {});
+      try {
+        const sent: MirrorInputMessage[] = [];
+        mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
+        clients[0].clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: null, drawn: { x, y } }));
+        let canvas = wrapper!.get('[data-testid="render-stream-canvas"]').element;
+        mouse(canvas, "pointermove", 100, 50, 0);
+        await Promise.resolve();
+        expect(sent).toEqual([{ kind: "hover", coordX: 100, coordY: 50 }]);
+        wrapper!.unmount();
+
+        window.history.replaceState(null, "", "?moveFlush=frame");
+        const batched: MirrorInputMessage[] = [];
+        const before = clients.length;
+        mountStage({ sendInput: (m: MirrorInputMessage) => batched.push(m) });
+        clients[before].clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: null, drawn: { x, y } }));
+        canvas = wrapper!.get('[data-testid="render-stream-canvas"]').element;
+        mouse(canvas, "pointermove", 120, 60, 0);
+        await Promise.resolve();
+        expect(batched).toEqual([]);
+        for (const cb of frames.splice(0)) cb(0);
+        expect(batched).toEqual([{ kind: "hover", coordX: 120, coordY: 60 }]);
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("passes the streamed widget policy to touch input", () => {
       const sent: MirrorInputMessage[] = [];
       mirrorSettings.tapToFocus = true;

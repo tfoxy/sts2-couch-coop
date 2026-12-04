@@ -20,9 +20,10 @@
 //   * THE STAGE GSW listens on is a thin proxy over the canvas that repairs `buttons` on script-made events (a
 //     pointerdown always holds its own button, a pointerup never does, an untrusted move that reports no buttons
 //     keeps the held ones), which a trusted event already satisfies. Moves need no help: GSW buffers them raw and
-//     calls `map` once per motion record at its frame flush (Scenewire docs/input.md "When `map` is called"),
-//     so INP1's `clientToGame` (a hit test) runs once per frame, not per event, and an edge still maps at its own
-//     event.
+//     calls `map` once per motion record at its motion flush (Scenewire docs/input.md "When `map` is called"),
+//     so INP1's `clientToGame` (a hit test) runs once per flush, not per raw sample, and an edge still maps at its
+//     own event. The flush is the next animation frame (`moveFlush: "frame"`) or the end of the input event
+//     (`"event"`, which the stream stage uses by default).
 //   * COUCH'S STS2 GESTURES are GSW `intercept` hooks (docs/input.md "Mouse mode" recipes in ../godot-scenewire):
 //       - TAP TO FOCUS (`tapToFocus`, live): a tap on a hover-first widget not yet armed only hovers it; a re-tap
 //         of the armed item past TAP_ARM_DEBOUNCE_MS commits (a sooner one is a finger bounce, swallowed); a tap on
@@ -241,7 +242,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   // ── mapping ──────────────────────────────────────────────────────────────────────────────────────────────────
   // Inside one stage event (a press, a release, a touch's down or up, a commit) GSW maps the event's point and a
   // gesture hook then asks for the item under that same point: the answer is remembered for the rest of that event,
-  // so the hook costs no second hit test. Nothing is remembered across events or at GSW's frame flush (a frame maps
+  // so the hook costs no second hit test. Nothing is remembered across events or at GSW's motion flush (a flush maps
   // each point once), so no answer outlives the picture it was read from.
   let turnDepth = 0;
   let memo: { client: StreamInputClient | null; x: number; y: number; game: StreamGamePoint | null } | null = null;
@@ -611,7 +612,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         return "send";
       case "drag-move": {
         // HELD-CARD LIFT: a dragged hand card follows the finger above the fingertip. GSW asks once per coalesced
-        // motion record (its frame flush), with that record's newest point: the lift needs no earlier one.
+        // motion record (its motion flush), with that record's newest point: the lift needs no earlier one.
         const state = touch;
         if (state !== null && state.handCard !== null && raiseHeldCard() !== false) {
           heldCard?.setHeld(state.handCard, at[1], "drag");

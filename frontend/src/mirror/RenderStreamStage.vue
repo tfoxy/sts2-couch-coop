@@ -440,16 +440,19 @@ function attachStreamInput(): void {
     ...(inputModules?.pointerTargets
       ? { resolveTarget: targetResolver(inputModules.pointerTargets) }
       : {}),
-    ...(moveFlushFromUrl() === "event" ? { moveFlush: "event" as const } : {})
+    moveFlush: moveFlushFromUrl()
   });
 }
 
-// Latency experiment switch: `?moveFlush=event` sends pointer motion at the end of its input event.
+// The stream sends pointer motion at the end of the input event that produced it: on a phone whose page draws
+// well below the display rate, waiting for the next animation frame delays every drag and targeting move by about
+// a page frame, and the seat already merges back-to-back hovers. `?moveFlush=frame` restores frame batching for a
+// comparison.
 function moveFlushFromUrl(): "frame" | "event" {
   try {
-    return new URLSearchParams(window.location.search).get("moveFlush") === "event" ? "event" : "frame";
+    return new URLSearchParams(window.location.search).get("moveFlush") === "frame" ? "frame" : "event";
   } catch {
-    return "frame";
+    return "event";
   }
 }
 
