@@ -1,5 +1,5 @@
 /*
- * ?latProbe=1 enables window.__latProbe(), which drains the page's row buffers.
+ * ?latProbe=1 enables window.__couchLatProbe(), which drains the page's row buffers.
  * Page times are milliseconds on the performance.now() timeline.
  * - inputs {id, kind, eventMs, handlerMs, sendMs, cssX, cssY, gameX, gameY, item}
  *   uses the DOM event time, capture handler entry and WebSocket send time. CSS
@@ -12,7 +12,7 @@
  *   differs from its rect at send. The rect can come from its own drawing,
  *   Control bounds or subtree bounds.
  * - clock {t_send, t_recv, seatMonoUs} pairs page ping times with a seat Stopwatch
- *   reading in microseconds. Request a burst with __latProbe.requestClockSamples(n).
+ *   reading in microseconds. Request a burst with __couchLatProbe.requestClockSamples(n).
  * Trace marks are lp:send:<id>, lp:fx:<id>:<seq> and lp:present:<comma-separated seqs>.
  *
  * COUCHCOOP_LAT_PROBE=1 writes user://couch-coop/lat-probe/<slot or host>-<pid>.jsonl.
@@ -173,7 +173,7 @@ export const pageLatProbe = typeof window === "undefined" ? undefined : createLa
 if (pageLatProbe) {
   const probe = pageLatProbe;
   Object.assign(window, {
-    __latProbe: Object.assign(probe.take, { requestClockSamples: (n: number) => probe.sendClockSamples?.(n) ?? 0 })
+    __couchLatProbe: Object.assign(probe.take, { requestClockSamples: (n: number) => probe.sendClockSamples?.(n) ?? 0 })
   });
 }
 

@@ -4,7 +4,7 @@ import type { createLatProbe } from "@/mirror/latProbe";
 
 type Probe = NonNullable<ReturnType<typeof createLatProbe>>;
 type ProbeWindow = Window & {
-  __latProbe?: Probe["take"] & { requestClockSamples(n: number): number };
+  __couchLatProbe?: Probe["take"] & { requestClockSamples(n: number): number };
 };
 const probeWindow = window as ProbeWindow;
 
@@ -73,7 +73,7 @@ function pointer(type: string, cssX: number, cssY: number, timeStamp: number, po
 
 afterEach(() => {
   while (cleanups.length) cleanups.pop()!();
-  delete probeWindow.__latProbe;
+  delete probeWindow.__couchLatProbe;
   window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
 });
@@ -88,7 +88,7 @@ describe("page latency probe", () => {
     expect(socket.sent.filter(({ type }) => type === "input")).toContainEqual(
       { type: "input", requestId: "input:1", kind: "click", button: "left", pressed: true, coordX: 6, coordY: 10 }
     );
-    expect(probeWindow.__latProbe).toBeUndefined();
+    expect(probeWindow.__couchLatProbe).toBeUndefined();
     expect(client.requestClockSamples).toBeUndefined();
     expect(mark).not.toHaveBeenCalled();
   }, 20_000);
@@ -117,7 +117,7 @@ describe("page latency probe", () => {
     stream!.observer.onTransaction!({ seq: 4, frame: 40, arrivalMs: 130 });
     stream!.observer.onPresent!({ seqs: [4], newestSeq: 4, tMs: 131 });
 
-    const result = probeWindow.__latProbe!();
+    const result = probeWindow.__couchLatProbe!();
     expect(result.inputs).toEqual([{
       id: input.requestId, kind: "press", eventMs: 94, handlerMs: 100, sendMs: 100,
       cssX: 3, cssY: 5, gameX: 6, gameY: 10, item: 7
@@ -129,7 +129,7 @@ describe("page latency probe", () => {
     expect(mark).toHaveBeenCalledWith(`lp:send:${input.requestId}`, { startTime: 100 });
     expect(mark).toHaveBeenCalledWith(`lp:fx:${input.requestId}:3`, { startTime: 121 });
     expect(mark).toHaveBeenCalledWith("lp:present:3", { startTime: 121 });
-    expect(probeWindow.__latProbe!()).toEqual({ inputs: [], transactions: [], presents: [], effects: [], clock: [] });
+    expect(probeWindow.__couchLatProbe!()).toEqual({ inputs: [], transactions: [], presents: [], effects: [], clock: [] });
   });
 
   it("waits for the present that covers the transaction behind the queried change", async () => {
@@ -145,10 +145,10 @@ describe("page latency probe", () => {
     stream!.observer.onTransaction!({ seq: 3, frame: 39, arrivalMs: 120 });
     rect = { ...rect, x: 12 };
     stream!.observer.onPresent!({ seqs: [2], newestSeq: 2, tMs: 121 });
-    expect(probeWindow.__latProbe!().effects).toEqual([]);
+    expect(probeWindow.__couchLatProbe!().effects).toEqual([]);
 
     stream!.observer.onPresent!({ seqs: [3], newestSeq: 3, tMs: 135 });
-    expect(probeWindow.__latProbe!().effects).toEqual([{ id, seq: 3, frame: 39, tMs: 135 }]);
+    expect(probeWindow.__couchLatProbe!().effects).toEqual([{ id, seq: 3, frame: 39, tMs: 135 }]);
   });
 
   it.each(["controlRect", "subtreeRect"] as const)("tracks %s when the picked item draws nothing", async (bounds) => {
@@ -165,12 +165,12 @@ describe("page latency probe", () => {
 
     stream!.observer.onTransaction!({ seq: 2, frame: 38, arrivalMs: 110 });
     stream!.observer.onPresent!({ seqs: [2], newestSeq: 2, tMs: 111 });
-    expect(probeWindow.__latProbe!().effects).toEqual([]);
+    expect(probeWindow.__couchLatProbe!().effects).toEqual([]);
 
     rect = { ...rect, x: 50 };
     stream!.observer.onTransaction!({ seq: 3, frame: 39, arrivalMs: 120 });
     stream!.observer.onPresent!({ seqs: [3], newestSeq: 3, tMs: 121 });
-    expect(probeWindow.__latProbe!().effects).toEqual([{ id, seq: 3, frame: 39, tMs: 121 }]);
+    expect(probeWindow.__couchLatProbe!().effects).toEqual([{ id, seq: 3, frame: 39, tMs: 121 }]);
   });
 
   it("uses distinct request ids for the first input on each probe connection", async () => {
@@ -191,14 +191,14 @@ describe("page latency probe", () => {
     const { pageLatProbe, client, socket } = await setup("?latProbe=1");
     pageLatProbe!.sendClockSamples = (n) => client.requestClockSamples!(n);
 
-    expect(probeWindow.__latProbe!.requestClockSamples(2)).toBe(2);
+    expect(probeWindow.__couchLatProbe!.requestClockSamples(2)).toBe(2);
     const [first, second] = socket.sent.filter(({ type }) => type === "ping");
     expect(first.t0).not.toBe(second.t0);
     now = 103;
     socket.receive({ type: "pong", t0: first.t0, seatMonoUs: 1000 });
     now = 108;
     socket.receive({ type: "pong", t0: second.t0, seatMonoUs: 1004 });
-    expect(probeWindow.__latProbe!().clock).toEqual([
+    expect(probeWindow.__couchLatProbe!().clock).toEqual([
       { t_send: 100, t_recv: 103, seatMonoUs: 1000 },
       { t_send: 100, t_recv: 108, seatMonoUs: 1004 }
     ]);
@@ -214,7 +214,7 @@ describe("page latency probe", () => {
     now = 120;
     stage.dispatchEvent(pointer("pointerup", 4, 6, 115));
 
-    expect(probeWindow.__latProbe!().inputs).toMatchObject([
+    expect(probeWindow.__couchLatProbe!().inputs).toMatchObject([
       { kind: "press", eventMs: 94, handlerMs: 100, sendMs: 100 },
       { kind: "hover", eventMs: 105, handlerMs: 110, sendMs: 120 },
       { kind: "release", eventMs: 115, handlerMs: 120, sendMs: 120 }
@@ -231,7 +231,7 @@ describe("page latency probe", () => {
     now = 120;
     stage.dispatchEvent(pointer("pointerup", 4, 6, 115, "touch"));
 
-    expect(probeWindow.__latProbe!().inputs.filter(({ kind }) => kind === "hover")).toMatchObject([
+    expect(probeWindow.__couchLatProbe!().inputs.filter(({ kind }) => kind === "hover")).toMatchObject([
       { eventMs: 115, handlerMs: 120, sendMs: 120 }
     ]);
   });
@@ -250,7 +250,7 @@ describe("page latency probe", () => {
     now = 410;
     stage.dispatchEvent(pointer("pointerup", 50, 5, 400, pointerType));
 
-    expect(probeWindow.__latProbe!().inputs.slice(-2)).toMatchObject([
+    expect(probeWindow.__couchLatProbe!().inputs.slice(-2)).toMatchObject([
       { kind: "hover", eventMs: 300, handlerMs: 310, sendMs: 410 },
       { kind: "release", eventMs: 400, handlerMs: 410, sendMs: 410 }
     ]);
