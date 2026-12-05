@@ -618,7 +618,8 @@ function pushServerSettings(c: MirrorClient): boolean {
   // Omit the new vote on the faithful path; retract it explicitly after this socket opted in.
   if (!payload.streamStaticParticles && streamStaticParticlesDeclared.has(c)) payload.streamStaticParticles = false;
   const encoded = JSON.stringify(payload);
-  const stills = mirrorSettings.streamStillsPreference ?? streamStillsDefault;
+  const stillsPreference = mirrorSettings.streamStillsPreference;
+  const stills = stillsPreference ?? streamStillsDefault;
   const requestStills = mirrorSettings.runtimeRenderer === "stream" && stills !== undefined &&
     streamStillsRequests.get(c)?.value !== stills;
   if (!requestStills && lastSettingsSent.get(c) === encoded) return true;
@@ -629,7 +630,11 @@ function pushServerSettings(c: MirrorClient): boolean {
   if (requestStills) {
     const refreshId = `stream-stills:${++streamStillsSequence}`;
     streamStillsRequests.set(c, { value: stills, refreshId });
-    c.sendSettings({ ...payload, streamFreezeSpines: stills });
+    c.sendSettings({
+      ...payload,
+      streamFreezeSpines: stills,
+      streamFreezeSpinesDefault: stillsPreference === undefined ? true : undefined
+    });
     c.requestSession(refreshId);
   } else c.sendSettings(payload);
   return true;
@@ -637,7 +642,7 @@ function pushServerSettings(c: MirrorClient): boolean {
 
 function onStreamStillsChange(): void {
   if (!joined.value && !directView.value) return;
-  // An edit may repeat a refused value. Keep it eligible for a push even if access is temporarily blocked.
+  // An edit may repeat the device default. Keep it eligible for a push even if access is temporarily blocked.
   streamStillsRequests.delete(activeClient);
   if (!pushServerSettings(activeClient)) settingsPushed.delete(activeClient);
 }

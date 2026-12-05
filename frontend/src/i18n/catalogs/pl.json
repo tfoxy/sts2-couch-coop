@@ -177,7 +177,7 @@
   "settings.streamClientTweens": "Wygładzaj ruch interpolowany w przeglądarce",
   "settings.help.streamClientDecor": "Przeglądarka animuje pierścienie kuli energii i płomienie świec według własnego zegara. Mogą więc nie odpowiadać grze klatka po klatce. Wszystkie strony oglądające to miejsce muszą włączyć to ustawienie.",
   "settings.help.streamClientTweens": "Wygładza w przeglądarce tylko ruch interpolowany, a nie każdą animację. Odtwarzanie może nie odpowiadać grze klatka po klatce.",
-  "settings.help.streamFreezeSpines": "Pokazuje każdą animację postaci jako jedną reprezentatywną pozę. Odciąża zarówno hosta, jak i telefon. To ustawienie jest niedostępne, gdy oglądana gra jest wyświetlana na telewizorze lub monitorze.",
+  "settings.help.streamFreezeSpines": "Pokazuje każdą animację postaci jako jedną reprezentatywną pozę. Odciąża zarówno hosta, jak i telefon. To ustawienie jest domyślnie wyłączone, gdy oglądana gra jest też wyświetlana na telewizorze lub monitorze. Po włączeniu animacje postaci zatrzymają się również na tym ekranie.",
   "settings.help.streamShaders": "Tryb dynamiczny animuje efekty shaderów normalnie. Tryb statyczny zatrzymuje je, aby odciążyć to urządzenie.",
   "settings.help.streamParticles": "Tryb dynamiczny animuje cząsteczki normalnie. Tryb statyczny pokazuje jeden zatrzymany efekt, aby odciążyć to urządzenie.",
   "settings.help.streamStaticBg": "Zastępuje animowane tło pomieszczenia nieruchomym obrazem. Wyłączenie zachowuje ruch otoczenia.",

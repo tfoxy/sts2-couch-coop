@@ -6,7 +6,7 @@ using Spirectl.Sts2.Live;
 namespace CouchCoop.Mod.Session;
 
 /// <summary>Event-driven spine freeze for an armed capture, independent of the mirror's suspender.</summary>
-internal static class CouchCoopStreamSpineStills
+public static class CouchCoopStreamSpineStills
 {
     // EngineAvailable guards method bodies; engine-typed statics must initialize only behind that guard.
     private static class EngineState
@@ -26,13 +26,16 @@ internal static class CouchCoopStreamSpineStills
     private static int _generation;
 
     // Latch the instance role at startup so settings requests can read it off the game thread.
-    internal static bool AcceptsStills { get; private set; } = true;
+    public static bool IsHeadedInstance { get; private set; }
 
     internal static void ConfigureInstance(bool isHeadlessClient, bool isHeadlessDisplay)
-        => AcceptsStills = isHeadlessClient || isHeadlessDisplay;
+        => IsHeadedInstance = !isHeadlessClient && !isHeadlessDisplay;
+
+    public static bool ShouldIgnoreRequest(bool isHeadedInstance, bool streamFreezeSpines, bool? deviceDefault)
+        => isHeadedInstance && streamFreezeSpines && deviceDefault == true;
 
     internal static bool IsActive => _active;
-    internal static bool ShouldFreeze(bool armed, bool streamFreezeSpines) => armed && streamFreezeSpines && AcceptsStills;
+    internal static bool ShouldFreeze(bool armed, bool streamFreezeSpines) => armed && streamFreezeSpines;
 
     internal static Sts2SpineAnimationSchedules.Schedule? ResolveFreezeSchedule(
         Sts2SpineAnimationSchedules.Schedule? recorded, ulong id, ulong nowMsec,

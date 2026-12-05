@@ -302,17 +302,9 @@ public static class CouchCoopHeadlessVisualSuspender
 
     // Effective stream stills setting, independent of the mirror freezes.
     private static volatile bool _streamFreezeSpines;
-    private static int _streamStillsRefused;
     public static bool StreamFreezeSpines => _streamFreezeSpines;
     public static void SetStreamFreezeSpines(bool on)
     {
-        if (!CouchCoopStreamSpineStills.AcceptsStills)
-        {
-            var wasRefused = Interlocked.Exchange(ref _streamStillsRefused, on ? 1 : 0) != 0;
-            if (on && !wasRefused) CouchCoopLog.Info("[stream-spine] stills refused because the game has a window");
-            on = false;
-        }
-
         if (_streamFreezeSpines == on) return;
         _streamFreezeSpines = on;
         CouchCoopStreamSpineStills.Reconcile();

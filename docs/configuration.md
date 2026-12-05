@@ -528,10 +528,10 @@ To enable that direct QA mode, set `COUCHCOOP_RENDER_STREAM_DIRECT=1` before lau
 does not require it.
 
 On phones and tablets, the new renderer defaults to static shaders and particles and uses a still background
-created on your device where supported. It also asks for still character poses when you join. Desktop browsers
-start with animated effects and backgrounds and leave character animations alone. Saved choices in Settings
-override these defaults. Freeze spines is available for a hidden game, such as a browser player's own game.
-A game shown on a TV or monitor keeps its character animations.
+created on your device where supported. It also defaults to still character poses for games running without
+a window, such as a browser player's own game. Desktop browsers start with animated effects and backgrounds
+and leave character animations alone. Saved choices in Settings override these defaults. When a game is shown
+on a TV or monitor, Freeze spines starts off. Turning it on also freezes character animations on that screen.
 
 `COUCHCOOP_STREAM_AUDIO=gsw` opts streaming seats into the experimental GSW audio track; it is off by
 default. The host grants a separate audio credential to viewers of the stream renderer.

@@ -177,7 +177,7 @@
   "settings.streamClientTweens": "Tween-Bewegungen im Browser glätten",
   "settings.help.streamClientDecor": "Der Browser animiert die Ringe der Energiekugel und die Kerzenflammen nach seiner eigenen Uhr. Sie stimmen daher möglicherweise nicht Bild für Bild mit dem Spiel überein. Alle Seiten, die diesen Platz ansehen, müssen diese Einstellung aktivieren.",
   "settings.help.streamClientTweens": "Glättet nur Tween-Bewegungen im Browser, nicht jede Animation. Die Wiedergabe stimmt möglicherweise nicht Bild für Bild mit dem Spiel überein.",
-  "settings.help.streamFreezeSpines": "Zeigt jede Charakteranimation als eine repräsentative Pose. Entlastet sowohl den Host als auch dein Handy. Diese Einstellung ist nicht verfügbar, wenn das Spiel, das du gerade ansiehst, auf einem Fernseher oder Monitor angezeigt wird.",
+  "settings.help.streamFreezeSpines": "Zeigt jede Charakteranimation als eine repräsentative Pose. Entlastet sowohl den Host als auch dein Handy. Wenn das Spiel auch auf einem Fernseher oder Monitor angezeigt wird, ist diese Einstellung standardmäßig aus. Wenn du sie einschaltest, werden die Charakteranimationen auch auf diesem Bildschirm eingefroren.",
   "settings.help.streamShaders": "Dynamisch animiert Shader-Effekte wie gewohnt. Statisch hält sie an und entlastet dieses Gerät.",
   "settings.help.streamParticles": "Dynamisch animiert Partikel wie gewohnt. Statisch zeigt einen einzelnen eingefrorenen Partikeleffekt und entlastet dieses Gerät.",
   "settings.help.streamStaticBg": "Ersetzt den Live-Hintergrund des Raums durch ein Standbild. Aus behält die Umgebungsbewegungen bei.",

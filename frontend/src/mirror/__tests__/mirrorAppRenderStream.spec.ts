@@ -422,7 +422,7 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     mirrorSettings.renderer = "stream";
     const seat = await joinSeat({ streamFreezeSpines: false });
     expect(seat.ofType("settings").filter((message) => "streamFreezeSpines" in message))
-      .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
+      .toEqual([expect.objectContaining({ streamFreezeSpines: true, streamFreezeSpinesDefault: true })]);
     expect(MockWebSocket.instances[0].ofType("settings").every((message) => !("streamFreezeSpines" in message))).toBe(true);
     const refresh = seat.ofType("session-refresh");
     expect(refresh).toEqual([{ type: "session-refresh", requestId: expect.any(String) }]);
@@ -447,6 +447,7 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     const seat = await joinSeat({ streamFreezeSpines: true });
     expect(seat.ofType("settings").filter((message) => "streamFreezeSpines" in message))
       .toEqual([expect.objectContaining({ streamFreezeSpines: false })]);
+    expect(seat.ofType("settings").every((message) => !("streamFreezeSpinesDefault" in message))).toBe(true);
   });
 
   it("requests stills on desktop when the viewer saved on", async () => {
@@ -457,6 +458,7 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     const seat = await joinSeat({ streamFreezeSpines: false });
     expect(seat.ofType("settings").filter((message) => "streamFreezeSpines" in message))
       .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
+    expect(seat.ofType("settings").every((message) => !("streamFreezeSpinesDefault" in message))).toBe(true);
   });
 
   it.each(["mirror", "arming", "armed", "disarming"])("shows the seat report while %s and sends a desktop request only after an edit", async (state) => {
@@ -466,6 +468,7 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     expect(mirrorSettings.runtimeRenderer).toBe("stream");
     expect(mirrorSettings.streamFreezeSpines).toBe(true);
     expect(seat.ofType("settings").every((message) => !("streamFreezeSpines" in message))).toBe(true);
+    expect(seat.ofType("settings").every((message) => !("streamFreezeSpinesDefault" in message))).toBe(true);
     expect(seat.ofType("session-refresh")).toEqual([]);
 
     seat.sent.length = 0;
@@ -1122,7 +1125,7 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     expect(renderStreamAvailability.value.reason).toBe("host-view");
   });
 
-  it("waits for host access before requesting touch stills and shows a refusal without saving it", async () => {
+  it("shows a headed game's ignored touch default without saving it and sends a later opt-in", async () => {
     touchPrimary();
     canStream();
     mirrorSettings.renderer = "stream";
@@ -1145,7 +1148,7 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     host.emit({ type: "host-access", hostAccess: allowed });
     await settle();
     expect(host.ofType("settings").filter((message) => "streamFreezeSpines" in message))
-      .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
+      .toEqual([expect.objectContaining({ streamFreezeSpines: true, streamFreezeSpinesDefault: true })]);
     const refresh = host.ofType("session-refresh");
     expect(refresh).toEqual([{ type: "session-refresh", requestId: expect.any(String) }]);
     host.sent.length = 0;
@@ -1167,6 +1170,13 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     await settle();
     expect(host.ofType("settings").filter((message) => "streamFreezeSpines" in message))
       .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
+    expect(host.ofType("settings").every((message) => !("streamFreezeSpinesDefault" in message))).toBe(true);
+    const optInRefresh = host.ofType("session-refresh")[0];
+    host.emit(sessionMessage({ ...streaming, hostAccess: { ...allowed, generation: 4 },
+      requestId: optInRefresh.requestId, streamFreezeSpines: true }));
+    await settle();
+    expect(checkbox.element.checked).toBe(true);
+    expect(JSON.parse(localStorage.getItem(MIRROR_SETTINGS_STORAGE_KEY) ?? "{}")).toEqual({ streamStillsPreference: true });
   });
 
   it.each(["ended", "connect-failed"])("keeps a host self-stream through a rearm after %s", async (ending) => {

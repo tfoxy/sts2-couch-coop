@@ -202,7 +202,7 @@ public static class BrowserSeatNoticeCauses
 }
 
 // Browser → host runtime settings (the mirror Settings panel). Every field optional; a null field means "leave
-// unchanged". Applied per the receiving (headless) game instance. Parsed from what SettingsMessage serializes.
+// unchanged". Applied per the receiving game instance. Parsed from what SettingsMessage serializes.
 public sealed record BrowserSettingsRequestEnvelope(
     string Type,
     string? RequestId = null,
@@ -243,7 +243,9 @@ public sealed record BrowserSettingsRequestEnvelope(
     string? StreamStaticBgSourceFor = null,
     // Per-page client decor / client tween votes; null leaves this connection unchanged.
     bool? StreamClientDecor = null,
-    bool? StreamClientTweens = null);
+    bool? StreamClientTweens = null,
+    // A game with a window ignores a request to enable stills by device default.
+    bool? StreamFreezeSpinesDefault = null);
 
 public sealed record BrowserServerReloadEnvelope(
     string Type,

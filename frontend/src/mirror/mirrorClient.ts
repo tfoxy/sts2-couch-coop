@@ -157,6 +157,8 @@ export interface MirrorSettingsPayload {
   freezeParticles?: boolean;
   freezeSpines?: boolean;
   streamFreezeSpines?: boolean;
+  // True when the stills request came from the device default.
+  streamFreezeSpinesDefault?: boolean;
   streamClientDecor?: boolean;
   streamClientTweens?: boolean;
   // The seat's current static-background descriptor URL, only after the HOST still loads. Empty retracts it;

@@ -17,6 +17,7 @@ internal static class EnvelopeTests
         SerializesClientMessagesCamelCaseOmitNull();
         PointerInstanceRoundTrips();
         StreamFreezeSpinesRoundTrips();
+        StreamFreezeSpinesDefaultRoundTrips();
         StreamStaticBackgroundReadyRoundTrips();
         StreamStaticParticlesRoundTrips();
         StreamClientSettingsRoundTrip();
@@ -352,6 +353,29 @@ internal static class EnvelopeTests
             if (value is null)
                 Check.Equal(json, """{"freezeSpines":true,"type":"settings"}""",
                     "absent stream spine field keeps the old settings bytes");
+        }
+    }
+
+    private static void StreamFreezeSpinesDefaultRoundTrips()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        };
+        foreach (var deviceDefault in new bool?[] { null, false, true })
+        {
+            var message = new SettingsMessage(StreamFreezeSpines: true, StreamFreezeSpinesDefault: deviceDefault);
+            var json = ProtocolJson.Serialize(message);
+            Check.Equal(JsonSerializer.Deserialize<SettingsMessage>(json, options), message,
+                "stream stills default flag round-trips on the client message");
+            var request = JsonSerializer.Deserialize<BrowserSettingsRequestEnvelope>(json, options)!;
+            Check.Equal(request.StreamFreezeSpines, true, "server reads the stills request");
+            Check.Equal(request.StreamFreezeSpinesDefault, deviceDefault, "server reads the optional default flag");
+            using var document = JsonDocument.Parse(JsonSerializer.Serialize(request, options));
+            var hasFlag = document.RootElement.TryGetProperty("streamFreezeSpinesDefault", out var flag);
+            Check.Equal(hasFlag, deviceDefault.HasValue, "absent default flag is omitted");
+            if (hasFlag)
+                Check.Equal(flag.GetBoolean(), deviceDefault, "default flag retains its value on the wire");
         }
     }
 
