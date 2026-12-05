@@ -246,6 +246,32 @@ describe("SettingsPanel — saving a viewer's choices", () => {
     wrapper.unmount();
   });
 
+  it("offers the receiver worker only for the stream and saves each toggle", async () => {
+    const previousRenderer = mirrorSettings.runtimeRenderer;
+    const previousWorker = mirrorSettings.streamReceiverWorker;
+    mirrorSettings.runtimeRenderer = "mirror";
+    mirrorSettings.streamReceiverWorker = false;
+    const wrapper = mountPanel();
+    const row = '[data-testid="mirror-stream-receiver-worker"]';
+    try {
+      expect(wrapper.find(row).exists()).toBe(false);
+      mirrorSettings.runtimeRenderer = "stream";
+      await wrapper.vm.$nextTick();
+      const checkbox = wrapper.get<HTMLInputElement>(row);
+      expect(checkbox.element.checked).toBe(false);
+      await checkbox.setValue(true);
+      expect(mirrorSettings.streamReceiverWorker).toBe(true);
+      expect(saved()).toEqual({ streamReceiverWorker: true });
+      expect(serverSettingsPayload(mirrorSettings)).not.toHaveProperty("streamReceiverWorker");
+      await checkbox.setValue(false);
+      expect(saved()).toEqual({ streamReceiverWorker: false });
+    } finally {
+      wrapper.unmount();
+      mirrorSettings.runtimeRenderer = previousRenderer;
+      mirrorSettings.streamReceiverWorker = previousWorker;
+    }
+  });
+
   it("saves the two SERVER-tied preferences: refresh rate (slider AND preset) and tween replay", async () => {
     const wrapper = mountPanel();
     await wrapper.get('input[type="range"]').setValue(37);

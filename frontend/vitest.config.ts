@@ -13,6 +13,8 @@ export default mergeConfig(
   defineConfig({
     resolve: {
       alias: {
+        "@render-stream-test/client": streamClientTestSource("src/client.ts"),
+        "@render-stream-test/pointer-targets": streamClientTestSource("src/pointer-targets.ts"),
         "@render-stream-test/extensions": streamClientTestSource("src/extensions.ts"),
         "@render-stream-test/loop": streamClientTestSource("src/loop.ts"),
         "@render-stream-test/fakes": streamClientTestSource("test/fakes.ts")

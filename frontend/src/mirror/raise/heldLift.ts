@@ -6,14 +6,14 @@
 // ended up with different `?cardLift=` behaviour — the DOM read the query override and the canvas hardcoded the
 // default. It is decided here now, and each backend only applies it.
 
-import { playZoneThreshold } from "@spirectl/presentation/render";
+import { playZoneThreshold } from "@spirectl/presentation/render/play-zone";
 
 import {
   HELD_CARD_DRAG_LIFT_PX,
   HELD_CARD_PEEK_LIFT_PX,
   HELD_LIFT_HYSTERESIS_PX
 } from "@/mirror/raise/constants";
-import { MIRROR_DESIGN_HEIGHT } from "@/mirror/sceneTree";
+import { MIRROR_DESIGN_HEIGHT } from "@/mirror/sceneIdentity";
 
 /** How the finger is holding the card. A drag follows the finger; a peek is a long-press that focuses the card. */
 export type HeldMode = "drag" | "peek";

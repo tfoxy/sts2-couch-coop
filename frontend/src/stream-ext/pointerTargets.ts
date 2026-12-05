@@ -1,14 +1,8 @@
 // Resolve host-picked Controls to pointer targets, retaining couch role groups for the fallback climb.
 // Host mouse filters select Godot tree order in GSW; couch makes no filter or pick-order statements.
 
-import {
-  pointerTargetResolver,
-  type ItemMeta,
-  type ItemQuery,
-  type RenderStreamClient,
-  type RenderStreamExtension,
-  type RenderStreamPointerTargetResolver
-} from "@scenewire/render-stream-client";
+import type { ItemMeta, ItemQuery } from "@scenewire/render-stream-client";
+import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
 import {
   POINTER_TARGET_GROUPS,
@@ -44,16 +38,21 @@ const ROLE_GROUPS: readonly string[] = [
   RS_GROUP_REST_SITE
 ];
 
+export const POINTER_TARGETS_ID = "couchcoop.pointerTargets";
+
 export interface PointerTargetModule {
-  readonly extension: RenderStreamExtension;
+  readonly extension: SplitExtension;
   /** Couch's identity climb: the item a hit stands for, or null for "no target". */
   climb(hit: number, query: ItemQuery): number | null;
-  /** The target resolver over a client (one per client), or null when the client cannot resolve. */
-  resolverFor(client: RenderStreamClient | null): RenderStreamPointerTargetResolver | null;
   /** The hover-first widget owning a hit, rather than the leaf Control that accepts its input. */
   touchTargetFor(hit: number): number | null;
   subscribeRewardFocus(listener: (snapshot: RewardFocusSnapshot) => void): () => void;
   isEndTurn(hit: number): boolean;
+}
+
+export interface PointerTargetHit {
+  readonly touchTarget: number | null;
+  readonly endTurn: boolean;
 }
 
 function typeLeaf(value: string | null | undefined): string {
@@ -163,18 +162,47 @@ function rewardCenter(id: number, query: ItemQuery): { x: number; y: number } | 
   return center;
 }
 
+function isEndTurn(hit: number, query: ItemQuery): boolean {
+  let cur: number | null = hit;
+  for (let depth = 0; cur !== null && depth < MAX_CLIMB; depth++) {
+    const meta = query.meta(cur);
+    if (meta?.scene?.endsWith("end_turn_button.tscn") || itemTypes(meta).includes("NEndTurnButton")) return true;
+    cur = query.parent(cur);
+  }
+  return false;
+}
+
+function sameRewardFocus(a: RewardFocusSnapshot, b: RewardFocusSnapshot): boolean {
+  return a === b || (a.screenId === b.screenId && a.rows.length === b.rows.length && a.rows.every((row, i) => {
+    const other = b.rows[i];
+    return row.id === other.id && row.focused === other.focused && row.covered === other.covered &&
+      row.gameCenter?.x === other.gameCenter?.x && row.gameCenter?.y === other.gameCenter?.y;
+  }));
+}
+
 export function createPointerTargetModule(): PointerTargetModule {
-  const resolvers = new WeakMap<RenderStreamClient, RenderStreamPointerTargetResolver | null>();
   let query: ItemQuery | null = null;
   const eventOptions = new Set<number>();
   const rewardItems = new Map<number, "screen" | "row">();
   const rewardListeners = new Set<(snapshot: RewardFocusSnapshot) => void>();
   let rewardSnapshot: RewardFocusSnapshot = { screenId: null, rows: [] };
+  let published: RewardFocusSnapshot | undefined;
   let rewardSeq: number | null = null;
   let loneEventOption = false;
-  const extension: RenderStreamExtension = {
-    id: "couchcoop.pointerTargets",
+  const extension: SplitExtension = {
+    id: POINTER_TARGETS_ID,
     wants: { fields: ["scene", "path", "instance_id", "mouse_filter", "class", "script"], groups: [...POINTER_TARGET_GROUPS] },
+    onSession() { published = undefined; },
+    annotateHit(item, q): PointerTargetHit | null {
+      const touchTarget = touchTargetFor(item, q, loneEventOption);
+      const endTurn = isEndTurn(item, q);
+      return touchTarget === null && !endTurn ? null : { touchTarget, endTurn };
+    },
+    publish() {
+      if (published && sameRewardFocus(published, rewardSnapshot)) return;
+      published = rewardSnapshot;
+      return published;
+    },
     onItemMeta(batch) {
       if (batch.form === "full") { eventOptions.clear(); rewardItems.clear(); rewardSeq = null; }
       for (const meta of batch.items) {
@@ -228,26 +256,6 @@ export function createPointerTargetModule(): PointerTargetModule {
       return () => { rewardListeners.delete(listener); };
     },
     touchTargetFor: (hit) => query === null ? null : touchTargetFor(hit, query, loneEventOption),
-    isEndTurn(hit) {
-      let cur: number | null = hit;
-      for (let depth = 0; query !== null && cur !== null && depth < MAX_CLIMB; depth++) {
-        const meta = query.meta(cur);
-        if (meta?.scene?.endsWith("end_turn_button.tscn") || itemTypes(meta).includes("NEndTurnButton")) return true;
-        cur = query.parent(cur);
-      }
-      return false;
-    },
-    resolverFor(client) {
-      if (client === null) return null;
-      if (resolvers.has(client)) return resolvers.get(client) ?? null;
-      let resolver: RenderStreamPointerTargetResolver | null = null;
-      try {
-        resolver = pointerTargetResolver(client, { climb: climbToTarget });
-      } catch {
-        resolver = null; // not a real client (a spec's fake): no targets
-      }
-      resolvers.set(client, resolver);
-      return resolver;
-    }
+    isEndTurn: (hit) => query !== null && isEndTurn(hit, query)
   };
 }

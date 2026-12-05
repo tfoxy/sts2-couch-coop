@@ -26,7 +26,11 @@
  * pairs stopwatchUs with godotTicksUs. coalescedInto names the surviving id.
  * A {stage: "dropped", count} row reports writer overflow.
  */
-import type { ItemQuery, Rect, RenderStreamClientOptions, RenderStreamExtension } from "@scenewire/render-stream-client";
+import type { ItemQuery, Rect, RenderStreamClientOptions } from "@scenewire/render-stream-client";
+import type { WorkerRenderStreamClient } from "@scenewire/render-stream-client/worker";
+import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
+
+import { createLatProbeExtension, itemRect, LAT_PROBE_EXTENSION_ID, type LatProbeRects } from "@/stream-ext/latProbeExtension";
 
 const CAPACITY = 8192;
 const EFFECT_WINDOW_MS = 1500;
@@ -79,7 +83,8 @@ class Ring<T> {
 
 export interface LatStreamProbe {
   observer: Observer;
-  extension: RenderStreamExtension;
+  extension: SplitExtension;
+  reset(): void;
   sent(id: string, input: LatInput, sendMs: number): void;
 }
 
@@ -87,9 +92,7 @@ function sameRect(a: Rect, b: Rect | null): boolean {
   return b !== null && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 }
 
-function itemRect(query: ItemQuery, id: number): Rect | null {
-  return query.rect(id) ?? query.controlRect(id) ?? query.subtreeRect(id);
-}
+type LatProbeClient = Pick<WorkerRenderStreamClient, "control" | "hitAnnotation" | "published">;
 
 export function createLatProbe(search: string) {
   if (!search.includes("latProbe=1") || new URLSearchParams(search).get("latProbe") !== "1") return undefined;
@@ -111,26 +114,32 @@ export function createLatProbe(search: string) {
     },
     sendClockSamples: undefined as ((n: number) => number) | undefined,
     recordClock(row: ClockRow): void { clock.push(row); },
-    stream(): LatStreamProbe {
+    stream(getClient?: () => LatProbeClient | null): LatStreamProbe {
       let query: ItemQuery | undefined;
       let newestReceivedSeq = -1;
       const frames = new Map<number, number>();
-      const pending = new Map<string, { item: number; rect: Rect; until: number }>();
+      const pending = new Map<string, { item: number; rect: Rect; sendMs: number }>();
+      let trackedItems = new Set<number>();
+
+      function syncPendingItems(client: LatProbeClient | null | undefined): void {
+        if (!client) return;
+        const items = new Set(Array.from(pending.values(), (sample) => sample.item));
+        if (items.size === trackedItems.size && [...items].every((item) => trackedItems.has(item))) return;
+        trackedItems = items;
+        client.control(LAT_PROBE_EXTENSION_ID, [...items]);
+      }
 
       function reset(): void {
         query = undefined;
         newestReceivedSeq = -1;
         frames.clear();
         pending.clear();
+        trackedItems.clear();
       }
 
       return {
-        extension: {
-          id: "couch-lat-probe",
-          beforeDraw: (frame) => { query = frame.query; },
-          onSession: reset,
-          dispose: reset
-        },
+        extension: createLatProbeExtension((q) => { query = q; }, reset),
+        reset,
         observer: {
           onTransaction(row) {
             transactions.push(row);
@@ -145,15 +154,24 @@ export function createLatProbe(search: string) {
             const frame = frames.get(seq);
             // Host geometry can already include a transaction still waiting for its payloads.
             const coversQuery = seq >= newestReceivedSeq;
+            const client = getClient?.();
+            const rects = client?.published<LatProbeRects>(LAT_PROBE_EXTENSION_ID);
+            const previousSize = pending.size;
             for (const [id, sample] of pending) {
-              if (row.tMs >= sample.until) {
+              // A worker present can arrive on the page after an input newer than that draw.
+              if (row.tMs >= sample.sendMs + EFFECT_WINDOW_MS) {
                 pending.delete(id);
-              } else if (coversQuery && frame !== undefined && query && !sameRect(sample.rect, itemRect(query, sample.item))) {
-                pending.delete(id);
-                effects.push({ id, seq, frame, tMs: row.tMs });
-                performance.mark(`lp:fx:${id}:${seq}`, { startTime: row.tMs });
+              } else if (row.tMs >= sample.sendMs && coversQuery && frame !== undefined) {
+                // An absent key means the receiver has not drawn since it started tracking this item.
+                const rect = getClient ? rects?.[sample.item] : query && itemRect(query, sample.item);
+                if (rect !== undefined && !sameRect(sample.rect, rect)) {
+                  pending.delete(id);
+                  effects.push({ id, seq, frame, tMs: row.tMs });
+                  performance.mark(`lp:fx:${id}:${seq}`, { startTime: row.tMs });
+                }
               }
             }
+            if (pending.size !== previousSize) syncPendingItems(client);
           }
         },
         sent(id, { kind, sample, item, gameX, gameY }, sendMs) {
@@ -165,10 +183,14 @@ export function createLatProbe(search: string) {
             cssY: sample?.cssY ?? null
           });
           performance.mark(`lp:send:${id}`, { startTime: sendMs });
-          const rect = item !== null && query ? itemRect(query, item) : null;
+          const client = getClient?.();
+          const rect = item === null ? null : getClient
+            ? client?.hitAnnotation<Rect>(LAT_PROBE_EXTENSION_ID, item)
+            : query && itemRect(query, item);
           if (item !== null && rect) {
-            pending.set(id, { item, rect: { ...rect }, until: sendMs + EFFECT_WINDOW_MS });
+            pending.set(id, { item, rect: { ...rect }, sendMs });
             if (pending.size > CAPACITY) pending.delete(pending.keys().next().value!);
+            syncPendingItems(client);
           }
         }
       };

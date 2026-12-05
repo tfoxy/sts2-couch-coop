@@ -37,6 +37,7 @@ import {
   type RenderStreamStats,
   type RenderStreamStatus
 } from "@scenewire/render-stream-client";
+import type { RenderStreamWorkerClientOptions, WorkerRenderStreamClient } from "@scenewire/render-stream-client/worker";
 
 import { translate as t } from "@/i18n";
 import FullscreenButton from "@/components/FullscreenButton.vue";
@@ -56,15 +57,21 @@ import { createKeyPadInput, type KeyPadInput } from "@/mirror/keyPadInput";
 import { pageLatProbe, type LatStreamProbe } from "@/mirror/latProbe";
 import { installRenderStreamRecordingHooks, renderStreamRecorderOptions } from "@/mirror/renderStreamRecord";
 import { createStreamInput, type StreamInput } from "@/mirror/streamInput";
-import { buildStreamExtensions, type StreamExtensions } from "@/stream-ext/extensions";
-import type { ConfirmTapController } from "@/stream-ext/confirmTap";
-import type { PointerTargetModule } from "@/stream-ext/pointerTargets";
+import { createClientStreamInputReader, createDirectStreamInputReader, type StreamInputReader } from "@/mirror/streamInputReader";
+import { buildStreamExtensions } from "@/stream-ext/extensions";
+import type { ClientCardsController } from "@/stream-ext/clientCards";
+import type { StreamConfirmState } from "@/stream-ext/confirmTap";
+import { HAND_PRESENCE_ID, type HandPresence } from "@/stream-ext/raisedHand";
+import { RECEIVER_SETTINGS_ID, setup, type ReceiverInit, type ReceiverSettings } from "@/stream-ext/receiverSetup";
+
+type WorkerOptions = RenderStreamWorkerClientOptions<ReceiverInit>;
+type WorkerFactory = (options: WorkerOptions) => WorkerRenderStreamClient;
 
 const props = withDefaults(defineProps<{
   endpoint: RenderStreamEndpoint;
   core: RenderStreamCore;
-  /** Injectable for specs; the package's factory otherwise. */
-  createClient?: (options: RenderStreamClientOptions) => RenderStreamClient;
+  /** Injectable for specs; return a worker client when passed worker options. */
+  createClient?: (options: RenderStreamClientOptions | WorkerOptions) => RenderStreamClient;
   /** The upstream input sender (the seat socket's `input` message); absent ⇒ the stage stays view-only. */
   sendInput?: MirrorClient["sendInput"];
   onInputResult?: MirrorClient["onInputResult"];
@@ -130,7 +137,10 @@ const handCovered = ref(false);
 const carrier = ref<RenderStreamStats["carrier"]>(null);
 const pacing = ref<RenderStreamStats["pacing"]>(null);
 const pacingFallback = ref(false);
+const receiverThread = ref<ReturnType<WorkerRenderStreamClient["receiverThread"]>>("main");
 let client: RenderStreamClient | null = null;
+let workerClient: WorkerRenderStreamClient | null = null;
+let disposeWorkerBindings: (() => void) | undefined;
 let streamProbe: LatStreamProbe | undefined;
 const recorder = renderStreamRecorderOptions(typeof window !== "undefined" ? window.location.search : "");
 let removeRecordingHooks: (() => void) | undefined;
@@ -140,19 +150,20 @@ let removeRecordingHooks: (() => void) | undefined;
 let streamInput: StreamInput | null = null;
 let streamInputEpoch = 0;
 // A recreated pointer channel drives the mounted client's input controllers.
-let inputModules: StreamExtensions | null = null;
+let inputReader: StreamInputReader | null = null;
+let clientCards: ClientCardsController | null = null;
 // The keyboard and gamepad, created and disposed with the client like `streamInput` (unmount, the hidden dispose, an
 // extension remount), and recreated on a new access generation. `keyPadEpoch` retires a replaced pair's sends: its
 // releases on dispose belong to the old generation, which the host has already let go of.
 let keyPadInput: KeyPadInput | null = null;
 let keyPadEpoch = 0;
-// CONFIRM TAP: the live module controller (recreated per client mount), whose reactive `state` drives the button.
-const confirmController = shallowRef<ConfirmTapController | null>(null);
+// CONFIRM TAP: reactive state from the current input reader drives the button.
+const confirmState = shallowRef<StreamConfirmState | null>(null);
 // Bumped when the canvas's CSS box moves or resizes (a resize, a rotation, the safe-area preference), so the confirm
 // button's design-space stage is fitted to the picture again.
 const layoutTick = ref(0);
 let layoutObserver: ResizeObserver | null = null;
-// The extension inputs the mounted client was built from (see `extensionsKey`); null while no client is mounted.
+// The extension inputs for the current mount, including while the worker factory loads.
 let mountedExtensionsKey: string | null = null;
 let hiddenTimer: ReturnType<typeof setTimeout> | null = null;
 let stopped = false;
@@ -169,6 +180,8 @@ const UNAUTHORIZED = "live-connect-failed: unauthorized";
 // The seat's presentation (the descriptor's, 1920×1080 when it names none): the canvas's backing store before the
 // client sizes it from the same value, and the aspect the canvas is letterboxed at.
 const presentation = computed<[number, number]>(() => props.endpoint.presentation ?? [1920, 1080]);
+const canvasDimensions = computed(() => useWorkerClient() && !recorder && !globalThis.__couchCoopTunnel
+  ? {} : { width: presentation.value[0], height: presentation.value[1] });
 const boxStyle = computed(() => ({ "--render-stream-aspect": String(presentation.value[0] / presentation.value[1]) }));
 const chromeGeometry = computed(() => {
   void layoutTick.value;
@@ -232,7 +245,7 @@ const confirmStageStyle = computed(() => pictureStageStyle.value && ({
   ...pictureStageStyle.value,
   // A canvas cannot interleave DOM chrome with its draw calls: sinking the layer behind it masks the button
   // while a game overlay covers its choice; the retained state restores it when that overlay closes.
-  zIndex: confirmController.value?.state.belowOverlay ? "-1" : "1"
+  zIndex: confirmState.value?.belowOverlay ? "-1" : "1"
 }));
 
 const handRaiseStageStyle = computed(() => pictureStageStyle.value && ({
@@ -255,6 +268,7 @@ function syncPacingStats(): void {
 }
 
 function onStatus(status: RenderStreamStatus): void {
+  receiverThread.value = workerClient?.receiverThread() ?? "main";
   emit("status", status);
   carrier.value = status.kind === "streaming" ? client?.stats().carrier ?? null : null;
   syncPacingStats();
@@ -270,13 +284,15 @@ function onStatus(status: RenderStreamStatus): void {
         if (!firstFrameReported) {
           firstFrameReported = true;
           // Keep confirm-art extraction out of stream startup; two-step tap covers the load.
-          if (confirmController.value && props.sendInput) void primeConfirmSprites();
+          if (confirmState.value && props.sendInput) void primeConfirmSprites();
           if (props.inputEnabled && streamInput === null && keyPadInput === null) {
             attachStreamInput();
             attachKeyPad(true);
           }
           emit("first-frame");
         }
+      } else if (workerClient) {
+        streamProbe?.reset();
       }
       break;
     case "reconnecting":
@@ -346,39 +362,98 @@ function stop(reason: string): void {
   }
 }
 
+function useWorkerClient(): boolean {
+  return mirrorSettings.streamReceiverWorker && !clientCardsAck;
+}
+
 // Presentation/input changes refresh extensions; tween changes need a fresh hello.
 function extensionsKey(): string {
   return [presentation.value.join("x"), props.presentationEpoch, props.sendInput !== undefined,
-    mirrorSettings.streamClientTweens].join("|");
+    mirrorSettings.streamClientTweens, useWorkerClient()].join("|");
 }
 
 function mountClient(): void {
   const canvas = canvasEl.value;
-  if (!canvas || client || stopped) return;
+  if (!canvas || mountedExtensionsKey !== null || stopped) return;
   mountedExtensionsKey = extensionsKey();
   firstFrameReported = false;
   const epoch = ++clientEpoch;
   emit("frame-reset");
-  const built = buildStreamExtensions({
+  if (epoch !== clientEpoch || stopped) return;
+  if (!useWorkerClient()) {
+    connectClient(canvas, epoch);
+    return;
+  }
+  void import("@scenewire/render-stream-client/worker").then(({ createRenderStreamWorkerClient }) => {
+    if (epoch === clientEpoch && !stopped && mountedExtensionsKey === extensionsKey()) {
+      connectClient(canvas, epoch, createRenderStreamWorkerClient);
+    }
+  }, (error) => {
+    if (epoch === clientEpoch && !stopped) receiverError(error);
+  });
+}
+
+function receiverError(error: unknown): void {
+  stop(`receiver-error: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+function updateHandPresence(present: boolean, covered: boolean): void {
+  handPresent.value = present;
+  handCovered.value = covered;
+}
+
+function receiverSettings(): ReceiverSettings {
+  return {
+    raiseHandCards: effectiveRaiseHandCards.value,
+    uiScaling: mirrorSettings.uiScaling,
+    raiseHeldCard: mirrorSettings.raiseHeldCard,
+    confirmTap: mirrorSettings.confirmTap,
+    streamClientDecor: mirrorSettings.streamClientDecor,
+    streamDecorFrozen: mirrorSettings.streamDecorFrozen,
+    streamStaticBg: mirrorSettings.streamStaticBg,
+    streamStaticBgMode: mirrorSettings.streamStaticBgMode
+  };
+}
+
+function bindWorkerClient(current: WorkerRenderStreamClient, interactive: boolean): void {
+  const reader = interactive ? createClientStreamInputReader(current) : null;
+  inputReader = reader;
+  confirmState.value = reader?.confirmTap?.state ?? null;
+  const stopHand = interactive ? current.onPublished((id) => {
+    if (id !== HAND_PRESENCE_ID) return;
+    const presence = current.published<HandPresence>(id);
+    updateHandPresence(presence?.present ?? false, presence?.covered ?? false);
+  }) : undefined;
+  // The worker starts from the initial snapshot. Send only the gate inputs that changed after that.
+  const stopSettings = watch(receiverSettings, (next, previous) => {
+    const changed = (Object.keys(next) as (keyof ReceiverSettings)[]).filter((key) => next[key] !== previous[key]);
+    if (changed.length) current.control(RECEIVER_SETTINGS_ID, Object.fromEntries(changed.map((key) => [key, next[key]])));
+  }, { flush: "sync" });
+  disposeWorkerBindings = () => {
+    stopSettings();
+    stopHand?.();
+    reader?.dispose();
+  };
+}
+
+function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: WorkerFactory): void {
+  const interactive = props.sendInput !== undefined;
+  const built = createWorker ? null : buildStreamExtensions({
     settings: mirrorSettings,
     presentationWidth: presentation.value[0],
-    interactive: props.sendInput !== undefined,
+    interactive,
     ...(clientCardsAck ? { frameOfSeq: clientCardsAck.frameOfSeq } : {}),
     raiseHandCards: () => effectiveRaiseHandCards.value,
-    onHandPresent: (present, covered) => {
-      handPresent.value = present;
-      handCovered.value = covered;
-    }
+    onHandPresent: updateHandPresence
   });
-  confirmController.value = built.confirmTap;
-  const create = props.createClient ?? createRenderStreamClient;
+  confirmState.value = built?.confirmTap?.state ?? null;
   const protocol = streamProtocolFor(props.endpoint.protocol, mirrorSettings.streamClientTweens);
-  streamProbe = pageLatProbe?.stream();
+  streamProbe = pageLatProbe?.stream(createWorker ? () => workerClient : undefined);
   const pacingObserver = clientCardsAck
     ? composePacingObservers(streamProbe?.observer, clientCardsAck.observer)
     : streamProbe?.observer;
   try {
-    client = create({
+    const options: RenderStreamClientOptions = {
       canvas,
       core: props.core,
       // Seats keep /18 and later with or without client tweens; /17 opts out through /16.
@@ -389,7 +464,6 @@ function mountClient(): void {
       ...(protocol >= 21
         ? { loadingPlaceholder: "preview" as const, loadingPreview: { page: 64 as const, region: 32 as const } }
         : { loadingPlaceholder: "none" as const }),
-      extensions: streamProbe ? [...built.extensions, streamProbe.extension] : built.extensions,
       ...(pacingObserver ? { pacingObserver } : undefined),
       pacing: mirrorSettings.streamPacing,
       staticShaders: mirrorSettings.streamShaderMode === "static",
@@ -401,27 +475,46 @@ function mountClient(): void {
       transport: globalThis.__couchCoopTunnel
         ? createTunnelRenderStreamTransport(globalThis.__couchCoopTunnel) : undefined,
       onStatus: (status) => { if (epoch === clientEpoch && !stopped) onStatus(status); }
-    });
+    };
+    if (createWorker) {
+      const thread = options.transport || recorder ? "main" : "worker";
+      if (thread === "worker") {
+        // Seed the backing store before connect can transfer it. CSS owns the canvas size after that.
+        [canvas.width, canvas.height] = presentation.value;
+      }
+      const workerOptions: WorkerOptions = {
+        ...options,
+        receiverThread: thread,
+        worker: () => new Worker(new URL("../stream-ext/streamWorker.ts", import.meta.url), { type: "module" }),
+        setup,
+        init: { settings: receiverSettings(), designWidth: presentation.value[0], interactive, latProbe: !!streamProbe }
+      };
+      const current = props.createClient
+        ? props.createClient(workerOptions) as WorkerRenderStreamClient
+        : createWorker(workerOptions);
+      workerClient = current;
+      client = current;
+      bindWorkerClient(current, interactive);
+    } else if (built) {
+      client = (props.createClient ?? createRenderStreamClient)({
+        ...options,
+        extensions: streamProbe ? [...built.extensions, streamProbe.extension] : built.extensions
+      });
+      inputReader = createDirectStreamInputReader(built, client);
+      clientCards = built.clientCards;
+    }
   } catch (error) {
-    for (const extension of built.extensions) extension.dispose?.();
-    stop(`receiver-error: ${error instanceof Error ? error.message : String(error)}`);
+    for (const extension of built?.extensions ?? []) extension.dispose?.();
+    receiverError(error);
     return;
   }
-  inputModules = built;
   if (props.sendInput && props.inputEnabled && (props.presentationEpoch === undefined || firstFrameReported)) {
     attachStreamInput();
     attachKeyPad(false);
   }
   phase.value = "connecting";
-  client.connect();
-}
-
-// C3: the node under a client point, resolved over whichever client is live (the module keeps one resolver per
-// client); null before a client, on a bar, or over nothing with an identity.
-function targetResolver(module: PointerTargetModule): (clientX: number, clientY: number) => ReturnType<
-  NonNullable<ReturnType<PointerTargetModule["resolverFor"]>>
-> {
-  return (clientX, clientY) => module.resolverFor(client)?.(clientX, clientY) ?? null;
+  client?.connect();
+  receiverThread.value = workerClient?.receiverThread() ?? "main";
 }
 
 // Send is `props.sendInput` read live (MirrorApp's per-generation sender, which drops anything while
@@ -436,22 +529,17 @@ function attachStreamInput(): void {
     stage: canvas,
     latProbe: streamProbe,
     clientCardsAck,
-    ...(inputModules?.clientCards ? { clientCards: inputModules.clientCards } : {}),
+    ...(clientCards ? { clientCards } : {}),
     getClient: () => client,
     send: (message) => epoch === streamInputEpoch
       ? props.sendInput?.({ ...message, ...(presentationEpoch !== undefined ? { presentationEpoch } : {}) }) ?? null
       : null,
     tapToFocus: () => mirrorSettings.tapToFocus,
-    touchPolicy: inputModules?.pointerTargets ?? undefined,
-    heldCard: inputModules?.heldCard ?? undefined,
+    reader: inputReader ?? undefined,
     raiseHeldCard: () => mirrorSettings.raiseHeldCard,
     unfocusOnRelease: () => mirrorSettings.unfocusOnRelease,
-    confirmTap: inputModules?.confirmTap ?? undefined,
     confirmTapEnabled: () => mirrorSettings.confirmTap,
     confirmButtonReady,
-    ...(inputModules?.pointerTargets
-      ? { resolveTarget: targetResolver(inputModules.pointerTargets) }
-      : {}),
     moveFlush: moveFlushFromUrl()
   });
 }
@@ -503,10 +591,15 @@ function disposeClient(): void {
   firstFrameReported = false;
   detachStreamInput(true);
   detachKeyPad(true);
-  inputModules = null;
+  disposeWorkerBindings?.();
+  disposeWorkerBindings = undefined;
+  workerClient = null;
+  receiverThread.value = "main";
+  inputReader = null;
+  clientCards = null;
   handPresent.value = false;
   handCovered.value = false;
-  confirmController.value = null;
+  confirmState.value = null;
   mountedExtensionsKey = null;
   carrier.value = null;
   pacing.value = null;
@@ -534,7 +627,7 @@ function clearHiddenTimer(): void {
 // visible tab is a fresh join, which is what lets the hub drop this connection's carried set meanwhile.
 function onVisibilityChange(): void {
   if (document.visibilityState === "hidden") {
-    if (client && hiddenTimer === null) {
+    if (mountedExtensionsKey !== null && hiddenTimer === null) {
       hiddenTimer = setTimeout(() => {
         hiddenTimer = null;
         disposeClient();
@@ -552,7 +645,8 @@ function onVisibilityChange(): void {
 // loses the old one's context) built for the current input capability and presentation. A suspended stage has no client and
 // builds from the current values when it next mounts.
 function remountIfStale(): void {
-  if (stopped || client === null || mountedExtensionsKey === extensionsKey()) return;
+  if (stopped || mountedExtensionsKey === null || mountedExtensionsKey === extensionsKey()) return;
+  if (!client) canvasGeneration.value += 1;
   disposeClient();
   phase.value = "connecting";
   void nextTick(mountClient);
@@ -565,7 +659,7 @@ if (clientCardsAck) {
     acks.resetPending();
     if (subscribe) onCleanup(subscribe((reply) => {
       acks.receive(reply);
-      inputModules?.clientCards?.inputResult(reply);
+      clientCards?.inputResult(reply);
     }));
   }, { immediate: true, flush: "sync" });
 }
@@ -641,8 +735,18 @@ watch(canvasEl, (canvas, previous) => {
 // QA seam (CAR9): `window.__renderStreamStats()` reads the mounted stage's client counters (applies/s, carrier, …) on
 // a real page, where the component's own `stats()` is out of reach. Installed while mounted; removed only if it is
 // still this stage's.
-type StatsSeam = { __renderStreamStats?: () => Readonly<RenderStreamStats> };
-const statsSeam = (): Readonly<RenderStreamStats> => readStats();
+type StageStats = RenderStreamStats & {
+  receiverThread: ReturnType<WorkerRenderStreamClient["receiverThread"]>;
+  fallbackReason: ReturnType<WorkerRenderStreamClient["fallbackReason"]>;
+  workerSkipped?: "clientCards";
+};
+type StatsSeam = { __renderStreamStats?: () => Readonly<StageStats> };
+const statsSeam = (): Readonly<StageStats> => ({
+  ...readStats(),
+  receiverThread: workerClient?.receiverThread() ?? "main",
+  fallbackReason: workerClient?.fallbackReason() ?? null,
+  ...(clientCardsAck ? { workerSkipped: "clientCards" as const } : {})
+});
 
 onMounted(() => {
   if (typeof window !== "undefined") (window as unknown as StatsSeam).__renderStreamStats = statsSeam;
@@ -698,6 +802,7 @@ defineExpose({
     :class="{ 'render-stream-frame-safe-area': mirrorSettings.safeAreaPaddingEnabled }"
     data-testid="render-stream-stage"
     :data-stream-phase="phase"
+    :data-receiver-thread="receiverThread"
     :data-stream-carrier="carrier ?? undefined"
     :data-stream-pacing="pacing ?? undefined"
     :data-stream-pacing-fallback="pacingFallback"
@@ -707,8 +812,7 @@ defineExpose({
         :key="canvasGeneration"
         ref="canvasEl"
         class="render-stream-canvas"
-        :width="presentation[0]"
-        :height="presentation[1]"
+        v-bind="canvasDimensions"
         data-testid="render-stream-canvas"
       />
     </div>
@@ -747,12 +851,12 @@ defineExpose({
       <MirrorHandRaiseButton :stream-hand-present="handPresent" :stream-covered="handCovered" />
     </div>
     <div
-      v-if="confirmController && inputEnabled && sendInput"
+      v-if="confirmState && inputEnabled && sendInput"
       class="render-stream-confirm-stage"
       data-testid="render-stream-confirm-stage"
       :style="confirmStageStyle ?? { visibility: 'hidden' }"
     >
-      <MirrorConfirmButton :state="confirmController.state" :commit="commitConfirm" />
+      <MirrorConfirmButton :state="confirmState" :commit="commitConfirm" />
     </div>
   </div>
 </template>

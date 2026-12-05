@@ -15,7 +15,8 @@ import type {
   RenderStreamStats,
   RenderStreamStatus
 } from "@scenewire/render-stream-client";
-import { createRenderStreamClient } from "@scenewire/render-stream-client";
+import * as scenewire from "@scenewire/render-stream-client";
+import * as workerReceiver from "@scenewire/render-stream-client/worker";
 
 import RenderStreamStage from "@/mirror/RenderStreamStage.vue";
 import MirrorConfirmButton from "@/mirror/MirrorConfirmButton.vue";
@@ -28,6 +29,7 @@ import { __resetHandRaiseUiForTest, handRaiseUi } from "@/mirror/handRaiseUi";
 import { __resetStageFitForTest, activateDisplayLayout, setLayoutScale } from "@/mirror/stageFit";
 import { clearStoredMirrorSettings } from "@/mirror/mirrorSettings";
 import * as clientCardsModule from "@/stream-ext/clientCards";
+import { HAND_PRESENCE_ID } from "@/stream-ext/raisedHand";
 import { RS_GROUP_HAND_ROOT, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_COVER, RS_GROUP_HAND_HOLDER, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
 
 const probes = vi.hoisted((): { cards?: ClientCardsAck; latency?: ReturnType<typeof createLatProbe> } => ({}));
@@ -94,6 +96,31 @@ function createClient(options: RenderStreamClientOptions): RenderStreamClient {
   return fake;
 }
 
+function createWorkerClient(options: workerReceiver.RenderStreamWorkerClientOptions<unknown>) {
+  const publications = new Map<string, unknown>();
+  const listeners = new Set<(id: string) => void>();
+  const hits = new Map<string, unknown>();
+  return Object.assign(createClient(options) as Fake, {
+    receiverThread: vi.fn<workerReceiver.WorkerRenderStreamClient["receiverThread"]>(
+      () => options.receiverThread === "main" ? "main" : "pending"
+    ),
+    fallbackReason: () => null,
+    published: <T = unknown>(id: string) => publications.get(id) as T | undefined,
+    onPublished: (listener: (id: string) => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    hitAnnotation: <T = unknown>(id: string) => (hits.get(id) ?? null) as T | null,
+    control: vi.fn(),
+    testContext: vi.fn(),
+    hits,
+    publish(id: string, value: unknown) {
+      publications.set(id, value);
+      for (const listener of listeners) listener(id);
+    }
+  });
+}
+
 let wrapper: VueWrapper | null = null;
 let visibility: DocumentVisibilityState = "visible";
 
@@ -117,6 +144,7 @@ beforeEach(() => {
   mirrorSettings.streamShaderMode = "dynamic";
   mirrorSettings.streamParticleMode = "dynamic";
   mirrorSettings.streamClientTweens = false;
+  mirrorSettings.streamReceiverWorker = false;
   mirrorSettings.raiseHandCards = false;
   mirrorSettings.uiScaling = false;
   mirrorSettings.raiseHeldCard = false;
@@ -329,7 +357,7 @@ describe("RenderStreamStage", () => {
 
     it("fails a tween request on /16 without silently upgrading or disabling it", () => {
       mirrorSettings.streamClientTweens = true;
-      mountStage({ createClient: createRenderStreamClient });
+      mountStage({ createClient: scenewire.createRenderStreamClient });
       expect(wrapper!.emitted("failed")).toEqual([["receiver-error: render-stream client: clientTweens needs protocol 17 or later"]]);
     });
 
@@ -620,10 +648,193 @@ describe("RenderStreamStage", () => {
     const seam = () => (window as unknown as { __renderStreamStats?: () => RenderStreamStats }).__renderStreamStats;
     mountStage();
     clients[0].carrier = "websocket";
-    expect(seam()?.()).toMatchObject({ appliesPerSec: 0, carrier: "websocket" });
+    expect(seam()?.()).toMatchObject({ appliesPerSec: 0, carrier: "websocket", receiverThread: "main", fallbackReason: null });
     wrapper!.unmount();
     wrapper = null;
     expect(seam()).toBeUndefined();
+  });
+
+  describe("receiver thread", () => {
+    const stage = () => wrapper!.get('[data-testid="render-stream-stage"]');
+    const stats = () => (window as unknown as { __renderStreamStats: () => unknown }).__renderStreamStats();
+
+    it("defaults to the plain client and the main-thread canvas", () => {
+      const plain = vi.spyOn(scenewire, "createRenderStreamClient").mockImplementation(createClient);
+      const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient");
+      mountStage({ createClient: undefined });
+      expect(plain).toHaveBeenCalledOnce();
+      expect(plain.mock.calls[0][0]).toMatchObject({ extensions: expect.any(Array) });
+      expect(split).not.toHaveBeenCalled();
+      expect(stage().attributes("data-receiver-thread")).toBe("main");
+      expect(wrapper!.get("canvas").attributes()).toMatchObject({ width: "1920", height: "1080" });
+    });
+
+    it("keeps client cards on the plain client when the worker is enabled", async () => {
+      const plain = vi.spyOn(scenewire, "createRenderStreamClient").mockImplementation(createClient);
+      const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient");
+      probes.cards = createClientCardsAck();
+      mirrorSettings.streamReceiverWorker = true;
+      mountStage({ createClient: undefined, sendInput: vi.fn() });
+      await flushPromises();
+
+      expect(plain).toHaveBeenCalledOnce();
+      expect(split).not.toHaveBeenCalled();
+      const ids = plain.mock.calls[0][0].extensions?.map(({ id }) => id);
+      expect(ids).toContain("couch.clientCards");
+      expect(ids).not.toContain("couchcoop.heldCard");
+      expect(stage().attributes("data-receiver-thread")).toBe("main");
+      expect(wrapper!.get("canvas").attributes()).toMatchObject({ width: "1920", height: "1080" });
+      expect(stats()).toMatchObject({ receiverThread: "main", fallbackReason: null, workerSkipped: "clientCards" });
+    });
+
+    it("uses the worker client and reports Scenewire's actual jsdom fallback", async () => {
+      const realFactory = workerReceiver.createRenderStreamWorkerClient;
+      const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient").mockImplementation((options) => {
+        const current = realFactory(options);
+        vi.spyOn(current, "connect").mockImplementation(() => {});
+        return current;
+      });
+      mirrorSettings.streamReceiverWorker = true;
+      mountStage({ createClient: undefined });
+      await flushPromises();
+      expect(split).toHaveBeenCalledOnce();
+      const options = split.mock.calls[0][0];
+      expect(options.receiverThread).toBe("worker");
+      expect(options).not.toHaveProperty("extensions");
+      expect(structuredClone(options.init)).toEqual(options.init);
+      expect(stage().attributes("data-receiver-thread")).toBe("main");
+      expect(stats()).toMatchObject({ receiverThread: "main", fallbackReason: "no-offscreen" });
+    });
+
+    it.each(["tunnel", "recorder"])("requests the split client on main with a %s", async (mode) => {
+      const previousUrl = location.href;
+      if (mode === "recorder") history.replaceState(null, "", "?rsRecord=1");
+      else globalThis.__couchCoopTunnel = { WebSocket, fetch, closed: new Promise(() => {}) };
+      try {
+        mirrorSettings.streamReceiverWorker = true;
+        const create = vi.fn(createWorkerClient);
+        mountStage({ createClient: create });
+        await flushPromises();
+        expect(create).toHaveBeenCalledOnce();
+        const options = create.mock.calls[0][0];
+        expect(options.receiverThread).toBe("main");
+        expect(options.canvas.width).toBe(1920);
+        expect(options).not.toHaveProperty("extensions");
+        if (mode === "recorder") expect(options.recorder).toBeDefined();
+        else expect(options.transport).toBeTypeOf("function");
+        expect(stats()).toMatchObject({ receiverThread: "main", fallbackReason: null });
+      } finally {
+        history.replaceState(null, "", previousUrl);
+        delete globalThis.__couchCoopTunnel;
+      }
+    });
+
+    it("remounts on new canvases and never resizes the retired worker canvas", async () => {
+      const create = vi.fn((options: RenderStreamClientOptions) => "setup" in options
+        ? createWorkerClient(options as workerReceiver.RenderStreamWorkerClientOptions<unknown>) : createClient(options));
+      mountStage({ createClient: create });
+      const first = clients[0];
+      mirrorSettings.streamReceiverWorker = true;
+      await flushPromises();
+      const worker = create.mock.results[1].value as ReturnType<typeof createWorkerClient>;
+      expect(first.disposed).toBe(true);
+      expect(worker.options.canvas).not.toBe(first.options.canvas);
+      expect(worker.options.canvas.width).toBe(1920);
+      expect(stage().attributes("data-receiver-thread")).toBe("pending");
+      worker.receiverThread.mockReturnValue("worker");
+      worker.emit({ kind: "streaming", firstFrame: false });
+      await nextTick();
+      expect(stage().attributes("data-receiver-thread")).toBe("worker");
+      expect(stats()).toMatchObject({ receiverThread: "worker", fallbackReason: null });
+
+      const writeSize = vi.fn();
+      for (const dimension of ["width", "height"] as const) {
+        Object.defineProperty(worker.options.canvas, dimension, { set: writeSize });
+      }
+      await wrapper!.setProps({ endpoint: { ...endpoint, presentation: [2340, 1080] } });
+      await flushPromises();
+      expect(worker.disposed).toBe(true);
+      expect(writeSize).not.toHaveBeenCalled();
+      expect(clients[2].options.canvas.width).toBe(2340);
+
+      mirrorSettings.streamReceiverWorker = false;
+      await flushPromises();
+      expect(clients).toHaveLength(4);
+      expect(clients[2].disposed).toBe(true);
+      expect(clients[3].options.canvas).not.toBe(clients[2].options.canvas);
+      expect(stage().attributes("data-receiver-thread")).toBe("main");
+    });
+
+    it("retires a pending worker import when the stage unmounts", async () => {
+      mirrorSettings.streamReceiverWorker = true;
+      const create = vi.fn(createWorkerClient);
+      mountStage({ createClient: create });
+      wrapper!.unmount();
+      wrapper = null;
+      await flushPromises();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it.each(["plain", "split"])("resets the page latency probe on session start only for the split client (%s)", async (mode) => {
+      const split = mode === "split";
+      mirrorSettings.streamReceiverWorker = split;
+      const latency = probes.latency = createLatProbe("?latProbe=1")!;
+      const probe = latency.stream();
+      const reset = vi.spyOn(probe, "reset");
+      vi.spyOn(latency, "stream").mockReturnValue(probe);
+      mountStage({ createClient: split ? createWorkerClient : createClient });
+      await flushPromises();
+      const current = clients[0];
+      current.emit({ kind: "streaming", firstFrame: false });
+      expect(reset).toHaveBeenCalledTimes(split ? 1 : 0);
+      current.emit({ kind: "streaming", firstFrame: true });
+      expect(reset).toHaveBeenCalledTimes(split ? 1 : 0);
+      current.emit({ kind: "streaming", firstFrame: false });
+      expect(reset).toHaveBeenCalledTimes(split ? 2 : 0);
+    });
+
+    it("sends live gate patches and uses published confirm and hand state", async () => {
+      vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 960, 540));
+      const confirmId = "couchcoop.confirmTap";
+      mirrorSettings.streamReceiverWorker = true;
+      mirrorSettings.confirmTap = true;
+      probes.latency = createLatProbe("?latProbe=1");
+      const create = vi.fn(createWorkerClient);
+      mountStage({ createClient: create, sendInput: vi.fn() });
+      await flushPromises();
+      expect(create.mock.calls[0][0].init).toMatchObject({ interactive: true, latProbe: true });
+      const current = create.mock.results[0].value!;
+      mirrorSettings.uiScaling = true;
+      expect(current.control).toHaveBeenLastCalledWith("couchcoop.settings", { uiScaling: true });
+      handRaiseUi.pressOverride = true;
+      expect(current.control).toHaveBeenLastCalledWith("couchcoop.settings", { raiseHandCards: true });
+      handRaiseUi.pressOverride = null;
+      expect(current.control).toHaveBeenLastCalledWith("couchcoop.settings", { raiseHandCards: false });
+
+      current.clientToGame = () => ({ point: { x: 640, y: 360 }, item: 20, drawn: { x: 640, y: 360 } });
+      current.hits.set(confirmId, { id: 10, kind: "shop" });
+      for (const type of ["pointerdown", "pointerup"]) {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 640, clientY: 360, button: 0 });
+        Object.defineProperties(event, { pointerType: { value: "touch" }, pointerId: { value: 1 } });
+        wrapper!.get("canvas").element.dispatchEvent(event);
+      }
+      expect(current.control).toHaveBeenCalledWith(confirmId, { op: "show", id: 10, kind: "shop" });
+      expect(wrapper!.find('[data-testid="mirror-confirm-button"]').exists()).toBe(false);
+      const rect = { x: 100, y: 200, w: 300, h: 80 };
+      current.publish(confirmId, { targetId: 10, kind: "shop", rect, belowOverlay: true, eligible: true });
+      current.publish(HAND_PRESENCE_ID, { present: true, covered: true });
+      await nextTick();
+      expect(wrapper!.getComponent(MirrorConfirmButton).props("state")).toMatchObject({ targetId: 10, rect, belowOverlay: true });
+      expect(wrapper!.get('[data-testid="render-stream-confirm-stage"]').element.getAttribute("style")).toContain("z-index: -1");
+      const hand = wrapper!.get<HTMLElement>('[data-testid="render-stream-hand-raise-stage"]');
+      expect(hand.element.style.filter || hand.element.style.getPropertyValue("-webkit-filter")).toBe("brightness(0.15)");
+
+      wrapper!.unmount();
+      wrapper = null;
+      current.control.mockClear();
+      mirrorSettings.uiScaling = false;
+      expect(current.control).not.toHaveBeenCalled();
+    });
   });
 
   it("opens the carrier ?rsCarrier= forces for the session (CAR9 QA)", () => {

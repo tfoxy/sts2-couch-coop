@@ -231,6 +231,7 @@ function qualityLabel(choice: QualityChoice): string {
 
 // The render rows the Rust canvas (and the new renderer) force: the effective value is shown, a write is refused.
 const renderBlocked = computed(() => canvasActive.value || streamActive.value);
+const streamReceiverWorker = bind("streamReceiverWorker");
 const streamPacing = computed<StreamPacing>({
   get: () => settings.streamPacing,
   set: (value) => {
@@ -420,6 +421,7 @@ type HelpId =
   | "backstop"
   | "repro"
   | "streamPacing"
+  | "streamReceiverWorker"
   | "refreshRate"
   | "tweenReplay"
   | "freezeParticles"
@@ -443,6 +445,7 @@ const HELP_KEYS: Record<HelpId, import("@/i18n").MessageKey> = {
   tapFocus: "settings.help.tapFocus", confirmTap: "settings.help.confirmTap", raiseHand: "settings.help.raiseHand",
   uiScaling: "settings.help.uiScaling", backstop: "settings.help.backstop", repro: "settings.help.repro",
   streamPacing: "settings.help.streamPacing",
+  streamReceiverWorker: "settings.help.streamReceiverWorker",
   streamStaticBgMode: "settings.help.streamStaticBgMode",
   refreshRate: "settings.help.refreshRate", tweenReplay: "settings.help.tweenReplay",
   freezeParticles: "settings.help.freezeParticles", freezeSpines: "settings.help.freezeSpines",
@@ -706,6 +709,13 @@ onBeforeUnmount(() => setHelpListeners(false));
 
       <div class="settings-group">
         <p class="settings-group-label">{{ t('settings.streamThisPlayer') }}</p>
+        <div v-if="streamActive" class="settings-item">
+          <label class="settings-row">
+            <input type="checkbox" v-model="streamReceiverWorker" data-testid="mirror-stream-receiver-worker" />
+            <span>{{ t('settings.streamReceiverWorker') }}</span>
+          </label>
+          <SettingsHelpTip v-bind="help('streamReceiverWorker', t('settings.streamReceiverWorker'))" />
+        </div>
         <div v-if="streamActive" class="settings-item">
           <label class="settings-row settings-row-select">
             <span>{{ t('settings.streamPacing') }}</span>

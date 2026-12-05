@@ -2,7 +2,7 @@ import type {
   Affine2D, ItemMeta, ItemQuery, RenderStreamExtension
 } from "@scenewire/render-stream-client";
 
-import { flameFlickerPose, flamePhaseMs, nodeAnimBinding, spinDurationMs } from "@/mirror/animAttributes";
+import { flameFlickerPose, flamePhaseMs, flameParentPath, spinDurationMs } from "@/mirror/decorAnimation";
 
 type Binding = { kind: "ring"; period: number } | { kind: "flame" };
 
@@ -49,7 +49,7 @@ export function createDecorExtension(): RenderStreamExtension & { resetClocks():
         // Stars and intents keep their native motion. A matching leaf name alone is insufficient.
         if (item.node && item.scene?.endsWith("_energy_counter.tscn") && /(?:^|\/)Layers\/RotationLayers\/Layer\d+$/.test(path) && period !== null) {
           bindings.set(item.id, { kind: "ring", period });
-        } else if (item.node && nodeAnimBinding(path, null)?.kind === "flameFlicker") {
+        } else if (item.node && flameParentPath(path) !== null) {
           bindings.set(item.id, { kind: "flame" });
         }
       }

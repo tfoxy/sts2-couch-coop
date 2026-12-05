@@ -252,6 +252,7 @@ export interface MirrorSettings {
   streamStaticBgMode: "client" | "host";
   streamClientDecor: boolean;
   streamClientTweens: boolean;
+  streamReceiverWorker: boolean;
   /** Effective capture state, adopted on every seat session; never a saved vote. */
   streamDecorFrozen: boolean;
   // CLIENT render (browser-only) — THE QUALITY ROW (see QualityChoice). `auto` (the default) leaves this device to
@@ -446,6 +447,7 @@ export type PersistedSettingKey =
   | "streamStaticBgMode"
   | "streamClientDecor"
   | "streamClientTweens"
+  | "streamReceiverWorker"
   | "safeAreaPaddingEnabled"
   | "stretchEnabled"
   | "raiseHeldCard"
@@ -480,6 +482,7 @@ export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
   "streamStaticBgMode",
   "streamClientDecor",
   "streamClientTweens",
+  "streamReceiverWorker",
   "safeAreaPaddingEnabled",
   "stretchEnabled",
   "raiseHeldCard",
@@ -613,6 +616,7 @@ const STORED_VALIDATORS: { [K in PersistedSettingKey]: (raw: unknown) => MirrorS
   streamStaticBgMode: (raw) => raw === "client" || raw === "host" ? raw : undefined,
   streamClientDecor: boolValue,
   streamClientTweens: boolValue,
+  streamReceiverWorker: boolValue,
   safeAreaPaddingEnabled: boolValue,
   stretchEnabled: boolValue,
   raiseHeldCard: boolValue,
@@ -998,6 +1002,8 @@ export function createMirrorSettings(
     streamStaticBgMode: saved.streamStaticBgMode ?? "client",
     streamClientDecor: saved.streamClientDecor ?? true,
     streamClientTweens: saved.streamClientTweens ?? true,
+    streamReceiverWorker: params.get("receiverWorker") === "0" ? false
+      : urlOnOffFlag(params, "receiverWorker") ?? saved.streamReceiverWorker ?? false,
     streamDecorFrozen: false,
     effectModePinned: false,
     safeAreaPaddingEnabled: saved.safeAreaPaddingEnabled ?? isIphonePlatform(userAgent),

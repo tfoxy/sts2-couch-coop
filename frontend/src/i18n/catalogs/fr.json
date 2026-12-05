@@ -175,6 +175,8 @@
   "settings.help.particles": "Étincelles, braises et poussières flottantes, simulées par le GPU de cet appareil. Dynamique ¼ les simule en quart de résolution ; c'est le réglage par défaut, car les particules en pleine résolution sont ce qu'un téléphone dessine de plus coûteux ici. Statique affiche une gerbe figée ; Désactivé les masque entièrement.",
   "settings.streamClientDecor": "Animer le décor dans le navigateur",
   "settings.streamClientTweens": "Lisser les mouvements interpolés dans le navigateur",
+  "settings.streamReceiverWorker": "Traiter le flux dans un thread d’arrière-plan (bêta)",
+  "settings.help.streamReceiverWorker": "Traite le flux dans un thread distinct si le navigateur le permet. Modifier ce réglage reconnecte le flux.",
   "settings.help.streamClientDecor": "Le navigateur anime les anneaux de l’orbe d’énergie et les flammes des bougies selon sa propre horloge. Ils peuvent donc ne pas correspondre au jeu image par image. Toutes les pages qui regardent cet emplacement doivent activer ce réglage.",
   "settings.help.streamClientTweens": "Lisse uniquement les mouvements interpolés dans le navigateur, pas toutes les animations. La lecture peut ne pas correspondre au jeu image par image.",
   "settings.help.streamFreezeSpines": "Affiche chaque animation de personnage sous une seule pose représentative. Allège la charge de l’hôte et de votre téléphone. Ce réglage est désactivé par défaut si le jeu que vous regardez est aussi affiché sur un téléviseur ou un moniteur. Si vous l’activez, les animations des personnages se figent aussi sur cet écran.",

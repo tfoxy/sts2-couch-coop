@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { createDirectStreamInputReader } from "@/mirror/streamInputReader";
 import type { ExtensionSession, ItemMeta, ItemMetaBatch, ItemQuery } from "@scenewire/render-stream-client";
 
 import {
@@ -163,8 +164,8 @@ describe("pointerTargets — host filters", () => {
 
   it("a client that cannot resolve (a spec's fake) gives no resolver", () => {
     const module = createPointerTargetModule();
-    expect(module.resolverFor(null)).toBeNull();
-    expect(module.resolverFor({} as never)).toBeNull();
+    expect(createDirectStreamInputReader({ pointerTargets: module }, null).resolveTarget?.(0, 0)).toBeNull();
+    expect(createDirectStreamInputReader({ pointerTargets: module }, {} as never).resolveTarget?.(0, 0)).toBeNull();
   });
 });
 
@@ -187,6 +188,25 @@ describe("pointerTargets — interactive pages always run it", () => {
 });
 
 describe("pointerTargets — choice exclusions", () => {
+  it("annotates touch targets and end turn, using the drawn event-option count", () => {
+    const { extension } = createPointerTargetModule();
+    const items = [
+      meta(1, [RS_GROUP_EVENT_OPTION]), meta(2, [RS_GROUP_EVENT_OPTION]),
+      { ...meta(3, []), class: "NEndTurnButton" }
+    ];
+    const q = query({ 10: 1, 30: 3 }, Object.fromEntries(items.map((m) => [m.id, m])));
+    extension.onItemMeta!(full(items));
+    const effective = () => [1, 0, 0, 1, 0, 0] as const;
+    const presented = { seq: 1, now: 0, query: q, effective };
+    extension.beforeDraw!({ ...presented, overrides: { effective } } as never);
+    expect(structuredClone(extension.annotateHit!(10, q, presented))).toEqual({ touchTarget: 1, endTurn: false });
+    expect(structuredClone(extension.annotateHit!(30, q, presented))).toEqual({ touchTarget: null, endTurn: true });
+
+    q.visible = (id) => id !== 2;
+    extension.beforeDraw!({ ...presented, seq: 2, overrides: { effective } } as never);
+    expect(extension.annotateHit!(10, q, { ...presented, seq: 2 })).toBeNull();
+  });
+
   it.each(["NCardGridSelectionScreen", "NDeckCardSelectScreen", "NCardPreviewContainer", "NHoverTipCardContainer", "NInspectCardScreen"])("does not arm cards under %s", (type) => {
     const q = query({ 1: 2, 2: 3 }, { 2: { ...meta(2, []), class: "NCard" }, 3: { ...meta(3, []), class: type } });
     expect(touchTargetFor(1, q)).toBeNull();
@@ -238,6 +258,23 @@ describe("pointerTargets — reward focus snapshots", () => {
       { id: "30", focused: false, covered: false, gameCenter: { x: 200, y: 320 } }
     ] });
     expect(run.hitTest.mock.calls).toEqual([[240, 230], [240, 330]]);
+  });
+
+  it("publishes a cloneable reward snapshot only when the rows change", () => {
+    const run = rewards();
+    const frame = { seq: 1, now: 0, query: run.q, effective: () => [1, 0, 0, 1, 40, 10] as const };
+    run.draw(1);
+    expect(structuredClone(run.module.extension.publish!(frame))).toEqual({
+      screenId: "10", rows: [
+        { id: "20", focused: false, covered: false, gameCenter: { x: 200, y: 220 } },
+        { id: "30", focused: false, covered: false, gameCenter: { x: 200, y: 320 } }
+      ]
+    });
+    run.draw(2);
+    expect(run.module.extension.publish!({ ...frame, seq: 2 })).toBeUndefined();
+    run.q.visible = (id) => id !== 10;
+    run.draw(3);
+    expect(structuredClone(run.module.extension.publish!({ ...frame, seq: 3 }))).toEqual({ screenId: null, rows: [] });
   });
 
   it("defers a covered row and a row with no geometry", () => {

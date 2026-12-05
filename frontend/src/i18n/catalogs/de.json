@@ -175,6 +175,8 @@
   "settings.help.particles": "Funken, Glut und schwebende Staubteilchen, simuliert auf der GPU dieses Geräts. Dynamisch ¼ simuliert sie in Viertelauflösung – die Standardeinstellung, weil Partikel in voller Auflösung das Teuerste sind, was ein Handy hier zeichnet. Statisch zeigt einen eingefrorenen Funkenregen; Aus blendet sie ganz aus.",
   "settings.streamClientDecor": "Dekor im Browser animieren",
   "settings.streamClientTweens": "Tween-Bewegungen im Browser glätten",
+  "settings.streamReceiverWorker": "Stream in einem Hintergrundthread verarbeiten (Beta)",
+  "settings.help.streamReceiverWorker": "Verarbeitet den Stream in einem eigenen Browserthread, sofern der Browser das unterstützt. Eine Änderung dieser Einstellung verbindet den Stream neu.",
   "settings.help.streamClientDecor": "Der Browser animiert die Ringe der Energiekugel und die Kerzenflammen nach seiner eigenen Uhr. Sie stimmen daher möglicherweise nicht Bild für Bild mit dem Spiel überein. Alle Seiten, die diesen Platz ansehen, müssen diese Einstellung aktivieren.",
   "settings.help.streamClientTweens": "Glättet nur Tween-Bewegungen im Browser, nicht jede Animation. Die Wiedergabe stimmt möglicherweise nicht Bild für Bild mit dem Spiel überein.",
   "settings.help.streamFreezeSpines": "Zeigt jede Charakteranimation als eine repräsentative Pose. Entlastet sowohl den Host als auch dein Handy. Wenn das Spiel auch auf einem Fernseher oder Monitor angezeigt wird, ist diese Einstellung standardmäßig aus. Wenn du sie einschaltest, werden die Charakteranimationen auch auf diesem Bildschirm eingefroren.",

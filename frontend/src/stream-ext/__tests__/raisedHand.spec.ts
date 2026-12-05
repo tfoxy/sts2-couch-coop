@@ -409,6 +409,21 @@ describe("raisedHand — off is empty", () => {
 
 
 describe("hand presence — stream chrome", () => {
+  it("publishes cloneable hand presence when coverage changes", () => {
+    const extension = createHandPresenceExtension();
+    const q = fakeQuery({ 10: {}, 90: {} });
+    const f: ExtensionFrame = { seq: 1, now: 0, query: q, overrides: new FakeOverrides(), requestRedraw: vi.fn() };
+    const presented = { ...f, effective: f.overrides.effective };
+    extension.onItemMeta!(batch([meta(10, [RS_GROUP_HAND_HOLDER]), meta(90, [RS_GROUP_HAND_COVER])]));
+    extension.beforeDraw!(f);
+    expect(structuredClone(extension.publish!(presented))).toEqual({ present: true, covered: true });
+    extension.beforeDraw!({ ...f, seq: 2 });
+    expect(extension.publish!({ ...presented, seq: 2 })).toBeUndefined();
+    extension.onItemsRemoved!(Uint32Array.of(90));
+    extension.beforeDraw!({ ...f, seq: 3 });
+    expect(structuredClone(extension.publish!({ ...presented, seq: 3 }))).toEqual({ present: true, covered: false });
+  });
+
   it("tracks visual covers independently of holder hits, only on transactions or identity changes", () => {
     const onPresent = vi.fn();
     const extension = createHandPresenceExtension(onPresent);

@@ -11,7 +11,7 @@ import {
   streamTextScaleOf,
   TEXT_SCALE_CLASS_PREFIX,
   TEXT_SCALE_RULES
-} from "@/mirror/textScaleClasses";
+} from "@/mirror/textScaleRules";
 import { RS_GROUP_HOVER_TIP, VIEW_SCALE_GROUPS } from "@/stream-ext/groups";
 import { resolveStreamViewScale } from "@/stream-ext/viewScale";
 
@@ -42,7 +42,7 @@ export interface ScaledTextLabel extends StreamTextScale {
   readonly id: number;
 }
 
-type TextScaleSeam = { __renderStreamTextScale?: () => readonly ScaledTextLabel[] };
+export type TextScaleDebug = () => readonly ScaledTextLabel[];
 const rulesByClass = new Map(TEXT_SCALE_RULES.map((r) => [TEXT_SCALE_CLASS_PREFIX + r.key, r]));
 
 export function resolveStreamTextScale(item: ItemMeta): StreamTextScale | null {
@@ -93,10 +93,11 @@ function rewardTextArea(key: string, labelId: number, parent: number | null, que
   return { ...area, w: area.w * (1 - Number.parseFloat(padding) / 100) };
 }
 
-export function createTextScaleExtension(): RenderStreamExtension {
+export function createTextScaleExtension(installDebug?: (debug: TextScaleDebug) => () => void): RenderStreamExtension {
   const desired = new Map<number, StreamTextScale>();
   const applied = new Map<number, ScaledTextLabel>();
   let overrides: OverrideTable | null = null;
+  let removeDebug: (() => void) | undefined;
   const debug = (): readonly ScaledTextLabel[] => [...applied.values()]
     .filter((label) => overrides?.get(label.id) != null);
 
@@ -107,7 +108,7 @@ export function createTextScaleExtension(): RenderStreamExtension {
       desired.clear();
       applied.clear();
       overrides = null;
-      if (typeof window !== "undefined") (window as unknown as TextScaleSeam).__renderStreamTextScale = debug;
+      removeDebug = installDebug?.(debug);
     },
     onItemMeta(batch) {
       if (batch.form === "full") desired.clear();
@@ -163,9 +164,8 @@ export function createTextScaleExtension(): RenderStreamExtension {
       desired.clear();
       applied.clear();
       overrides = null;
-      if (typeof window !== "undefined" && (window as unknown as TextScaleSeam).__renderStreamTextScale === debug) {
-        delete (window as unknown as TextScaleSeam).__renderStreamTextScale;
-      }
+      removeDebug?.();
+      removeDebug = undefined;
     }
   };
 }

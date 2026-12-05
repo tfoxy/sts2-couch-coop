@@ -61,7 +61,8 @@ describe("catalogue integrity", () => {
       for (const key of ["settings.help.streamFreezeSpines", "settings.help.streamShaders", "settings.help.streamParticles",
         "settings.help.streamStaticBg", "settings.streamStaticBgMode", "settings.streamStaticBgClient",
         "settings.help.streamStaticBgMode", "settings.hostStream", "settings.streamClientDecor", "settings.streamClientTweens",
-        "settings.help.streamClientDecor", "settings.help.streamClientTweens"] as const) {
+        "settings.help.streamClientDecor", "settings.help.streamClientTweens", "settings.streamReceiverWorker",
+        "settings.help.streamReceiverWorker"] as const) {
         expect(catalog[key].trim(), `${locale}: ${key}`).not.toBe("");
         if (locale !== "en") expect(catalog[key], `${locale}: ${key}`).not.toBe(en[key]);
       }

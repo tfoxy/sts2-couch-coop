@@ -61,7 +61,8 @@ import {
   type CreatureShifts,
   type NodeMap
 } from "@/mirror/raise/creatureHud";
-import { nodeTypeLeaf, type MirrorNode, type MirrorState } from "@/mirror/sceneTree";
+import { nodeTypeLeaf } from "@/mirror/sceneIdentity";
+import type { MirrorNode, MirrorState } from "@/mirror/sceneTree";
 
 export type { ChildrenOf, NodeMap };
 

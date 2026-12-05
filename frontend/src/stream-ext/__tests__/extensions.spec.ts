@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery, OverrideTable, OverrideValues } from "@scenewire/render-stream-client";
+import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
 import { createMirrorSettings } from "@/mirror/mirrorSettings";
 import { buildStreamExtensions } from "@/stream-ext/extensions";
 import { RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
+import { settingGated } from "@/stream-ext/settingGated";
 
 const rows: ItemMeta[] = [
   { id: 1, groups: [RS_GROUP_HAND_ROOT], path: "Hand" },
@@ -54,10 +56,61 @@ function fixture(frameOfSeq?: (seq: number) => number | undefined) {
   }
   const frame: ExtensionFrame = { seq: 1, now: 0, query, overrides, requestRedraw };
   const dispose = () => built.extensions.forEach((extension) => extension.dispose?.());
-  return { settings, built, query, overrides, values, requestRedraw, frame, dispose };
+  return { settings, built, query, overrides, values, requestRedraw, session, frame, dispose };
 }
 
 describe("stream extension live settings", () => {
+  it("reacts synchronously to a plain settings control and clears only its own overrides on draw", () => {
+    const f = fixture();
+    const settings = { enabled: true };
+    const listeners = new Set<(enabled: boolean) => void>();
+    const control: SplitExtension = {
+      id: "couchcoop.settings",
+      onControl(patch) {
+        const { enabled } = patch as typeof settings;
+        if (enabled === settings.enabled) return;
+        settings.enabled = enabled;
+        for (const listener of listeners) listener(enabled);
+      }
+    };
+    const deactivate = vi.fn();
+    const onItemMeta = vi.fn();
+    const extension = settingGated({
+      id: "gated",
+      onItemMeta,
+      beforeDraw: ({ overrides }) => overrides.translate(5, 0, -10)
+    }, {
+      get: () => settings.enabled,
+      subscribe(cb) {
+        listeners.add(cb);
+        return () => { listeners.delete(cb); };
+      }
+    }, deactivate);
+    try {
+      extension.onSession?.(f.session);
+      f.values.set(999, { visible: false });
+      extension.beforeDraw?.(f.frame);
+      expect(f.values.get(5)?.transform).toEqual([1, 0, 0, 1, 0, -10]);
+
+      control.onControl?.({ enabled: false });
+      expect(deactivate).toHaveBeenCalledTimes(1);
+      expect(f.requestRedraw).toHaveBeenCalledTimes(1);
+      expect(f.values.has(5)).toBe(true);
+      extension.beforeDraw?.(f.frame);
+      expect([...f.values.keys()]).toEqual([999]);
+
+      control.onControl?.({ enabled: true });
+      expect(onItemMeta).toHaveBeenCalledWith({ form: "delta", items: [] });
+      expect(f.requestRedraw).toHaveBeenCalledTimes(2);
+      extension.beforeDraw?.(f.frame);
+      expect(f.values.has(5)).toBe(true);
+    } finally {
+      extension.dispose?.();
+      f.dispose();
+    }
+    expect(listeners.size).toBe(0);
+  });
+
   it("keeps the default extension order with client cards off", () => {
     const f = fixture();
     try {

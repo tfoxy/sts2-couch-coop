@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Affine2D, ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, OverrideTable, OverrideValues } from "@scenewire/render-stream-client";
 
@@ -59,6 +59,36 @@ function frame(seq: number, overrides: OverrideTable, query: ItemQuery): Extensi
 }
 
 describe("heldCard — identity + override", () => {
+  it("annotates a picked child with the hand card id", () => {
+    const { extension } = createHeldCardExtension();
+    const q = fakeQuery({ 12: 11, 11: 10 });
+    extension.onItemMeta!(batch([meta(10, [RS_GROUP_HAND_HOLDER])]));
+    const draw = frame(1, new FakeOverrides(), q);
+    const published = { ...draw, effective: draw.overrides.effective };
+    expect(structuredClone(extension.annotateHit!(12, q, published))).toBe(11);
+    expect(extension.annotateHit!(10, q, published)).toBeNull();
+  });
+
+  it("handles cloned hold and release controls against the receiver's live query", () => {
+    const { extension } = createHeldCardExtension();
+    const q = fakeQuery({ 12: 11, 11: 10 });
+    const overrides = new FakeOverrides();
+    const requestRedraw = vi.fn();
+    extension.onSession!({ sessionId: "s", streamId: "s", itemMeta: null, requestRedraw, mouseFilter: vi.fn(), pickOrder: vi.fn() });
+    extension.onItemMeta!(batch([meta(10, [RS_GROUP_HAND_HOLDER])]));
+    extension.beforeDraw!(frame(1, overrides, q));
+
+    extension.onControl!(structuredClone({ op: "setHeld", item: 12, gameY: 900, mode: "peek" }));
+    expect(requestRedraw).toHaveBeenCalledTimes(1);
+    extension.beforeDraw!(frame(1, overrides, q));
+    expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_PEEK_LIFT_PX]);
+
+    extension.onControl!(structuredClone({ op: "setHeld", item: null, gameY: 900, mode: "drag" }));
+    expect(requestRedraw).toHaveBeenCalledTimes(2);
+    extension.beforeDraw!(frame(1, overrides, q));
+    expect(overrides.written.has(11)).toBe(false);
+  });
+
   it("asks for the held-card groups and paths", () => {
     const { extension } = createHeldCardExtension();
     expect([...(extension.wants?.groups ?? [])].sort()).toEqual([...HELD_CARD_GROUPS].slice().sort());

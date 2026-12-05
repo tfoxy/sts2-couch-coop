@@ -52,7 +52,6 @@
 import { MouseButton, type InputRecord, type InputSink, type InputVec2 } from "@scenewire/input";
 import {
   createPointerCapture,
-  type PointerTargetResolver,
   type PointerCapture,
   type PointerEventLike,
   type PointerGesture,
@@ -63,10 +62,8 @@ import {
 import { latInput, LatPointerSamples, type LatStreamProbe } from "@/mirror/latProbe";
 import type { ClientCardsAck, ClientCardsAckKind } from "@/mirror/clientCardsAck";
 import type { MirrorClient, MirrorInputMessage } from "@/mirror/mirrorClient";
+import type { StreamInputReader } from "@/mirror/streamInputReader";
 import type { ClientCardsController, ClientCardsEdge } from "@/stream-ext/clientCards";
-import type { ConfirmTapController } from "@/stream-ext/confirmTap";
-import type { HeldCardController } from "@/stream-ext/heldCard";
-import type { PointerTargetModule } from "@/stream-ext/pointerTargets";
 import { lastPressModality, onPressModalityChange } from "@/inputModality";
 import { createRewardFocusCoordinator } from "@/mirror/rewardFocusCoordinator";
 
@@ -95,27 +92,18 @@ export interface StreamInputOptions {
   clientCards?: ClientCardsController;
   /** TAP TO FOCUS (read live, so a settings flip takes effect mid-session): two-step play on touch. */
   tapToFocus?: () => boolean;
-  /** Shared widget policy over the stream's item metadata. Unclassified hits click immediately. */
-  touchPolicy?: Pick<PointerTargetModule, "touchTargetFor" | "isEndTurn" | "subscribeRewardFocus">;
+  /** Geometry and gesture state from the mounted receiver. */
+  reader?: StreamInputReader;
   /** Injectable clock for the tap-arm debounce (specs drive it); defaults to `performance.now`. */
   now?: () => number;
-  /** HELD-CARD LIFT: the module's controller (identity climb + lift override). */
-  heldCard?: HeldCardController;
   /** HELD-CARD LIFT master switch (read live). */
   raiseHeldCard?: () => boolean;
   /** Peek-release un-focus (read live). */
   unfocusOnRelease?: () => boolean;
-  /** CONFIRM TAP: the module's controller (classification + button state). */
-  confirmTap?: ConfirmTapController;
   /** CONFIRM TAP switch (read live). */
   confirmTapEnabled?: () => boolean;
   /** Missing button art falls back to the ordinary two-step tap, as in the node mirror. */
   confirmButtonReady?: () => boolean;
-  /**
-   * POINTER TARGETS (C3): which node a client point is on (Scenewire's `pointerTargetResolver` with couch's
-   * climb, over the live client). Given, hover/click messages carry that node; absent, they are coordinate-only.
-   */
-  resolveTarget?: (clientX: number, clientY: number) => ReturnType<PointerTargetResolver>;
   /**
    * When pointer motion (hover and drag samples) leaves for the seat. "frame" (default) batches it to the next
    * animation frame, as Scenewire's capture does. "event" sends the newest sample at the end of the input event
@@ -210,7 +198,8 @@ interface TouchState {
 }
 
 export function createStreamInput(options: StreamInputOptions): StreamInput {
-  const { stage, getClient, send: upstream, tapToFocus, heldCard, confirmTap, latProbe, clientCardsAck, clientCards } = options;
+  const { stage, getClient, send: upstream, tapToFocus, latProbe, clientCardsAck, clientCards } = options;
+  const { heldCard, confirmTap, touchPolicy, resolveTarget } = options.reader ?? {};
   const clock = options.now ?? nowMs;
   const samples = latProbe && new LatPointerSamples();
   let confirmItem: number | null = null;
@@ -377,7 +366,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         if (hover !== null) cardHover = null;
         const mark = hover !== null || clientCardsAck?.wantsHoverAck();
         send({ kind: "hover", ...coord(record.position), ...stampOf(record) }, mark ? "hover" : undefined, hover?.edge, hover?.time);
-        focusedItem = mappedItem === null ? null : options.touchPolicy?.touchTargetFor(mappedItem) ?? null;
+        focusedItem = mappedItem === null ? null : touchPolicy?.touchTargetFor(mappedItem) ?? null;
         return;
       }
       if (record.event !== "mouse_button") return;
@@ -613,7 +602,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       const staleRemoval = removalArm;
       if (staleRemoval !== null && hit?.id !== staleRemoval.id) {
         removalArm = null;
-        if (hit === null && item !== null && options.touchPolicy?.touchTargetFor(item) === staleRemoval.id) {
+        if (hit === null && item !== null && touchPolicy?.touchTargetFor(item) === staleRemoval.id) {
           clearArmed();
           hover(at, gesture.clientX, gesture.clientY);
           return "swallow";
@@ -639,7 +628,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         return "swallow";
       }
     }
-    const target = item === null ? null : options.touchPolicy?.touchTargetFor(item) ?? null;
+    const target = item === null ? null : touchPolicy?.touchTargetFor(item) ?? null;
     if (target === null) {
       clearArmed();
       return "send";
@@ -672,7 +661,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
           clientCards.down(item, game.drawn.x, game.drawn.y, clock());
         }
         const handCard = item === null ? null : (heldCard ?? clientCards)?.handCardFor(item) ?? null;
-        const target = item === null ? null : options.touchPolicy?.touchTargetFor(item) ?? null;
+        const target = item === null ? null : touchPolicy?.touchTargetFor(item) ?? null;
         // Latch before GSW's down-hover, so that hover cannot ready its own first tap.
         const ready = target === focusedItem || target === programmaticFocusedItem;
         touch = { handCard, downY: at[1], peeking: false, focusedTargetAtDown: ready ? target : null };
@@ -727,7 +716,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
           clickScope -= 1;
           if (clickScope === 0) flushScopedPress();
           const item = itemAt(gesture.clientX, gesture.clientY);
-          if (item !== null && options.touchPolicy?.isEndTurn(item)) parkCursor();
+          if (item !== null && touchPolicy?.isEndTurn(item)) parkCursor();
         }
         return;
       case "scroll-start": {
@@ -781,8 +770,8 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       return game && cardTouch?.dragAcked ? drawnDragPoint(game, clientX, clientY) : game?.point ?? null;
     },
     sink,
-    ...(options.resolveTarget !== undefined
-      ? { targets: "all" as const, resolveTarget: options.resolveTarget }
+    ...(resolveTarget !== undefined
+      ? { targets: "all" as const, resolveTarget }
       : {}),
     gestures: {
       touchSlop: TOUCH_SLOP_PX,
@@ -810,7 +799,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
     }
   });
   let rewardIds = new Set<number>();
-  const unsubscribeRewardFocus = options.touchPolicy?.subscribeRewardFocus((snapshot) => {
+  const unsubscribeRewardFocus = touchPolicy?.subscribeRewardFocus((snapshot) => {
     const nextIds = new Set(snapshot.rows.map((row) => Number(row.id)));
     if (focusedItem !== null && rewardIds.has(focusedItem) && !nextIds.has(focusedItem)) focusedItem = null;
     if (armedItem !== null && rewardIds.has(armedItem) && !nextIds.has(armedItem)) clearArmed();

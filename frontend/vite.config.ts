@@ -235,6 +235,8 @@ export default defineConfig({
   // the host. An absolute `/app/…` base would instead resolve against the PUBLIC origin and 404, which is
   // the single change that makes the thin bootstrap possible at all.
   base: "./",
+  // The stream receiver dynamically imports its WebTransport carrier inside the worker.
+  worker: { format: "es" },
   build: {
     assetsDir: "app",
     emptyOutDir: true,
@@ -277,6 +279,7 @@ export default defineConfig({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
       // The mirror's ONLY entry point into the shipped renderer: the STS2 render vocabulary
       // (animation bindings, the BBCode tag table, the play-zone threshold).
+      "@spirectl/presentation/render/play-zone": spirectl("render/playZone.ts"),
       "@spirectl/presentation/render": spirectl("render/index.ts"),
       // DOM-free Spine/geoclip parsing and sampling. The stage owns I/O, decode and GPU residency.
       "@spirectl/presentation/spine": spirectl("spine/index.ts"),
@@ -302,6 +305,8 @@ export default defineConfig({
       "@scenewire/direct-peer": scenewire("direct-peer/src/index.ts"),
       "@scenewire/render-stream-client/audio/runtime": scenewire("render-stream-client/src/audio"),
       "@scenewire/render-stream-client/audio": scenewire("render-stream-client/src/audio.ts"),
+      "@scenewire/render-stream-client/worker": scenewire("render-stream-client/src/worker-client.ts"),
+      "@scenewire/render-stream-client/worker-entry": scenewire("render-stream-client/src/worker-entry.ts"),
       "@scenewire/render-stream-client": scenewire("render-stream-client/src/index.ts"),
       // The keyboard and gamepad captures behind couch's adapter (mirror/keyPadInput.ts). Subpaths above the bare
       // entry: Vite matches `find` or `find + "/"` prefixes, so the bare alias would otherwise swallow them.
@@ -371,7 +376,8 @@ export default defineConfig({
       "/res": resilientAssetProxy(),
       "/spines": resilientAssetProxy(),
       "/geoclips": resilientAssetProxy(),
-      "/ws": resilientProxy({ ws: true })
+      "/ws": resilientProxy({ ws: true }),
+      "/render-stream": resilientProxy({ ws: true })
     }
   }
 });

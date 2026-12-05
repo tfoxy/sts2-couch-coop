@@ -60,6 +60,70 @@ describe("confirmTap — classification", () => {
 });
 
 describe("confirmTap — identity + button state", () => {
+  it("annotates the hovered choice with its id, kind and retap policy using the supplied query", () => {
+    const { extension } = createConfirmTapExtension();
+    const q = fakeQuery({ 2: 1 });
+    q.children = (id) => id === 1 ? Uint32Array.of(2) : new Uint32Array();
+    extension.onItemMeta!(batch([
+      { ...meta(1, [RS_GROUP_SHOP_ITEM]), class: "NMerchantCardRemoval" },
+      meta(2, [], "Cost")
+    ]));
+    const draw = frame(q);
+    const presented = { ...draw, effective: draw.overrides.effective };
+    expect(structuredClone(extension.annotateHit!(2, q, presented))).toEqual({
+      id: 1, kind: "shop", retapActivates: true
+    });
+    const hiddenCost = { ...q, visible: (id: number) => id !== 2 };
+    expect(extension.annotateHit!(2, hiddenCost, { ...presented, query: hiddenCost })).toBeNull();
+
+    extension.onItemMeta!({ form: "delta", items: [{ ...meta(3, []), class: "NCardGridSelectionScreen" }] });
+    extension.beforeDraw!(draw);
+    expect(extension.annotateHit!(2, q, presented)).toBeNull();
+  });
+
+  it("publishes cloneable confirm state only when the target, geometry or eligibility changes", () => {
+    const { extension, controller } = createConfirmTapExtension();
+    const rect = { x: 10, y: 20, w: 30, h: 40 };
+    const q = fakeQuery({}, { 1: rect });
+    const top = vi.spyOn(q, "hitTest");
+    extension.onItemMeta!(batch([meta(1, [RS_GROUP_CARD_REWARD_CARD])]));
+    const draw = frame(q);
+    extension.beforeDraw!(draw);
+    const presented = { ...draw, effective: draw.overrides.effective };
+    controller.show(1, "reward");
+    expect(structuredClone(extension.publish!(presented))).toEqual({
+      targetId: 1, kind: "reward", rect, belowOverlay: false, eligible: true
+    });
+    expect(extension.publish!(presented)).toBeUndefined();
+    top.mockReturnValue(99);
+    extension.beforeDraw!(draw);
+    expect(structuredClone(extension.publish!(presented))).toMatchObject({ belowOverlay: true, eligible: false });
+    controller.hide();
+    expect(structuredClone(extension.publish!(presented))).toEqual({
+      targetId: null, kind: null, rect: null, belowOverlay: false, eligible: false
+    });
+  });
+
+  it("handles show, hide and id-scoped commit controls without latching a worker relic vote", () => {
+    const { extension, controller } = createConfirmTapExtension();
+    const requestRedraw = vi.fn();
+    extension.onSession!({ sessionId: "s", streamId: "s", itemMeta: null, requestRedraw, mouseFilter: vi.fn(), pickOrder: vi.fn() });
+    extension.onItemMeta!(batch([meta(1, [RS_GROUP_TREASURE_RELIC])]));
+    extension.beforeDraw!(frame(fakeQuery({})));
+
+    extension.onControl!(structuredClone({ op: "show", id: 1, kind: "relic" }));
+    expect(controller.state.targetId).toBe(1);
+    extension.onControl!(structuredClone({ op: "commit", id: 2 }));
+    expect(controller.state.targetId).toBe(1);
+    extension.onControl!(structuredClone({ op: "commit", id: 1 }));
+    expect(controller.state.targetId).toBeNull();
+    extension.onControl!(structuredClone({ op: "show", id: 1, kind: "relic" }));
+    expect(controller.state.targetId).toBe(1);
+    extension.onControl!(structuredClone({ op: "hide" }));
+    expect(controller.state.targetId).toBeNull();
+    expect(requestRedraw).toHaveBeenCalledTimes(4);
+  });
+
   it("asks for the confirm groups and the path (the singleplayer exclusion needs the name)", () => {
     const { extension } = createConfirmTapExtension();
     expect(extension.wants?.fields).toEqual(["path", "class", "script", "scene", "mouse_filter"]);

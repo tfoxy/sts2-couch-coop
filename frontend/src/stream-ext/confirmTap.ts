@@ -14,8 +14,8 @@
 // authored bottom-right presentation slot. Nothing here reaches the game: the commit is a plain left
 // click re-sent at the coordinate the focus hover already went to, owned by the input channel.
 
-import type { ItemMeta, ItemQuery, Rect, RenderStreamExtension } from "@scenewire/render-stream-client";
-import { reactive } from "vue";
+import type { ExtensionSession, ItemMeta, ItemQuery, Rect } from "@scenewire/render-stream-client";
+import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
 import type { ConfirmTapKind } from "@/mirror/confirmTap";
 import { PROCEED_BUTTON_SCENE_FILE_SUFFIX } from "@/mirror/renderer/interactionPolicy";
@@ -47,6 +47,15 @@ export interface ConfirmTapHit {
   readonly kind: ConfirmTapKind;
   readonly retapActivates?: boolean;
 }
+
+export interface ConfirmTapPublication extends StreamConfirmState {
+  eligible: boolean;
+}
+
+export type ConfirmTapControl =
+  | { op: "show"; id: number; kind: ConfirmTapKind }
+  | { op: "hide" }
+  | { op: "commit"; id: number };
 
 export interface ConfirmTapController {
   /** The confirm-eligible widget this hit item belongs to (a widget's child, or a reward card's Hitbox), or null. */
@@ -87,7 +96,9 @@ function isEventOption(meta: ItemMeta): boolean {
   return meta.groups.includes(RS_GROUP_EVENT_OPTION) || itemTypes(meta).includes("NEventOptionButton");
 }
 
-export function createConfirmTapExtension(): { extension: RenderStreamExtension; controller: ConfirmTapController } {
+export function createConfirmTapExtension(
+  wrapState: (initial: StreamConfirmState) => StreamConfirmState = (initial) => initial
+): { extension: SplitExtension; controller: ConfirmTapController } {
   // id → kind, from the last full/delta item_meta table (static identity).
   const items = new Map<number, ItemMeta>();
   // The only items the per-frame scan reads: card-selection screens and event options. `items` holds every streamed
@@ -97,8 +108,10 @@ export function createConfirmTapExtension(): { extension: RenderStreamExtension;
   let visibleOptions = 0;
   let confirmedRelic: number | null = null;
   let query: ItemQuery | null = null;
+  let session: ExtensionSession | null = null;
+  let published: ConfirmTapPublication | undefined;
 
-  const state: StreamConfirmState = reactive({
+  const state = wrapState({
     targetId: null,
     kind: null,
     belowOverlay: false,
@@ -110,38 +123,38 @@ export function createConfirmTapExtension(): { extension: RenderStreamExtension;
     return query.subtreeRect(id) ?? query.rect(id);
   }
 
-  function meta(id: number): ItemMeta | null {
-    return query?.meta(id) ?? items.get(id) ?? null;
+  function meta(id: number, q: ItemQuery): ItemMeta | null {
+    return q.meta(id) ?? items.get(id) ?? null;
   }
 
-  function hasScene(id: number, suffix: string): boolean {
+  function hasScene(id: number, suffix: string, q: ItemQuery): boolean {
     let cur: number | null = id;
     for (let depth = 0; cur !== null && depth < MAX_CLIMB; depth++) {
-      if (meta(cur)?.scene?.endsWith(suffix)) return true;
-      cur = query?.parent(cur) ?? null;
+      if (meta(cur, q)?.scene?.endsWith(suffix)) return true;
+      cur = q.parent(cur);
     }
     return false;
   }
 
-  function eligibleHit(id: number): ConfirmTapHit | null {
-    const m = meta(id);
-    if (query === null || m === null || selectionActive || !query.visible(id) || isCopiedItem(id, query)) return null;
+  function eligibleHit(id: number, q: ItemQuery): ConfirmTapHit | null {
+    const m = meta(id, q);
+    if (m === null || selectionActive || !q.visible(id) || isCopiedItem(id, q)) return null;
     const kind = confirmKindFor(m);
     if (kind === null) return null;
-    if (kind === "event" && (visibleOptions === 1 || hasScene(id, PROCEED_BUTTON_SCENE_FILE_SUFFIX))) return null;
+    if (kind === "event" && (visibleOptions === 1 || hasScene(id, PROCEED_BUTTON_SCENE_FILE_SUFFIX, q))) return null;
     const types = itemTypes(m);
-    const children = query.children(id);
+    const children = q.children(id);
     if (types.includes("NMerchantCardRemoval")) {
-      if (!Array.from(children).some((child) => pathLeaf(meta(child)?.path) === "Cost" && query!.visible(child))) return null;
+      if (!Array.from(children).some((child) => pathLeaf(meta(child, q)?.path) === "Cost" && q.visible(child))) return null;
       return { id, kind, retapActivates: true };
     }
     if (types.includes("NBlitzMerchantSlot")) {
-      if (Array.from(children).some((child) => pathLeaf(meta(child)?.path) === "Hitbox" && meta(child)?.mouseFilter === "ignore")) return null;
+      if (Array.from(children).some((child) => pathLeaf(meta(child, q)?.path) === "Hitbox" && meta(child, q)?.mouseFilter === "ignore")) return null;
       const descendants = Array.from(children);
       while (descendants.length > 0) {
         const child = descendants.pop()!;
-        if (pathLeaf(meta(child)?.path) === "Icon" && !query.visible(child)) return null;
-        descendants.push(...query.children(child));
+        if (pathLeaf(meta(child, q)?.path) === "Icon" && !q.visible(child)) return null;
+        descendants.push(...q.children(child));
       }
     }
     return { id, kind };
@@ -154,7 +167,7 @@ export function createConfirmTapExtension(): { extension: RenderStreamExtension;
     let card: ConfirmTapHit | null = null;
     for (const id of q.children(parent)) {
       if (id === hitItem) continue;
-      const candidate = eligibleHit(id);
+      const candidate = eligibleHit(id, q);
       if (candidate?.kind !== "reward") continue;
       if (card !== null) return null;
       card = candidate;
@@ -167,20 +180,22 @@ export function createConfirmTapExtension(): { extension: RenderStreamExtension;
     return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
   }
 
+  function classify(hitItem: number, q: ItemQuery): ConfirmTapHit | null {
+    if (selectionActive || isCopiedItem(hitItem, q)) return null;
+    let cur: number | null = hitItem;
+    for (let depth = 0; cur !== null && depth < MAX_CLIMB; depth++) {
+      const m = meta(cur, q);
+      if (m?.scene?.endsWith(PROCEED_BUTTON_SCENE_FILE_SUFFIX)) return null;
+      if (m !== null && confirmKindFor(m) !== null) return eligibleHit(cur, q);
+      cur = q.parent(cur);
+    }
+    return rewardCardBeside(hitItem, q);
+  }
+
   const controller: ConfirmTapController = {
-    classify(hitItem) {
-      if (query === null || selectionActive || isCopiedItem(hitItem, query)) return null;
-      let cur: number | null = hitItem;
-      for (let depth = 0; cur !== null && depth < MAX_CLIMB; depth++) {
-        const m = meta(cur);
-        if (m?.scene?.endsWith(PROCEED_BUTTON_SCENE_FILE_SUFFIX)) return null;
-        if (m !== null && confirmKindFor(m) !== null) return eligibleHit(cur);
-        cur = query.parent(cur);
-      }
-      return rewardCardBeside(hitItem, query);
-    },
+    classify: (item) => query === null ? null : classify(item, query),
     show(id, kind) {
-      if (eligibleHit(id)?.kind !== kind || (kind === "relic" && id === confirmedRelic)) {
+      if (query === null || eligibleHit(id, query)?.kind !== kind || (kind === "relic" && id === confirmedRelic)) {
         controller.hide();
         return;
       }
@@ -197,7 +212,7 @@ export function createConfirmTapExtension(): { extension: RenderStreamExtension;
     },
     commit() {
       const id = state.targetId;
-      if (id === null || state.belowOverlay || eligibleHit(id) === null || (state.kind === "relic" && id === confirmedRelic)) {
+      if (id === null || query === null || state.belowOverlay || eligibleHit(id, query) === null || (state.kind === "relic" && id === confirmedRelic)) {
         controller.hide();
         return false;
       }
@@ -210,6 +225,8 @@ export function createConfirmTapExtension(): { extension: RenderStreamExtension;
       watched.clear();
       confirmedRelic = null;
       query = null;
+      session = null;
+      published = undefined;
       state.targetId = null;
       state.kind = null;
       state.belowOverlay = false;
@@ -218,9 +235,36 @@ export function createConfirmTapExtension(): { extension: RenderStreamExtension;
     state
   };
 
-  const extension: RenderStreamExtension = {
+  const extension: SplitExtension = {
     id: "couchcoop.confirmTap",
     wants: { fields: ["path", "class", "script", "scene", "mouse_filter"], groups: [...CONFIRM_TAP_GROUPS] },
+    onSession(s) {
+      session = s;
+      published = undefined;
+    },
+    annotateHit: classify,
+    publish({ query: q }) {
+      const { targetId, kind, rect, belowOverlay } = state;
+      const eligible = targetId !== null && !belowOverlay && eligibleHit(targetId, q) !== null;
+      if (published && published.targetId === targetId && published.kind === kind &&
+          published.eligible === eligible && published.belowOverlay === belowOverlay && sameRect(published.rect, rect)) return;
+      published = { targetId, kind, rect: rect === null ? null : { ...rect }, belowOverlay, eligible };
+      return published;
+    },
+    onControl(message) {
+      const control = message as ConfirmTapControl | null;
+      const previous = state.targetId;
+      if (control?.op === "show") {
+        controller.show(control.id, control.kind);
+        // The page may have cleared its state since the last draw, even for the same target.
+        published = undefined;
+      } else if (control?.op === "hide" || (control?.op === "commit" && control.id === previous)) {
+        controller.hide();
+      } else {
+        return;
+      }
+      if (previous !== null || state.targetId !== null) session?.requestRedraw();
+    },
     onItemMeta: (b) => {
       if (b.form === "full") {
         items.clear();
@@ -251,7 +295,7 @@ export function createConfirmTapExtension(): { extension: RenderStreamExtension;
         if (isCardSelection(m)) selectionActive = true;
         if (isEventOption(m)) visibleOptions++;
       }
-      if (state.targetId !== null && eligibleHit(state.targetId) === null) controller.hide();
+      if (state.targetId !== null && eligibleHit(state.targetId, query) === null) controller.hide();
       // While the button is up, follow the widget (its focus growth, a shop shelf sliding in): the rect is re-read
       // per drawn frame and written only when it moved, so an idle button costs no reactive churn.
       if (state.targetId !== null) {

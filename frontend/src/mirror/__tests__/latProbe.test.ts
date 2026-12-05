@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ExtensionFrame, ItemQuery } from "@scenewire/render-stream-client";
+import type { ExtensionFrame, ItemQuery, Rect } from "@scenewire/render-stream-client";
 import type { createLatProbe } from "@/mirror/latProbe";
+import type { LatProbeRects } from "@/stream-ext/latProbeExtension";
 
 type Probe = NonNullable<ReturnType<typeof createLatProbe>>;
 type ProbeWindow = Window & {
@@ -79,6 +80,65 @@ afterEach(() => {
 });
 
 describe("page latency probe", () => {
+  it("correlates receiver annotations at send with published rectangles at present", async () => {
+    vi.stubGlobal("performance", { now: () => 100, mark: vi.fn() });
+    const { pageLatProbe } = await setup("?latProbe=1");
+    const control = vi.fn();
+    const hitRect: Rect = { x: 10, y: 20, w: 30, h: 40 };
+    let rects: LatProbeRects | undefined;
+    const hitAnnotation = vi.fn((_id: string, _item: number) => hitRect);
+    const stream = pageLatProbe!.stream(() => ({
+      control,
+      hitAnnotation: <T,>(id: string, item: number) => hitAnnotation(id, item) as T,
+      published: <T,>() => rects as T | undefined
+    }));
+    stream.sent("1", { stream, sample: null, item: 7, gameX: 10, gameY: 20, kind: "click" }, 101);
+    expect(hitAnnotation).toHaveBeenCalledWith("couch-lat-probe", 7);
+    expect(control.mock.calls).toEqual([["couch-lat-probe", [7]]]);
+
+    const changed = { 7: { ...hitRect, x: 15 } };
+    rects = changed;
+    stream.observer.onTransaction!({ seq: 1, frame: 37, arrivalMs: 95 });
+    stream.observer.onPresent!({ seqs: [1], newestSeq: 1, tMs: 100 });
+    expect(pageLatProbe!.take().effects).toEqual([]);
+
+    rects = undefined;
+    stream.observer.onTransaction!({ seq: 2, frame: 38, arrivalMs: 110 });
+    stream.observer.onPresent!({ seqs: [2], newestSeq: 2, tMs: 111 });
+    expect(pageLatProbe!.take().effects).toEqual([]);
+
+    rects = changed;
+    stream.observer.onTransaction!({ seq: 3, frame: 39, arrivalMs: 120 });
+    stream.observer.onPresent!({ seqs: [3], newestSeq: 3, tMs: 121 });
+    expect(pageLatProbe!.take().effects).toEqual([{ id: "1", seq: 3, frame: 39, tMs: 121 }]);
+    expect(control.mock.calls).toEqual([["couch-lat-probe", [7]], ["couch-lat-probe", []]]);
+  });
+
+  it("tracks the same item again after a client-backed probe's receiver session resets", async () => {
+    vi.stubGlobal("performance", { now: () => 100, mark: vi.fn() });
+    const { pageLatProbe } = await setup("?latProbe=1");
+    const control = vi.fn();
+    const hitRect: Rect = { x: 10, y: 20, w: 30, h: 40 };
+    let rects: LatProbeRects | undefined;
+    const stream = pageLatProbe!.stream(() => ({
+      control,
+      hitAnnotation: <T,>() => hitRect as T,
+      published: <T,>() => rects as T | undefined
+    }));
+    const input = { stream, sample: null, item: 7, gameX: 10, gameY: 20, kind: "click" } as const;
+    stream.observer.onTransaction!({ seq: 42, frame: 100, arrivalMs: 100 });
+    stream.sent("before", input, 101);
+    expect(control.mock.calls).toEqual([["couch-lat-probe", [7]]]);
+
+    stream.reset();
+    stream.sent("after", input, 110);
+    expect(control.mock.calls).toEqual([["couch-lat-probe", [7]], ["couch-lat-probe", [7]]]);
+    rects = { 7: { ...hitRect, x: 15 } };
+    stream.observer.onTransaction!({ seq: 1, frame: 1, arrivalMs: 120 });
+    stream.observer.onPresent!({ seqs: [1], newestSeq: 1, tMs: 121 });
+    expect(pageLatProbe!.take().effects).toEqual([{ id: "after", seq: 1, frame: 1, tMs: 121 }]);
+  });
+
   it("leaves the stream observer, measurement rows and clock pings absent when off", async () => {
     const mark = vi.fn();
     vi.stubGlobal("performance", { now: () => 100, mark });

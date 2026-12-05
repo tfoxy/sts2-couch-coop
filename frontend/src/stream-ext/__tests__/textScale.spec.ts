@@ -10,6 +10,7 @@ import {
 } from "@/mirror/textScaleClasses";
 import { buildStreamExtensions } from "@/stream-ext/extensions";
 import { RS_GROUP_CARD_REWARD_CARD, RS_GROUP_HOVER_TIP } from "@/stream-ext/groups";
+import { installTextScaleDebug } from "@/stream-ext/extensions";
 import { createTextScaleExtension, resolveStreamTextScale, streamTextPivot, type ScaledTextLabel } from "@/stream-ext/textScale";
 import { resolveStreamViewScale } from "@/stream-ext/viewScale";
 
@@ -126,7 +127,7 @@ function fixture() {
     sessionId: "s", streamId: "s", itemMeta: null, requestRedraw: frame.requestRedraw,
     mouseFilter: vi.fn(), pickOrder: vi.fn()
   };
-  const extension = createTextScaleExtension();
+  const extension = createTextScaleExtension(installTextScaleDebug);
   extension.onSession!(session);
   disposals.push(() => extension.dispose!());
   extension.onItemMeta!({ form: "full", items: [meta()] });
@@ -433,7 +434,7 @@ describe("stream text scale — pivots and lifecycle", () => {
     f.extension.beforeDraw!(f.frame);
     f.extension.onSession!(f.session);
     expect(debugWindow.__renderStreamTextScale!()).toEqual([]);
-    const other = createTextScaleExtension();
+    const other = createTextScaleExtension(installTextScaleDebug);
     other.onSession!(f.session);
     const seam = debugWindow.__renderStreamTextScale;
     f.extension.dispose!();

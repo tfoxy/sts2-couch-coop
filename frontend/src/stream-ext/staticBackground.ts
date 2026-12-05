@@ -1,6 +1,6 @@
 import type { ItemMeta, RenderStreamExtension } from "@scenewire/render-stream-client";
 
-import { isStaticBackgroundIdentityRoot, staticBgCoversScenePath, type StaticBackgroundIdentity } from "@/mirror/renderer/staticBackgroundPolicy";
+import { isStaticBackgroundIdentityRoot, staticBgCoversScenePath, type StaticBackgroundIdentity } from "@/mirror/renderer/staticBackgroundIdentity";
 
 function identity(item: ItemMeta | undefined): StaticBackgroundIdentity | undefined {
   if (!item?.node || item.path == null) return undefined;

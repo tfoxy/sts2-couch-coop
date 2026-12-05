@@ -26,9 +26,9 @@ import type {
   ExtensionSession,
   ItemMeta,
   ItemMetaBatch,
-  ItemQuery,
-  RenderStreamExtension
+  ItemQuery
 } from "@scenewire/render-stream-client";
+import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
 import { decideHeldLift, heldLiftPx, type HeldMode } from "@/mirror/raise/heldLift";
 import { HELD_CARD_GROUPS, RS_GROUP_HAND_HOLDER, RS_GROUP_TARGETING_ARROW } from "@/stream-ext/groups";
@@ -50,10 +50,17 @@ export interface HeldCardController {
   dispose(): void;
 }
 
+export interface HeldCardControl {
+  readonly op: "setHeld";
+  readonly item: number | null;
+  readonly gameY: number;
+  readonly mode: HeldMode;
+}
+
 /** How deep the identity climb reads (a card's child → card → holder is three steps). */
 const MAX_CLIMB = 16;
 
-export function createHeldCardExtension(): { extension: RenderStreamExtension; controller: HeldCardController } {
+export function createHeldCardExtension(): { extension: SplitExtension; controller: HeldCardController } {
   const holders = new Set<number>();
   const arrows = new Set<number>();
   const written = new Set<number>();
@@ -91,13 +98,12 @@ export function createHeldCardExtension(): { extension: RenderStreamExtension; c
   }
 
   /** The hand holder + its card child that contains `hitItem`, or null. */
-  function resolveHeld(hitItem: number): HeldCardResolve | null {
-    if (query === null) return null;
+  function resolveHeld(hitItem: number, q: ItemQuery): HeldCardResolve | null {
     let cur: number | null = hitItem;
     for (let depth = 0; cur !== null && depth < MAX_CLIMB; depth++) {
-      const parent = query.parent(cur);
+      const parent = q.parent(cur);
       if (parent !== null && holders.has(parent)) {
-        return { card: cardOf(parent, cur, query), holder: parent };
+        return { card: cardOf(parent, cur, q), holder: parent };
       }
       cur = parent;
     }
@@ -106,10 +112,10 @@ export function createHeldCardExtension(): { extension: RenderStreamExtension; c
 
   const controller: HeldCardController = {
     handCardFor(hitItem) {
-      return resolveHeld(hitItem)?.card ?? null;
+      return query === null ? null : resolveHeld(hitItem, query)?.card ?? null;
     },
     setHeld(hitItem, gameY, mode) {
-      const resolved = hitItem === null ? null : resolveHeld(hitItem);
+      const resolved = hitItem === null || query === null ? null : resolveHeld(hitItem, query);
       if (resolved === null) {
         if (heldCard !== null) {
           heldCard = null;
@@ -149,11 +155,16 @@ export function createHeldCardExtension(): { extension: RenderStreamExtension; c
     }
   };
 
-  const extension: RenderStreamExtension = {
+  const extension: SplitExtension = {
     id: "couchcoop.heldCard",
     wants: { fields: ["path"], groups: [...HELD_CARD_GROUPS] },
     onSession: (s) => {
       session = s;
+    },
+    annotateHit: (item, q) => resolveHeld(item, q)?.card ?? null,
+    onControl(message) {
+      const control = message as HeldCardControl | null;
+      if (control?.op === "setHeld") controller.setHeld(control.item, control.gameY, control.mode);
     },
     onItemMeta: (b) => {
       if (b.form === "full") {

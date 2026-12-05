@@ -10,13 +10,21 @@ import {
   type StreamInputOptions,
   type StreamGamePoint
 } from "@/mirror/streamInput";
-import type { ConfirmTapController } from "@/stream-ext/confirmTap";
+import { createClientStreamInputReader, createDirectStreamInputReader, type StreamInputReader } from "@/mirror/streamInputReader";
+import { createRenderStreamClient, type RenderStreamClient, type RenderStreamClientOptions } from "@render-stream-test/client";
+import { POINTER_TARGET_SOURCE, type PointerTargetSourceHolder } from "@render-stream-test/pointer-targets";
+import { createRenderStreamWorkerClient } from "@scenewire/render-stream-client/worker";
+import type { RenderStreamWorkerSetup, SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 import type { ClientCardsController } from "@/stream-ext/clientCards";
-import type { HeldCardController } from "@/stream-ext/heldCard";
-import type { ExtensionFrame, ItemMeta, ItemQuery } from "@scenewire/render-stream-client";
-import { createPointerTargetModule } from "@/stream-ext/pointerTargets";
-import { RS_GROUP_CARD_REWARD_CARD, RS_GROUP_HAND_HOLDER } from "@/stream-ext/groups";
+import { createConfirmTapExtension, type ConfirmTapControl, type ConfirmTapController, type ConfirmTapPublication } from "@/stream-ext/confirmTap";
+import type { HeldCardControl, HeldCardController } from "@/stream-ext/heldCard";
+import type { ExtensionFrame, ItemMeta, ItemQuery, OverrideTable } from "@scenewire/render-stream-client";
+import { createPointerTargetModule, type PointerTargetModule } from "@/stream-ext/pointerTargets";
+import { RECEIVER_SETTINGS_ID, setup, type ReceiverInit } from "@/stream-ext/receiverSetup";
+import { RS_GROUP_CARD_REWARD_CARD, RS_GROUP_HAND_HOLDER, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
 import { MULTIPLAYER_PLAYER_STATE_SCENE_FILE } from "@/mirror/renderer/interactionPolicy";
+
+vi.mock("@render-stream-test/client", { spy: true });
 
 const modality = vi.hoisted(() => ({
   current: "unknown" as "unknown" | "touch" | "pointer",
@@ -40,6 +48,86 @@ let stage: HTMLElement;
 let sent: MirrorInputMessage[];
 let capture: StreamInput;
 let frames: FrameRequestCallback[];
+let receiver: "direct" | "client";
+let disposeReader: (() => void) | undefined;
+
+// The pointer fixtures supply geometry, and the real split adapter supplies publications, controls, and hit reads.
+function fallbackClient<I>(query: ItemQuery, configure: RenderStreamWorkerSetup<I>, init: I) {
+  let pacing: RenderStreamClientOptions["pacingObserver"];
+  let seq = 0;
+  const identity = [1, 0, 0, 1, 0, 0] as const;
+  vi.mocked(createRenderStreamClient).mockImplementationOnce((options) => {
+    pacing = options.pacingObserver;
+    const fixture: Pick<RenderStreamClient, "dispose"> & Required<PointerTargetSourceHolder> = {
+      dispose() {},
+      [POINTER_TARGET_SOURCE]: () => ({
+        cssToPresentation: (x: number, y: number) => ({ x, y }),
+        query: () => query,
+        effective: () => identity,
+        drawnSeq: () => seq
+      })
+    };
+    return fixture as unknown as RenderStreamClient;
+  });
+  const client = createRenderStreamWorkerClient({
+    canvas: document.createElement("canvas"),
+    core: { glueUrl: "/glue.js", wasmUrl: "/core.wasm", buildUrl: "/build.json" },
+    endpoint: { url: "/stream", resourceBase: "/assets", token: null, protocol: 18 },
+    worker: () => { throw new Error("jsdom must select the fallback"); },
+    setup: configure,
+    init
+  });
+  expect(client.receiverThread()).toBe("main");
+  expect(client.fallbackReason()).toBe("no-offscreen");
+  return {
+    client,
+    present(nextSeq = seq) {
+      seq = nextSeq;
+      pacing?.onPresent?.({ newestSeq: seq, tMs: performance.now() } as never);
+    }
+  };
+}
+
+function makeReader(policy: PointerTargetModule, query: ItemQuery, heldCard?: HeldCardController, confirmTap?: ConfirmTapController) {
+  if (receiver === "direct") {
+    return { reader: createDirectStreamInputReader({ pointerTargets: policy, heldCard, confirmTap }, null), present: (_seq: number) => {} };
+  }
+  let confirm: Omit<ConfirmTapPublication, "eligible"> = { targetId: null, kind: null, rect: null, belowOverlay: false };
+  const extensions: SplitExtension[] = [policy.extension];
+  if (heldCard) extensions.push({
+    id: "couchcoop.heldCard",
+    annotateHit: (item) => heldCard.handCardFor(item),
+    onControl(message) {
+      const { item, gameY, mode } = message as HeldCardControl;
+      heldCard.setHeld(item, gameY, mode);
+    }
+  });
+  if (confirmTap) extensions.push({
+    id: "couchcoop.confirmTap",
+    annotateHit: (item) => confirmTap.classify(item),
+    publish: () => ({
+      ...confirm,
+      eligible: confirm.targetId !== null && confirmTap.classify(confirm.targetId)?.id === confirm.targetId
+    }),
+    onControl(message) {
+      const control = message as ConfirmTapControl;
+      if (control.op === "show") {
+        confirmTap.show(control.id, control.kind);
+        confirm = { ...confirm, targetId: control.id, kind: control.kind };
+      } else {
+        if (control.op === "commit") confirmTap.commit();
+        else confirmTap.hide();
+        confirm = { ...confirm, targetId: null, kind: null };
+      }
+      present();
+    }
+  });
+  const { client, present } = fallbackClient(query, () => ({ extensions, pointerTargets: { climb: policy.climb } }), null);
+  const reader = createClientStreamInputReader(client);
+  disposeReader = () => { reader.dispose(); client.dispose(); };
+  // Missing test controllers suppress those features in the same fixtures on both paths.
+  return { reader: { ...reader, heldCard: heldCard && reader.heldCard, confirmTap: confirmTap && reader.confirmTap }, present };
+}
 
 function flushFrames(): void {
   const pending = frames.splice(0);
@@ -95,23 +183,25 @@ function makeInput(options: {
   confirmTap?: ConfirmTapController;
   confirmTapEnabled?: () => boolean;
   confirmButtonReady?: () => boolean;
-  resolveTarget?: StreamInputOptions["resolveTarget"];
+  resolveTarget?: StreamInputReader["resolveTarget"];
   moveFlush?: StreamInputOptions["moveFlush"];
   clientCardsAck?: StreamInputOptions["clientCardsAck"];
   clientCards?: ClientCardsController;
   send?: StreamInputOptions["send"];
-} = {}): void {
+} = {}) {
   const map = options.map ?? ((x, y) => ({ x, y, item: null }));
   let client: StreamInputClient | null = stubClient(map);
   const policy = createPointerTargetModule();
   const query = {
     meta: (id: number) => options.items?.[id] ? { id, node: true, groups: [], meta: {}, ...options.items[id] } : null,
     parent: (id: number) => options.parents?.[id] ?? null,
+    hitTest: (x: number, y: number) => map(x, y)?.item ?? null,
     children: (id: number) => Uint32Array.from(
       Object.entries(options.parents ?? {}).filter(([, parent]) => parent === id).map(([child]) => Number(child))
     )
   } as ItemQuery;
   policy.extension.beforeDraw?.({ query } as never);
+  const { reader, present } = makeReader(policy, query, options.heldCard, options.confirmTap);
   capture = createStreamInput({
     stage,
     getClient: () => client,
@@ -119,18 +209,15 @@ function makeInput(options: {
     clientCardsAck: options.clientCardsAck,
     clientCards: options.clientCards,
     tapToFocus: options.tapToFocus,
-    touchPolicy: policy,
+    reader: { ...reader, resolveTarget: options.resolveTarget },
     now: options.clock,
-    heldCard: options.heldCard,
     raiseHeldCard: options.raiseHeldCard,
     unfocusOnRelease: options.unfocusOnRelease,
-    confirmTap: options.confirmTap,
     confirmTapEnabled: options.confirmTapEnabled,
     confirmButtonReady: options.confirmButtonReady,
-    ...(options.resolveTarget ? { resolveTarget: options.resolveTarget } : {}),
     ...(options.moveFlush ? { moveFlush: options.moveFlush } : {})
   });
-  void client;
+  return present;
 }
 
 /** A fake held-card controller: `handCardFor` answers with the same item id when `isHand` says so. */
@@ -178,9 +265,90 @@ beforeEach(() => {
 
 afterEach(() => {
   capture?.dispose();
+  disposeReader?.();
+  disposeReader = undefined;
   vi.unstubAllGlobals();
 });
 
+it("uses the receiver setup's climb and live settings on the Scenewire fallback", () => {
+  const scene = "res://scenes/shop.tscn";
+  const items: ItemMeta[] = [
+    { id: 1, node: true, groups: [RS_GROUP_SHOP_ITEM], meta: {}, scene, path: "Shelf" },
+    { id: 2, node: true, groups: [], meta: {}, scene, path: "Shelf/Price" }
+  ];
+  const query: ItemQuery = {
+    meta: (id) => items.find((item) => item.id === id) ?? null,
+    parent: (id) => id === 2 ? 1 : null,
+    children: (id) => Uint32Array.from(id === 1 ? [2] : []),
+    transform: () => [1, 0, 0, 1, 10, 20],
+    rect: () => null,
+    controlRect: () => null,
+    subtreeRect: () => null,
+    visible: () => true,
+    hitTest: () => 2
+  };
+  const init: ReceiverInit = {
+    settings: {
+      raiseHandCards: false, uiScaling: false, raiseHeldCard: false, confirmTap: false,
+      streamClientDecor: false, streamDecorFrozen: false, streamStaticBg: false, streamStaticBgMode: "host"
+    },
+    designWidth: 1920, interactive: true, latProbe: false
+  };
+  const { client, present } = fallbackClient(query, setup, structuredClone(init));
+  const reader = createClientStreamInputReader(client);
+  disposeReader = () => { reader.dispose(); client.dispose(); };
+  present(7);
+
+  expect(reader.resolveTarget?.(30, 40)).toEqual({
+    key: 1, identity: { item: 1, scene, path: "Shelf" }, local: { x: 20, y: 20 }, frame: 7
+  });
+  expect(reader.confirmTap?.classify(2)).toBeNull();
+  client.control(RECEIVER_SETTINGS_ID, { confirmTap: true });
+  expect(reader.confirmTap?.classify(2)).toEqual({ id: 1, kind: "shop" });
+  client.control(RECEIVER_SETTINGS_ID, { confirmTap: false });
+  expect(reader.confirmTap?.classify(2)).toBeNull();
+});
+
+it("restores the confirm button when a shop item is hidden and shown again before the next draw", () => {
+  const item: ItemMeta = { id: 7, node: true, groups: [RS_GROUP_SHOP_ITEM], meta: {} };
+  const rect = { x: 10, y: 20, w: 30, h: 40 };
+  const identity = [1, 0, 0, 1, 0, 0] as const;
+  const query: ItemQuery = {
+    meta: (id) => id === item.id ? item : null,
+    parent: () => null,
+    children: () => new Uint32Array(),
+    transform: () => identity,
+    rect: (id) => id === item.id ? rect : null,
+    controlRect: () => null,
+    subtreeRect: () => null,
+    visible: () => true,
+    hitTest: () => item.id
+  };
+  const { extension } = createConfirmTapExtension();
+  const { client, present } = fallbackClient(query, () => ({ extensions: [extension] }), null);
+  const reader = createClientStreamInputReader(client);
+  disposeReader = () => { reader.dispose(); client.dispose(); };
+  const confirm = reader.confirmTap!;
+  const overrides = { effective: () => identity } as unknown as OverrideTable;
+  const draw = (seq: number) => {
+    extension.beforeDraw!({ seq, now: 0, query, overrides, requestRedraw: () => {} });
+    present(seq);
+  };
+  draw(1);
+  confirm.show(7, "shop");
+  draw(2);
+  expect(confirm.state.targetId).toBe(7);
+
+  confirm.hide();
+  confirm.show(7, "shop");
+  expect(confirm.state.targetId).toBeNull();
+  draw(3);
+  expect(confirm.state.targetId).toBe(7);
+  expect(confirm.commit()).toBe(true);
+});
+
+describe.each(["direct", "client"] as const)("%s reader", (mode) => {
+  beforeEach(() => { receiver = mode; });
 describe("createStreamInput — client card acknowledgements", () => {
   const controller = () => ({
     handCardFor: vi.fn<ClientCardsController["handCardFor"]>(() => null),
@@ -806,16 +974,18 @@ describe("createStreamInput — reward-list auto-focus", () => {
       transform: () => [1, 0, 0, 1, 0, 0], hitTest
     };
     policy.extension.onItemMeta!({ form: "full", items });
+    const { reader, present } = makeReader(policy, query);
     capture = createStreamInput({
       stage,
       getClient: () => stubClient((x, y) => ({ x: x / 2, y: y / 2, item: hitTest(x / 2, y / 2) })),
       send: (message) => { sent.push(message); return null; },
-      tapToFocus: () => true, touchPolicy: policy, now: () => Date.now()
+      tapToFocus: () => true, reader: { ...reader, resolveTarget: undefined }, now: () => Date.now()
     });
     const draw = (nextRows = rows, nextVisible = visible) => {
       rows = nextRows;
       visible = nextVisible;
       policy.extension.beforeDraw!({ seq: ++seq, query, overrides: { effective: () => [1, 0, 0, 1, 0, 0] } } as unknown as ExtensionFrame);
+      present(seq);
     };
     return { draw };
   }
@@ -1450,7 +1620,7 @@ describe("createStreamInput — on the GSW pointer capture", () => {
 describe("createStreamInput — pointer targets (C3)", () => {
   const SCENE = "res://scenes/event.tscn";
   /** Option buttons 100 px wide side by side at x 0..99 (item 1), 100..199 (item 2); nothing past 200. */
-  const resolveTarget: NonNullable<StreamInputOptions["resolveTarget"]> = (clientX, clientY) => {
+  const resolveTarget: NonNullable<StreamInputReader["resolveTarget"]> = (clientX, clientY) => {
     if (clientX >= 200) return null;
     const item = clientX < 100 ? 1 : 2;
     return {
@@ -1598,10 +1768,13 @@ describe("createStreamInput — removal re-tap", () => {
 
   it("does not click a confirm target invalidated after focus", () => {
     const confirm = confirmController({ id: 8, kind: "shop" });
-    confirm.controller.commit = () => false;
-    makeInput({ map: (x, y) => ({ x, y, item: 8 }), confirmTap: confirm.controller, confirmTapEnabled: () => true });
+    const present = makeInput({ map: (x, y) => ({ x, y, item: 8 }), confirmTap: confirm.controller, confirmTapEnabled: () => true });
     stage.dispatchEvent(touch("pointerdown", { clientX: 640, clientY: 360 }));
     stage.dispatchEvent(touch("pointerup", { clientX: 640, clientY: 360 }));
+    expect(confirm.show).toHaveBeenCalledWith(8, "shop");
+    confirm.controller.commit = () => false;
+    confirm.controller.classify = () => null;
+    present(1);
     capture.commitConfirm();
     expect(sent.filter((m) => m.kind === "click")).toHaveLength(0);
   });
@@ -1626,4 +1799,6 @@ describe("createStreamInput — confirm art readiness", () => {
     tap();
     expect(sent.at(-1)).toEqual({ kind: "click", button: "left", coordX: 640, coordY: 360 });
   });
+});
+
 });

@@ -33,6 +33,17 @@ warn() {
 }
 has() { printf '%s' "$cmd" | grep -Eq "$1"; }
 
+# Dispatched workers can run the offline gesture self-test. A live run drives a seat.
+if [ "${CODEX_ORCH_WORKER:-}" = 1 ]; then
+  gesture_program="['\"]?([^[:space:];&|()'\"<>]*/)?validate-stream-gestures-live\\.mjs['\"]?"
+  gesture_run="(([^[:space:];&|()'\"<>]*/)?node[[:space:]]+)?$gesture_program"
+  while IFS= read -r invocation; do
+    if ! printf '%s\n' "$invocation" | grep -Eq "^$gesture_run[[:space:]]+(--self-test|--help|-h)[[:space:]]*$"; then
+      deny "Live stream gesture validation is root-only. Dispatched workers can run the script with --self-test."
+    fi
+  done < <(printf '%s' "$cmd" | grep -Eo "(^|[;&|(])[[:space:]]*$gesture_run([[:space:]][^;&|()<>]*)?" | sed -E 's/^[[:space:];&|(]+//')
+fi
+
 # Game displays: block explicit Xvfb servers and known game commands in Xvfb wrappers.
 # Browser-only GPU test wrappers remain valid. This checks command text, not shell semantics.
 if has '(^|[;&|])[[:space:]]*((env|setsid|nohup)[[:space:]]+([^;&|]*[[:space:]])?)?(/[^[:space:]]*/)?Xvfb([[:space:]]|$)' \

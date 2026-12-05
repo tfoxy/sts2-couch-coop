@@ -1,7 +1,8 @@
 // Shared touch, confirmation, and hit-exclusion policy for both renderer backends.
 
 import type { ConfirmTapKind } from "@/mirror/confirmTap";
-import { nodeTypeLeaf, type MirrorNode } from "@/mirror/sceneTree";
+import { nodeTypeLeaf } from "@/mirror/sceneIdentity";
+import type { MirrorNode } from "@/mirror/sceneTree";
 
 // Hover-first TOUCH targets: the interactive widget a touch tap should arm-hover (tap again = click). Keyed by
 // Godot node TYPE (the widget root). The root is often BOXLESS (0x0) and its hittable box lives on flat-DOM

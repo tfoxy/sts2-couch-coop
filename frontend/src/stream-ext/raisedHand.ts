@@ -25,6 +25,7 @@
 // in the core; recomputing per frame is the cost the "dirty only" spec forbids.
 
 import type { ItemMeta, ItemMetaBatch, ItemQuery, RenderStreamExtension } from "@scenewire/render-stream-client";
+import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
 import {
   CREATURE_INTENT_GAP,
@@ -409,16 +410,31 @@ function powerTopFor(q: ItemQuery, healthBarId: number, rootT: readonly number[]
   return null;
 }
 
+export interface HandPresence {
+  readonly present: boolean;
+  readonly covered: boolean;
+}
+
+export const HAND_PRESENCE_ID = "couchcoop.handRaiseChrome";
+
 /** Hand chrome stays available while the raise setting is off; its facts come only from applied stream frames. */
-export function createHandPresenceExtension(onPresent: (present: boolean, covered: boolean) => void): RenderStreamExtension {
+export function createHandPresenceExtension(onPresent?: (present: boolean, covered: boolean) => void): SplitExtension {
   const holders = new Set<number>();
   const hand = new Set<number>();
   const covers = new Set<number>();
   let dirty = true;
   let lastSeq: number | null = null;
+  let presence: HandPresence = { present: false, covered: false };
+  let published: HandPresence | undefined;
   return {
-    id: "couchcoop.handRaiseChrome",
+    id: HAND_PRESENCE_ID,
     wants: { groups: [RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_ROOT, RS_GROUP_HAND_COVER] },
+    onSession() { published = undefined; },
+    publish() {
+      if (published?.present === presence.present && published.covered === presence.covered) return;
+      published = presence;
+      return published;
+    },
     onItemMeta(batch) {
       if (batch.form === "full") {
         holders.clear();
@@ -481,13 +497,16 @@ export function createHandPresenceExtension(onPresent: (present: boolean, covere
         }
         break;
       }
-      onPresent(present, covered);
+      if (presence.present !== present || presence.covered !== covered) presence = { present, covered };
+      onPresent?.(present, covered);
     },
     dispose() {
       holders.clear();
       hand.clear();
       covers.clear();
-      onPresent(false, false);
+      presence = { present: false, covered: false };
+      published = undefined;
+      onPresent?.(false, false);
     }
   };
 }

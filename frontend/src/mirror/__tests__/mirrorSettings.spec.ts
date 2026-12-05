@@ -380,6 +380,18 @@ describe("createMirrorSettings — URL overrides", () => {
     expect(build(quality(), "?raiseHand=off", fakeStorage({ raiseHandCards: true })).raiseHandCards).toBe(false);
   });
 
+  it("keeps the receiver worker off until opted in and layers the URL over the saved preference", () => {
+    expect(build().streamReceiverWorker).toBe(false);
+    const storage = fakeStorage({ streamReceiverWorker: false });
+    expect(build(quality(), "?receiverWorker=1", storage).streamReceiverWorker).toBe(true);
+    expect(readStoredMirrorSettings(storage)).toEqual({ streamReceiverWorker: false });
+    persistMirrorSetting("streamReceiverWorker", true, storage);
+    expect(build(quality(), "", storage).streamReceiverWorker).toBe(true);
+    expect(build(quality(), "?receiverWorker=0", storage).streamReceiverWorker).toBe(false);
+    expect(readStoredMirrorSettings(storage)).toEqual({ streamReceiverWorker: true });
+    expect(build(quality(), "", fakeStorage({ streamReceiverWorker: "true" })).streamReceiverWorker).toBe(false);
+  });
+
   it("seeds the static background ON unless the URL says ?staticBg=off", () => {
     expect(build(quality(), "").staticBgEnabled).toBe(true);
     expect(build(quality(), "?staticBg=on").staticBgEnabled).toBe(true);

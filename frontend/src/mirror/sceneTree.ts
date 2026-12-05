@@ -24,13 +24,7 @@ import {
   shaderPivotPxFrom
 } from "@/mirror/particleAttributes";
 
-// The game's BASE design resolution. These are the DEFAULT/MINIMUM design-space dimensions: the game uses
-// stretch mode canvas_items + aspect "expand", so the real viewport grows past the base in whichever axis the
-// window is longer (a square headless instance renders ~1920x1920). MirrorView therefore derives the actual
-// design size from the live root scene node (never below these) and scales-to-fit/letterboxes around it; rects
-// are in that design space.
-export const MIRROR_DESIGN_WIDTH = 1920;
-export const MIRROR_DESIGN_HEIGHT = 1080;
+export { MIRROR_DESIGN_WIDTH, MIRROR_DESIGN_HEIGHT, nodeTypeLeaf } from "@/mirror/sceneIdentity";
 
 // The game always LAYS OUT and hit-tests at 1920x1080 (the headless co-op instances are pinned to it by
 // HeadlessViewportConfigurator), so all streamed transforms + input coordinates stay in 1920-space. On a screen
@@ -493,22 +487,6 @@ export interface MirrorCardFlightHint {
   // The mover's on-screen angle (radians, same streamed space as the geometry above) when the flight started: the
   // rotation the "discard" replay eases out of. 0 for "shuffle", which has no prior pose to preserve.
   rot0: number;
-}
-
-// The leaf (final dotted segment) of a Godot type name. Called per node per walk on a bounded key set (the finite
-// set of Godot type-name strings), so memoize the slice — the string work showed up as a self-time hotspot in the
-// combat trace. The map grows only with distinct type names (dozens), so it never needs eviction.
-//
-// It lives HERE, next to the wire node it reads, so a policy module can key on a node type without importing a
-// stage backend to do it (`mirrorRenderer` re-exports it, so every existing importer is unchanged).
-const nodeTypeLeafMemo = new Map<string, string>();
-export function nodeTypeLeaf(nodeType: string): string {
-  let leaf = nodeTypeLeafMemo.get(nodeType);
-  if (leaf === undefined) {
-    leaf = nodeType.slice(nodeType.lastIndexOf(".") + 1);
-    nodeTypeLeafMemo.set(nodeType, leaf);
-  }
-  return leaf;
 }
 
 // An incremental draw-order update (Stage 4 wire diet): instead of the full ~52KB orderedIds array on every

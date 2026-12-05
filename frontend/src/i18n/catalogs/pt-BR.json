@@ -175,6 +175,8 @@
   "settings.help.particles": "Faíscas, brasas e partículas flutuantes, simuladas na GPU deste dispositivo. Dinâmico ¼ as simula em um quarto da resolução — é o padrão, porque partículas em resolução total são a coisa mais cara que um celular desenha aqui. Estático mostra um único jato congelado; Desligado as esconde por completo.",
   "settings.streamClientDecor": "Animar decorações no navegador",
   "settings.streamClientTweens": "Suavizar movimentos interpolados no navegador",
+  "settings.streamReceiverWorker": "Processar a transmissão em segundo plano (beta)",
+  "settings.help.streamReceiverWorker": "Processa a transmissão em uma thread separada se o navegador oferecer suporte. Alterar esta opção reconecta a transmissão.",
   "settings.help.streamClientDecor": "O navegador anima os anéis do orbe de energia e as chamas das velas usando seu próprio relógio. Por isso, eles podem não corresponder ao jogo quadro a quadro. Todas as páginas que assistem a este jogador devem ativar esta opção.",
   "settings.help.streamClientTweens": "Suaviza apenas movimentos interpolados no navegador, não todas as animações. A reprodução pode não corresponder ao jogo quadro a quadro.",
   "settings.help.streamFreezeSpines": "Mostra cada animação de personagem em uma única pose representativa. Reduz a carga tanto no anfitrião quanto no celular. Esta opção vem desativada se o jogo que você está vendo também for exibido em uma TV ou monitor. Ao ativá-la, as animações dos personagens também ficam congeladas nessa tela.",
