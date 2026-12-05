@@ -52,6 +52,7 @@ import { streamChromeGeometry } from "@/mirror/streamChrome";
 import { RENDER_STREAM_HIDDEN_DISPOSE_MS, streamProtocolFor } from "@/mirror/renderStreamAvailability";
 import { createKeyPadInput, type KeyPadInput } from "@/mirror/keyPadInput";
 import { pageLatProbe, type LatStreamProbe } from "@/mirror/latProbe";
+import { installRenderStreamRecordingHooks, renderStreamRecorderOptions } from "@/mirror/renderStreamRecord";
 import { createStreamInput, type StreamInput } from "@/mirror/streamInput";
 import { buildStreamExtensions } from "@/stream-ext/extensions";
 import type { ConfirmTapController } from "@/stream-ext/confirmTap";
@@ -128,6 +129,8 @@ const pacing = ref<RenderStreamStats["pacing"]>(null);
 const pacingFallback = ref(false);
 let client: RenderStreamClient | null = null;
 let streamProbe: LatStreamProbe | undefined;
+const recorder = renderStreamRecorderOptions(typeof window !== "undefined" ? window.location.search : "");
+let removeRecordingHooks: (() => void) | undefined;
 // INP2: the pointer channel, created/disposed alongside the client (the canvas is re-keyed per client generation, so a
 // fresh client gets a fresh capture on the fresh canvas), and recreated on a new access generation like the pair
 // below. `streamInputEpoch` retires a replaced channel's sends the same way `keyPadEpoch` does.
@@ -373,6 +376,7 @@ function mountClient(): void {
       core: props.core,
       // Seats keep /18 and later with or without client tweens; /17 opts out through /16.
       endpoint: { ...props.endpoint, protocol },
+      ...(recorder ? { recorder } : {}),
       ...(mirrorSettings.streamClientTweens ? { clientTweens: true } : {}),
       // Pending textures use previews on /21, staying omitted until a preview or full payload arrives.
       ...(protocol >= 21
@@ -623,6 +627,7 @@ const statsSeam = (): Readonly<RenderStreamStats> => readStats();
 
 onMounted(() => {
   if (typeof window !== "undefined") (window as unknown as StatsSeam).__renderStreamStats = statsSeam;
+  if (recorder) removeRecordingHooks = installRenderStreamRecordingHooks(() => client?.recording() ?? null);
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("resize", bumpLayout);
   window.addEventListener("orientationchange", bumpLayout);
@@ -641,6 +646,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  removeRecordingHooks?.();
   if (typeof window !== "undefined" && (window as unknown as StatsSeam).__renderStreamStats === statsSeam) {
     delete (window as unknown as StatsSeam).__renderStreamStats;
   }
