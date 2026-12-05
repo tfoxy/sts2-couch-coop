@@ -15,13 +15,15 @@ namespace CouchCoop.Mod.Protocol;
 // controller; injection is global, so no viewer-seat gating — like the existing debug actions). Element clicks
 // resolve their coordinate on the HOST (spirectl, against the live tree), so the browser's per-element CSS
 // scaling / non-16:9 viewport never has to map to game pixels. Successful discrete inputs receive a result;
-// coalesced hovers stay silent to avoid echoing every cursor position. Failures always receive an error envelope.
+// ordinary hovers stay silent to avoid echoing every cursor position. Opt-in acknowledgements include the
+// injection frame. Failures always receive an error envelope.
 public sealed class BrowserInputExecutor(ISemanticActionSource actions)
 {
     private static readonly RateLimitedDiagnosticLog FailureLog = new(CouchCoopLog.Stderr);
     private static readonly RateLimitedDiagnosticLog TargetLog = new(CouchCoopLog.Stderr, TimeSpan.FromSeconds(10));
     private static readonly RateLimitedDiagnosticLog HostOnlyLog = new(CouchCoopLog.Stderr, TimeSpan.Zero);
     private readonly ISemanticActionSource _actions = actions ?? throw new ArgumentNullException(nameof(actions));
+    private readonly Func<long> _frameSource = static () => (long)Godot.Engine.GetProcessFrames();
     // C3: this connection's pointer-target placement (and its press binding). Built on the first pointer message.
     private PointerTargetPlacement? _placement;
     private readonly Func<IPointerTargetFinder> _finder = () => new GodotPointerTargetFinder();
@@ -29,10 +31,11 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
         request.Kind, request.CoordX, request.CoordY, request.ElementId, request.Key, request.Input);
 
     internal BrowserInputExecutor(ISemanticActionSource actions, Func<IPointerTargetFinder> finder,
-        Func<BrowserInputRequestEnvelope, bool>? hostOnly = null) : this(actions)
+        Func<BrowserInputRequestEnvelope, bool>? hostOnly = null, Func<long>? frameSource = null) : this(actions)
     {
         _finder = finder;
         _hostOnly = hostOnly ?? _hostOnly;
+        _frameSource = frameSource ?? _frameSource;
     }
 
     public BrowserActionResultEnvelope? Execute(BrowserInputRequestEnvelope request)
@@ -90,10 +93,12 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
         }
 
         EmbeddableActionResult result;
+        long? frame = null;
         try
         {
             probe?.BeginDelivery(action);
             result = _actions.ExecuteAction(action);
+            if (result.Success && request.Ack == true) frame = _frameSource();
         }
         catch (Exception ex)
         {
@@ -102,10 +107,9 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
         }
         finally { probe?.EndDelivery(); }
 
-        // Match the queue's hover classification: continuous pointer motion needs no acknowledgement.
-        if (result.Success) return request.Kind == BrowserInputKinds.Hover
+        if (result.Success) return request.Kind == BrowserInputKinds.Hover && frame is null
             ? null
-            : new BrowserActionResultEnvelope("input-result", requestId, Success: true);
+            : new BrowserActionResultEnvelope("input-result", requestId, Success: true, Frame: frame);
         FailureLog.Write("input-failed", $"input failed: {BrowserJson.Serialize(result)}");
         return Error(requestId, BrowserActionErrorCodes.InternalFailure, "The game could not apply the input.");
     }

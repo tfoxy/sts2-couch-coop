@@ -23,6 +23,7 @@ internal static class InputMappingTests
         WheelEdgesNeverRepeat();
         SuccessfulDiscreteInputsAreAcknowledged();
         SuccessfulHoverStaysSilent();
+        MarkedInputsReplyWithInjectionFrame();
         FailureJsonIsUnchanged();
     }
 
@@ -55,12 +56,32 @@ internal static class InputMappingTests
 
     private static void FailureJsonIsUnchanged()
     {
+        var frameReads = 0;
         var executor = new BrowserInputExecutor(new Actions { Success = false },
-            () => throw new Exception("no target"), _ => false);
+            () => throw new Exception("no target"), _ => false,
+            () => ++frameReads);
         var result = executor.Execute(new BrowserInputRequestEnvelope("input", "failed", BrowserInputKinds.Key, Key: "Enter"));
         Assert(result is { Success: null }, "failures omit the optional success flag");
         Assert(BrowserJson.Serialize(result) == """{"type":"input-result","requestId":"failed","code":"internal-action-failure","message":"The game could not apply the input."}""",
             "an existing failure envelope stays byte-identical");
+        var marked = executor.Execute(new BrowserInputRequestEnvelope("input", "failed", BrowserInputKinds.Key, Key: "Enter", Ack: true));
+        Assert(marked == result && frameReads == 0, "marked failures use the same envelope without reading a frame");
+    }
+
+    private static void MarkedInputsReplyWithInjectionFrame()
+    {
+        var actions = new Actions();
+        var executor = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false,
+            () => 40 + actions.Count);
+        var hover = System.Text.Json.JsonSerializer.Deserialize<BrowserInputRequestEnvelope>(
+            """{"type":"input","requestId":"hover","kind":"hover","coordX":10,"coordY":20,"ack":true}""",
+            BrowserJson.Options)!;
+        var hoverResult = executor.Execute(hover);
+        Assert(BrowserJson.Serialize(hoverResult) == """{"type":"input-result","requestId":"hover","success":true,"frame":41}""",
+            "marked hover includes the frame after injection");
+        var clickResult = executor.Execute(hover with { RequestId = "click", Kind = BrowserInputKinds.Click });
+        Assert(BrowserJson.Serialize(clickResult) == """{"type":"input-result","requestId":"click","success":true,"frame":42}""",
+            "marked click includes the frame after injection");
     }
 
     private sealed class Actions : ISemanticActionSource

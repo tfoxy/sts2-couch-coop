@@ -9,6 +9,8 @@ internal static class InputCoalescerTests
     public static void Run()
     {
         ConsecutiveHoversCoalesceToLatest();
+        AckedHoverSurvivesLaterHovers();
+        AckedHoverReplacesUnmarkedTail();
         DiscreteEventBreaksCoalescing();
         DragSequenceKeepsPressAndRelease();
         NonHoverNeverDrops();
@@ -24,6 +26,7 @@ internal static class InputCoalescerTests
         }
         // Coalesced wheel runs.
         AdjacentSameDirectionWheelTicksMerge();
+        AckedWheelTickKeepsItsRequestId();
         OppositeWheelDirectionsNeverMerge();
         AnythingBetweenTicksBreaksTheRun();
         WheelPressReleaseEdgesNeverMerge();
@@ -66,6 +69,25 @@ internal static class InputCoalescerTests
         var first = c.Take();
         Assert(first is { Kind: BrowserInputKinds.Hover, CoordX: 3 }, "three consecutive hovers coalesce to the latest position");
         Assert(c.Take() is null, "no other inputs remain after coalescing");
+    }
+
+    private static void AckedHoverSurvivesLaterHovers()
+    {
+        var c = new InputCoalescer();
+        c.Enqueue(Hover(1) with { Ack = true });
+        Assert(!c.WouldCoalesce(Hover(2)) && c.Enqueue(Hover(2)), "an unmarked hover appends after a marked one");
+        Assert(c.WouldCoalesce(Hover(3)) && !c.Enqueue(Hover(3)), "later hovers still coalesce into the unmarked tail");
+        Assert(c.Take() is { CoordX: 1, Ack: true }, "the marked position survives");
+        Assert(c.Take() is { CoordX: 3, Ack: null } && c.Take() is null, "only the latest unmarked position follows");
+    }
+
+    private static void AckedHoverReplacesUnmarkedTail()
+    {
+        var c = new InputCoalescer();
+        var acked = Hover(2) with { Ack = true };
+        c.Enqueue(Hover(1) with { Ack = false });
+        Assert(c.WouldCoalesce(acked) && !c.Enqueue(acked), "a marked hover can replace an unmarked tail");
+        Assert(c.Take() == acked && c.Take() is null, "the marked hover is the only input left");
     }
 
     private static void DiscreteEventBreaksCoalescing()
@@ -130,6 +152,16 @@ internal static class InputCoalescerTests
         c.Enqueue(Wheel("wheel-up"));
         Assert(c.Take() is { Button: "wheel-down", Count: null }, "the down tick stays its own message");
         Assert(c.Take() is { Button: "wheel-up", Count: null }, "the up tick stays its own message");
+    }
+
+    private static void AckedWheelTickKeepsItsRequestId()
+    {
+        var c = new InputCoalescer();
+        var acked = Wheel("wheel-down") with { RequestId = "ack", Ack = true };
+        c.Enqueue(acked);
+        var next = Wheel("wheel-down");
+        Assert(!c.WouldCoalesce(next) && c.Enqueue(next), "wheel coalescing also preserves marked inputs");
+        Assert(c.Take() == acked && c.Take() == next, "each wheel tick keeps its request id");
     }
 
     // ADJACENCY is the safety argument: anything else in the stream appends its own node, so a run can only form

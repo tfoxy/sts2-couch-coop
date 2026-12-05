@@ -20,12 +20,24 @@ import { createRenderStreamClient } from "@scenewire/render-stream-client";
 import RenderStreamStage from "@/mirror/RenderStreamStage.vue";
 import MirrorConfirmButton from "@/mirror/MirrorConfirmButton.vue";
 import { __resetConfirmTapForTest, __setConfirmSpritesForTest, confirmButtonReady, confirmTap } from "@/mirror/confirmTap";
-import type { MirrorInputMessage } from "@/mirror/mirrorClient";
+import type { MirrorClient, MirrorInputMessage } from "@/mirror/mirrorClient";
+import { createClientCardsAck, type ClientCardsAck } from "@/mirror/clientCardsAck";
+import { createLatProbe } from "@/mirror/latProbe";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
 import { __resetHandRaiseUiForTest, handRaiseUi } from "@/mirror/handRaiseUi";
 import { __resetStageFitForTest, activateDisplayLayout, setLayoutScale } from "@/mirror/stageFit";
 import { clearStoredMirrorSettings } from "@/mirror/mirrorSettings";
 import { RS_GROUP_HAND_ROOT, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_COVER, RS_GROUP_HAND_HOLDER, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
+
+const probes = vi.hoisted((): { cards?: ClientCardsAck; latency?: ReturnType<typeof createLatProbe> } => ({}));
+vi.mock("@/mirror/clientCardsAck", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/mirror/clientCardsAck")>(),
+  get clientCardsAck() { return probes.cards; }
+}));
+vi.mock("@/mirror/latProbe", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/mirror/latProbe")>(),
+  get pageLatProbe() { return probes.latency; }
+}));
 
 vi.mock("@/mirror/atlasSprite", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/mirror/atlasSprite")>();
@@ -113,6 +125,8 @@ beforeEach(() => {
 afterEach(() => {
   wrapper?.unmount();
   wrapper = null;
+  probes.cards = undefined;
+  probes.latency = undefined;
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -533,10 +547,41 @@ describe("RenderStreamStage", () => {
     expect(options.canvas.height).toBe(1080);
     expect((options.extensions ?? []).map((e) => e.id)).toEqual(["couchcoop.decor"]);
     expect(options).not.toHaveProperty("pacingObserver");
+    expect(window.__couchClientCards).toBeUndefined();
     expect(options.endpoint).toEqual(endpoint);
     expect(options.core).toEqual(core);
     expect(options.carrier).toBe("auto");
     expect(clients[0].connects).toBe(1);
+  });
+
+  it("observes stream frames alongside latProbe and correlates seat replies", async () => {
+    const cards = probes.cards = createClientCardsAck();
+    const latency = probes.latency = createLatProbe("?latProbe=1")!;
+    const sendInput = vi.fn(() => "input:1");
+    const unsubscribe = vi.fn();
+    const onInputResult = vi.fn<MirrorClient["onInputResult"]>(() => unsubscribe);
+    mountStage({ sendInput, onInputResult });
+    const stream = clients[0];
+    const tx = { seq: 5, frame: 42, arrivalMs: 100 };
+    stream.options.pacingObserver?.onTransaction?.(tx);
+    expect(cards.debug.seqFrames()).toEqual([tx]);
+    expect(latency.take().transactions).toEqual([tx]);
+
+    stream.clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: null, drawn: { x, y } }));
+    const down = new MouseEvent("pointerdown", { clientX: 10, clientY: 40, buttons: 1 });
+    Object.defineProperty(down, "pointerType", { value: "mouse" });
+    Object.defineProperty(down, "pointerId", { value: 1 });
+    wrapper!.get("canvas").element.dispatchEvent(down);
+    expect(sendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: "click", pressed: true, ack: true }));
+    onInputResult.mock.calls[0]![0]({ type: "input-result", requestId: "input:1", success: true, frame: 42 });
+    expect(cards.debug.acks()).toEqual([
+      { requestId: "input:1", kind: "press", sentMs: expect.any(Number), success: true, frame: 42 }
+    ]);
+
+    await wrapper!.setProps({ onInputResult: undefined });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    stream.emit({ kind: "reconnecting", attempt: 1, inMs: 1000 });
+    expect(cards.frameOfSeq(5)).toBeUndefined();
   });
 
   it("installs window.__renderStreamStats while mounted and removes it on unmount (CAR9 QA)", async () => {

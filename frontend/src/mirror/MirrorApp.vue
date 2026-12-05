@@ -1540,8 +1540,11 @@ const viewControls = computed(() => {
     && (epoch === undefined || client.session?.rendererState?.presentationReady === true)
     && (displayingStream ? renderStreamContext.firstFrame : mirrorSceneReady.value);
   return {
-    sendInput: (message: MirrorInputMessage) => { if (current() && (message.presentationEpoch === undefined
-      || message.presentationEpoch === epoch)) client.sendInput({ ...message, ...(epoch !== undefined ? { presentationEpoch: epoch } : {}) }); },
+    sendInput: (message: MirrorInputMessage) => current() && (message.presentationEpoch === undefined
+      || message.presentationEpoch === epoch)
+      ? client.sendInput({ ...message, ...(epoch !== undefined ? { presentationEpoch: epoch } : {}) })
+      : null,
+    onInputResult: client.onInputResult,
     sendAction: (message: MirrorActionMessage) => { if (current() && (message.presentationEpoch === undefined
       || message.presentationEpoch === epoch)) client.sendAction({ ...message, ...(epoch !== undefined ? { presentationEpoch: epoch } : {}) }); },
     sendScroll: (elementId: string, offsetY: number): string | null => current()
@@ -2133,6 +2136,7 @@ onBeforeUnmount(() => {
         :endpoint="renderStreamEndpoint"
         :core="renderStreamCore"
         :send-input="viewControls.sendInput"
+        :on-input-result="viewControls.onInputResult"
         :input-enabled="renderStreamContext.firstFrame && !hostAccessBlocked && viewRendererState?.presentationReady !== false"
         :presentation-epoch="viewRendererState?.presentationEpoch"
         :negotiated="mirrorSettings.renderStreamUrl === null"

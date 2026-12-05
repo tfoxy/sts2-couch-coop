@@ -11,6 +11,7 @@ import {
   parseSeatNotice,
   normalizeHostAccess,
   type BrowserHostAccess,
+  type BrowserInputResultEnvelope,
   type BrowserJoinProgress,
   type BrowserSeatNotice,
   type BrowserSessionEnvelope
@@ -89,6 +90,8 @@ export interface MirrorInputMessage {
   targetInstance?: string;
   localX?: number;
   localY?: number;
+  // Request the seat's process frame at injection.
+  ack?: true;
 }
 
 // The semantic action a mirror viewer uses to park a scrollable surface at an absolute offset.
@@ -223,8 +226,9 @@ export interface MirrorClient {
   // used by the shared join screen. Null until the first session arrives. The redirect-bearing join reply
   // (carrying `headlessMirrorPath` or `headlessMirrorPort`) also updates this after the redirect.
   session: BrowserSessionEnvelope | null;
-  // Send an upstream input message (no-op when the socket isn't open). This client ignores input results.
-  sendInput(message: MirrorInputMessage): void;
+  // Returns the request id, or null when the input could not be sent.
+  sendInput(message: MirrorInputMessage): string | null;
+  onInputResult(listener: (result: BrowserInputResultEnvelope) => void): () => void;
   requestClockSamples?(n: number): number;
   // Send a SEMANTIC action (`{type:"action"}`). The mirror drives gameplay with REAL INPUT, not semantic
   // actions; this channel is for the narrow cases the
@@ -387,6 +391,7 @@ export function connectMirrorClient(options: {
     session: null,
     watching,
     sendInput,
+    onInputResult,
     sendAction,
     sendSceneAck,
     sendClientFramePresented,
@@ -441,6 +446,7 @@ export function connectMirrorClient(options: {
   // Cleared in exact lockstep with `joinPending` — the two answer the same question from different angles.
   let joinRequestId: string | null = null;
   let inputSequence = 0;
+  let inputResultListeners: Set<(result: BrowserInputResultEnvelope) => void> | undefined;
   const inputRequestPrefix = pageLatProbe
     ? `input:${crypto.getRandomValues(new Uint32Array(4)).join("-")}:`
     : "input:";
@@ -647,25 +653,33 @@ export function connectMirrorClient(options: {
     retireScene();
   }
 
-  function sendInput(message: MirrorInputMessage): void {
+  function sendInput(message: MirrorInputMessage): string | null {
     // Gated on hostAccess.allowed (the viewer is authorized to control this seat), NOT on `watching`: the old
     // mirror only controlled while it pulled the node-geometry scene, but the new renderer (INP2) controls the
     // same seat through the stream while `watch` is off, and a receive-only page has no `sendInput` wired.
     if (!client.hostAccess.allowed || socket.readyState !== WebSocketCtor.OPEN
       || (presentationEpoch !== null && (!presentationReady || message.presentationEpoch !== presentationEpoch))) {
-      return;
+      return null;
     }
     inputSequence += 1;
+    const requestId = `${inputRequestPrefix}${inputSequence}`;
+    let sentId: string | null = null;
     try {
-      const requestId = `${inputRequestPrefix}${inputSequence}`;
-      const payload = JSON.stringify({ type: "input", requestId, ...message });
+      const payload = JSON.stringify({ type: "input", requestId, ...message, ack: message.ack === true ? true : undefined });
       const probe = pageLatProbe && message[latInput];
       const sendMs = probe ? performance.now() : 0;
       socket.send(payload);
+      sentId = requestId;
       if (probe) probe.stream.sent(requestId, probe, sendMs);
     } catch {
       // A racing close between the readyState check and send — drop it; input is best-effort.
     }
+    return sentId;
+  }
+
+  function onInputResult(listener: (result: BrowserInputResultEnvelope) => void): () => void {
+    (inputResultListeners ??= new Set()).add(listener);
+    return () => { inputResultListeners?.delete(listener); };
   }
 
   function sendAction(message: MirrorActionMessage): string | null {
@@ -973,8 +987,16 @@ export function connectMirrorClient(options: {
       return;
     }
 
-    // Discrete input acknowledgements need no UI update, including while a join is pending.
-    if (raw && typeof raw === "object" && (raw as { type?: unknown }).type === "input-result") return;
+    // Raw input replies are independent of the UI and of the scene watch gate.
+    if (raw && typeof raw === "object" && (raw as { type?: unknown }).type === "input-result") {
+      if (inputResultListeners?.size) {
+        const result = parseBrowserEnvelopeValue(raw);
+        if (result.type === "input-result") {
+          for (const listener of inputResultListeners) listener(result);
+        }
+      }
+      return;
+    }
 
     // The `action-result` BACKSTOP. This client is otherwise deliberately deaf to action results, but the host's
     // receive loop answers ANY faulted message — a join included — with exactly this envelope, so a server-side

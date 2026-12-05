@@ -3,13 +3,8 @@ using CouchCoop.Mod.Diagnostics;
 
 namespace CouchCoop.Mod.Server;
 
-// Per-connection FIFO of upstream input awaiting off-loop injection, with CONSECUTIVE-hover coalescing. The
-// browser emits one hover/drag-motion input per animation frame while the cursor moves (40-80/s), and injecting
-// each one blocks the game thread for up to a frame — so without coalescing a continuous cursor movement would
-// build a backlog and delay the next click by seconds (the residual client→server lag). Hover/drag-motion is a
-// snapshot stream (only the LATEST cursor position matters), so a hover replaces a trailing hover; discrete
-// events (press/release/click/key) always append and are never dropped, preserving order relative to hovers
-// (e.g. press → latest-drag-hover → release stays intact). Not thread-safe; the caller guards it with its lock.
+// Per-connection FIFO that coalesces adjacent unacknowledged tails to keep motion and wheel runs from backing up
+// the game thread. Acked inputs stay queued so their request ids survive until injection, and the caller holds the lock.
 internal sealed class InputCoalescer
 {
     private readonly LinkedList<BrowserInputRequestEnvelope> _queue = new();
@@ -23,31 +18,33 @@ internal sealed class InputCoalescer
 
     public bool Enqueue(BrowserInputRequestEnvelope input, SeatLatProbe? probe = null)
     {
-        if (IsHover(input) && _queue.Last is { } tail && IsHover(tail.Value)
-            && tail.Value.PresentationEpoch == input.PresentationEpoch && tail.Value.AccessGeneration == input.AccessGeneration && tail.Value.WatchEpoch == input.WatchEpoch)
+        if (_queue.Last is { } tail && tail.Value.Ack != true)
         {
-            probe?.Enqueued(input, tail.Value);
-            tail.Value = input;
-            return false;
+            if (CanReplaceHover(tail.Value, input))
+            {
+                probe?.Enqueued(input, tail.Value);
+                tail.Value = input;
+                return false;
+            }
+            if (TryMergeWheel(tail.Value, input, out var merged))
+            {
+                probe?.Enqueued(input, tail.Value);
+                tail.Value = merged;
+                return false;
+            }
         }
-        else if (_queue.Last is { } wheelTail && TryMergeWheel(wheelTail.Value, input, out var merged))
-        {
-            probe?.Enqueued(input, wheelTail.Value);
-            wheelTail.Value = merged;
-            return false;
-        }
-        else
-        {
-            _queue.AddLast(input);
-            probe?.Enqueued(input);
-            return true;
-        }
+        _queue.AddLast(input);
+        probe?.Enqueued(input);
+        return true;
     }
 
     public bool WouldCoalesce(BrowserInputRequestEnvelope input)
-        => (IsHover(input) && _queue.Last is { } tail && IsHover(tail.Value)
-            && tail.Value.PresentationEpoch == input.PresentationEpoch && tail.Value.AccessGeneration == input.AccessGeneration && tail.Value.WatchEpoch == input.WatchEpoch)
-            || (_queue.Last is { } wheelTail && TryMergeWheel(wheelTail.Value, input, out _));
+        => _queue.Last is { } tail && tail.Value.Ack != true
+            && (CanReplaceHover(tail.Value, input) || TryMergeWheel(tail.Value, input, out _));
+
+    private static bool CanReplaceHover(BrowserInputRequestEnvelope tail, BrowserInputRequestEnvelope next)
+        => IsHover(next) && IsHover(tail) && tail.PresentationEpoch == next.PresentationEpoch
+            && tail.AccessGeneration == next.AccessGeneration && tail.WatchEpoch == next.WatchEpoch;
 
     // WHEEL RUN MERGE. A wheel notch is a QUANTITY, not an edge: N consecutive same-direction ticks at the
     // same point are exactly one tick repeated N times, and the host injects strictly one queued message per

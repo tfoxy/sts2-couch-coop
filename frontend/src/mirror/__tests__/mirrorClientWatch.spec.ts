@@ -120,6 +120,39 @@ describe("pointer target input", () => {
     ]);
     client.close();
   });
+
+  it("sends the ack marker only when true and returns the id used on the wire", () => {
+    const { client, socket } = connect(false);
+    const send = vi.spyOn(socket, "send");
+    const hover = { kind: "hover", coordX: 10, coordY: 20 } as const;
+    expect(client.sendInput(hover)).toBe("input:1");
+    expect(client.sendInput({ ...hover, ack: true })).toBe("input:2");
+    expect(send.mock.calls).toEqual([
+      ['{"type":"input","requestId":"input:1","kind":"hover","coordX":10,"coordY":20}'],
+      ['{"type":"input","requestId":"input:2","kind":"hover","coordX":10,"coordY":20,"ack":true}']
+    ]);
+    send.mockImplementationOnce(() => { throw new Error("socket closed during send"); });
+    expect(client.sendInput(hover)).toBeNull();
+    client.close();
+    expect(client.sendInput(hover)).toBeNull();
+  });
+
+  it("dispatches input results with and without a frame until unsubscribed", () => {
+    const { client, socket } = connect(false);
+    const listener = vi.fn();
+    const remove = client.onInputResult(listener);
+    const withFrame = { type: "input-result", requestId: "input:1", success: true, frame: 42 };
+    const withoutFrame = { type: "input-result", requestId: "input:2", code: "host-access-denied" };
+    socket.emit(withFrame);
+    socket.emit(withoutFrame);
+    expect(listener).toHaveBeenNthCalledWith(1, expect.objectContaining(withFrame));
+    expect(listener).toHaveBeenNthCalledWith(2, expect.objectContaining(withoutFrame));
+    expect(listener.mock.calls[1]?.[0]).not.toHaveProperty("frame");
+    remove();
+    socket.emit(withFrame);
+    expect(listener).toHaveBeenCalledTimes(2);
+    client.close();
+  });
 });
 
 describe("warm ack guard observation", () => {

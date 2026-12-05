@@ -46,7 +46,9 @@ import MirrorHandRaiseButton from "@/mirror/MirrorHandRaiseButton.vue";
 import { effectiveRaiseHandCards } from "@/mirror/handRaiseUi";
 import MirrorConfirmButton from "@/mirror/MirrorConfirmButton.vue";
 import { confirmButtonReady, primeConfirmSprites } from "@/mirror/confirmTap";
-import type { MirrorInputMessage } from "@/mirror/mirrorClient";
+import type { MirrorClient } from "@/mirror/mirrorClient";
+import { clientCardsAck } from "@/mirror/clientCardsAck";
+import { composePacingObservers } from "@/mirror/composePacingObservers";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
 import { streamChromeGeometry } from "@/mirror/streamChrome";
 import { RENDER_STREAM_HIDDEN_DISPOSE_MS, streamProtocolFor } from "@/mirror/renderStreamAvailability";
@@ -65,7 +67,8 @@ const props = withDefaults(defineProps<{
   /** Injectable for specs; the package's factory otherwise. */
   createClient?: (options: RenderStreamClientOptions) => RenderStreamClient;
   /** The upstream input sender (the seat socket's `input` message); absent ⇒ the stage stays view-only. */
-  sendInput?: (message: MirrorInputMessage) => void;
+  sendInput?: MirrorClient["sendInput"];
+  onInputResult?: MirrorClient["onInputResult"];
   /** A hidden stage can draw its first frame while the visible mirror still owns input. */
   inputEnabled?: boolean;
   /** Landscape chrome belongs to the visible picture; the pending stream must not duplicate the mirror's pair. */
@@ -85,6 +88,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   createClient: undefined,
   sendInput: undefined,
+  onInputResult: undefined,
   inputEnabled: true,
   showChrome: false,
   accessGeneration: undefined,
@@ -281,6 +285,7 @@ function onStatus(status: RenderStreamStatus): void {
       }
       break;
     case "reconnecting":
+      clientCardsAck?.resetFrames();
       phase.value = "reconnecting";
       break;
     case "failed":
@@ -370,6 +375,9 @@ function mountClient(): void {
   const create = props.createClient ?? createRenderStreamClient;
   const protocol = streamProtocolFor(props.endpoint.protocol, mirrorSettings.streamClientTweens);
   streamProbe = pageLatProbe?.stream();
+  const pacingObserver = clientCardsAck
+    ? composePacingObservers(streamProbe?.observer, clientCardsAck.observer)
+    : streamProbe?.observer;
   try {
     client = create({
       canvas,
@@ -383,7 +391,7 @@ function mountClient(): void {
         ? { loadingPlaceholder: "preview" as const, loadingPreview: { page: 64 as const, region: 32 as const } }
         : { loadingPlaceholder: "none" as const }),
       extensions: streamProbe ? [...built.extensions, streamProbe.extension] : built.extensions,
-      ...(streamProbe ? { pacingObserver: streamProbe.observer } : undefined),
+      ...(pacingObserver ? { pacingObserver } : undefined),
       pacing: mirrorSettings.streamPacing,
       staticShaders: mirrorSettings.streamShaderMode === "static",
       // Damage-limited redraw is exact; it pays on a weak GPU once shader time is pinned, so it follows
@@ -428,11 +436,11 @@ function attachStreamInput(): void {
   streamInput = createStreamInput({
     stage: canvas,
     latProbe: streamProbe,
+    clientCardsAck,
     getClient: () => client,
-    send: (message) => {
-      if (epoch === streamInputEpoch) props.sendInput?.({ ...message,
-        ...(presentationEpoch !== undefined ? { presentationEpoch } : {}) });
-    },
+    send: (message) => epoch === streamInputEpoch
+      ? props.sendInput?.({ ...message, ...(presentationEpoch !== undefined ? { presentationEpoch } : {}) }) ?? null
+      : null,
     tapToFocus: () => mirrorSettings.tapToFocus,
     touchPolicy: inputModules?.pointerTargets ?? undefined,
     heldCard: inputModules?.heldCard ?? undefined,
@@ -507,6 +515,7 @@ function disposeClient(): void {
   const current = client;
   client = null;
   streamProbe = undefined;
+  clientCardsAck?.resetFrames();
   if (current) {
     emit("frame-reset");
     canvasGeneration.value += 1;
@@ -550,6 +559,13 @@ function remountIfStale(): void {
 }
 
 watch(extensionsKey, remountIfStale);
+if (clientCardsAck) {
+  const acks = clientCardsAck;
+  watch(() => props.onInputResult, (subscribe, _, onCleanup) => {
+    acks.resetPending();
+    if (subscribe) onCleanup(subscribe(acks.receive));
+  }, { immediate: true, flush: "sync" });
+}
 watch(() => mirrorSettings.streamPacing, (preset) => {
   client?.setPacing?.(preset);
   syncPacingStats();

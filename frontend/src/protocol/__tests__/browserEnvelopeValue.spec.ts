@@ -61,6 +61,12 @@ describe("parseBrowserEnvelopeValue — the string and object entry points agree
     }
   });
 
+  it("accepts numeric injection frames and omits invalid ones", () => {
+    const result = { type: "input-result", requestId: "input:1", success: true };
+    expect(parseBrowserEnvelopeValue({ ...result, frame: 0 })).toMatchObject({ ...result, frame: 0 });
+    expect(parseBrowserEnvelopeValue({ ...result, frame: "42" })).not.toHaveProperty("frame");
+  });
+
   it("carries host capture reason codes without treating them as renderer descriptors", () => {
     expect(parseBrowserEnvelopeValue({ ...SESSION, renderStreamUnavailableReason: "no-matching-record" }))
       .toMatchObject({ renderStreamUnavailableReason: "no-matching-record" });

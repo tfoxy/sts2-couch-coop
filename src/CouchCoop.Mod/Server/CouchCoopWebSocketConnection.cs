@@ -1763,10 +1763,8 @@ public sealed class CouchCoopWebSocketConnection
         }
     }
 
-    // Enqueue a parsed input for off-loop injection. Coalesces CONSECUTIVE hovers (a hover replaces a trailing
-    // hover — intermediate cursor positions are disposable), so a continuous hover/drag stream never grows the
-    // queue or delays a following click; discrete events (press/release/click/key) always append, preserving
-    // order. Non-blocking: kicks the single drain worker if it isn't already running.
+    // Enqueue input for off-loop injection. Coalescing unmarked hover tails keeps routine drag motion from
+    // delaying gesture edges. Start the single drain worker when it is idle.
     private async Task QueueInputAsync(BrowserInputRequestEnvelope input, CancellationToken cancellationToken)
     {
         var startPump = false;
@@ -1817,8 +1815,8 @@ public sealed class CouchCoopWebSocketConnection
             try
             {
                 SeatLatProbe.Current?.DrainStart(input.RequestId);
-                // The slow part (game-thread injection) runs here, OFF the receive loop. Discrete successes
-                // and injection failures receive an input-result; successful hovers and dropped work stay silent.
+                // Game-thread injection runs off the receive loop. Discrete successes, marked hovers and
+                // injection failures receive an input-result.
                 if (!ConnectionInputAvailability.IsAvailable) continue;
                 var inputResult = _isHeadlessClient
                     ? GameMainThread.Invoke(() => AllowsPresentationWork(input.AccessGeneration, input.WatchEpoch, input.PresentationEpoch)

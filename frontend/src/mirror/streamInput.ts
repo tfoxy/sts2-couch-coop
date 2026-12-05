@@ -59,7 +59,8 @@ import {
 } from "@scenewire/input/pointer";
 
 import { latInput, LatPointerSamples, type LatStreamProbe } from "@/mirror/latProbe";
-import type { MirrorInputMessage } from "@/mirror/mirrorClient";
+import type { ClientCardsAck, ClientCardsAckKind } from "@/mirror/clientCardsAck";
+import type { MirrorClient, MirrorInputMessage } from "@/mirror/mirrorClient";
 import type { ConfirmTapController } from "@/stream-ext/confirmTap";
 import type { HeldCardController } from "@/stream-ext/heldCard";
 import type { PointerTargetModule } from "@/stream-ext/pointerTargets";
@@ -84,8 +85,9 @@ export interface StreamInputOptions {
   stage: HTMLElement;
   /** The live client (recreated on reconnect); null before it is mounted or after dispose. */
   getClient: () => StreamInputClient | null;
-  send: (message: MirrorInputMessage) => void;
+  send: MirrorClient["sendInput"];
   latProbe?: LatStreamProbe;
+  clientCardsAck?: Pick<ClientCardsAck, "sent" | "wantsHoverAck">;
   /** TAP TO FOCUS (read live, so a settings flip takes effect mid-session): two-step play on touch. */
   tapToFocus?: () => boolean;
   /** Shared widget policy over the stream's item metadata. Unclassified hits click immediately. */
@@ -201,10 +203,11 @@ interface TouchState {
 }
 
 export function createStreamInput(options: StreamInputOptions): StreamInput {
-  const { stage, getClient, send: upstream, tapToFocus, heldCard, confirmTap, latProbe } = options;
+  const { stage, getClient, send: upstream, tapToFocus, heldCard, confirmTap, latProbe, clientCardsAck } = options;
+  const clock = options.now ?? nowMs;
   const samples = latProbe && new LatPointerSamples();
   let confirmItem: number | null = null;
-  const send = latProbe && samples ? (message: MirrorInputMessage) => {
+  const sendWithProbe = latProbe && samples ? (message: MirrorInputMessage) => {
     const gameX = message.coordX!;
     const gameY = message.coordY!;
     const mapped = samples.at(gameX, gameY);
@@ -217,12 +220,18 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       item: kind === "hover" ? mapped?.item ?? null : confirmItem ?? mapped?.item ?? null
     };
     if (message.button === "left" && message.pressed !== undefined) samples.leftButtonHeld = message.pressed;
-    upstream(message);
+    return upstream(message);
   } : upstream;
+  const send: (message: MirrorInputMessage, kind?: ClientCardsAckKind) => void = clientCardsAck ? (message, kind) => {
+    if (kind === undefined) return sendWithProbe(message);
+    const sentMs = clock();
+    message.ack = true;
+    const requestId = sendWithProbe(message);
+    if (typeof requestId === "string") clientCardsAck.sent(requestId, kind, sentMs);
+  } : sendWithProbe;
   const raiseHeldCard = options.raiseHeldCard ?? (() => true);
   const unfocusOnRelease = options.unfocusOnRelease ?? (() => true);
   const confirmTapEnabled = options.confirmTapEnabled ?? (() => false);
-  const clock = options.now ?? nowMs;
 
   // TAP TO FOCUS: the item armed by the first tap (and when), so a re-tap commits and a different item re-arms.
   let armedItem: number | null = null;
@@ -238,6 +247,10 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   let removalArm: { id: number; at: number } | null = null;
   let touch: TouchState | null = null;
   let disposed = false;
+  let currentPointer: PointerEventLike | null = null;
+  let dragHoverStart: InputVec2 | "touch" | null = null;
+  let mappedClientX = 0;
+  let mappedClientY = 0;
 
   // ── mapping ──────────────────────────────────────────────────────────────────────────────────────────────────
   // Inside one stage event (a press, a release, a touch's down or up, a commit) GSW maps the event's point and a
@@ -312,7 +325,12 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         return;
       }
       if (record.event === "mouse_motion") {
-        send({ kind: "hover", ...coord(record.position), ...stampOf(record) });
+        const firstDragHover = dragHoverStart !== null && !!record.button_mask
+          && (dragHoverStart === "touch"
+            || Math.hypot(mappedClientX - dragHoverStart[0], mappedClientY - dragHoverStart[1]) >= TOUCH_SLOP_PX);
+        if (firstDragHover) dragHoverStart = null;
+        const mark = firstDragHover || clientCardsAck?.wantsHoverAck();
+        send({ kind: "hover", ...coord(record.position), ...stampOf(record) }, mark ? "hover" : undefined);
         focusedItem = mappedItem === null ? null : options.touchPolicy?.touchTargetFor(mappedItem) ?? null;
         return;
       }
@@ -335,7 +353,15 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         }
         // Any real press on the picture dismisses a confirm button an earlier tap raised.
         dismissConfirm();
-        if (name !== null) send({ kind: "click", button: name, pressed: true, ...coord(record.position), ...target });
+        if (name !== null) {
+          if (currentPointer?.pointerType === "touch") {
+            // Scenewire has already crossed the touch threshold. The first mapped motion can settle within it.
+            dragHoverStart = "touch";
+          } else if (currentPointer && record.button_mask === (1 << (button - 1))) {
+            dragHoverStart = [currentPointer.clientX, currentPointer.clientY];
+          }
+          send({ kind: "click", button: name, pressed: true, ...coord(record.position), ...target }, "press");
+        }
         return;
       }
       if (name === null) return;
@@ -346,7 +372,8 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         send({ kind: "click", button: name, ...coord(record.position), ...press.target });
         return;
       }
-      send({ kind: "click", button: name, pressed: false, ...coord(record.position), ...target });
+      if (!record.button_mask || (dragHoverStart === "touch" && button === MouseButton.LEFT)) dragHoverStart = null;
+      send({ kind: "click", button: name, pressed: false, ...coord(record.position), ...target }, "release");
     }
   };
 
@@ -355,7 +382,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
     const press = scopedPress;
     scopedPress = null;
     if (press !== null) {
-      send({ kind: "click", button: press.button, pressed: true, ...coord(press.at), ...press.target });
+      send({ kind: "click", button: press.button, pressed: true, ...coord(press.at), ...press.target }, "press");
     }
   }
 
@@ -430,7 +457,14 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
           const event = view(raw as PointerEvent);
           turn(() => {
             noteDelivered(event);
-            listener(event);
+            if (!clientCardsAck) {
+              listener(event);
+              return;
+            }
+            const previous = currentPointer;
+            currentPointer = event;
+            try { listener(event); }
+            finally { currentPointer = previous; }
           });
         }
       : (raw) => {
@@ -676,6 +710,10 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
     map: (clientX, clientY) => {
       const game = lookup(clientX, clientY);
       mappedItem = game?.item ?? null;
+      if (clientCardsAck && game !== null) {
+        mappedClientX = clientX;
+        mappedClientY = clientY;
+      }
       return game?.point ?? null;
     },
     sink,

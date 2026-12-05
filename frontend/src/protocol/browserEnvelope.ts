@@ -313,6 +313,7 @@ export interface BrowserActionResultEnvelope extends BrowserEnvelopeBase {
 export interface BrowserInputResultEnvelope extends BrowserEnvelopeBase {
   type: "input-result";
   success?: boolean | null;
+  frame?: number;
   code?: string | null;
   message?: string | null;
 }
@@ -655,7 +656,17 @@ export function parseBrowserEnvelopeValue(raw: unknown): BrowserEnvelope {
     };
   }
 
-  if (value.type === "action-result" || value.type === "input-result") {
+  if (value.type === "input-result") {
+    const { frame, ...result } = value;
+    return {
+      ...result,
+      type: "input-result",
+      notices: normalizeNotices(value.notices),
+      ...(typeof frame === "number" && Number.isFinite(frame) ? { frame } : {})
+    };
+  }
+
+  if (value.type === "action-result") {
     return {
       ...value,
       type: value.type,

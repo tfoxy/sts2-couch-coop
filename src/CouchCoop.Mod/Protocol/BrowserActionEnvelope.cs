@@ -100,7 +100,8 @@ public sealed record BrowserInputRequestEnvelope(
     double? LocalY = null,
     // Decimal Godot instance id; when present it is authoritative over scene/path.
     string? TargetInstance = null,
-    long? PresentationEpoch = null)
+    long? PresentationEpoch = null,
+    bool? Ack = null)
 {
     // Stamped at receipt. A peer cannot revive input admitted before host access was revoked.
     [System.Text.Json.Serialization.JsonIgnore]
@@ -130,7 +131,8 @@ public sealed record BrowserActionResultEnvelope(
     string? SemanticActionId = null,
     string? ViewerId = null,
     string? ScreenType = null,
-    bool? Success = null);
+    bool? Success = null,
+    long? Frame = null);
 
 public static class BrowserActionErrorCodes
 {
