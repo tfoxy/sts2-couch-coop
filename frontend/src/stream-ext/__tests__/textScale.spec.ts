@@ -107,7 +107,7 @@ function fixture() {
   const overrides: OverrideTable = {
     set: vi.fn(), translate: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false), clearAll: vi.fn(),
     scaleAbout: vi.fn((id, sx, sy, x, y) => {
-      values.set(id, { transform: [sx, 0, 0, sy, x - sx * x, y - sy * y], modulate: [1, 1, 1, 1], visible: true, frozen: false, clipOutset: [0, 0, 0, 0] });
+      values.set(id, { transform: [sx, 0, 0, sy, x - sx * x, y - sy * y], modulate: [1, 1, 1, 1], visible: true, frozen: false, raise: false, clipOutset: [0, 0, 0, 0] });
     }),
     clear: vi.fn((id) => { values.delete(id); }),
     get: vi.fn((id) => values.get(id) ?? null),
@@ -414,7 +414,7 @@ describe("stream text scale — pivots and lifecycle", () => {
     settings.uiScaling = true;
     extension.beforeDraw!(f.frame);
     expect(f.values.has(1)).toBe(true);
-    f.values.set(999, { transform: [1, 0, 0, 1, 0, 0], visible: false, modulate: [1, 1, 1, 1], frozen: false, clipOutset: [0, 0, 0, 0] });
+    f.values.set(999, { transform: [1, 0, 0, 1, 0, 0], visible: false, modulate: [1, 1, 1, 1], frozen: false, raise: false, clipOutset: [0, 0, 0, 0] });
     settings.uiScaling = false;
     Object.values(f.query).forEach((fn) => vi.mocked(fn).mockClear());
     extension.beforeDraw!(f.frame);
