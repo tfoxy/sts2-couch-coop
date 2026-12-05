@@ -1,0 +1,462 @@
+import type { Affine2D, ExtensionFrame, ExtensionSession, ItemQuery, Point, RenderStreamExtension } from "@scenewire/render-stream-client";
+import { playZoneThreshold } from "@spirectl/presentation/render";
+
+import { pageLatProbe } from "@/mirror/latProbe";
+import { HELD_LIFT_HYSTERESIS_PX } from "@/mirror/raise/constants";
+import { MIRROR_DESIGN_HEIGHT } from "@/mirror/sceneTree";
+import type { BrowserInputResultEnvelope } from "@/protocol/browserEnvelope";
+import { hostFocused, predictFocus } from "@/stream-ext/clientCards/focus";
+import { createHandReflow, type DragWatermark } from "@/stream-ext/clientCards/handReflow";
+import {
+  changedRoot, clearPose, drawHandover, hostPose, interpolate, itemRoot, writePose, type Blend, type CardPose
+} from "@/stream-ext/clientCards/pose";
+import {
+  RS_GROUP_CREATURE_RETICLE, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
+} from "@/stream-ext/groups";
+
+export const HOST_SETTLE_FRAMES = 1;
+export { HANDOVER_MS } from "@/stream-ext/clientCards/pose";
+export const RESUME_MS = 60;
+
+const DRAG_THRESHOLD_PX = 8;
+const MAX_PENDING_PICTURES = 64;
+const PICTURE_EDGES = ["press", "drag", "release"] as const;
+const GROUPS = [
+  RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW, RS_GROUP_CREATURE_RETICLE
+] as const;
+
+export type ClientCardsEdge = "press" | "drag" | "crossing" | "release";
+
+/** Uses presentation-space pointer samples. The input caller reports whether each edge was sent. */
+export interface ClientCardsController {
+  handCardFor(hitItem: number): number | null;
+  down(hitItem: number | null, gx: number, gy: number, t: number): void;
+  move(gx: number, gy: number, t: number): { ack: boolean };
+  up(gx: number, gy: number, t: number): void;
+  cancel(): void;
+  sent(requestId: string, kind: ClientCardsEdge): void;
+  unsent(kind: ClientCardsEdge): void;
+  inputResult(reply: Pick<BrowserInputResultEnvelope, "requestId" | "success" | "frame">): void;
+}
+
+interface ClientCardsOptions {
+  frameOfSeq(seq: number): number | undefined;
+  hostSettleFrames?: number;
+}
+
+type Exit = "idle" | "confirmed" | "refused" | "blocked";
+type Phase = "focused" | "dragging" | "overPlay" | "targeting" | "released" | "hostTargeting" | Exit;
+type HolderPosition = "hand" | "root" | "gone" | "other";
+
+interface Ack extends DragWatermark {
+  id?: string;
+  pictures?: Evidence[];
+}
+
+interface Evidence {
+  frame: number | undefined;
+  holder: HolderPosition;
+  arrow: boolean;
+}
+
+interface Gesture {
+  pose: CardPose;
+  holder: number;
+  phase: Phase;
+  down: Point;
+  finger: Point;
+  focus: Affine2D | null;
+  grab: { offset: Point; pose: Affine2D } | null;
+  edges: Partial<Record<ClientCardsEdge, Ack>>;
+  boundaryHold: Ack | null;
+  resume: Blend | null;
+  handover: Blend | null;
+  returnPending: boolean;
+  firstLocalMs?: number;
+}
+
+function cardUnderHit(hit: number, query: ItemQuery, holders: ReadonlySet<number>): { card: number; holder: number } | null {
+  let child = hit;
+  for (let depth = 0; depth < 16; depth++) {
+    const parent = query.parent(child);
+    if (parent === null) break;
+    if (holders.has(parent)) {
+      if (query.meta(child)?.path === ".") return { card: child, holder: parent };
+      for (const card of query.children(parent)) {
+        if (query.meta(card)?.path === ".") return { card, holder: parent };
+      }
+      break;
+    }
+    child = parent;
+  }
+  return null;
+}
+
+function isFollowing(gesture: Gesture): boolean {
+  return gesture.phase === "dragging" || gesture.phase === "overPlay";
+}
+
+function crossedReticle(query: ItemQuery, reticles: ReadonlySet<number>, from: Point, to: Point): boolean {
+  for (const id of reticles) {
+    const r = query.subtreeRect(id);
+    if (!r) continue;
+    const contains = ({ x, y }: Point) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    if (contains(from) !== contains(to)) return true;
+  }
+  return false;
+}
+
+function reached(ack: Ack | undefined, frame: number | undefined): boolean {
+  return ack?.afterFrame !== undefined && frame !== undefined && frame >= ack.afterFrame;
+}
+
+export function createClientCardsExtension(opts: ClientCardsOptions): {
+  extension: RenderStreamExtension;
+  controller: ClientCardsController;
+} {
+  const settleFrames = opts.hostSettleFrames ?? HOST_SETTLE_FRAMES;
+  const groups = new Map(GROUPS.map(group => [group, new Set<number>()]));
+  const holders = groups.get(RS_GROUP_HAND_HOLDER)!;
+  const containers = groups.get(RS_GROUP_HAND_CONTAINER)!;
+  const roots = groups.get(RS_GROUP_HAND_ROOT)!;
+  const arrows = groups.get(RS_GROUP_TARGETING_ARROW)!;
+  const reticles = groups.get(RS_GROUP_CREATURE_RETICLE)!;
+  const cards = new Map<number, Gesture>();
+  const requests = new Map<string, { gesture: Gesture; kind: ClientCardsEdge; ack: Ack }>();
+  const reflow = createHandReflow();
+  let session: ExtensionSession | null = null;
+  let lastDraw: ExtensionFrame | null = null;
+  let highestAppliedFrame: number | undefined;
+  let active: Gesture | null = null;
+  let releaseToSend: Gesture | null = null;
+
+  function arrowVisible(query: ItemQuery): boolean {
+    for (const id of arrows) if (query.visible(id)) return true;
+    return false;
+  }
+
+  function forgetEdge(gesture: Gesture, kind: ClientCardsEdge): void {
+    const ack = gesture.edges[kind];
+    if (ack?.id !== undefined) requests.delete(ack.id);
+    if (ack) delete ack.pictures;
+    delete gesture.edges[kind];
+  }
+
+  function forgetRequests(gesture: Gesture): void {
+    const drag = gesture.edges.drag;
+    for (const kind of ["press", "drag", "crossing", "release"] as const) {
+      if (kind !== "drag" || !drag || !reflow.needsAck(drag)) forgetEdge(gesture, kind);
+    }
+    if (releaseToSend === gesture) releaseToSend = null;
+  }
+
+  function drop(gesture: Gesture): void {
+    if (lastDraw) clearPose(gesture.pose, lastDraw.overrides);
+    cards.delete(gesture.pose.id);
+    if (active === gesture && gesture.edges.drag) reflow.returnToHand(gesture.edges.drag);
+    forgetRequests(gesture);
+    if (active === gesture) active = null;
+  }
+
+  function reset(): void {
+    for (const gesture of cards.values()) drop(gesture);
+    if (lastDraw) reflow.reset(lastDraw.overrides);
+    requests.clear();
+    for (const ids of groups.values()) ids.clear();
+    lastDraw = null;
+    highestAppliedFrame = undefined;
+    active = null;
+    releaseToSend = null;
+  }
+
+  function finish(gesture: Gesture, phase: Exit): void {
+    gesture.phase = phase;
+    gesture.returnPending = true;
+    gesture.boundaryHold = null;
+    gesture.resume = null;
+    if (phase !== "confirmed" && gesture.edges.drag) reflow.returnToHand(gesture.edges.drag);
+    forgetRequests(gesture);
+  }
+
+  function failEdge(gesture: Gesture, kind: ClientCardsEdge, ack: Ack): void {
+    if (kind === "press" || kind === "release") finish(gesture, gesture === active ? "blocked" : "refused");
+    else ack.failed = true;
+  }
+
+  function startHandover(gesture: Gesture, now: number): void {
+    gesture.handover = { from: gesture.pose.last, start: now };
+  }
+
+  function holderPosition(gesture: Gesture, query: ItemQuery): HolderPosition {
+    const parent = query.parent(gesture.holder);
+    if (parent !== null && containers.has(parent)) return "hand";
+    if (parent !== null && roots.has(parent)) return "root";
+    if (parent === null && query.meta(gesture.holder) === null && query.transform(gesture.holder) === null) return "gone";
+    return "other";
+  }
+
+  function observe(gesture: Gesture, evidence: Evidence, now: number): void {
+    if (isFollowing(gesture) || gesture.phase === "targeting") {
+      if (evidence.holder === "hand" && reached(gesture.edges.drag, evidence.frame)) {
+        finish(gesture, "blocked");
+      } else if (isFollowing(gesture) && evidence.holder === "root" && evidence.arrow) {
+        gesture.phase = "targeting";
+        startHandover(gesture, now);
+      }
+    } else if (gesture.phase === "hostTargeting" ||
+        (gesture.phase === "released" && reached(gesture.edges.release, evidence.frame))) {
+      if (evidence.holder === "gone") finish(gesture, "confirmed");
+      else if (evidence.holder === "hand") finish(gesture, "refused");
+      else if (evidence.holder === "root" && evidence.arrow) gesture.phase = "hostTargeting";
+    }
+  }
+
+  function draw(gesture: Gesture, frame: ExtensionFrame, base: Affine2D): void {
+    const { pose } = gesture;
+    const hold = gesture.boundaryHold;
+    if (hold && (hold.failed || reached(hold, highestAppliedFrame))) {
+      gesture.boundaryHold = null;
+      gesture.resume = { from: pose.last, start: frame.now };
+      forgetEdge(gesture, "crossing");
+    }
+    if (gesture.returnPending) {
+      startHandover(gesture, frame.now);
+      gesture.returnPending = false;
+    }
+    const blend = gesture.handover;
+    if (blend) {
+      if (drawHandover(pose, frame, base, blend)) return;
+      gesture.handover = null;
+    }
+    if (gesture.phase === "idle" || gesture.phase === "confirmed" || gesture.phase === "refused" || gesture.phase === "blocked") {
+      if (active !== gesture) drop(gesture);
+      return;
+    }
+    if (gesture.phase === "targeting" || (gesture.phase === "focused" && gesture.focus === null)) {
+      pose.last = base;
+      return;
+    }
+    const grab = isFollowing(gesture) && !gesture.boundaryHold ? gesture.grab : null;
+    let next = gesture.phase === "focused" ? gesture.focus ?? pose.last : pose.last;
+    if (grab) {
+      const [a, b, c, d] = grab.pose;
+      next = [a, b, c, d, gesture.finger.x + grab.offset.x, gesture.finger.y + grab.offset.y];
+    }
+    if (gesture.resume && (grab || gesture.phase === "focused")) {
+      const progress = Math.max(0, Math.min(1, (frame.now - gesture.resume.start) / RESUME_MS));
+      next = interpolate(gesture.resume.from, next, progress);
+      if (progress < 1) frame.requestRedraw();
+      else gesture.resume = null;
+    }
+    if (frame.query.visible(pose.id) && writePose(pose, frame, base, next, true) &&
+        pageLatProbe && gesture.firstLocalMs === undefined) {
+      gesture.firstLocalMs = frame.now;
+      const pressId = gesture.edges.press?.id;
+      if (pressId !== undefined) pageLatProbe.localReaction(pressId, frame.now);
+    }
+  }
+
+  const controller: ClientCardsController = {
+    handCardFor(hitItem) {
+      return lastDraw ? cardUnderHit(hitItem, lastDraw.query, holders)?.card ?? null : null;
+    },
+    down(hitItem, gx, gy, t) {
+      if (active || !lastDraw || hitItem === null) return;
+      const { query, overrides } = lastDraw;
+      const hit = cardUnderHit(hitItem, query, holders);
+      if (!hit || !query.visible(hit.card)) return;
+      const returning = cards.get(hit.card);
+      if (returning) {
+        if (returning.phase !== "idle" && returning.phase !== "refused" && returning.phase !== "blocked") return;
+        if (Object.values(returning.edges).some(ack => ack.id !== undefined && requests.has(ack.id))) return;
+      }
+      const base = hostPose(hit.card, query, overrides);
+      if (base === null) return;
+      const point = { x: gx, y: gy };
+      const prior = returning?.pose ?? reflow.take(hit.card);
+      const focus = predictFocus(hit.card, hit.holder, lastDraw);
+      active = {
+        pose: prior ?? { id: hit.card, root: itemRoot(hit.card, query), last: base, base: null, raised: false },
+        holder: hit.holder, phase: "focused", down: point, finger: point,
+        focus, grab: null, edges: { press: {} }, boundaryHold: null, handover: null,
+        resume: returning && focus ? { from: returning.pose.last, start: t } : null,
+        returnPending: prior !== undefined && focus === null
+      };
+      cards.set(hit.card, active);
+      session?.requestRedraw();
+    },
+    move(gx, gy) {
+      const gesture = active;
+      if (!gesture || !lastDraw || gesture.phase === "blocked") return { ack: false };
+      const point = { x: gx, y: gy };
+      const previous = gesture.finger;
+      gesture.finger = point;
+      const starting = gesture.phase === "focused";
+      if (starting) {
+        // The touch capture sends the press after its own slop. An earlier hover cannot start the host drag.
+        if (gesture.edges.press?.id === undefined) return { ack: false };
+        if (Math.hypot(gx - gesture.down.x, gy - gesture.down.y) < DRAG_THRESHOLD_PX) return { ack: false };
+        gesture.phase = "dragging";
+        gesture.handover = null;
+        gesture.returnPending = false;
+        gesture.resume = null;
+        const pose = gesture.pose.last;
+        gesture.grab = { offset: { x: pose[4] - gx, y: pose[5] - gy }, pose };
+        const drag: Ack = {};
+        gesture.edges.drag = drag;
+        const container = lastDraw.query.parent(gesture.holder);
+        if (container !== null && containers.has(container)) {
+          reflow.start(lastDraw, container, gesture.holder, holders, drag, cards);
+        }
+      }
+      let playCrossing = false;
+      if (isFollowing(gesture) && !arrowVisible(lastDraw.query)) {
+        const overPlay = gesture.phase === "overPlay";
+        const threshold = playZoneThreshold(MIRROR_DESIGN_HEIGHT, gesture.down.y);
+        const inside = gy < threshold + (overPlay ? HELD_LIFT_HYSTERESIS_PX : 0);
+        playCrossing = overPlay !== inside;
+        gesture.phase = inside ? "overPlay" : "dragging";
+      }
+      const crossing = playCrossing || crossedReticle(lastDraw.query, reticles, previous, point);
+      if (crossing) {
+        forgetEdge(gesture, "crossing");
+        gesture.boundaryHold = starting ? gesture.edges.drag! : {};
+        if (!starting) gesture.edges.crossing = gesture.boundaryHold;
+        gesture.resume = null;
+      }
+      if (isFollowing(gesture)) session?.requestRedraw();
+      return { ack: starting || crossing };
+    },
+    up() {
+      const gesture = active;
+      if (!gesture) return;
+      active = null;
+      if (gesture.phase === "blocked" || gesture.phase === "focused") {
+        if (gesture.phase === "focused") finish(gesture, "idle");
+      } else {
+        gesture.phase = "released";
+        gesture.handover = null;
+        gesture.resume = null;
+        gesture.boundaryHold = null;
+        forgetEdge(gesture, "crossing");
+        gesture.edges.release = {};
+        releaseToSend = gesture;
+      }
+      session?.requestRedraw();
+    },
+    cancel() {
+      if (!active) return;
+      if (active.phase !== "blocked") finish(active, "idle");
+      active = null;
+      session?.requestRedraw();
+    },
+    sent(requestId, kind) {
+      const gesture = kind === "release" ? releaseToSend : active;
+      const ack = gesture?.edges[kind];
+      if (!gesture || !ack || ack.id !== undefined) return;
+      ack.id = requestId;
+      if (kind !== "crossing") ack.pictures = [];
+      requests.set(requestId, { gesture, kind, ack });
+      if (kind === "press" && gesture.firstLocalMs !== undefined) pageLatProbe?.localReaction(requestId, gesture.firstLocalMs);
+      if (kind === "release") releaseToSend = null;
+    },
+    unsent(kind) {
+      const gesture = kind === "release" ? releaseToSend : active;
+      const ack = gesture?.edges[kind];
+      if (!gesture || !ack || ack.id !== undefined) return;
+      failEdge(gesture, kind, ack);
+      session?.requestRedraw();
+    },
+    inputResult({ requestId, success, frame }) {
+      if (requestId === undefined) return;
+      const request = requests.get(requestId);
+      if (!request) return;
+      requests.delete(requestId);
+      const { gesture, kind, ack } = request;
+      const pictures = ack.pictures;
+      delete ack.pictures;
+      if (success === true) {
+        if (frame !== undefined) {
+          ack.afterFrame = frame + settleFrames;
+          const classifies = kind === "drag" && (isFollowing(gesture) || gesture.phase === "targeting") ||
+            kind === "release" && gesture.phase === "released";
+          if (classifies && pictures && lastDraw) {
+            for (const picture of pictures) {
+              if (reached(ack, picture.frame)) observe(gesture, picture, lastDraw.now);
+            }
+          }
+        }
+      } else failEdge(gesture, kind, ack);
+      session?.requestRedraw();
+    }
+  };
+
+  const extension: RenderStreamExtension = {
+    id: "couch.clientCards",
+    wants: { fields: ["path"], groups: GROUPS },
+    onSession(s) {
+      reset();
+      session = s;
+    },
+    onItemMeta(batch) {
+      if (batch.form === "full") for (const ids of groups.values()) ids.clear();
+      for (const item of batch.items) {
+        for (const [group, ids] of groups) {
+          if (item.groups.includes(group)) ids.add(item.id);
+          else ids.delete(item.id);
+        }
+      }
+    },
+    onItemsRemoved(ids) {
+      for (const id of ids) {
+        for (const entries of groups.values()) entries.delete(id);
+        const gesture = cards.get(id);
+        if (gesture) drop(gesture);
+        if (lastDraw) reflow.remove(id, lastDraw.overrides);
+      }
+    },
+    beforeDraw(frame) {
+      lastDraw = frame;
+      const applied = frame.seq !== null;
+      const hostFrame = frame.seq === null ? undefined : opts.frameOfSeq(frame.seq);
+      // Later applied sequences inherit the watermark even if their mapping is missing.
+      if (hostFrame !== undefined) highestAppliedFrame = Math.max(highestAppliedFrame ?? hostFrame, hostFrame);
+      const arrow = applied && cards.size > 0 && arrowVisible(frame.query);
+      for (const gesture of cards.values()) {
+        const base = hostPose(gesture.pose.id, frame.query, frame.overrides);
+        if (base === null || changedRoot(gesture.pose, frame)) {
+          if (applied) drop(gesture);
+          continue;
+        }
+        // Queries can see one newer accepted transaction. At the applied watermark we use
+        // that picture as evidence, so an outcome can start its blend one draw early.
+        if (applied) {
+          const picture = { frame: highestAppliedFrame, holder: holderPosition(gesture, frame.query), arrow };
+          for (const kind of PICTURE_EDGES) {
+            const pictures = gesture.edges[kind]?.pictures;
+            if (!pictures) continue;
+            pictures.push(picture);
+            if (pictures.length > MAX_PENDING_PICTURES) pictures.shift();
+          }
+          if (gesture.phase === "focused" && gesture.focus && hostFocused(gesture.holder, frame.query)) {
+            gesture.focus = null;
+            gesture.resume = null;
+            if (gesture.pose.base) startHandover(gesture, frame.now);
+          }
+          observe(gesture, picture, frame.now);
+        }
+        draw(gesture, frame, base);
+      }
+      reflow.beforeDraw(frame, highestAppliedFrame);
+      for (const { gesture, kind, ack } of requests.values()) {
+        if (kind === "drag" && cards.get(gesture.pose.id) !== gesture && !reflow.needsAck(ack)) forgetEdge(gesture, kind);
+      }
+    },
+    dispose() {
+      reset();
+      session = null;
+    }
+  };
+
+  return { extension, controller };
+}

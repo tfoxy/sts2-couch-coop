@@ -6,6 +6,7 @@ import { watch } from "vue";
 import type { ExtensionSession, OverrideTable, RenderStreamExtension } from "@scenewire/render-stream-client";
 
 import type { MirrorSettings } from "@/mirror/mirrorSettings";
+import { createClientCardsExtension, type ClientCardsController } from "@/stream-ext/clientCards";
 import { createConfirmTapExtension, type ConfirmTapController } from "@/stream-ext/confirmTap";
 import { createHeldCardExtension, type HeldCardController } from "@/stream-ext/heldCard";
 import { createPointerTargetModule, type PointerTargetModule } from "@/stream-ext/pointerTargets";
@@ -23,6 +24,8 @@ export interface StreamExtensionsOptions {
   readonly presentationWidth: number;
   /** The page sends input: install all live modules and the pointer-target module. */
   readonly interactive?: boolean;
+  /** Frame lookup supplied by the page when client cards are enabled. */
+  readonly frameOfSeq?: (seq: number) => number | undefined;
   /** Includes the button's momentary press override, when mounted by an interactive stage. */
   readonly raiseHandCards?: () => boolean;
   readonly onHandPresent?: (present: boolean, covered: boolean) => void;
@@ -32,6 +35,7 @@ export interface StreamExtensionsOptions {
 export interface StreamExtensions {
   readonly extensions: readonly RenderStreamExtension[];
   readonly heldCard: HeldCardController | null;
+  readonly clientCards: ClientCardsController | null;
   readonly confirmTap: ConfirmTapController | null;
   /** The pointer-target module (interactive pages only). */
   readonly pointerTargets: PointerTargetModule | null;
@@ -41,17 +45,23 @@ export interface StreamExtensions {
 export function buildStreamExtensions(options: StreamExtensionsOptions): StreamExtensions {
   const extensions: RenderStreamExtension[] = [];
   let heldCard: HeldCardController | null = null;
+  let clientCards: ClientCardsController | null = null;
   let confirmTap: ConfirmTapController | null = null;
   const enabled = (key: "raiseHandCards" | "uiScaling" | "raiseHeldCard" | "confirmTap") => key === "raiseHandCards" && options.raiseHandCards
     ? options.raiseHandCards : () => options.settings[key];
   const install = (key: "raiseHandCards" | "uiScaling" | "raiseHeldCard" | "confirmTap") =>
     options.interactive === true || options.settings[key];
   if (install("raiseHandCards")) extensions.push(settingGated(createRaisedHandExtension(), enabled("raiseHandCards")));
+  if (options.frameOfSeq) {
+    const cards = createClientCardsExtension({ frameOfSeq: options.frameOfSeq });
+    extensions.push(cards.extension);
+    clientCards = cards.controller;
+  }
   if (install("uiScaling")) {
     extensions.push(settingGated(createViewScaleExtension({ designWidth: options.presentationWidth }), enabled("uiScaling")));
     extensions.push(settingGated(createClipAxisExtension(), enabled("uiScaling")));
   }
-  if (install("raiseHeldCard")) {
+  if (clientCards === null && install("raiseHeldCard")) {
     const held = createHeldCardExtension();
     extensions.push(settingGated(held.extension, enabled("raiseHeldCard"), () => held.controller.setHeld(null, 0, "drag")));
     heldCard = held.controller;
@@ -83,7 +93,7 @@ export function buildStreamExtensions(options: StreamExtensionsOptions): StreamE
     extensions.push(pointerTargets.extension);
     if (options.onHandPresent) extensions.push(createHandPresenceExtension(options.onHandPresent));
   }
-  return { extensions, heldCard, confirmTap, pointerTargets };
+  return { extensions, heldCard, clientCards, confirmTap, pointerTargets };
 }
 
 /** Keep identity current while off, but do no scene queries or tree walks on disabled frames. */

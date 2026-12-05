@@ -56,9 +56,8 @@ import { createKeyPadInput, type KeyPadInput } from "@/mirror/keyPadInput";
 import { pageLatProbe, type LatStreamProbe } from "@/mirror/latProbe";
 import { installRenderStreamRecordingHooks, renderStreamRecorderOptions } from "@/mirror/renderStreamRecord";
 import { createStreamInput, type StreamInput } from "@/mirror/streamInput";
-import { buildStreamExtensions } from "@/stream-ext/extensions";
+import { buildStreamExtensions, type StreamExtensions } from "@/stream-ext/extensions";
 import type { ConfirmTapController } from "@/stream-ext/confirmTap";
-import type { HeldCardController } from "@/stream-ext/heldCard";
 import type { PointerTargetModule } from "@/stream-ext/pointerTargets";
 
 const props = withDefaults(defineProps<{
@@ -140,12 +139,8 @@ let removeRecordingHooks: (() => void) | undefined;
 // below. `streamInputEpoch` retires a replaced channel's sends the same way `keyPadEpoch` does.
 let streamInput: StreamInput | null = null;
 let streamInputEpoch = 0;
-// The mounted client's held-card and confirm-tap controllers, which a recreated pointer channel drives again.
-let inputModules: {
-  heldCard: HeldCardController | null;
-  confirmTap: ConfirmTapController | null;
-  pointerTargets: PointerTargetModule | null;
-} | null = null;
+// A recreated pointer channel drives the mounted client's input controllers.
+let inputModules: StreamExtensions | null = null;
 // The keyboard and gamepad, created and disposed with the client like `streamInput` (unmount, the hidden dispose, an
 // extension remount), and recreated on a new access generation. `keyPadEpoch` retires a replaced pair's sends: its
 // releases on dispose belong to the old generation, which the host has already let go of.
@@ -285,7 +280,10 @@ function onStatus(status: RenderStreamStatus): void {
       }
       break;
     case "reconnecting":
-      clientCardsAck?.resetFrames();
+      if (clientCardsAck) {
+        streamInput?.cancelClientCards();
+        clientCardsAck.resetFrames();
+      }
       phase.value = "reconnecting";
       break;
     case "failed":
@@ -365,6 +363,7 @@ function mountClient(): void {
     settings: mirrorSettings,
     presentationWidth: presentation.value[0],
     interactive: props.sendInput !== undefined,
+    ...(clientCardsAck ? { frameOfSeq: clientCardsAck.frameOfSeq } : {}),
     raiseHandCards: () => effectiveRaiseHandCards.value,
     onHandPresent: (present, covered) => {
       handPresent.value = present;
@@ -408,7 +407,7 @@ function mountClient(): void {
     stop(`receiver-error: ${error instanceof Error ? error.message : String(error)}`);
     return;
   }
-  inputModules = { heldCard: built.heldCard, confirmTap: built.confirmTap, pointerTargets: built.pointerTargets };
+  inputModules = built;
   if (props.sendInput && props.inputEnabled && (props.presentationEpoch === undefined || firstFrameReported)) {
     attachStreamInput();
     attachKeyPad(false);
@@ -437,6 +436,7 @@ function attachStreamInput(): void {
     stage: canvas,
     latProbe: streamProbe,
     clientCardsAck,
+    ...(inputModules?.clientCards ? { clientCards: inputModules.clientCards } : {}),
     getClient: () => client,
     send: (message) => epoch === streamInputEpoch
       ? props.sendInput?.({ ...message, ...(presentationEpoch !== undefined ? { presentationEpoch } : {}) }) ?? null
@@ -563,7 +563,10 @@ if (clientCardsAck) {
   const acks = clientCardsAck;
   watch(() => props.onInputResult, (subscribe, _, onCleanup) => {
     acks.resetPending();
-    if (subscribe) onCleanup(subscribe(acks.receive));
+    if (subscribe) onCleanup(subscribe((reply) => {
+      acks.receive(reply);
+      inputModules?.clientCards?.inputResult(reply);
+    }));
   }, { immediate: true, flush: "sync" });
 }
 watch(() => mirrorSettings.streamPacing, (preset) => {

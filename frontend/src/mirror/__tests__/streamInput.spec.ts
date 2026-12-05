@@ -4,12 +4,14 @@ import type { MirrorInputMessage } from "@/mirror/mirrorClient";
 import { createClientCardsAck } from "@/mirror/clientCardsAck";
 import {
   createStreamInput,
+  PEEK_MS,
   type StreamInput,
   type StreamInputClient,
   type StreamInputOptions,
   type StreamGamePoint
 } from "@/mirror/streamInput";
 import type { ConfirmTapController } from "@/stream-ext/confirmTap";
+import type { ClientCardsController } from "@/stream-ext/clientCards";
 import type { HeldCardController } from "@/stream-ext/heldCard";
 import type { ExtensionFrame, ItemMeta, ItemQuery } from "@scenewire/render-stream-client";
 import { createPointerTargetModule } from "@/stream-ext/pointerTargets";
@@ -66,7 +68,7 @@ const touch = (type: string, init: { clientX: number; clientY: number; pointerId
 /** A mapping that refuses everything outside the 0..1000 square (the letterbox / off-canvas region). */
 const inside = (x: number, y: number) => x >= 0 && y >= 0 && x <= 1000 && y <= 1000;
 
-type StubMap = (clientX: number, clientY: number) => { x: number; y: number; item: number | null } | null;
+type StubMap = (clientX: number, clientY: number) => { x: number; y: number; item: number | null; drawn?: StreamGamePoint["drawn"] } | null;
 
 /**
  * A client whose mapping is an explicit, non-identity function, so a test can tell mapped from raw coordinates. A
@@ -76,7 +78,7 @@ function stubClient(map: StubMap): StreamInputClient {
   return {
     clientToGame: (clientX, clientY): StreamGamePoint | null => {
       const p = map(clientX, clientY);
-      return p === null ? null : { point: { x: p.x, y: p.y }, item: p.item, drawn: { x: clientX, y: clientY } };
+      return p === null ? null : { point: { x: p.x, y: p.y }, item: p.item, drawn: p.drawn ?? { x: clientX, y: clientY } };
     }
   };
 }
@@ -96,6 +98,8 @@ function makeInput(options: {
   resolveTarget?: StreamInputOptions["resolveTarget"];
   moveFlush?: StreamInputOptions["moveFlush"];
   clientCardsAck?: StreamInputOptions["clientCardsAck"];
+  clientCards?: ClientCardsController;
+  send?: StreamInputOptions["send"];
 } = {}): void {
   const map = options.map ?? ((x, y) => ({ x, y, item: null }));
   let client: StreamInputClient | null = stubClient(map);
@@ -111,8 +115,9 @@ function makeInput(options: {
   capture = createStreamInput({
     stage,
     getClient: () => client,
-    send: (m) => `input:${sent.push(m)}`,
+    send: options.send ?? ((m) => `input:${sent.push(m)}`),
     clientCardsAck: options.clientCardsAck,
+    clientCards: options.clientCards,
     tapToFocus: options.tapToFocus,
     touchPolicy: policy,
     now: options.clock,
@@ -177,10 +182,58 @@ afterEach(() => {
 });
 
 describe("createStreamInput — client card acknowledgements", () => {
-  it.each(["mouse", "pen", "touch"])("marks each %s gesture edge and the first hover past the drag threshold", (pointerType) => {
+  const controller = () => ({
+    handCardFor: vi.fn<ClientCardsController["handCardFor"]>(() => null),
+    down: vi.fn<ClientCardsController["down"]>(),
+    move: vi.fn<ClientCardsController["move"]>(() => ({ ack: false })),
+    up: vi.fn<ClientCardsController["up"]>(),
+    cancel: vi.fn<ClientCardsController["cancel"]>(),
+    sent: vi.fn<ClientCardsController["sent"]>(),
+    unsent: vi.fn<ClientCardsController["unsent"]>(),
+    inputResult: vi.fn<ClientCardsController["inputResult"]>()
+  });
+
+  it.each([false, true])("uses the final touch point for tap slop with a hand card: %s", (handCard) => {
+    const cards = controller();
+    if (handCard) {
+      cards.handCardFor.mockReturnValue(7);
+      cards.move.mockImplementation((x) => ({
+        ack: x === 110 && cards.sent.mock.calls.some(([, edge]) => edge === "press")
+      }));
+    }
+    const run = (enabled: boolean) => {
+      makeInput({
+        map: (x, y) => ({ x, y, item: 7 }),
+        items: { 7: { class: handCard ? "NCard" : "NRewardButton" } },
+        tapToFocus: () => !handCard, clock: () => 50,
+        ...(enabled ? { clientCardsAck: createClientCardsAck(), clientCards: cards } : {})
+      });
+      const move = touch("pointermove", { clientX: 103, clientY: 100 });
+      Object.defineProperty(move, "getCoalescedEvents", {
+        value: () => [110, 103].map((clientX) => ({ clientX, clientY: 100 }))
+      });
+      stage.dispatchEvent(touch("pointerdown", { clientX: 100, clientY: 100 }));
+      stage.dispatchEvent(move);
+      stage.dispatchEvent(touch("pointerup", { clientX: 103, clientY: 100 }));
+      capture.dispose();
+      return sent.splice(0);
+    };
+
+    const flagOff = run(false);
+    expect(flagOff).toEqual([
+      { kind: "hover", coordX: 103, coordY: 100 },
+      ...(handCard ? [{ kind: "click", button: "left", coordX: 103, coordY: 100 }] : [])
+    ]);
+    expect(run(true)).toEqual(flagOff);
+    expect(cards.move.mock.calls).toEqual([[110, 100, 50], [103, 100, 50]]);
+    expect(cards.sent).not.toHaveBeenCalled();
+  });
+
+  it.each(["mouse", "pen"])("marks %s button edges without involving the touch controller", (pointerType) => {
     const acks = createClientCardsAck();
+    const cards = controller();
     const map = (x: number, y: number) => ({ x: x * 2, y: y * 2, item: null });
-    makeInput({ map, clientCardsAck: acks, clock: () => 50 });
+    makeInput({ map, clientCardsAck: acks, clientCards: cards });
     const emit = (type: string, clientX: number) => {
       stage.dispatchEvent(pointerEvent(type, { clientX, clientY: 100, pointerType }));
       flushFrames();
@@ -192,38 +245,189 @@ describe("createStreamInput — client card acknowledgements", () => {
     emit("pointerup", 155);
     expect(sent.filter(m => m.ack)).toEqual([
       { kind: "click", button: "left", pressed: true, coordX: 200, coordY: 200, ack: true },
-      { kind: "hover", coordX: 216, coordY: 200, ack: true },
       { kind: "click", button: "left", pressed: false, coordX: 310, coordY: 200, ack: true }
     ]);
-    const requestId = `input:${sent.findIndex(m => m.kind === "hover" && m.ack) + 1}`;
-    acks.receive({ type: "input-result", requestId, success: true, frame: 12 });
-    expect(acks.debug.acks()).toEqual([{ requestId, kind: "hover", sentMs: 50, success: true, frame: 12 }]);
+    expect(cards.down).not.toHaveBeenCalled();
+    expect(cards.move).not.toHaveBeenCalled();
+    expect(cards.sent).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { motion: "back within slop", start: 100, pastSlop: 109, settled: 104 },
-    { motion: "back onto the picture", start: 4, pastSlop: -5, settled: 8 }
-  ])("marks the first touch drag hover when the finger moves $motion before the frame", ({ start, pastSlop, settled }) => {
+  it.each(["frame", "event"] as const)("sends each requested touch sample before the %s batch and binds one drag ack per gesture", async (moveFlush) => {
+    const acks = createClientCardsAck();
+    const cards = controller();
+    cards.move.mockImplementation((x) => ({ ack: [222, 262, 280].includes(x) }));
+    let now = 50;
     makeInput({
-      map: (x, y) => inside(x, y) ? { x, y, item: null } : null,
-      clientCardsAck: createClientCardsAck()
+      map: (x, y) => ({ x: x * 2, y: y * 3, item: 7, drawn: { x: x * 2, y: y * 3 } }),
+      clientCardsAck: acks, clientCards: cards, clock: () => now, moveFlush,
+      resolveTarget: (x) => x === 131 ? { key: 8, identity: { item: 8, instanceId: "123" }, local: { x: 1, y: 2 } } : null
     });
-    stage.dispatchEvent(touch("pointerdown", { clientX: start, clientY: 100 }));
-    stage.dispatchEvent(touch("pointermove", { clientX: pastSlop, clientY: 100 }));
-    stage.dispatchEvent(touch("pointermove", { clientX: settled, clientY: 100 }));
-    flushFrames();
-    stage.dispatchEvent(touch("pointerup", { clientX: settled, clientY: 100 }));
+    const emit = (type: string, clientX: number) => stage.dispatchEvent(touch(type, { clientX, clientY: 100 }));
+    emit("pointerdown", 100);
+    emit("pointermove", 104);
+    emit("pointermove", 111);
+    emit("pointermove", 125);
+    for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+      stage.dispatchEvent(touch(type, { clientX: 131, clientY: 100, pointerId: 2 }));
+    }
+    expect(cards.down).toHaveBeenCalledExactlyOnceWith(7, 200, 300, 50);
     expect(sent).toEqual([
-      { kind: "hover", coordX: start, coordY: 100 },
-      { kind: "click", button: "left", pressed: true, coordX: start, coordY: 100, ack: true },
-      { kind: "hover", coordX: settled, coordY: 100, ack: true },
-      { kind: "click", button: "left", pressed: false, coordX: settled, coordY: 100, ack: true }
+      { kind: "hover", coordX: 200, coordY: 300 },
+      { kind: "click", button: "left", pressed: true, coordX: 200, coordY: 300, ack: true },
+      { kind: "hover", coordX: 222, coordY: 300, ack: true }
     ]);
+
+    now = 60;
+    const event = touch("pointermove", { clientX: 150, clientY: 100 });
+    Object.defineProperty(event, "getCoalescedEvents", {
+      value: () => [131, 140, 150].map((clientX) => ({ clientX, clientY: 100 }))
+    });
+    stage.dispatchEvent(event);
+    expect(cards.move.mock.calls).toEqual([208, 222, 250, 262, 280, 300].map((x, i) => [x, 300, i < 3 ? 50 : 60]));
+    expect(sent.slice(3)).toEqual([
+      { kind: "hover", coordX: 250, coordY: 300 },
+      { kind: "hover", coordX: 262, coordY: 300, targetInstance: "123", localX: 1, localY: 2, ack: true },
+      { kind: "hover", coordX: 280, coordY: 300, ack: true }
+    ]);
+
+    emit("pointermove", 160);
+    if (moveFlush === "frame") flushFrames();
+    else await Promise.resolve();
+    emit("pointerup", 165);
+    expect(sent.slice(6)).toEqual([
+      { kind: "hover", coordX: 320, coordY: 300 },
+      { kind: "click", button: "left", pressed: false, coordX: 330, coordY: 300, ack: true }
+    ]);
+    expect(cards.up).toHaveBeenCalledExactlyOnceWith(330, 300, 60);
+    expect(cards.sent.mock.calls).toEqual([
+      ["input:2", "press"], ["input:3", "drag"], ["input:5", "crossing"], ["input:6", "crossing"], ["input:8", "release"]
+    ]);
+    expect(cards.up.mock.invocationCallOrder[0]).toBeLessThan(cards.sent.mock.invocationCallOrder[4]!);
+    acks.receive({ type: "input-result", requestId: "input:5", success: true, frame: 12 });
+    expect(acks.debug.acks()).toEqual([{ requestId: "input:5", kind: "hover", sentMs: 60, success: true, frame: 12 }]);
+
+    emit("pointerdown", 100);
+    emit("pointermove", 111);
+    expect(cards.sent).toHaveBeenLastCalledWith("input:11", "drag");
+  });
+
+  it("uses the finger's drawn point for controller samples and drag sends, and the inverse for picking up the card", () => {
+    const cards = controller();
+    cards.move.mockReturnValueOnce({ ack: true });
+    makeInput({
+      clientCardsAck: createClientCardsAck(), clientCards: cards, clock: () => 50,
+      map: (x, y) => ({ x: x * 2 - 50, y: y * 3 - 25, item: 7, drawn: { x: x * 2, y: y * 3 } })
+    });
+    const emit = (type: string, clientX: number) => stage.dispatchEvent(touch(type, { clientX, clientY: 100 }));
+    emit("pointerdown", 100);
+    emit("pointermove", 110);
+    emit("pointermove", 125);
+    flushFrames();
+    emit("pointerup", 130);
+    expect(cards.down).toHaveBeenCalledExactlyOnceWith(7, 200, 300, 50);
+    expect(cards.move.mock.calls).toEqual([[220, 300, 50], [250, 300, 50]]);
+    expect(cards.up).toHaveBeenCalledExactlyOnceWith(260, 300, 50);
+    expect(sent).toEqual([
+      { kind: "hover", coordX: 150, coordY: 275 },
+      { kind: "click", button: "left", pressed: true, coordX: 150, coordY: 275, ack: true },
+      { kind: "hover", coordX: 220, coordY: 300, ack: true },
+      { kind: "hover", coordX: 250, coordY: 300 },
+      { kind: "click", button: "left", pressed: false, coordX: 260, coordY: 300, ack: true }
+    ]);
+    sent.length = 0;
+    emit("pointerdown", 130);
+    emit("pointerup", 130);
+    expect(sent).toEqual([
+      { kind: "hover", coordX: 210, coordY: 275 },
+      { kind: "click", button: "left", coordX: 210, coordY: 275 }
+    ]);
+  });
+
+  it.each([false, true])("keeps the focus hover and park for a still hold with client cards %s", (enabled) => {
+    vi.useFakeTimers();
+    try {
+      const cards = controller();
+      cards.handCardFor.mockReturnValue(7);
+      makeInput({
+        map: (x, y) => ({ x, y, item: 7 }), tapToFocus: () => false, clock: () => 50,
+        ...(enabled ? { clientCardsAck: createClientCardsAck(), clientCards: cards }
+          : { heldCard: heldController((item) => item === 7).controller })
+      });
+      stage.dispatchEvent(touch("pointerdown", { clientX: 640, clientY: 900 }));
+      vi.advanceTimersByTime(PEEK_MS - 1);
+      expect(sent).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(sent).toEqual([{ kind: "hover", coordX: 640, coordY: 900 }]);
+      stage.dispatchEvent(touch("pointerup", { clientX: 640, clientY: 900 }));
+      expect(sent).toEqual([{ kind: "hover", coordX: 640, coordY: 900 }, { kind: "hover", coordX: 0, coordY: 0 }]);
+      if (enabled) {
+        expect(cards.down).toHaveBeenCalledExactlyOnceWith(7, 640, 900, 50);
+        expect(cards.up).toHaveBeenCalledExactlyOnceWith(640, 900, 50);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports an unsent release after the controller receives the lift", () => {
+    const cards = controller();
+    cards.move.mockReturnValueOnce({ ack: true });
+    makeInput({
+      clientCardsAck: createClientCardsAck(), clientCards: cards,
+      send: (message) => message.pressed === false ? null : `input:${sent.push(message)}`
+    });
+    stage.dispatchEvent(touch("pointerdown", { clientX: 100, clientY: 100 }));
+    stage.dispatchEvent(touch("pointermove", { clientX: 110, clientY: 100 }));
+    stage.dispatchEvent(touch("pointerup", { clientX: 120, clientY: 100 }));
+    expect(cards.unsent).toHaveBeenCalledExactlyOnceWith("release");
+    expect(cards.up.mock.invocationCallOrder[0]).toBeLessThan(cards.unsent.mock.invocationCallOrder[0]!);
+    expect(cards.sent.mock.calls).toEqual([["input:2", "press"], ["input:3", "drag"]]);
+  });
+
+  it("leaves ordinary touch motion unmarked when the controller asks for no acknowledgement", () => {
+    const cards = controller();
+    makeInput({ clientCardsAck: createClientCardsAck(), clientCards: cards });
+    stage.dispatchEvent(touch("pointerdown", { clientX: 100, clientY: 100 }));
+    stage.dispatchEvent(touch("pointermove", { clientX: 110, clientY: 100 }));
+    stage.dispatchEvent(touch("pointermove", { clientX: 120, clientY: 100 }));
+    flushFrames();
+    expect(sent.at(-1)).toEqual({ kind: "hover", coordX: 120, coordY: 100 });
+    expect(cards.sent.mock.calls).toEqual([["input:2", "press"]]);
+  });
+
+  it.each(["cancel", "scroll", "dispose"])("cancels the controller on %s without reporting a lift", (end) => {
+    const cards = controller();
+    makeInput({ clientCardsAck: createClientCardsAck(), clientCards: cards });
+    stage.dispatchEvent(touch("pointerdown", { clientX: 100, clientY: 100 }));
+    if (end === "cancel") {
+      stage.dispatchEvent(touch("pointermove", { clientX: 120, clientY: 100 }));
+      stage.dispatchEvent(touch("pointercancel", { clientX: 120, clientY: 100 }));
+      expect(sent.at(-1)).toMatchObject({ kind: "click", pressed: false, ack: true });
+    } else if (end === "scroll") {
+      stage.dispatchEvent(touch("pointerdown", { clientX: 120, clientY: 100, pointerId: 2 }));
+      stage.dispatchEvent(touch("pointermove", { clientX: 120, clientY: 130, pointerId: 2 }));
+      stage.dispatchEvent(touch("pointerup", { clientX: 120, clientY: 130, pointerId: 2 }));
+      stage.dispatchEvent(touch("pointerup", { clientX: 100, clientY: 100 }));
+      expect(cards.down).toHaveBeenCalledTimes(1);
+      expect(cards.move).not.toHaveBeenCalled();
+    } else capture.dispose();
+    expect(cards.cancel).toHaveBeenCalledTimes(1);
+    expect(cards.up).not.toHaveBeenCalled();
+  });
+
+  it("reports a touch lift even when the capture commits a single tap", () => {
+    const cards = controller();
+    makeInput({ clientCardsAck: createClientCardsAck(), clientCards: cards, clock: () => 50 });
+    stage.dispatchEvent(touch("pointerdown", { clientX: 100, clientY: 100 }));
+    stage.dispatchEvent(touch("pointerup", { clientX: 102, clientY: 101 }));
+    expect(cards.up).toHaveBeenCalledExactlyOnceWith(102, 101, 50);
+    expect(cards.sent).not.toHaveBeenCalled();
   });
 
   it("marks exactly one outgoing hover when requested", () => {
     const acks = createClientCardsAck();
-    makeInput({ clientCardsAck: acks });
+    const cards = controller();
+    makeInput({ clientCardsAck: acks, clientCards: cards });
     const move = (clientX: number) => {
       stage.dispatchEvent(pointerEvent("pointermove", { clientX, clientY: 50 }));
       flushFrames();
@@ -239,6 +443,7 @@ describe("createStreamInput — client card acknowledgements", () => {
       { kind: "hover", coordX: 20, coordY: 50, ack: true },
       { kind: "hover", coordX: 30, coordY: 50 }
     ]);
+    expect(cards.sent).not.toHaveBeenCalled();
   });
 });
 

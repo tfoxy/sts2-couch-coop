@@ -129,7 +129,17 @@ describe("page latency probe", () => {
     expect(mark).toHaveBeenCalledWith(`lp:send:${input.requestId}`, { startTime: 100 });
     expect(mark).toHaveBeenCalledWith(`lp:fx:${input.requestId}:3`, { startTime: 121 });
     expect(mark).toHaveBeenCalledWith("lp:present:3", { startTime: 121 });
-    expect(probeWindow.__couchLatProbe!()).toEqual({ inputs: [], transactions: [], presents: [], effects: [], clock: [] });
+    expect(probeWindow.__couchLatProbe!()).toEqual({ inputs: [], transactions: [], presents: [], effects: [], locals: [], clock: [] });
+  });
+
+  it("drains local reaction rows and marks the first local draw time", async () => {
+    const mark = vi.fn();
+    vi.stubGlobal("performance", { now: () => 120, mark });
+    const { pageLatProbe } = await setup("?latProbe=1");
+    pageLatProbe!.localReaction("input:seat:1", 105);
+    expect(probeWindow.__couchLatProbe!().locals).toEqual([{ id: "input:seat:1", tMs: 105 }]);
+    expect(mark).toHaveBeenCalledExactlyOnceWith("lp:local:input:seat:1", { startTime: 105 });
+    expect(probeWindow.__couchLatProbe!().locals).toEqual([]);
   });
 
   it("waits for the present that covers the transaction behind the queried change", async () => {

@@ -19,11 +19,13 @@
 //     horizontal wheel and X1/X2 have no couch token and are dropped.
 //   * THE STAGE GSW listens on is a thin proxy over the canvas that repairs `buttons` on script-made events (a
 //     pointerdown always holds its own button, a pointerup never does, an untrusted move that reports no buttons
-//     keeps the held ones), which a trusted event already satisfies. Moves need no help: GSW buffers them raw and
+//     keeps the held ones), which a trusted event already satisfies. GSW buffers ordinary moves and
 //     calls `map` once per motion record at its motion flush (Scenewire docs/input.md "When `map` is called"),
 //     so INP1's `clientToGame` (a hit test) runs once per flush, not per raw sample, and an edge still maps at its
 //     own event. The flush is the next animation frame (`moveFlush: "frame"`) or the end of the input event
 //     (`"event"`, which the stream stage uses by default).
+//   * CLIENT CARDS see each touch sample in presentation space. After pickup, their drags send that same point.
+//     A requested acknowledgement flushes that sample immediately.
 //   * COUCH'S STS2 GESTURES are GSW `intercept` hooks (docs/input.md "Mouse mode" recipes in ../godot-scenewire):
 //       - TAP TO FOCUS (`tapToFocus`, live): a tap on a hover-first widget not yet armed only hovers it; a re-tap
 //         of the armed item past TAP_ARM_DEBOUNCE_MS commits (a sooner one is a finger bounce, swallowed); a tap on
@@ -61,6 +63,7 @@ import {
 import { latInput, LatPointerSamples, type LatStreamProbe } from "@/mirror/latProbe";
 import type { ClientCardsAck, ClientCardsAckKind } from "@/mirror/clientCardsAck";
 import type { MirrorClient, MirrorInputMessage } from "@/mirror/mirrorClient";
+import type { ClientCardsController, ClientCardsEdge } from "@/stream-ext/clientCards";
 import type { ConfirmTapController } from "@/stream-ext/confirmTap";
 import type { HeldCardController } from "@/stream-ext/heldCard";
 import type { PointerTargetModule } from "@/stream-ext/pointerTargets";
@@ -77,6 +80,7 @@ export interface StreamGamePoint {
   readonly point: { readonly x: number; readonly y: number };
   /** The topmost drawn item at the point (a card's child, say); null on bare clear colour. */
   readonly item: number | null;
+  /** The presentation point before applying the inverse of the hit item's override. */
   readonly drawn: { readonly x: number; readonly y: number };
 }
 
@@ -88,6 +92,7 @@ export interface StreamInputOptions {
   send: MirrorClient["sendInput"];
   latProbe?: LatStreamProbe;
   clientCardsAck?: Pick<ClientCardsAck, "sent" | "wantsHoverAck">;
+  clientCards?: ClientCardsController;
   /** TAP TO FOCUS (read live, so a settings flip takes effect mid-session): two-step play on touch. */
   tapToFocus?: () => boolean;
   /** Shared widget policy over the stream's item metadata. Unclassified hits click immediately. */
@@ -143,6 +148,8 @@ export function endOfEventScheduler(clock: () => number): {
 
 export interface StreamInput {
   dispose(): void;
+  /** Drop an in-progress client-cards gesture when the stream session is lost. */
+  cancelClientCards(): void;
   /** CONFIRM TAP: commit the focused widget (a left click at the focus coordinate). No-op with no button up. */
   commitConfirm(event?: PointerEvent): void;
 }
@@ -203,7 +210,7 @@ interface TouchState {
 }
 
 export function createStreamInput(options: StreamInputOptions): StreamInput {
-  const { stage, getClient, send: upstream, tapToFocus, heldCard, confirmTap, latProbe, clientCardsAck } = options;
+  const { stage, getClient, send: upstream, tapToFocus, heldCard, confirmTap, latProbe, clientCardsAck, clientCards } = options;
   const clock = options.now ?? nowMs;
   const samples = latProbe && new LatPointerSamples();
   let confirmItem: number | null = null;
@@ -222,13 +229,17 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
     if (message.button === "left" && message.pressed !== undefined) samples.leftButtonHeld = message.pressed;
     return upstream(message);
   } : upstream;
-  const send: (message: MirrorInputMessage, kind?: ClientCardsAckKind) => void = clientCardsAck ? (message, kind) => {
-    if (kind === undefined) return sendWithProbe(message);
-    const sentMs = clock();
-    message.ack = true;
-    const requestId = sendWithProbe(message);
-    if (typeof requestId === "string") clientCardsAck.sent(requestId, kind, sentMs);
-  } : sendWithProbe;
+  const send: (message: MirrorInputMessage, kind?: ClientCardsAckKind, edge?: ClientCardsEdge, sampleMs?: number) => void =
+    clientCardsAck ? (message, kind, edge, sampleMs) => {
+      if (kind === undefined) return sendWithProbe(message);
+      const sentMs = sampleMs ?? clock();
+      message.ack = true;
+      const requestId = sendWithProbe(message);
+      if (typeof requestId === "string") {
+        if (edge !== undefined) clientCards?.sent(requestId, edge);
+        clientCardsAck.sent(requestId, kind, sentMs);
+      } else if (edge !== undefined) clientCards?.unsent(edge);
+    } : sendWithProbe;
   const raiseHeldCard = options.raiseHeldCard ?? (() => true);
   const unfocusOnRelease = options.unfocusOnRelease ?? (() => true);
   const confirmTapEnabled = options.confirmTapEnabled ?? (() => false);
@@ -247,10 +258,9 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   let removalArm: { id: number; at: number } | null = null;
   let touch: TouchState | null = null;
   let disposed = false;
-  let currentPointer: PointerEventLike | null = null;
-  let dragHoverStart: InputVec2 | "touch" | null = null;
-  let mappedClientX = 0;
-  let mappedClientY = 0;
+  let cardTouch: { pointerId: number; pressed: boolean; dragAcked: boolean } | null = null;
+  let startingCardDrag = false;
+  let cardHover: { clientX: number; clientY: number; edge: "drag" | "crossing"; time: number; ready: boolean } | null = null;
 
   // ── mapping ──────────────────────────────────────────────────────────────────────────────────────────────────
   // Inside one stage event (a press, a release, a touch's down or up, a commit) GSW maps the event's point and a
@@ -283,6 +293,44 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
 
   function itemAt(clientX: number, clientY: number): number | null {
     return lookup(clientX, clientY)?.item ?? null;
+  }
+
+  function drawnDragPoint(game: StreamGamePoint, clientX: number, clientY: number): StreamGamePoint["drawn"] {
+    const { x, y } = game.drawn;
+    if (samples && (x !== game.point.x || y !== game.point.y)) samples.map(clientX, clientY, x, y, game.item);
+    return game.drawn;
+  }
+
+  function moveClientCards(clientX: number, clientY: number): void {
+    if (!clientCards || !cardTouch) return;
+    const game = lookup(clientX, clientY);
+    if (game === null) return;
+    const { x, y } = game.drawn;
+    const time = clock();
+    if (!clientCards.move(x, y, time).ack) return;
+    const edge = cardTouch.dragAcked ? "crossing" : "drag";
+    cardTouch.dragAcked = true;
+    cardHover = { clientX, clientY, edge, time, ready: false };
+    try {
+      // Flush earlier motion before acknowledging this sample, using the capture's target stamp.
+      capture.flush();
+      if (cardHover !== null) {
+        // Earlier samples and deduplicated final points need an explicit hover.
+        cardHover.ready = true;
+        mappedItem = game.item;
+        drawnDragPoint(game, clientX, clientY);
+        capture.hover([x, y], [clientX, clientY]);
+      }
+    } finally {
+      cardHover = null;
+    }
+  }
+
+  function endClientCards(at: InputVec2 | null): void {
+    if (cardTouch === null) return;
+    cardTouch = null;
+    if (at === null) clientCards?.cancel();
+    else clientCards?.up(at[0], at[1], clock());
   }
 
   // ── the sink: GSW records → couch messages ──────────────────────────────────────────────────────────────────
@@ -325,12 +373,10 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         return;
       }
       if (record.event === "mouse_motion") {
-        const firstDragHover = dragHoverStart !== null && !!record.button_mask
-          && (dragHoverStart === "touch"
-            || Math.hypot(mappedClientX - dragHoverStart[0], mappedClientY - dragHoverStart[1]) >= TOUCH_SLOP_PX);
-        if (firstDragHover) dragHoverStart = null;
-        const mark = firstDragHover || clientCardsAck?.wantsHoverAck();
-        send({ kind: "hover", ...coord(record.position), ...stampOf(record) }, mark ? "hover" : undefined);
+        const hover = cardHover?.ready ? cardHover : null;
+        if (hover !== null) cardHover = null;
+        const mark = hover !== null || clientCardsAck?.wantsHoverAck();
+        send({ kind: "hover", ...coord(record.position), ...stampOf(record) }, mark ? "hover" : undefined, hover?.edge, hover?.time);
         focusedItem = mappedItem === null ? null : options.touchPolicy?.touchTargetFor(mappedItem) ?? null;
         return;
       }
@@ -354,13 +400,10 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         // Any real press on the picture dismisses a confirm button an earlier tap raised.
         dismissConfirm();
         if (name !== null) {
-          if (currentPointer?.pointerType === "touch") {
-            // Scenewire has already crossed the touch threshold. The first mapped motion can settle within it.
-            dragHoverStart = "touch";
-          } else if (currentPointer && record.button_mask === (1 << (button - 1))) {
-            dragHoverStart = [currentPointer.clientX, currentPointer.clientY];
-          }
-          send({ kind: "click", button: name, pressed: true, ...coord(record.position), ...target }, "press");
+          const cardPress = startingCardDrag && button === MouseButton.LEFT ? cardTouch : null;
+          if (cardPress) cardPress.pressed = true;
+          send({ kind: "click", button: name, pressed: true, ...coord(record.position), ...target }, "press",
+            cardPress ? "press" : undefined);
         }
         return;
       }
@@ -372,8 +415,11 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         send({ kind: "click", button: name, ...coord(record.position), ...press.target });
         return;
       }
-      if (!record.button_mask || (dragHoverStart === "touch" && button === MouseButton.LEFT)) dragHoverStart = null;
-      send({ kind: "click", button: name, pressed: false, ...coord(record.position), ...target }, "release");
+      const cardRelease = button === MouseButton.LEFT && cardTouch?.pressed === true;
+      // The capture observes drag-end after sending the release. Give the controller its lift first.
+      if (cardRelease) endClientCards(record.canceled ? null : record.position);
+      send({ kind: "click", button: name, pressed: false, ...coord(record.position), ...target }, "release",
+        cardRelease && !record.canceled ? "release" : undefined);
     }
   };
 
@@ -457,14 +503,20 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
           const event = view(raw as PointerEvent);
           turn(() => {
             noteDelivered(event);
-            if (!clientCardsAck) {
+            if (cardTouch === null || event.type !== "pointermove" || event.pointerType !== "touch"
+                || event.pointerId !== cardTouch.pointerId) {
               listener(event);
               return;
             }
-            const previous = currentPointer;
-            currentPointer = event;
-            try { listener(event); }
-            finally { currentPointer = previous; }
+            // Capture checks touch slop at the event's final point. Process that point in capture first so
+            // the controller has the press request if it starts a drag.
+            const coalesced = (raw as PointerEvent).getCoalescedEvents?.() ?? [];
+            for (const [index, { clientX, clientY }] of coalesced.entries()) {
+              if (index === coalesced.length - 1 && clientX === event.clientX && clientY === event.clientY) break;
+              moveClientCards(clientX, clientY);
+            }
+            listener(event);
+            moveClientCards(event.clientX, event.clientY);
           });
         }
       : (raw) => {
@@ -613,8 +665,13 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         // A new finger on the picture dismisses a confirm button an earlier tap raised (a tap on the same widget
         // raises it again). The button itself is outside the canvas, so its own presses never get here.
         dismissConfirm();
-        const item = itemAt(gesture.clientX, gesture.clientY);
-        const handCard = item !== null && heldCard !== undefined ? heldCard.handCardFor(item) : null;
+        const game = lookup(gesture.clientX, gesture.clientY);
+        const item = game?.item ?? null;
+        if (clientCards && game) {
+          cardTouch = { pointerId: gesture.pointerId, pressed: false, dragAcked: false };
+          clientCards.down(item, game.drawn.x, game.drawn.y, clock());
+        }
+        const handCard = item === null ? null : (heldCard ?? clientCards)?.handCardFor(item) ?? null;
         const target = item === null ? null : options.touchPolicy?.touchTargetFor(item) ?? null;
         // Latch before GSW's down-hover, so that hover cannot ready its own first tap.
         const ready = target === focusedItem || target === programmaticFocusedItem;
@@ -643,8 +700,10 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         // A peek that travels is a drag from here on: its release is the drag's, never a peek release.
         if (touch !== null) touch.peeking = false;
         dismissConfirm();
+        startingCardDrag = cardTouch !== null && cardTouch.pointerId === gesture.pointerId;
         return "send";
       case "drag-move": {
+        if (cardHover?.clientX === gesture.clientX && cardHover.clientY === gesture.clientY) cardHover.ready = true;
         // HELD-CARD LIFT: a dragged hand card follows the finger above the fingertip. GSW asks once per coalesced
         // motion record (its motion flush), with that record's newest point: the lift needs no earlier one.
         const state = touch;
@@ -660,6 +719,9 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
 
   function onGesture(gesture: PointerGesture, decision: PointerGestureDecision): void {
     switch (gesture.kind) {
+      case "drag-start":
+        startingCardDrag = false;
+        return;
       case "tap":
         if (decision === "send") {
           clickScope -= 1;
@@ -669,6 +731,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         }
         return;
       case "scroll-start": {
+        endClientCards(null);
         // A second finger turned the gesture into a scroll: a peek it interrupted drops its lift.
         const state = touch;
         if (state?.peeking === true) {
@@ -682,6 +745,10 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         clearOverlayState();
         return;
       case "touch-end": {
+        if (cardTouch?.pointerId === gesture.pointerId) {
+          const at = gesture.canceled || gesture.position === null ? null : lookup(gesture.clientX, gesture.clientY)?.drawn;
+          endClientCards(at ? [at.x, at.y] : null);
+        }
         const state = touch;
         touch = null;
         if (gesture.canceled === true) {
@@ -710,11 +777,8 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
     map: (clientX, clientY) => {
       const game = lookup(clientX, clientY);
       mappedItem = game?.item ?? null;
-      if (clientCardsAck && game !== null) {
-        mappedClientX = clientX;
-        mappedClientY = clientY;
-      }
-      return game?.point ?? null;
+      // Once the pickup is sent, the dragged card's override must not pull the finger towards the card.
+      return game && cardTouch?.dragAcked ? drawnDragPoint(game, clientX, clientY) : game?.point ?? null;
     },
     sink,
     ...(options.resolveTarget !== undefined
@@ -722,7 +786,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       : {}),
     gestures: {
       touchSlop: TOUCH_SLOP_PX,
-      longPressMs: heldCard !== undefined ? PEEK_MS : 0,
+      longPressMs: heldCard !== undefined || clientCards !== undefined ? PEEK_MS : 0,
       scrollSlop: TWO_FINGER_SCROLL_PX,
       wheelStep: TWO_FINGER_WHEEL_STEP_PX,
       intercept,
@@ -811,6 +875,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       // GSW releases whatever is held (at the last point, `canceled`) before it lets go of the listeners: the seat
       // outlives this channel and would otherwise keep the button down.
       capture.dispose();
+      endClientCards(null);
       disposed = true;
       stage.removeEventListener("contextmenu", onContextMenu);
       memo = null;
@@ -818,6 +883,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       clearArmed();
       clearOverlayState();
     },
+    cancelClientCards() { endClientCards(null); },
     commitConfirm
   };
 }

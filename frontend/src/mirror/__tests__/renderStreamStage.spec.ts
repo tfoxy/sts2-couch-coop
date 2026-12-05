@@ -27,6 +27,7 @@ import { mirrorSettings } from "@/mirror/mirrorSettings";
 import { __resetHandRaiseUiForTest, handRaiseUi } from "@/mirror/handRaiseUi";
 import { __resetStageFitForTest, activateDisplayLayout, setLayoutScale } from "@/mirror/stageFit";
 import { clearStoredMirrorSettings } from "@/mirror/mirrorSettings";
+import * as clientCardsModule from "@/stream-ext/clientCards";
 import { RS_GROUP_HAND_ROOT, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_COVER, RS_GROUP_HAND_HOLDER, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
 
 const probes = vi.hoisted((): { cards?: ClientCardsAck; latency?: ReturnType<typeof createLatProbe> } => ({}));
@@ -557,7 +558,9 @@ describe("RenderStreamStage", () => {
   it("observes stream frames alongside latProbe and correlates seat replies", async () => {
     const cards = probes.cards = createClientCardsAck();
     const latency = probes.latency = createLatProbe("?latProbe=1")!;
-    const sendInput = vi.fn(() => "input:1");
+    const createCards = vi.spyOn(clientCardsModule, "createClientCardsExtension");
+    let request = 0;
+    const sendInput = vi.fn(() => `input:${++request}`);
     const unsubscribe = vi.fn();
     const onInputResult = vi.fn<MirrorClient["onInputResult"]>(() => unsubscribe);
     mountStage({ sendInput, onInputResult });
@@ -566,22 +569,51 @@ describe("RenderStreamStage", () => {
     stream.options.pacingObserver?.onTransaction?.(tx);
     expect(cards.debug.seqFrames()).toEqual([tx]);
     expect(latency.take().transactions).toEqual([tx]);
+    expect(createCards).toHaveBeenCalledTimes(1);
+    expect(createCards.mock.calls[0]![0].frameOfSeq(5)).toBe(42);
+    const controller = createCards.mock.results[0]!.value.controller;
+    const down = vi.spyOn(controller, "down");
+    const sent = vi.spyOn(controller, "sent");
+    const inputResult = vi.spyOn(controller, "inputResult");
+    const cancel = vi.spyOn(controller, "cancel");
+    const up = vi.spyOn(controller, "up");
 
-    stream.clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: null, drawn: { x, y } }));
-    const down = new MouseEvent("pointerdown", { clientX: 10, clientY: 40, buttons: 1 });
-    Object.defineProperty(down, "pointerType", { value: "mouse" });
-    Object.defineProperty(down, "pointerId", { value: 1 });
-    wrapper!.get("canvas").element.dispatchEvent(down);
+    stream.clientToGame = vi.fn((x, y) => ({ point: { x: 2 * x, y: 2 * y }, item: 7, drawn: { x, y } }));
+    const touch = (type: string, clientX: number) => {
+      const event = new MouseEvent(type, { clientX, clientY: 40 });
+      Object.defineProperty(event, "pointerType", { value: "touch" });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      wrapper!.get("canvas").element.dispatchEvent(event);
+    };
+    touch("pointerdown", 10);
+    touch("pointermove", 25);
+    expect(down).toHaveBeenCalledExactlyOnceWith(7, 10, 40, expect.any(Number));
     expect(sendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: "click", pressed: true, ack: true }));
-    onInputResult.mock.calls[0]![0]({ type: "input-result", requestId: "input:1", success: true, frame: 42 });
+    expect(sent).toHaveBeenCalledExactlyOnceWith("input:2", "press");
+    expect(onInputResult).toHaveBeenCalledTimes(1);
+    const reply = { type: "input-result", requestId: "input:2", success: true, frame: 42 } as const;
+    onInputResult.mock.calls[0]![0](reply);
+    expect(inputResult).toHaveBeenCalledExactlyOnceWith(reply);
     expect(cards.debug.acks()).toEqual([
-      { requestId: "input:1", kind: "press", sentMs: expect.any(Number), success: true, frame: 42 }
+      { requestId: "input:2", kind: "press", sentMs: expect.any(Number), success: true, frame: 42 }
     ]);
 
     await wrapper!.setProps({ onInputResult: undefined });
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     stream.emit({ kind: "reconnecting", attempt: 1, inMs: 1000 });
+    expect(cancel).toHaveBeenCalledTimes(1);
     expect(cards.frameOfSeq(5)).toBeUndefined();
+    touch("pointerup", 25);
+    expect(up).not.toHaveBeenCalled();
+  });
+
+  it("does not create a client-cards controller or subscribe to replies with the flag off", () => {
+    const createCards = vi.spyOn(clientCardsModule, "createClientCardsExtension");
+    const onInputResult = vi.fn();
+    mountStage({ sendInput: vi.fn(), onInputResult });
+    expect(createCards).not.toHaveBeenCalled();
+    expect(onInputResult).not.toHaveBeenCalled();
+    expect(clients[0].options.extensions?.map((extension) => extension.id)).toContain("couchcoop.heldCard");
   });
 
   it("installs window.__renderStreamStats while mounted and removes it on unmount (CAR9 QA)", async () => {

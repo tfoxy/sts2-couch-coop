@@ -11,9 +11,10 @@
  *   that covers the host transaction where the hit item's presentation rect
  *   differs from its rect at send. The rect can come from its own drawing,
  *   Control bounds or subtree bounds.
+ * - locals {id, tMs} records the first local card reaction draw for a press id.
  * - clock {t_send, t_recv, seatMonoUs} pairs page ping times with a seat Stopwatch
  *   reading in microseconds. Request a burst with __couchLatProbe.requestClockSamples(n).
- * Trace marks are lp:send:<id>, lp:fx:<id>:<seq> and lp:present:<comma-separated seqs>.
+ * Trace marks are lp:send:<id>, lp:fx:<id>:<seq>, lp:local:<id> and lp:present:<comma-separated seqs>.
  *
  * COUCHCOOP_LAT_PROBE=1 writes user://couch-coop/lat-probe/<slot or host>-<pid>.jsonl.
  * Rows have a stage and stopwatchUs (seat monotonic microseconds). Join input
@@ -55,6 +56,7 @@ type Observer = NonNullable<RenderStreamClientOptions["pacingObserver"]>;
 type TransactionRow = Parameters<NonNullable<Observer["onTransaction"]>>[0];
 type PresentRow = Parameters<NonNullable<Observer["onPresent"]>>[0];
 type EffectRow = { id: string; seq: number; frame: number; tMs: number };
+type LocalRow = { id: string; tMs: number };
 type ClockRow = { t_send: number; t_recv: number; seatMonoUs: number };
 
 class Ring<T> {
@@ -95,13 +97,18 @@ export function createLatProbe(search: string) {
   const transactions = new Ring<TransactionRow>();
   const presents = new Ring<PresentRow>();
   const effects = new Ring<EffectRow>();
+  const locals = new Ring<LocalRow>();
   const clock = new Ring<ClockRow>();
 
   return {
     take: () => ({
       inputs: inputs.take(), transactions: transactions.take(), presents: presents.take(),
-      effects: effects.take(), clock: clock.take()
+      effects: effects.take(), locals: locals.take(), clock: clock.take()
     }),
+    localReaction(id: string, tMs: number): void {
+      locals.push({ id, tMs });
+      performance.mark(`lp:local:${id}`, { startTime: tMs });
+    },
     sendClockSamples: undefined as ((n: number) => number) | undefined,
     recordClock(row: ClockRow): void { clock.push(row); },
     stream(): LatStreamProbe {

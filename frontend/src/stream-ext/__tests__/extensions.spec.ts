@@ -15,10 +15,10 @@ const rows: ItemMeta[] = [
   { id: 6, groups: [], path: ".", scene: "res://scenes/combat/draw_pile.tscn" }
 ].map((row) => ({ node: true, meta: {}, ...row }));
 
-function fixture() {
+function fixture(frameOfSeq?: (seq: number) => number | undefined) {
   const settings = createMirrorSettings(undefined, "", { storage: null });
   settings.raiseHandCards = settings.raiseHeldCard = settings.uiScaling = settings.confirmTap = false;
-  const built = buildStreamExtensions({ settings, presentationWidth: 1920, interactive: true });
+  const built = buildStreamExtensions({ settings, presentationWidth: 1920, interactive: true, frameOfSeq });
   const parents: Record<number, number> = { 2: 1, 3: 2, 4: 3 };
   const parent = (id: number) => parents[id] ?? null;
   const query: ItemQuery = {
@@ -58,15 +58,46 @@ function fixture() {
 }
 
 describe("stream extension live settings", () => {
-  it("installs text scaling after all ancestor transform modules", () => {
+  it("keeps the default extension order with client cards off", () => {
     const f = fixture();
     try {
       expect(f.built.extensions.map((extension) => extension.id)).toEqual([
         "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.hoverTips",
         "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets"
       ]);
+      expect(f.built.heldCard).not.toBeNull();
+      expect(f.built.clientCards).toBeNull();
     } finally {
       f.dispose();
+    }
+  });
+
+  it("installs client cards after raised hand and stands down held card", () => {
+    const f = fixture((seq) => seq);
+    try {
+      f.settings.raiseHeldCard = true;
+      expect(f.built.extensions.map((extension) => extension.id)).toEqual([
+        "couchcoop.raisedHand", "couch.clientCards", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.hoverTips",
+        "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets"
+      ]);
+      expect(f.built.clientCards).not.toBeNull();
+      expect(f.built.heldCard).toBeNull();
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("also stands down held card on a receive-only stage when client cards are on", () => {
+    const settings = createMirrorSettings(undefined, "", { storage: null });
+    settings.raiseHandCards = settings.raiseHeldCard = true;
+    const built = buildStreamExtensions({ settings, presentationWidth: 1920, frameOfSeq: (seq) => seq });
+    try {
+      const ids = built.extensions.map((extension) => extension.id);
+      expect(ids.slice(0, 2)).toEqual(["couchcoop.raisedHand", "couch.clientCards"]);
+      expect(ids).not.toContain("couchcoop.heldCard");
+      expect(built.heldCard).toBeNull();
+    } finally {
+      for (const extension of built.extensions) extension.dispose?.();
     }
   });
 
