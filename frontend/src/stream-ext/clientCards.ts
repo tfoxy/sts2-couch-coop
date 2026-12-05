@@ -8,7 +8,8 @@ import type { BrowserInputResultEnvelope } from "@/protocol/browserEnvelope";
 import { hostFocused, predictFocus } from "@/stream-ext/clientCards/focus";
 import { createHandReflow, type DragWatermark } from "@/stream-ext/clientCards/handReflow";
 import {
-  changedRoot, clearPose, drawHandover, hostPose, interpolate, itemRoot, writePose, type Blend, type CardPose
+  advanceBlend, changedRoot, clearPose, drawHandover, hostPose, interpolate, itemRoot, startBlend, writePose,
+  type Blend, type CardPose
 } from "@/stream-ext/clientCards/pose";
 import {
   RS_GROUP_CREATURE_RETICLE, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
@@ -66,7 +67,8 @@ interface Gesture {
   down: Point;
   finger: Point;
   focus: Affine2D | null;
-  grab: { offset: Point; pose: Affine2D } | null;
+  grabOffset: Point;
+  dragPose: Affine2D | null;
   edges: Partial<Record<ClientCardsEdge, Ack>>;
   boundaryHold: Ack | null;
   resume: Blend | null;
@@ -126,6 +128,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   const reflow = createHandReflow();
   let session: ExtensionSession | null = null;
   let lastDraw: ExtensionFrame | null = null;
+  let drawNow = -Infinity;
   let highestAppliedFrame: number | undefined;
   let active: Gesture | null = null;
   let releaseToSend: Gesture | null = null;
@@ -164,6 +167,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     requests.clear();
     for (const ids of groups.values()) ids.clear();
     lastDraw = null;
+    drawNow = -Infinity;
     highestAppliedFrame = undefined;
     active = null;
     releaseToSend = null;
@@ -184,7 +188,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   }
 
   function startHandover(gesture: Gesture, now: number): void {
-    gesture.handover = { from: gesture.pose.last, start: now };
+    gesture.handover = startBlend(gesture.pose.last, now);
   }
 
   function holderPosition(gesture: Gesture, query: ItemQuery): HolderPosition {
@@ -216,16 +220,16 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     const hold = gesture.boundaryHold;
     if (hold && (hold.failed || reached(hold, highestAppliedFrame))) {
       gesture.boundaryHold = null;
-      gesture.resume = { from: pose.last, start: frame.now };
+      gesture.resume = startBlend(pose.last, drawNow);
       forgetEdge(gesture, "crossing");
     }
     if (gesture.returnPending) {
-      startHandover(gesture, frame.now);
+      startHandover(gesture, drawNow);
       gesture.returnPending = false;
     }
     const blend = gesture.handover;
     if (blend) {
-      if (drawHandover(pose, frame, base, blend)) return;
+      if (drawHandover(pose, frame, base, blend, drawNow)) return;
       gesture.handover = null;
     }
     if (gesture.phase === "idle" || gesture.phase === "confirmed" || gesture.phase === "refused" || gesture.phase === "blocked") {
@@ -236,14 +240,15 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       pose.last = base;
       return;
     }
-    const grab = isFollowing(gesture) && !gesture.boundaryHold ? gesture.grab : null;
+    const dragPose = isFollowing(gesture) && !gesture.boundaryHold ? gesture.dragPose : null;
     let next = gesture.phase === "focused" ? gesture.focus ?? pose.last : pose.last;
-    if (grab) {
-      const [a, b, c, d] = grab.pose;
-      next = [a, b, c, d, gesture.finger.x + grab.offset.x, gesture.finger.y + grab.offset.y];
+    if (dragPose) {
+      const [a, b, c, d] = dragPose;
+      const { grabOffset, finger } = gesture;
+      next = [a, b, c, d, finger.x + grabOffset.x, finger.y + grabOffset.y];
     }
-    if (gesture.resume && (grab || gesture.phase === "focused")) {
-      const progress = Math.max(0, Math.min(1, (frame.now - gesture.resume.start) / RESUME_MS));
+    if (gesture.resume && (dragPose || gesture.phase === "focused")) {
+      const progress = advanceBlend(gesture.resume, drawNow, RESUME_MS);
       next = interpolate(gesture.resume.from, next, progress);
       if (progress < 1) frame.requestRedraw();
       else gesture.resume = null;
@@ -275,11 +280,13 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       const point = { x: gx, y: gy };
       const prior = returning?.pose ?? reflow.take(hit.card);
       const focus = predictFocus(hit.card, hit.holder, lastDraw);
+      const grabOrigin = focus ?? prior?.last ?? base;
       active = {
         pose: prior ?? { id: hit.card, root: itemRoot(hit.card, query), last: base, base: null, raised: false },
         holder: hit.holder, phase: "focused", down: point, finger: point,
-        focus, grab: null, edges: { press: {} }, boundaryHold: null, handover: null,
-        resume: returning && focus ? { from: returning.pose.last, start: t } : null,
+        focus, grabOffset: { x: grabOrigin[4] - gx, y: grabOrigin[5] - gy }, dragPose: null,
+        edges: { press: {} }, boundaryHold: null, handover: null,
+        resume: returning && focus ? startBlend(returning.pose.last, Math.max(drawNow, t)) : null,
         returnPending: prior !== undefined && focus === null
       };
       cards.set(hit.card, active);
@@ -300,8 +307,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         gesture.handover = null;
         gesture.returnPending = false;
         gesture.resume = null;
-        const pose = gesture.pose.last;
-        gesture.grab = { offset: { x: pose[4] - gx, y: pose[5] - gy }, pose };
+        gesture.dragPose = gesture.pose.last;
         const drag: Ack = {};
         gesture.edges.drag = drag;
         const container = lastDraw.query.parent(gesture.holder);
@@ -382,7 +388,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
             kind === "release" && gesture.phase === "released";
           if (classifies && pictures && lastDraw) {
             for (const picture of pictures) {
-              if (reached(ack, picture.frame)) observe(gesture, picture, lastDraw.now);
+              if (reached(ack, picture.frame)) observe(gesture, picture, drawNow);
             }
           }
         }
@@ -417,6 +423,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     },
     beforeDraw(frame) {
       lastDraw = frame;
+      drawNow = Math.max(drawNow, frame.now);
       const applied = frame.seq !== null;
       const hostFrame = frame.seq === null ? undefined : opts.frameOfSeq(frame.seq);
       // Later applied sequences inherit the watermark even if their mapping is missing.
@@ -441,13 +448,13 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
           if (gesture.phase === "focused" && gesture.focus && hostFocused(gesture.holder, frame.query)) {
             gesture.focus = null;
             gesture.resume = null;
-            if (gesture.pose.base) startHandover(gesture, frame.now);
+            if (gesture.pose.base) startHandover(gesture, drawNow);
           }
-          observe(gesture, picture, frame.now);
+          observe(gesture, picture, drawNow);
         }
         draw(gesture, frame, base);
       }
-      reflow.beforeDraw(frame, highestAppliedFrame);
+      reflow.beforeDraw(frame, highestAppliedFrame, drawNow);
       for (const { gesture, kind, ack } of requests.values()) {
         if (kind === "drag" && cards.get(gesture.pose.id) !== gesture && !reflow.needsAck(ack)) forgetEdge(gesture, kind);
       }

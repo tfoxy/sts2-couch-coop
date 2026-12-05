@@ -2,6 +2,9 @@ import { mulAffine, type Affine2D, type ExtensionFrame, type ItemQuery, type Ove
 
 export const HANDOVER_MS = 120;
 
+// Discard elapsed time beyond one blend step on each draw.
+const MAX_BLEND_STEP_MS = 33;
+
 export interface CardPose {
   id: number;
   root: number;
@@ -12,7 +15,8 @@ export interface CardPose {
 
 export interface Blend {
   from: Affine2D;
-  start: number;
+  lastDrawAt: number | null;
+  elapsed: number;
 }
 
 export function itemRoot(id: number, query: ItemQuery): number {
@@ -66,8 +70,19 @@ export function interpolate(from: Affine2D, to: Affine2D, progress: number): Aff
   ];
 }
 
-export function drawHandover(pose: CardPose, frame: ExtensionFrame, base: Affine2D, blend: Blend): boolean {
-  const progress = Math.min(1, (frame.now - blend.start) / HANDOVER_MS);
+export function startBlend(from: Affine2D, now: number | null = null): Blend {
+  return { from, lastDrawAt: now, elapsed: 0 };
+}
+
+export function advanceBlend(blend: Blend, now: number, duration: number): number {
+  const previous = blend.lastDrawAt ?? now;
+  blend.lastDrawAt = Math.max(previous, now);
+  blend.elapsed = Math.min(duration, blend.elapsed + Math.min(blend.lastDrawAt - previous, MAX_BLEND_STEP_MS));
+  return blend.elapsed / duration;
+}
+
+export function drawHandover(pose: CardPose, frame: ExtensionFrame, base: Affine2D, blend: Blend, now: number): boolean {
+  const progress = advanceBlend(blend, now, HANDOVER_MS);
   if (progress < 1) {
     writePose(pose, frame, base, interpolate(blend.from, base, progress), pose.raised);
     frame.requestRedraw();

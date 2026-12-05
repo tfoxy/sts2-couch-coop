@@ -120,15 +120,21 @@ function fixture(hostSettleFrames?: number, neighbors = false) {
   const overrides = new FakeOverrides(query);
   const requestRedraw = vi.fn();
   const redraw = vi.fn();
+  let lastDrawMs = 0;
 
   function reset() {
     extension.onSession!({ sessionId: "s", streamId: "s", itemMeta: null, requestRedraw, mouseFilter() {}, pickOrder() {} });
     extension.onItemMeta!({ form: "full", items: [...items.values()].map(value => value.meta) });
   }
   function draw(seq: number | null, now: number, hostFrame?: number) {
+    lastDrawMs = now;
     if (seq !== null && hostFrame !== undefined) frames.set(seq, hostFrame);
     redraw.mockClear();
     extension.beforeDraw!({ seq, now, query, overrides, requestRedraw: redraw });
+  }
+  function drawThrough(at: number) {
+    for (let now = lastDrawMs + 30; now < at; now += 30) draw(null, now);
+    draw(null, at);
   }
   function shown(id = CARD): Affine2D {
     return mulAffine(overrides.effective(id), items.get(id)!.pose!);
@@ -157,7 +163,10 @@ function fixture(hostSettleFrames?: number, neighbors = false) {
 
   reset();
   draw(1, 0, 1);
-  return { extension, controller, overrides, requestRedraw, redraw, items, holder, card, arrow, draw, shown, remove, press, drag, release, reset };
+  return {
+    extension, controller, overrides, requestRedraw, redraw, items, holder, card, arrow,
+    draw, drawThrough, shown, remove, press, drag, release, reset
+  };
 }
 
 describe("client card state and handover", () => {
@@ -183,7 +192,7 @@ describe("client card state and handover", () => {
       expect(f.controller.move(205, 1000, 2)).toEqual({ ack: false });
       f.controller.up(205, 1000, 3);
       f.draw(null, 3);
-      f.draw(null, 3 + HANDOVER_MS);
+      f.drawThrough(3 + HANDOVER_MS);
       expect(f.overrides.size).toBe(0);
       expect([...f.overrides.writes]).toEqual([CARD]);
     }
@@ -214,9 +223,9 @@ describe("client card state and handover", () => {
 
     expectPose(f.shown(), last);
     f.card.pose = at(400, 700);
-    f.draw(null, 580);
+    f.drawThrough(580);
     expect(f.shown()[4]).toBeCloseTo((last[4] + 400) / 2);
-    f.draw(null, 640);
+    f.drawThrough(640);
     expect(f.overrides.get(CARD)).toBeNull();
     expect(f.shown()).toEqual(f.card.pose);
   });
@@ -232,7 +241,7 @@ describe("client card state and handover", () => {
     f.controller.inputResult({ requestId: "enter", success: true, frame: 2 });
     f.draw(null, 41);
     expect(f.redraw).toHaveBeenCalled();
-    f.draw(null, 41 + RESUME_MS);
+    f.drawThrough(41 + RESUME_MS);
     expect(f.shown()[4]).toBeCloseTo(last + 100);
   });
 
@@ -247,7 +256,7 @@ describe("client card state and handover", () => {
     f.draw(4, 40, 4);
     f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
     f.draw(null, 41);
-    f.draw(null, 41 + HANDOVER_MS);
+    f.drawThrough(41 + HANDOVER_MS);
     expect(f.overrides.get(CARD)).toBeNull();
   });
 
@@ -261,7 +270,7 @@ describe("client card state and handover", () => {
     f.draw(5, 50);
     f.controller.inputResult({ requestId: "drag", success: true, frame: 2 });
     f.draw(null, 51);
-    f.draw(null, 51 + HANDOVER_MS);
+    f.drawThrough(51 + HANDOVER_MS);
     expect(f.overrides.get(CARD)).toBeNull();
     expect(f.controller.move(320, 1000, 180)).toEqual({ ack: false });
   });
@@ -289,9 +298,9 @@ describe("client card state and handover", () => {
     f.holder.parent = CONTAINER;
     f.draw(6, 120, 6);
     expectPose(f.shown(), last);
-    f.draw(null, 180);
+    f.drawThrough(180);
     expect(f.shown()[4]).toBeCloseTo((last[4] + 100) / 2);
-    f.draw(null, 240);
+    f.drawThrough(240);
     expect(f.overrides.get(CARD)).toBeNull();
     f.controller.down(LEFT_CARD, 200, 1000, 241);
     expect(f.controller.move(400, 1000, 251)).toEqual({ ack: false });
@@ -309,7 +318,7 @@ describe("client card state and handover", () => {
     f.card.pose = at(230, 900);
     f.draw(3, 15, 3);
     expectPose(f.shown(), last);
-    f.draw(null, 15 + HANDOVER_MS);
+    f.drawThrough(15 + HANDOVER_MS);
     expect(f.overrides.get(CARD)).toBeNull();
     expect(f.controller.move(310, 1000, 145)).toEqual({ ack: true });
     f.controller.sent("aim", "crossing");
@@ -329,9 +338,9 @@ describe("client card state and handover", () => {
     f.holder.parent = CONTAINER;
     f.draw(7, 180, 8);
     expect(f.shown()[4]).toBeCloseTo(230);
-    f.draw(null, 240);
+    f.drawThrough(240);
     expect(f.shown()[4]).toBeCloseTo(165);
-    f.draw(null, 300);
+    f.drawThrough(300);
     expect(f.overrides.get(CARD)).toBeNull();
     expect(f.overrides.writes.has(HOLDER)).toBe(false);
     expect(f.overrides.writes.has(ARROW)).toBe(false);
@@ -351,7 +360,7 @@ describe("client card state and handover", () => {
     f.remove(HOLDER);
     f.draw(5, 30, 5);
     expectPose(f.shown(), last);
-    f.draw(null, 30 + HANDOVER_MS);
+    f.drawThrough(30 + HANDOVER_MS);
     expect(f.overrides.get(CARD)).toBeNull();
   });
 
@@ -367,9 +376,9 @@ describe("client card state and handover", () => {
     f.controller.inputResult({ requestId: edge, success: false });
     f.draw(null, 30);
     expectPose(f.shown(), last);
-    f.draw(null, 90);
+    f.drawThrough(90);
     expect(f.shown()[4]).toBeCloseTo((last[4] + 30) / 2);
-    f.draw(null, 150);
+    f.drawThrough(150);
     expect(f.overrides.get(CARD)).toBeNull();
   });
 
@@ -383,9 +392,42 @@ describe("client card state and handover", () => {
     f.card.pose = at(30, 1000);
     f.draw(null, 21);
     expectPose(f.shown(), last);
-    f.draw(null, 21 + HANDOVER_MS);
+    f.drawThrough(21 + HANDOVER_MS);
     expect(f.overrides.get(CARD)).toBeNull();
     expect(f.shown()).toEqual(f.card.pose);
+  });
+
+  it("keeps a handover at its furthest progress when draw time goes backwards", () => {
+    const f = fixture();
+    f.drag();
+    f.release();
+    const last = f.shown()[4];
+    f.card.pose = at(last + HANDOVER_MS, 950);
+    f.controller.inputResult({ requestId: "release", success: false });
+    f.draw(null, 30);
+    f.draw(null, 60);
+    expect(f.shown()[4]).toBeCloseTo(last + 30);
+    f.draw(null, 49);
+    expect(f.shown()[4]).toBeCloseTo(last + 30);
+    f.draw(null, 55);
+    expect(f.shown()[4]).toBeCloseTo(last + 30);
+    f.draw(null, 61);
+    expect(f.shown()[4]).toBeCloseTo(last + 31);
+  });
+
+  it("advances a handover by at most 33 ms after a 138 ms draw gap", () => {
+    const f = fixture();
+    f.drag();
+    f.release();
+    const last = f.shown()[4];
+    f.card.pose = at(last + HANDOVER_MS, 950);
+    f.controller.inputResult({ requestId: "release", success: false });
+    f.draw(null, 30);
+    f.draw(null, 168);
+    expect(f.shown()[4]).toBeCloseTo(last + 33);
+    expect(f.redraw).toHaveBeenCalled();
+    f.draw(null, 184);
+    expect(f.shown()[4]).toBeCloseTo(last + 49);
   });
 
   it("keeps an unsent press from starting a drag", () => {
@@ -396,13 +438,14 @@ describe("client card state and handover", () => {
     f.controller.unsent("press");
     expect(f.controller.move(310, 1000, 10)).toEqual({ ack: false });
     f.draw(null, 10);
-    f.draw(null, 10 + HANDOVER_MS);
+    f.drawThrough(10 + HANDOVER_MS);
     expect(f.overrides.get(CARD)).toBeNull();
   });
 
   it("takes over a returning card from its last drawn pose on a second touch", () => {
     const f = fixture();
     f.press();
+    const focusY = f.shown()[5];
     f.controller.up(200, 1000, 10);
     f.draw(null, 10);
     f.draw(null, 40);
@@ -413,10 +456,10 @@ describe("client card state and handover", () => {
     expectPose(f.shown(), last);
     expect(f.controller.move(230, 1000, 50)).toEqual({ ack: true });
     f.draw(null, 50);
-    expectPose(f.shown(), last);
+    expectPose(f.shown(), [last[0], last[1], last[2], last[3], last[4] + 30, focusY]);
     expect(f.controller.move(250, 1000, 60)).toEqual({ ack: false });
     f.draw(null, 60 + HANDOVER_MS);
-    expect(f.shown()[4]).toBeCloseTo(last[4] + 20);
+    expect(f.shown()[4]).toBeCloseTo(last[4] + 50);
     expect(f.overrides.get(CARD)?.raise).toBe(true);
   });
 
@@ -452,7 +495,7 @@ describe("client card state and handover", () => {
     expect(f.overrides.get(LEFT_CARD)?.raise).toBe(true);
     f.controller.inputResult({ requestId: "second-release", success: false });
     f.draw(null, 40);
-    f.draw(null, 160);
+    f.drawThrough(160);
     expect(f.overrides.get(LEFT_CARD)).toBeNull();
     expect(f.overrides.get(CARD)?.raise).toBe(true);
   });
@@ -501,6 +544,7 @@ describe("client card state and handover", () => {
     let worst = 0;
     for (let present = 1; present <= 8; present++) {
       f.draw(null, 30 + present * 16.7);
+      if (present < 8) expect(f.overrides.get(CARD)).not.toBeNull();
       const current = f.shown();
       worst = Math.max(worst, Math.hypot(current[4] - previous[4], current[5] - previous[5]));
       previous = current;
@@ -549,7 +593,7 @@ describe("client card boundary holds", () => {
     f.controller.inputResult({ requestId: "c", success: true, frame: 3 });
     f.draw(null, 51);
     expect(f.shown()[4]).toBeCloseTo(last);
-    f.draw(null, 51 + RESUME_MS);
+    f.drawThrough(51 + RESUME_MS);
     expect(f.shown()[4]).toBeCloseTo(last + 300);
   });
 
@@ -568,6 +612,20 @@ describe("client card boundary holds", () => {
     expect(f.shown()[4]).toBeCloseTo(last + 100);
   });
 
+  it("advances drag resume by at most 33 ms after a 138 ms draw gap", () => {
+    const f = fixture();
+    f.drag();
+    const last = f.shown()[4];
+    expect(f.controller.move(320, 1000, 20)).toEqual({ ack: true });
+    f.controller.unsent("crossing");
+    f.draw(null, 21);
+    f.draw(null, 159);
+    expect(f.shown()[4]).toBeCloseTo(last + 100 * 33 / RESUME_MS);
+    expect(f.redraw).toHaveBeenCalled();
+    f.draw(null, 175);
+    expect(f.shown()[4]).toBeCloseTo(last + 100 * 49 / RESUME_MS);
+  });
+
   it("resumes following after an unsent crossing without waiting for a host frame", () => {
     const f = fixture();
     f.drag();
@@ -576,7 +634,7 @@ describe("client card boundary holds", () => {
     f.controller.unsent("crossing");
     f.draw(null, 21);
     expectPose(f.shown(), last);
-    f.draw(null, 21 + RESUME_MS);
+    f.drawThrough(21 + RESUME_MS);
     expect(f.shown()[4]).toBeCloseTo(last[4] + 100);
   });
 
@@ -586,14 +644,14 @@ describe("client card boundary holds", () => {
     const last = f.shown();
     expect(f.controller.move(310, 1000, 10)).toEqual({ ack: true });
     f.draw(null, 10);
-    f.draw(null, 70);
+    f.drawThrough(70);
     expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(40);
     f.controller.unsent("drag");
     expect(f.controller.move(330, 1000, 71)).toEqual({ ack: false });
     f.draw(null, 71);
     expectPose(f.shown(), last);
-    f.draw(null, 71 + HANDOVER_MS);
-    expect(f.shown()[4]).toBeCloseTo(last[4] + 20);
+    f.drawThrough(71 + HANDOVER_MS);
+    expect(f.shown()[4]).toBeCloseTo(last[4] + 130);
     expect(f.overrides.get(LEFT_CARD)).toBeNull();
     expect(f.overrides.get(RIGHT_CARD)).toBeNull();
   });
@@ -610,8 +668,8 @@ describe("client card boundary holds", () => {
     f.draw(2, 22, 2);
     expect(f.shown()[4]).toBeCloseTo(last);
     f.draw(3, 30, 3);
-    f.draw(null, 30 + RESUME_MS);
-    expect(f.shown()[4]).toBeCloseTo(last + 15);
+    f.drawThrough(30 + RESUME_MS);
+    expect(f.shown()[4]).toBeCloseTo(last + 125);
   });
 
   it("uses the play-zone line with hysteresis on exit", () => {
@@ -646,9 +704,9 @@ describe("client card geometry", () => {
     f.draw(2, 30, 2);
     expectPose(f.shown(), focus);
     f.overrides.set(HOLDER, { transform: at(0, -35) });
-    f.draw(null, 30 + HANDOVER_MS / 2);
+    f.drawThrough(30 + HANDOVER_MS / 2);
     expect(f.shown()[5]).toBeCloseTo(222.5);
-    f.draw(null, 30 + HANDOVER_MS);
+    f.drawThrough(30 + HANDOVER_MS);
     expect(f.overrides.get(CARD)).toBeNull();
     expect(f.shown()[5]).toBeCloseTo(225);
   });
@@ -659,15 +717,16 @@ describe("client card geometry", () => {
     const focus = f.shown();
     expect(f.controller.move(206, 1002, 10)).toEqual({ ack: false });
     expect(f.controller.move(215, 995, 20)).toEqual({ ack: true });
-    f.draw(null, 20);
+    expect(f.controller.move(200, 1000, 21)).toEqual({ ack: false });
+    f.draw(null, 21);
     expectPose(f.shown(), focus);
     expect(f.overrides.get(CARD)?.raise).toBe(true);
 
     expect(f.controller.move(236, 976, 30)).toEqual({ ack: false });
     f.draw(null, 30);
     const dragged = f.shown();
-    expect(dragged[4]).toBeCloseTo(focus[4] + 21);
-    expect(dragged[5]).toBeCloseTo(focus[5] - 19);
+    expect(dragged[4]).toBeCloseTo(focus[4] + 36);
+    expect(dragged[5]).toBeCloseTo(focus[5] - 24);
     f.controller.move(246, 966, 31);
     f.controller.up(250, 962, 32);
     f.controller.sent("release", "release");
@@ -676,14 +735,24 @@ describe("client card geometry", () => {
     expect(f.overrides.get(CARD)?.raise).toBe(true);
     f.controller.inputResult({ requestId: "release", success: false });
     f.draw(null, 35);
-    f.draw(null, 35 + HANDOVER_MS);
+    f.drawThrough(35 + HANDOVER_MS);
     expect(f.overrides.get(CARD)).toBeNull();
+  });
+
+  it("follows a single large first move at the touch-down offset", () => {
+    const f = fixture();
+    f.press();
+    const focus = f.shown();
+    expect(f.controller.move(580, 980, 10)).toEqual({ ack: true });
+    f.draw(null, 10);
+    expect(f.shown()[4]).toBeCloseTo(focus[4] + 380);
+    expect(f.shown()[5]).toBeCloseTo(focus[5] - 20);
   });
 
   it("moves neighbours toward the gap until their host pose reaches it or stabilizes after the watermark", () => {
     const f = fixture(undefined, true);
     f.drag();
-    f.draw(null, 70);
+    f.drawThrough(70);
     expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(40);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(190);
     expect(f.overrides.get(LEFT_CARD)?.raise).toBe(false);
@@ -693,15 +762,15 @@ describe("client card geometry", () => {
     f.draw(3, 80, 3);
     expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(40);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(185);
-    f.draw(null, 140);
+    f.drawThrough(140);
     expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(52.5);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
 
     f.draw(4, 150, 4);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
-    f.draw(null, 200);
+    f.drawThrough(200);
     expect(f.overrides.get(LEFT_CARD)).toBeNull();
-    f.draw(null, 270);
+    f.drawThrough(270);
     expect(f.overrides.get(RIGHT_CARD)).toBeNull();
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(210);
     expect([...f.overrides.writes].sort()).toEqual([CARD, LEFT_CARD, RIGHT_CARD].sort());
@@ -717,9 +786,9 @@ describe("client card geometry", () => {
     f.controller.inputResult({ requestId: "drag", success: true, frame: 1 });
     f.draw(null, 80);
     expectPose(f.shown(RIGHT_CARD), last);
-    f.draw(null, 140);
+    f.drawThrough(140);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo((last[4] + 210) / 2);
-    f.draw(null, 200);
+    f.drawThrough(200);
     expect(f.overrides.get(RIGHT_CARD)).toBeNull();
   });
 
@@ -733,14 +802,14 @@ describe("client card geometry", () => {
     const last = f.shown(RIGHT_CARD);
     f.draw(5, 80);
     expectPose(f.shown(RIGHT_CARD), last);
-    f.draw(null, 80 + HANDOVER_MS);
+    f.drawThrough(80 + HANDOVER_MS);
     expect(f.overrides.get(RIGHT_CARD)).toBeNull();
   });
 
   it.each(["blocked drag", "refused release"])("returns neighbours from their last drawn positions after a %s", outcome => {
     const f = fixture(undefined, true);
     f.drag();
-    f.draw(null, 70);
+    f.drawThrough(70);
     const left = f.shown(LEFT_CARD);
     if (outcome === "refused release") {
       f.release();
@@ -749,9 +818,9 @@ describe("client card geometry", () => {
     f.holder.parent = CONTAINER;
     f.draw(3, 90, 3);
     expectPose(f.shown(LEFT_CARD), left);
-    f.draw(null, 150);
+    f.drawThrough(150);
     expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(30);
-    f.draw(null, 210);
+    f.drawThrough(210);
     expect(f.overrides.size).toBe(0);
   });
 
@@ -768,7 +837,7 @@ describe("client card geometry", () => {
     f.draw(null, 35);
     f.controller.cancel();
     f.draw(null, 40);
-    f.draw(null, 160);
+    f.drawThrough(160);
 
     f.controller.down(HITBOX, 200, 1000, 165);
     f.controller.sent("second", "press");

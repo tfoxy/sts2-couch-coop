@@ -1,7 +1,9 @@
 import type { Affine2D, ExtensionFrame, OverrideTable } from "@scenewire/render-stream-client";
 
-import { changedRoot, clearPose, drawHandover, HANDOVER_MS, hostPose, interpolate, itemRoot, samePose, translatePose, writePose,
-  type Blend, type CardPose } from "./pose";
+import {
+  advanceBlend, changedRoot, clearPose, drawHandover, HANDOVER_MS, hostPose, interpolate, itemRoot, samePose,
+  startBlend, translatePose, writePose, type Blend, type CardPose
+} from "./pose";
 
 export interface DragWatermark {
   afterFrame?: number;
@@ -11,9 +13,8 @@ export interface DragWatermark {
 interface Neighbor {
   pose: CardPose;
   drag: DragWatermark;
-  from: Affine2D;
+  shift: Blend;
   to: Affine2D;
-  started: number | null;
   blend: Blend | null;
   returning: boolean;
   sample?: { seq: number; frame: number | undefined; displayed: Affine2D };
@@ -68,7 +69,7 @@ export function createHandReflow() {
         const to = translatePose(from, shift, 0);
         neighbors.set(card, {
           pose: existing?.pose ?? { id: card, root: itemRoot(card, query), last: from, base: null, raised: false },
-          drag, from, to, started: null, blend: null, returning: false
+          drag, shift: startBlend(from), to, blend: null, returning: false
         });
       }
     },
@@ -95,8 +96,8 @@ export function createHandReflow() {
         neighbor.blend = null;
       }
     },
-    beforeDraw(frame: ExtensionFrame, hostFrame: number | undefined): void {
-      const { query, overrides, now, seq } = frame;
+    beforeDraw(frame: ExtensionFrame, hostFrame: number | undefined, now: number): void {
+      const { query, overrides, seq } = frame;
       for (const [id, neighbor] of neighbors) {
         const base = hostPose(id, query, overrides);
         if (base === null || changedRoot(neighbor.pose, frame)) {
@@ -110,7 +111,7 @@ export function createHandReflow() {
             if (displayed) {
               // A neighbour can hand over only on an applied sequence after the watermark.
               const stable = previous && samePose(previous.displayed, displayed);
-              if (previous?.frame !== undefined && (stable || reachesShift(neighbor.from, neighbor.to, base))) {
+              if (previous?.frame !== undefined && (stable || reachesShift(neighbor.shift.from, neighbor.to, base))) {
                 neighbor.eligibleAfterFrame = previous.frame;
               }
               neighbor.sample = { seq, frame: hostFrame, displayed };
@@ -119,15 +120,14 @@ export function createHandReflow() {
           const watermark = neighbor.drag.afterFrame;
           if (neighbor.returning || neighbor.drag.failed ||
               (watermark !== undefined && neighbor.eligibleAfterFrame !== undefined && neighbor.eligibleAfterFrame >= watermark)) {
-            neighbor.blend = { from: neighbor.pose.last, start: now };
+            neighbor.blend = startBlend(neighbor.pose.last, now);
           }
         }
         if (neighbor.blend) {
-          if (!drawHandover(neighbor.pose, frame, base, neighbor.blend)) neighbors.delete(id);
+          if (!drawHandover(neighbor.pose, frame, base, neighbor.blend, now)) neighbors.delete(id);
         } else {
-          neighbor.started ??= now;
-          const progress = Math.min(1, (now - neighbor.started) / HANDOVER_MS);
-          writePose(neighbor.pose, frame, base, interpolate(neighbor.from, neighbor.to, progress), false);
+          const progress = advanceBlend(neighbor.shift, now, HANDOVER_MS);
+          writePose(neighbor.pose, frame, base, interpolate(neighbor.shift.from, neighbor.to, progress), false);
           if (progress < 1) frame.requestRedraw();
         }
       }
