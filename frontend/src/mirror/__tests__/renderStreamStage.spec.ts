@@ -657,13 +657,21 @@ describe("RenderStreamStage", () => {
   describe("receiver thread", () => {
     const stage = () => wrapper!.get('[data-testid="render-stream-stage"]');
     const stats = () => (window as unknown as { __renderStreamStats: () => unknown }).__renderStreamStats();
+    const preloadOptions = { resourceHints: true, prefetchMaxInFlight: 1, prefetchBudgetBytes: 384 << 20 };
 
-    it("defaults to the plain client and the main-thread canvas", () => {
+    function expectPreloadOptions(options: unknown, negotiated: boolean): void {
+      if (negotiated) expect(options).toMatchObject(preloadOptions);
+      else for (const key of Object.keys(preloadOptions)) expect(options).not.toHaveProperty(key);
+    }
+
+    it.each([true, false])("uses the plain client and gates preload (negotiated=%s)", (negotiated) => {
       const plain = vi.spyOn(scenewire, "createRenderStreamClient").mockImplementation(createClient);
       const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient");
-      mountStage({ createClient: undefined });
+      mountStage({ createClient: undefined, negotiated });
       expect(plain).toHaveBeenCalledOnce();
-      expect(plain.mock.calls[0][0]).toMatchObject({ extensions: expect.any(Array) });
+      const options = plain.mock.calls[0][0];
+      expect(options).toMatchObject({ extensions: expect.any(Array) });
+      expectPreloadOptions(options, negotiated);
       expect(split).not.toHaveBeenCalled();
       expect(stage().attributes("data-receiver-thread")).toBe("main");
       expect(wrapper!.get("canvas").attributes()).toMatchObject({ width: "1920", height: "1080" });
@@ -704,6 +712,32 @@ describe("RenderStreamStage", () => {
       expect(structuredClone(options.init)).toEqual(options.init);
       expect(stage().attributes("data-receiver-thread")).toBe("main");
       expect(stats()).toMatchObject({ receiverThread: "main", fallbackReason: "no-offscreen" });
+    });
+
+    it.each([true, false])("gates preload in the receiver worker's init message (negotiated=%s)", async (negotiated) => {
+      const postMessage = vi.fn();
+      const prototype = HTMLCanvasElement.prototype;
+      const transfer = Object.getOwnPropertyDescriptor(prototype, "transferControlToOffscreen");
+      Object.defineProperty(prototype, "transferControlToOffscreen", { value: vi.fn(), configurable: true });
+      vi.stubGlobal("OffscreenCanvas", class {});
+      vi.stubGlobal("Worker", class {
+        postMessage = postMessage;
+        terminate = vi.fn();
+      });
+      try {
+        mirrorSettings.streamReceiverWorker = true;
+        mountStage({ createClient: undefined, negotiated });
+        await flushPromises();
+        const init = postMessage.mock.calls[0]?.[0];
+        expect(init).toMatchObject({ k: "init", options: expect.any(Object) });
+        expectPreloadOptions(init.options, negotiated);
+      } finally {
+        wrapper?.unmount();
+        wrapper = null;
+        if (transfer) Object.defineProperty(prototype, "transferControlToOffscreen", transfer);
+        else Reflect.deleteProperty(prototype, "transferControlToOffscreen");
+        vi.unstubAllGlobals();
+      }
     });
 
     it.each(["tunnel", "recorder"])("requests the split client on main with a %s", async (mode) => {

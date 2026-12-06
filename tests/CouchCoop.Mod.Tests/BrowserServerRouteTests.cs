@@ -302,6 +302,12 @@ if (args is [RenderStreamPairingTests.Verb, ..])
     return;
 }
 
+if (args is [StreamPreloadTests.Verb, ..])
+{
+    StreamPreloadTests.Run();
+    return;
+}
+
 if (args is [BrowserServerRouteTests.RenderStreamSeatChildVerb, ..])
 {
     Environment.Exit(await BrowserServerRouteTests.RunRenderStreamSeatChildAsync(args[1..]));
@@ -1104,6 +1110,7 @@ LoaderLaneSelectionTests.Run();
 // stops a client asking a repacked build for a page it no longer has. Pure strings plus one envelope build, so
 // it belongs up here with the rest, and it is also reachable alone as `-- atlas`.
 AtlasManifestEnvelopeTests.Run();
+StreamPreloadTests.Run();
 
 // Pure suites (no IO) run first so they execute regardless of the network-suite flakiness.
 //

@@ -76,6 +76,7 @@ export function createMirrorImagePrefetchGate(start: () => void = prefetchMirror
   };
 }
 
+// Keep PREFETCH_FIRST, PREFETCH_ATLASES, PREFETCH_IMAGES in the same order as src/CouchCoop.Mod/Server/CouchCoopStreamPreload.cs.
 const PREFETCH_ATLASES = [
   "res://images/atlases/ui_atlas_0.png",
   "res://images/atlases/ui_atlas_1.png",

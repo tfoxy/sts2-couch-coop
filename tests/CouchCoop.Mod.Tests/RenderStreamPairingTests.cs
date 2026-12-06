@@ -169,7 +169,8 @@ internal static class RenderStreamPairingTests
             ["GRC_LIVE_LISTEN"] = "127.0.0.1:13366",
             ["GRC_LIVE_CARRIERS"] = "ws",
             ["GRC_STREAM_VERSION"] = "21",
-            ["GRC_RESOURCE_HINTS"] = "off",
+            ["GRC_RESOURCE_HINTS"] = "integrator",
+            ["GRC_RESOURCE_HINT_PATHS"] = CouchCoopStreamPreload.BuildHintPaths(CouchCoopAtlasManifest.Pages),
             ["GRC_LIVE_AUTH"] = "token",
             ["GRC_EVIDENCE_DIR"] = "/home/p/couch-coop/render-stream/slot-2",
             ["GRC_LIVE_ALLOWED_ORIGINS"] = "http://127.0.0.1:13337,http://localhost:13337",
@@ -350,12 +351,13 @@ internal static class RenderStreamPairingTests
         normal.Environment[StreamingSeatLaunch.CalibrationEnvironmentVariable] = Calibration;
         normal.Environment[StreamingSeatLaunch.ExtraOriginsEnvironmentVariable] = "http://127.0.0.1:5190";
         normal.Environment[StreamingSeatLaunch.MaxPresentationWidthEnvironmentVariable] = "3000";
+        normal.Environment[StreamingSeatLaunch.PreloadEnvironmentVariable] = "off";
         normal.Environment["GRCX_UNRELATED"] = "kept";
         StreamingSeatLaunch.ClearInherited(normal);
         Assert(!normal.Environment.Keys.Any(k => k.StartsWith("GRC_", StringComparison.Ordinal)), "no GRC_* reaches a seat");
         foreach (var key in new[] { StreamingSeatRole.EnvironmentVariable, RenderCaptureExtensionLoader.EnvironmentVariable,
                      StreamingSeatLaunch.CalibrationEnvironmentVariable, StreamingSeatLaunch.ExtraOriginsEnvironmentVariable,
-                     StreamingSeatLaunch.MaxPresentationWidthEnvironmentVariable })
+                     StreamingSeatLaunch.MaxPresentationWidthEnvironmentVariable, StreamingSeatLaunch.PreloadEnvironmentVariable })
         {
             Assert(!normal.Environment.ContainsKey(key), $"{key} does not reach a seat");
         }
@@ -835,7 +837,9 @@ internal static class RenderStreamPairingTests
         Assert(!environment.Keys.Any(key => key is "GRC_HEADLESS_CANVAS_TEXTURE" or "GRC_HEADLESS_PARTICLES"
             or "GRC_PREDRAW_PUMP"), "host omits shims that refuse a rendered display");
         Assert(environment["GRC_STREAM_VERSION"] == "21", "host uses wire version 21");
-        Assert(environment["GRC_RESOURCE_HINTS"] == "off", "host skips unused resource hints");
+        Assert(environment["GRC_RESOURCE_HINTS"] == "integrator"
+            && environment["GRC_RESOURCE_HINT_PATHS"] == CouchCoopStreamPreload.BuildHintPaths(CouchCoopAtlasManifest.Pages),
+            "host hints the same curated paths as a seat");
         Assert(!environment.ContainsKey("GRC_VIEWPORTS"), "host uses viewport surfaces by default");
         Assert(environment["GRC_MODE"] == "standby" && environment["GRC_CALIBRATION"] == Calibration,
             "host starts in standby with the configured calibration");

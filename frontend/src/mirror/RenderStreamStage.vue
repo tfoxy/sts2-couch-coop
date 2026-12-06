@@ -460,6 +460,11 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
       endpoint: { ...props.endpoint, protocol },
       ...(recorder ? { recorder } : {}),
       ...(mirrorSettings.streamClientTweens ? { clientTweens: true } : {}),
+      // Size the budget to fit the host's curated list (12 atlas pages are about 250 MB raw RGBA, less when
+      // block-compressed). Keep pages staged until a draw uses them to trade phone memory for faster first
+      // appearance. A host with hints disabled sends nothing to preload.
+      // Only negotiated streams have a curated list. A standalone hub can send plain hints for every texture.
+      ...(props.negotiated ? { resourceHints: true, prefetchMaxInFlight: 1, prefetchBudgetBytes: 384 << 20 } : {}),
       // Pending textures use previews on /21, staying omitted until a preview or full payload arrives.
       ...(protocol >= 21
         ? { loadingPlaceholder: "preview" as const, loadingPreview: { page: 64 as const, region: 32 as const } }

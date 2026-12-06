@@ -33,6 +33,9 @@ internal static class StreamingSeatLaunch
     /// </summary>
     internal const string MaxPresentationWidthEnvironmentVariable = "COUCHCOOP_RENDER_STREAM_MAX_WIDTH";
 
+    /// <summary>Optional: set to off, 0 or false to disable the render stream's lobby preload.</summary>
+    internal const string PreloadEnvironmentVariable = "COUCHCOOP_RENDER_STREAM_PRELOAD";
+
     /// <summary>The game's design size and every seat's initial presentation.</summary>
     internal const int PresentationBaseWidth = 1920;
     internal const int PresentationHeight = 1080;
@@ -107,7 +110,7 @@ internal static class StreamingSeatLaunch
     /// <param name="AudioAbiTable">The staged audio-driver ABI table, passed only to audio-granted seats.</param>
     internal sealed record Config(
         string Extension, string Calibration, int MaxPresentationWidth = DefaultMaxPresentationWidth, string? NetModule = null,
-        string? AbiTable = null, string? AudioAbiTable = null)
+        string? AbiTable = null, string? AudioAbiTable = null, bool Preload = true)
     {
         /// <summary>The calibration as the operator log names it: the record, or the table a derivation starts from.</summary>
         internal string CalibrationDescription => AbiTable is null ? Calibration : "derived abiTable=" + AbiTable;
@@ -137,6 +140,21 @@ internal static class StreamingSeatLaunch
 
         width = Math.Clamp(width, PresentationBaseWidth, UpperMaxPresentationWidth);
         return width - (width % 2);
+    }
+
+    internal static bool ParsePreload(string? value, out string? warning)
+    {
+        warning = null;
+        if (string.IsNullOrWhiteSpace(value)) return true;
+
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "off" or "0" or "false": return false;
+            case "on" or "1" or "true": return true;
+            default:
+                warning = $"{PreloadEnvironmentVariable} must be on or off, got '{value.Trim()}'; using on";
+                return true;
+        }
     }
 
     /// <summary>
@@ -245,8 +263,13 @@ internal static class StreamingSeatLaunch
         if (result.Config is not { } config) return result;
 
         var maxWidth = ParseMaxPresentationWidth(
-            System.Environment.GetEnvironmentVariable(MaxPresentationWidthEnvironmentVariable), out var warning);
-        return result with { Config = config with { MaxPresentationWidth = maxWidth }, Warning = warning };
+            System.Environment.GetEnvironmentVariable(MaxPresentationWidthEnvironmentVariable), out var widthWarning);
+        var preload = ParsePreload(
+            System.Environment.GetEnvironmentVariable(PreloadEnvironmentVariable), out var preloadWarning);
+        var warning = widthWarning is null || preloadWarning is null
+            ? widthWarning ?? preloadWarning
+            : $"{widthWarning}. {preloadWarning}";
+        return result with { Config = config with { MaxPresentationWidth = maxWidth, Preload = preload }, Warning = warning };
     }
 
     /// <summary>
@@ -332,9 +355,7 @@ internal static class StreamingSeatLaunch
             // The carriers the hub serves (see the remarks): WebSocket always, WebTransport with the net module.
             ["GRC_LIVE_CARRIERS"] = config.NetModule is null ? "ws" : "ws,wt",
             ["GRC_STREAM_VERSION"] = StreamVersion.ToString(CultureInfo.InvariantCulture),
-            // Hints off: measured on a phone, the client's idle prefetch cut no cold-scene wait (hints arrive
-            // with demand) and cost host CPU and frame rate. Revisit when hints carry lead time.
-            ["GRC_RESOURCE_HINTS"] = "off",
+            ["GRC_RESOURCE_HINTS"] = config.Preload ? "integrator" : "off",
             ["GRC_LIVE_AUTH"] = "token",
             ["GRC_EVIDENCE_DIR"] = evidenceDirectory,
             ["GRC_LIVE_ALLOWED_ORIGINS"] = string.Join(',', allowedOrigins),
@@ -366,6 +387,10 @@ internal static class StreamingSeatLaunch
             // Custom metadata is category-granted; the client requests only the CouchCoop tip owner keys.
             ["GRC_ITEM_META"] = "scene,path,script,groups,instance_id,mouse_filter,meta",
         };
+        // Hint only the curated list so the browser can stage it in the lobby. Plain hints cost host CPU
+        // and frame rate without shortening the cold-scene wait.
+        if (config.Preload)
+            environment["GRC_RESOURCE_HINT_PATHS"] = Server.CouchCoopStreamPreload.BuildHintPaths(Server.CouchCoopAtlasManifest.Pages);
         if (streamAudio)
         {
             environment[Audio.Seat.GrcAudioCue.EnvironmentVariable] = "gsw";
@@ -442,7 +467,7 @@ internal static class StreamingSeatLaunch
         {
             if (key.StartsWith("GRC_", StringComparison.Ordinal)
                 || key is RenderCaptureExtensionLoader.EnvironmentVariable or CalibrationEnvironmentVariable
-                    or ExtraOriginsEnvironmentVariable or MaxPresentationWidthEnvironmentVariable
+                    or ExtraOriginsEnvironmentVariable or MaxPresentationWidthEnvironmentVariable or PreloadEnvironmentVariable
                     or Server.CouchCoopSeatStillSource.HostOriginEnvironmentVariable or Audio.Seat.GrcAudioCue.EnvironmentVariable)
             {
                 psi.Environment.Remove(key);
