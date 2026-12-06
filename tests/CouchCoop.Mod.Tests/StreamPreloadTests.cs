@@ -20,6 +20,8 @@ internal static class StreamPreloadTests
         UiPage,
         "res://images/atlases/ui_atlas_1.png",
         "res://images/atlases/compressed_0.png",
+        "res://images/atlases/ui_atlas.png",
+        "res://images/atlases/compressed_atlas.png",
         "res://images/atlases/card_atlas_0.png",
         "res://images/atlases/card_atlas_1.png",
         RemovedPage,
@@ -47,6 +49,12 @@ internal static class StreamPreloadTests
         Assert(CouchCoopStreamPreload.BuildHintPaths([RelicPage, "res://images/atlases/other.png", UiPage])
                 == string.Join(',', Creature, UiPage, RelicPage, ArrowHead, ArrowSegment),
             "a partial manifest keeps only listed atlas paths in prefetch priority order");
+        const string SingleUi = "res://images/atlases/ui_atlas.png";
+        const string SingleCompressed = "res://images/atlases/compressed_atlas.png";
+        const string Card0 = "res://images/atlases/card_atlas_0.png";
+        Assert(CouchCoopStreamPreload.BuildHintPaths([Card0, SingleCompressed, SingleUi])
+                == string.Join(',', Creature, SingleUi, SingleCompressed, Card0, ArrowHead, ArrowSegment),
+            "a build with single-page chrome atlases preloads them in the chrome's slot, ahead of the cards");
         Assert(CouchCoopStreamPreload.BuildHintPaths(repackedManifest) == repackedPaths,
             "the repacked manifest drops only card_atlas_2");
 
@@ -81,7 +89,7 @@ internal static class StreamPreloadTests
             CouchCoopAtlasManifest.SetPagesForTest(previous);
         }
 
-        Console.WriteLine("stream preload: 18 assertions passed.");
+        Console.WriteLine("stream preload: 19 assertions passed.");
     }
 
     private static void Assert(bool condition, string message)

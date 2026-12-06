@@ -20,8 +20,10 @@
 //
 // WHY THE ORDER IS THIS ORDER. Strictly most-certain-to-be-needed first, so a session that is interrupted (or a
 // truncated list, `?atlasPrefetch=<n>`) still got the pages it was most likely to use:
-//   1. ui_atlas_0/1 + compressed_0 — the chrome. Every screen paints out of them, and they are small enough to
-//      keep the page-crop placeholder, so warming them helps the placeholder path itself.
+//   1. ui_atlas_0/1 + compressed_0, or ui_atlas + compressed_atlas on builds that pack the chrome into single
+//      pages (both spellings are listed; the manifest filter keeps whichever the host ships) — the chrome. Every
+//      screen paints out of them, and they are small enough to keep the page-crop placeholder, so warming them
+//      helps the placeholder path itself.
 //   2. card_atlas_0/1/2 — the hand. The biggest pages in the game and the ones the size gate refuses to page-crop,
 //      so a card sprite's synchronous placeholder needs their decoded bitmap to exist.
 //   3. relic / potion / intent / power, then the two outline pages — real, but later in a run and rarer per screen.
@@ -81,6 +83,8 @@ const PREFETCH_ATLASES = [
   "res://images/atlases/ui_atlas_0.png",
   "res://images/atlases/ui_atlas_1.png",
   "res://images/atlases/compressed_0.png",
+  "res://images/atlases/ui_atlas.png",
+  "res://images/atlases/compressed_atlas.png",
   "res://images/atlases/card_atlas_0.png",
   "res://images/atlases/card_atlas_1.png",
   "res://images/atlases/card_atlas_2.png",

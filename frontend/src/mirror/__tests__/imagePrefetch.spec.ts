@@ -94,6 +94,8 @@ const NAMES = [
   "ui_atlas_0",
   "ui_atlas_1",
   "compressed_0",
+  "ui_atlas",
+  "compressed_atlas",
   "card_atlas_0",
   "card_atlas_1",
   "card_atlas_2",
@@ -400,7 +402,7 @@ describe("prefetchMirrorImages and the host's atlas manifest", () => {
   });
 
   it("keeps the shipped priority order across the pages that survive", () => {
-    publishAtlasManifest(manifestWithout("ui_atlas_1", "card_atlas_2", "power_atlas"));
+    publishAtlasManifest(manifestWithout("ui_atlas_1", "card_atlas_2", "power_atlas", "ui_atlas", "compressed_atlas"));
     prefetchMirrorImages();
     drain();
 
@@ -409,6 +411,16 @@ describe("prefetchMirrorImages and the host's atlas manifest", () => {
       ["ui_atlas_0", "compressed_0", "card_atlas_0", "card_atlas_1", "relic_atlas", "potion_atlas",
         "intent_atlas", "relic_outline_atlas", "potion_outline_atlas"].map(ATLAS)
     );
+  });
+
+  // Builds that pack the chrome into single pages ship ui_atlas + compressed_atlas instead of the split pages;
+  // the same list warms them, in the chrome's slot, ahead of the cards.
+  it("warms the single-page chrome atlases when the host ships those instead", () => {
+    publishAtlasManifest(manifestWithout("ui_atlas_0", "ui_atlas_1", "compressed_0", "card_atlas_2"));
+    prefetchMirrorImages();
+    drain();
+
+    expect(preloadedUrls().slice(0, 3)).toEqual(["ui_atlas", "compressed_atlas", "card_atlas_0"].map(ATLAS));
   });
 
   it("walks the full compiled-in list when the host publishes no manifest", () => {
@@ -457,7 +469,7 @@ describe("prefetchMirrorImages and the host's atlas manifest", () => {
   // `?atlasPrefetch=<n>` means "the first n pages worth warming" — so on a repacked build it warms n REAL pages
   // rather than n-1 and a 404.
   it("applies ?atlasPrefetch=<n> to what survived the intersection", () => {
-    publishAtlasManifest(manifestWithout("ui_atlas_1"));
+    publishAtlasManifest(manifestWithout("ui_atlas_1", "ui_atlas", "compressed_atlas"));
     __setAtlasPrefetchParamForTest("3");
     prefetchMirrorImages();
     drain();

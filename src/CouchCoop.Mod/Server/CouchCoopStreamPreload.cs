@@ -9,6 +9,8 @@ internal static class CouchCoopStreamPreload
         "res://images/atlases/ui_atlas_0.png",
         "res://images/atlases/ui_atlas_1.png",
         "res://images/atlases/compressed_0.png",
+        "res://images/atlases/ui_atlas.png",
+        "res://images/atlases/compressed_atlas.png",
         "res://images/atlases/card_atlas_0.png",
         "res://images/atlases/card_atlas_1.png",
         "res://images/atlases/card_atlas_2.png",
