@@ -59,8 +59,18 @@ function typeLeaf(value: string | null | undefined): string {
   return value?.replace(/\.cs$/, "").split(/[/.+]/).pop() ?? "";
 }
 
-export function itemTypes(meta: ItemMeta | null): string[] {
-  return [typeLeaf(meta?.class), typeLeaf(meta?.script)];
+const EMPTY_ITEM_TYPES = Object.freeze(["", ""]);
+// The receiver replaces the meta object when new metadata arrives for an item.
+const itemTypesByMeta = new WeakMap<ItemMeta, readonly string[]>();
+
+export function itemTypes(meta: ItemMeta | null | undefined): readonly string[] {
+  if (meta == null) return EMPTY_ITEM_TYPES;
+  let types = itemTypesByMeta.get(meta);
+  if (types === undefined) {
+    types = Object.freeze([typeLeaf(meta.class), typeLeaf(meta.script)]);
+    itemTypesByMeta.set(meta, types);
+  }
+  return types;
 }
 
 /** Whether the hit belongs to a copied preview/inspect card rather than an interactive choice. */

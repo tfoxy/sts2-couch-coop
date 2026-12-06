@@ -9,7 +9,7 @@ import {
   RS_GROUP_HAND_HOLDER
 } from "@/stream-ext/groups";
 import { buildStreamExtensions } from "@/stream-ext/extensions";
-import { climbToTarget, createPointerTargetModule, touchTargetFor } from "@/stream-ext/pointerTargets";
+import { climbToTarget, createPointerTargetModule, itemTypes, touchTargetFor } from "@/stream-ext/pointerTargets";
 import type { MirrorSettings } from "@/mirror/mirrorSettings";
 import { MULTIPLAYER_PLAYER_STATE_SCENE_FILE } from "@/mirror/renderer/interactionPolicy";
 
@@ -56,6 +56,44 @@ function session(groups: string[] = [...POINTER_TARGET_GROUPS]) {
 
 const full = (items: ItemMeta[]): ItemMetaBatch => ({ form: "full", items });
 const delta = (items: ItemMeta[]): ItemMetaBatch => ({ form: "delta", items });
+
+describe("itemTypes", () => {
+  it.each([
+    { class: "Control", script: "res://ui/Card.cs", expected: ["Control", "Card"] },
+    { class: "Game.Ui+Card.cs", script: "Game.Ui.Reward", expected: ["Card", "Reward"] },
+    { class: "ui/Card", script: "Game.Ui+Card.cs", expected: ["Card", "Card"] },
+    { class: null, script: "Card.cs.txt", expected: ["", "txt"] },
+    { class: "Control", script: null, expected: ["Control", ""] },
+    { class: null, script: null, expected: ["", ""] },
+    { class: undefined, script: undefined, expected: ["", ""] }
+  ])("returns $expected for class $class and script $script", ({ class: className, script, expected }) => {
+    expect(itemTypes({ ...meta(1, []), class: className, script })).toEqual(expected);
+  });
+
+  it("reuses the frozen result for the same meta object", () => {
+    const item = { ...meta(1, []), class: "Control", script: "res://ui/Card.cs" };
+    const types = itemTypes(item);
+    expect(itemTypes(item)).toBe(types);
+    expect(Object.isFrozen(types)).toBe(true);
+  });
+
+  it("uses the replacement meta when the item ID stays the same", () => {
+    const item = { ...meta(1, []), class: "Control", script: "res://ui/Card.cs" };
+    const originalTypes = itemTypes(item);
+    const replacementTypes = itemTypes({ ...item, script: "res://ui/Reward.cs" });
+    expect(replacementTypes).toEqual(["Control", "Reward"]);
+    expect(replacementTypes).not.toBe(originalTypes);
+    expect(originalTypes).toEqual(["Control", "Card"]);
+  });
+
+  it("shares a frozen pair of empty strings for null and undefined meta", () => {
+    const types = itemTypes(null);
+    expect(types).toEqual(["", ""]);
+    expect(itemTypes(null)).toBe(types);
+    expect(itemTypes(undefined)).toBe(types);
+    expect(Object.isFrozen(types)).toBe(true);
+  });
+});
 
 describe("pointerTargets — identity climb", () => {
   it("climbs from a card's label to the hand card's holder", () => {
