@@ -383,17 +383,20 @@ internal static class EnvelopeTests
     {
         foreach (var decor in new bool?[] { null, false, true })
         foreach (var tweens in new bool?[] { null, false, true })
+        foreach (var flipbooks in new bool?[] { null, false, true })
         {
-            var message = new SettingsMessage(StreamClientDecor: decor, StreamClientTweens: tweens);
+            var message = new SettingsMessage(StreamClientDecor: decor, StreamClientTweens: tweens, StreamClientFlipbooks: flipbooks);
             var json = ProtocolJson.Serialize(message);
             var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
             Check.That(JsonSerializer.Deserialize<SettingsMessage>(json, options) == message, "stream client wishes round-trip");
             var request = JsonSerializer.Deserialize<BrowserSettingsRequestEnvelope>(json, options)!;
             Check.Equal(request.StreamClientDecor, decor, "server reads decor wish");
             Check.Equal(request.StreamClientTweens, tweens, "server reads tween wish");
+            Check.Equal(request.StreamClientFlipbooks, flipbooks, "server reads flip-book capability");
             using var doc = JsonDocument.Parse(json);
             Check.That(doc.RootElement.TryGetProperty("streamClientDecor", out _) == decor.HasValue, "decor omission");
             Check.That(doc.RootElement.TryGetProperty("streamClientTweens", out _) == tweens.HasValue, "tweens omission");
+            Check.That(doc.RootElement.TryGetProperty("streamClientFlipbooks", out _) == flipbooks.HasValue, "flip-books omission");
         }
     }
 

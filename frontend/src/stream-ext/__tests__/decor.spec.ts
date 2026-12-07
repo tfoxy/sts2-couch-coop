@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery, OverrideTable, OverrideValues
 } from "@scenewire/render-stream-client";
+import { mulAffine } from "@scenewire/render-stream-client";
 
 import { flameFlickerPose, flamePhaseMs, spinDurationMs } from "@/mirror/animAttributes";
 import { createMirrorSettings } from "@/mirror/mirrorSettings";
@@ -31,9 +32,14 @@ function fixture(items: ItemMeta[], parents: Record<number, number> = {}) {
       values.set(id, { transform: identity, modulate: [1, 1, 1, 1], visible: true,
         frozen: false, raise: false, clipOutset: [0, 0, 0, 0], ...value });
     },
-    translate: vi.fn(), scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false),
+    translate(id, x, y) { this.set(id, { transform: [1, 0, 0, 1, x, y] }); },
+    scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false),
     clear: vi.fn((id) => { values.delete(id); }), clearAll: vi.fn(() => values.clear()),
-    get: (id) => values.get(id) ?? null, effective: () => identity,
+    get: (id) => values.get(id) ?? null,
+    effective(id) {
+      const own = values.get(id)?.transform ?? identity;
+      return parents[id] === undefined ? own : mulAffine(own, this.effective(parents[id]));
+    },
     get size() { return values.size; }
   };
   const redraw = vi.fn();
@@ -181,5 +187,88 @@ describe("stream client decorations", () => {
     f.extension.onItemMeta!({ form: "full", items: [] });
     f.draw(600);
     expect([...f.values.keys()]).toEqual([999]);
+  });
+});
+
+describe("stream enemy-intent bob", () => {
+  const scene = "res://scenes/combat/intent.tscn";
+  const items = [
+    meta(1, "IntentHolder", scene), meta(2, "IntentHolder/Intent", scene),
+    meta(3, "IntentHolder/Value", scene), meta(4, "IntentHolder/IntentParticle", scene),
+    meta(5, "IntentHolder", scene), meta(6, "IntentHolder/Intent", scene),
+    meta(7, "IntentHolder", "res://scenes/combat/multiplayer_player_intent.tscn")
+  ];
+  const parents = { 1: 10, 2: 1, 3: 1, 4: 1, 5: 11, 6: 5 };
+
+  function intentFixture() {
+    const f = fixture(items, parents);
+    vi.mocked(f.query.transform).mockImplementation((id) => {
+      if (id === 10) return [1, 0, 0.5, 2, 0, 0];
+      if (id === 11 || id === 5) return [1, 0, 0, 1, 480, 0];
+      if (id === 1) return identity;
+      return [0, 1, -1, 0, 250, 120];
+    });
+    const settings = createMirrorSettings(undefined, "", { storage: null });
+    settings.streamClientDecor = settings.streamIntentsFrozen = true;
+    const { extensions } = buildStreamExtensions({ settings, clientFlipbooks: true, presentationWidth: 1920 });
+    const bob = extensions.find((extension) => extension.id === "couchcoop.intentBob")!;
+    bob.onSession!(f.session);
+    bob.onItemMeta!({ form: "full", items });
+    return { ...f, bob, settings, draw: (now: number) => bob.beforeDraw!({ ...f.frame, now }),
+      dispose: () => { for (const extension of extensions) extension.dispose?.(); } };
+  }
+
+  it.each(["streamClientDecor", "streamIntentsFrozen"] as const)("stays at identity while %s is off", (key) => {
+    const f = intentFixture();
+    try {
+      f.settings[key] = false;
+      f.settings.streamDecorFrozen = true;
+      f.draw(500);
+      expectMatrix(f.overrides.effective(2), identity);
+      expect(f.query.transform).not.toHaveBeenCalled();
+      f.settings[key] = true;
+      f.settings.streamDecorFrozen = false;
+      f.draw(500);
+      expectMatrix(f.overrides.effective(2), [1, 0, 0, 1, 1, 4]);
+      f.settings[key] = false;
+      f.draw(600);
+      expectMatrix(f.overrides.effective(2), identity);
+    } finally { f.dispose(); }
+  });
+
+  it("applies one offset from the holder's parent basis to the entire badge", () => {
+    const f = intentFixture();
+    try {
+      f.draw(0);
+      for (const id of [1, 2, 3, 4]) expectMatrix(f.overrides.effective(id), [1, 0, 0, 1, -4, -16]);
+      expect([...f.values.keys()]).toEqual([1, 5]);
+      expect(vi.mocked(f.query.transform).mock.calls).toEqual([[1], [10], [5], [11]]);
+      expectMatrix(f.overrides.effective(7), identity);
+    } finally { f.dispose(); }
+  });
+
+  it.each([
+    [0, -8, -18], [500, 2, -8], [1000, -8, 2], [1500, -18, -8], [4_000_000_500, 2, -8]
+  ])("matches EffectMath.BobOffsetY at %i ms with a separate phase for each X", (time, first, second) => {
+    const f = intentFixture();
+    try {
+      f.draw(time);
+      expectMatrix(f.overrides.effective(2), [1, 0, 0, 1, first / 2, first * 2]);
+      expectMatrix(f.overrides.effective(6), [1, 0, 0, 1, 0, second]);
+    } finally { f.dispose(); }
+  });
+
+  it("clears the bob when a holder is removed or replaced in a metadata snapshot", () => {
+    const f = intentFixture();
+    try {
+      f.draw(0);
+      f.bob.onItemsRemoved!(new Uint32Array([1]));
+      f.draw(500);
+      expectMatrix(f.overrides.effective(2), identity);
+      expect([...f.values.keys()]).toEqual([5]);
+      f.bob.onItemMeta!({ form: "full", items: [meta(5, "OtherHolder", scene)] });
+      f.draw(900);
+      expect(f.values.size).toBe(0);
+    } finally { f.dispose(); }
   });
 });

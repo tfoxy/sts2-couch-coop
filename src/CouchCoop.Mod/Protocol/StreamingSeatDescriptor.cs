@@ -10,6 +10,8 @@ namespace CouchCoop.Mod.Protocol;
 /// </summary>
 internal static class StreamingSeatDescriptor
 {
+    internal const int FlipbooksProtocol = 22;
+
     /// <summary>godot-scene-web's <c>GRC_LIVE_LAN_PLAINTEXT</c>: <c>allow</c> serves plain ws to LAN peers beside wss.</summary>
     internal const string LanPlaintextEnvironmentVariable = "GRC_LIVE_LAN_PLAINTEXT";
 
@@ -24,7 +26,7 @@ internal static class StreamingSeatDescriptor
     {
         if (!IsSeatRoute(route) || snapshot is not { } arm || LoopbackListen.Match(arm.Listen) is not { Success: true } hub
             || int.Parse(hub.Groups[2].Value, CultureInfo.InvariantCulture) > 65535
-            || !TokenShape.IsMatch(arm.Token) || arm.StreamVersion is not (16 or 17 or 18 or 19 or 20 or 21)
+            || !TokenShape.IsMatch(arm.Token) || !SupportsProtocol(arm.StreamVersion)
             || Presentation.Match(arm.RootSize) is not { Success: true } size) return null;
         return new($"/render-stream/{route}/ws", $"/render-stream/{route}", arm.Token, arm.StreamVersion,
             [int.Parse(size.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(size.Groups[2].Value, CultureInfo.InvariantCulture)]);
@@ -39,6 +41,8 @@ internal static class StreamingSeatDescriptor
         @"^([1-9][0-9]{0,4})x([1-9][0-9]{0,4})$", RegexOptions.CultureInvariant);
 
     private static System.Security.Cryptography.X509Certificates.X509Certificate2? _consumerCertificate;
+
+    private static bool SupportsProtocol(int version) => version is >= 16 and <= FlipbooksProtocol;
 
     /// <summary>Describe this arm only to a page the hub serves; credentials come from its armed signal.</summary>
     internal static BrowserRenderStreamDto? Build(
@@ -57,7 +61,7 @@ internal static class StreamingSeatDescriptor
         if (HubAddress(armed.Listen, lan) is not { } hub) return null;
 
         var protocol = armed.StreamVersion;
-        if (protocol is not (16 or 17 or 18 or 19 or 20 or 21)) return null;
+        if (!SupportsProtocol(protocol)) return null;
 
         // The page the hub serves, and how. The host's own loopback http page reaches the hub on loopback, as it always
         // did. A LAN page (only under GRC_LIVE_EXPOSE=lan) reaches it at the page's own host -- the Origin's, which the

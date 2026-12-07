@@ -42,6 +42,11 @@ internal interface IRenderStreamTweenCapture
     IReadOnlyDictionary<string, object>? TweenCounters();
 }
 
+internal readonly record struct RenderStreamFlipbookFrame<TTexture>(TTexture Texture, Rect2 Rect);
+
+internal readonly record struct RenderStreamFlipbook<TFrame>(
+    long Id, ulong ObjectId, IReadOnlyList<RenderStreamFlipbookFrame<TFrame>> Frames, double Fps, bool Loop);
+
 internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderStreamTweenCapture
 {
     private const string SingletonName = "RenderStreamCapture";
@@ -72,6 +77,31 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
         => Singleton().Call("tween_begin", ToGodotDictionary(schedule));
 
     public void TweenCancel(long tweenId) => Singleton().Call("tween_cancel", tweenId);
+
+    internal bool HasFlipbooks => HasSingleton && Singleton() is { } capture
+        && capture.HasMethod("flipbook_begin") && capture.HasMethod("flipbook_cancel");
+
+    internal void FlipbookBegin(RenderStreamFlipbook<Texture2D> flipbook)
+    {
+        var frames = new Godot.Collections.Array<Godot.Collections.Dictionary>();
+        foreach (var frame in flipbook.Frames)
+        {
+            frames.Add(new Godot.Collections.Dictionary { ["texture"] = frame.Texture, ["rect"] = frame.Rect });
+        }
+        Singleton().Call("flipbook_begin", new Godot.Collections.Dictionary
+        {
+            ["flipbook_id"] = flipbook.Id,
+            ["object_id"] = unchecked((long)flipbook.ObjectId),
+            ["frames"] = frames,
+            ["fps"] = flipbook.Fps,
+            ["loop"] = flipbook.Loop,
+        });
+    }
+
+    internal void FlipbookCancel(long id)
+    {
+        if (HasSingleton) Singleton().Call("flipbook_cancel", id);
+    }
 
     public IReadOnlyDictionary<string, object>? TweenCounters()
     {

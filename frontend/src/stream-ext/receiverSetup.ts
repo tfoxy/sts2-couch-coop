@@ -9,7 +9,7 @@ import { createHoverTipsModule } from "@/stream-ext/hoverTips";
 import { createClipAxisExtension } from "@/stream-ext/clipAxis";
 import { createViewScaleExtension } from "@/stream-ext/viewScale";
 import { createStaticBackgroundExtension } from "@/stream-ext/staticBackground";
-import { createDecorExtension } from "@/stream-ext/decor";
+import { createDecorExtension, createIntentBobExtension } from "@/stream-ext/decor";
 import { createTextScaleExtension, type TextScaleDebug } from "@/stream-ext/textScale";
 import { settingGated, type GateSource } from "@/stream-ext/settingGated";
 
@@ -20,6 +20,7 @@ export interface ReceiverSettings {
   confirmTap: boolean;
   streamClientDecor: boolean;
   streamDecorFrozen: boolean;
+  streamIntentsFrozen: boolean;
   streamStaticBg: boolean;
   streamStaticBgMode: "host" | "client";
 }
@@ -28,6 +29,7 @@ interface ReceiverExtensionsOptions {
   readonly settings: ReceiverSettings;
   readonly designWidth: number;
   readonly interactive?: boolean;
+  readonly clientFlipbooks?: boolean;
   readonly gate: (get: () => boolean) => GateSource;
   readonly raiseHandCards?: () => boolean;
   readonly onHandPresent?: (present: boolean, covered: boolean) => void;
@@ -67,6 +69,10 @@ export function buildReceiverExtensions(options: ReceiverExtensionsOptions): Str
     extensions.push(settingGated(held.extension, options.gate(enabled("raiseHeldCard")), () => held.controller.setHeld(null, 0, "drag")));
     heldCard = held.controller;
   }
+  if (options.clientFlipbooks) {
+    extensions.push(settingGated(createIntentBobExtension(),
+      options.gate(() => options.settings.streamClientDecor && options.settings.streamIntentsFrozen)));
+  }
   // Measure owners after every module that can move them on this frame.
   if (install("uiScaling")) {
     extensions.push(settingGated(createHoverTipsModule({ designWidth: options.designWidth }).extension, options.gate(enabled("uiScaling"))));
@@ -103,6 +109,7 @@ export interface ReceiverInit {
   readonly settings: ReceiverSettings;
   readonly designWidth: number;
   readonly interactive: boolean;
+  readonly clientFlipbooks?: boolean;
   readonly latProbe: boolean;
 }
 

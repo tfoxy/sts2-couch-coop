@@ -332,7 +332,7 @@ describe("RenderStreamStage", () => {
       expect(clients[0].options).toMatchObject({ endpoint: tweenEndpoint, clientTweens: true });
     });
 
-    it.each([[18, false], [18, true], [19, false], [19, true], [20, false], [20, true], [21, false], [21, true]] as const)(
+    it.each([[18, false], [18, true], [19, false], [19, true], [20, false], [20, true], [21, false], [21, true], [22, false], [22, true]] as const)(
       "uses fidelity pacing for a /%s seat (client tweens %s)", (protocol, tweens) => {
         mirrorSettings.streamClientTweens = tweens;
         const offered = { ...endpoint, protocol };
@@ -342,6 +342,7 @@ describe("RenderStreamStage", () => {
         expect(clients[0].options.creditStage).toBeUndefined();
         if (tweens) expect(clients[0].options.clientTweens).toBe(true);
         else expect(clients[0].options).not.toHaveProperty("clientTweens");
+        if (protocol === 22) expect(clients[0].options.clientFlipbooks).toBe(true);
       }
     );
 
@@ -932,10 +933,15 @@ describe("RenderStreamStage", () => {
       mirrorSettings.confirmTap = true;
       probes.latency = createLatProbe("?latProbe=1");
       const create = vi.fn(createWorkerClient);
-      mountStage({ createClient: create, sendInput: vi.fn() });
+      mountStage({ endpoint: { ...endpoint, protocol: 22 }, createClient: create, sendInput: vi.fn() });
       await flushPromises();
-      expect(create.mock.calls[0][0].init).toMatchObject({ interactive: true, latProbe: true });
+      expect(create.mock.calls[0][0]).toMatchObject({
+        clientFlipbooks: true,
+        init: { interactive: true, clientFlipbooks: true, latProbe: true, settings: { streamIntentsFrozen: false } }
+      });
       const current = create.mock.results[0].value!;
+      mirrorSettings.streamIntentsFrozen = true;
+      expect(current.control).toHaveBeenLastCalledWith("couchcoop.settings", { streamIntentsFrozen: true });
       mirrorSettings.uiScaling = true;
       expect(current.control).toHaveBeenLastCalledWith("couchcoop.settings", { uiScaling: true });
       handRaiseUi.pressOverride = true;

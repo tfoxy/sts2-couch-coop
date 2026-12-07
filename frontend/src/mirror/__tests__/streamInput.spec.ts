@@ -290,7 +290,8 @@ it("uses the receiver setup's climb and live settings on the Scenewire fallback"
   const init: ReceiverInit = {
     settings: {
       raiseHandCards: false, uiScaling: false, raiseHeldCard: false, confirmTap: false,
-      streamClientDecor: false, streamDecorFrozen: false, streamStaticBg: false, streamStaticBgMode: "host"
+      streamClientDecor: false, streamDecorFrozen: false, streamIntentsFrozen: false,
+      streamStaticBg: false, streamStaticBgMode: "host"
     },
     designWidth: 1920, interactive: true, latProbe: false
   };

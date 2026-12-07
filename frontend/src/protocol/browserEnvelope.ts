@@ -181,6 +181,7 @@ export interface BrowserSessionEnvelope extends BrowserEnvelopeBase {
   freezeSpines?: boolean | null;
   streamFreezeSpines?: boolean | null;
   streamDecorFrozen?: boolean | null;
+  streamIntentsFrozen?: boolean | null;
   streamClientTweens?: boolean | null;
   freezeDecor?: boolean | null;
   // The GAME's own Settings → Text Effects preference on the instance serving this connection, so the mirror's
@@ -276,7 +277,7 @@ export interface BrowserRenderStreamDescriptor {
   /** 64 lowercase hex, sent in the hello and as `Authorization: Bearer`; null when the hub needs none. */
   token: string | null;
   /** The seat's `GRC_STREAM_VERSION`. */
-  protocol: 16 | 17 | 18 | 19 | 20 | 21;
+  protocol: 16 | 17 | 18 | 19 | 20 | 21 | 22;
   presentation?: [number, number];
   /** Independent audio capability, present only for opted-in streaming seats. */
   audio?: { token: string };
@@ -638,6 +639,7 @@ export function parseBrowserEnvelopeValue(raw: unknown): BrowserEnvelope {
       freezeSpines: typeof value.freezeSpines === "boolean" ? value.freezeSpines : null,
       streamFreezeSpines: typeof value.streamFreezeSpines === "boolean" ? value.streamFreezeSpines : null,
       streamDecorFrozen: typeof value.streamDecorFrozen === "boolean" ? value.streamDecorFrozen : null,
+      streamIntentsFrozen: typeof value.streamIntentsFrozen === "boolean" ? value.streamIntentsFrozen : null,
       streamClientTweens: typeof value.streamClientTweens === "boolean" ? value.streamClientTweens : null,
       freezeDecor: typeof value.freezeDecor === "boolean" ? value.freezeDecor : null,
       hostName: requiredString(value.hostName, "hostName"),

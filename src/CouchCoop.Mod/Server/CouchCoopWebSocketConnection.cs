@@ -49,6 +49,7 @@ public sealed class CouchCoopWebSocketConnection
     private volatile bool _wantsStreamStaticBg;
     private volatile bool _wantsStreamStaticParticles;
     private volatile bool _wantsStreamClientDecor = true;
+    private volatile bool _streamClientFlipbooks;
     private volatile bool _wantsStreamClientTweens = true;
     private string? _streamStaticBgReady;
     private SeatStillAdmission? _streamStaticBgSource;
@@ -283,6 +284,7 @@ public sealed class CouchCoopWebSocketConnection
     public bool WantsStreamStaticBg => !_closing && _wantsStreamStaticBg;
     public bool WantsStreamStaticParticles => !_closing && _wantsStreamStaticParticles;
     public bool WantsStreamClientDecor => !_closing && _wantsStreamClientDecor;
+    public bool SupportsStreamClientFlipbooks => !_closing && _streamClientFlipbooks;
     public bool WantsStreamClientTweens => !_closing && _wantsStreamClientTweens;
     public string? StreamStaticBgReady => Volatile.Read(ref _streamStaticBgReady);
     internal SeatStillAdmission? StreamStaticBgAdmission => Volatile.Read(ref _streamStaticBgSource);
@@ -1241,6 +1243,11 @@ public sealed class CouchCoopWebSocketConnection
                             _wantsStreamClientDecor = decor;
                             streamChanged = true;
                         }
+                        if (settings.StreamClientFlipbooks is bool flipbooks && flipbooks != _streamClientFlipbooks)
+                        {
+                            _streamClientFlipbooks = flipbooks;
+                            streamChanged = true;
+                        }
                         if (settings.StreamClientTweens is bool tweens && tweens != _wantsStreamClientTweens)
                         {
                             _wantsStreamClientTweens = tweens;
@@ -1450,6 +1457,7 @@ public sealed class CouchCoopWebSocketConnection
             _hostRenderStreamRequested = false;
             _wantsStreamStaticParticles = false;
             _wantsStreamClientDecor = true;
+            _streamClientFlipbooks = false;
             _wantsStreamClientTweens = true;
             _wantsStreamStaticBg = false;
             Volatile.Write(ref _streamStaticBgReady, null);

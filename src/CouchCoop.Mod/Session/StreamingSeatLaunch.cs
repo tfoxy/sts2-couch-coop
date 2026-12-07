@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using CouchCoop.Mod.Diagnostics;
+using CouchCoop.Mod.Protocol;
 
 namespace CouchCoop.Mod.Session;
 
@@ -87,10 +88,9 @@ internal static class StreamingSeatLaunch
     internal const string PerfTimelineMaxBytes = "8388608";
 
     /// <summary>
-    /// The seat offers render-stream/21 with optional loading previews, alongside /20 through /16
-    /// (Scenewire render-stream/protocol/render-stream-21.md).
+    /// The seat offers render-stream/22 with optional client flip-books, alongside /21 through /16.
     /// </summary>
-    internal const int StreamVersion = 21;
+    internal const int StreamVersion = StreamingSeatDescriptor.FlipbooksProtocol;
 
     /// <summary>
     /// The hub listens on the last port of the seat's 10-port band (<see cref="HeadlessClientManager.SlotToPort"/>

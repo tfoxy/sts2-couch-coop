@@ -3,6 +3,7 @@ import type {
 } from "@scenewire/render-stream-client";
 
 import { flameFlickerPose, flamePhaseMs, flameParentPath, spinDurationMs } from "@/mirror/decorAnimation";
+import { MIRROR_DESIGN_WIDTH } from "@/mirror/sceneIdentity";
 
 type Binding = { kind: "ring"; period: number } | { kind: "flame" };
 
@@ -46,7 +47,7 @@ export function createDecorExtension(): RenderStreamExtension & { resetClocks():
         metadata.set(item.id, item);
         const path = item.path ?? "";
         const period = spinDurationMs(path);
-        // Stars and intents keep their native motion. A matching leaf name alone is insufficient.
+        // Stars keep their native motion. A matching layer name alone is insufficient.
         if (item.node && item.scene?.endsWith("_energy_counter.tscn") && /(?:^|\/)Layers\/RotationLayers\/Layer\d+$/.test(path) && period !== null) {
           bindings.set(item.id, { kind: "ring", period });
         } else if (item.node && flameParentPath(path) !== null) {
@@ -90,5 +91,68 @@ export function createDecorExtension(): RenderStreamExtension & { resetClocks():
       if (visible) frame.requestRedraw();
     },
     dispose() { metadata.clear(); bindings.clear(); starts.clear(); written.clear(); removed.clear(); }
+  };
+}
+
+const INTENT_SCENE = "res://scenes/combat/intent.tscn";
+const INTENT_HOLDER = "IntentHolder";
+const BOB_PERIOD_MS = 2000;
+const BOB_AMPLITUDE_PX = 10;
+const BOB_BASELINE_PX = -8;
+
+/** The intent holder's override moves its entire badge, including the glyph, value and emitter. */
+export function createIntentBobExtension(): RenderStreamExtension {
+  const holders = new Set<number>();
+  const written = new Set<number>();
+  const removed = new Set<number>();
+
+  function forget(id: number): void {
+    holders.delete(id);
+    if (written.delete(id)) removed.add(id);
+  }
+
+  function reset(): void {
+    holders.clear();
+    written.clear();
+    removed.clear();
+  }
+
+  return {
+    id: "couchcoop.intentBob",
+    wants: { fields: ["path", "scene"] },
+    onSession: reset,
+    onItemMeta(batch) {
+      if (batch.form === "full") {
+        const keep = new Set(batch.items.map((item) => item.id));
+        for (const id of holders) if (!keep.has(id)) forget(id);
+      }
+      for (const item of batch.items) {
+        if (item.node && item.scene === INTENT_SCENE && item.path === INTENT_HOLDER) holders.add(item.id);
+        else forget(item.id);
+      }
+    },
+    onItemsRemoved(ids) { for (const id of ids) forget(id); },
+    beforeDraw(frame) {
+      const { query, overrides } = frame;
+      for (const id of removed) overrides.clear(id);
+      removed.clear();
+      let visible = false;
+      for (const id of holders) {
+        if (!query.visible(id)) continue;
+        const holder = query.transform(id);
+        if (!holder) continue;
+        const parent = query.parent(id);
+        const basis = parent === null ? null : query.displayedTransform?.(parent) ?? query.transform(parent);
+        // EffectMath.BobPhaseMs and BobOffsetY use the holder's X and a vertical displacement in parent space.
+        const phase = -(holder[4] / MIRROR_DESIGN_WIDTH) * BOB_PERIOD_MS;
+        const cycles = (frame.now + phase) / BOB_PERIOD_MS;
+        const offset = BOB_BASELINE_PX + BOB_AMPLITUDE_PX * Math.sin(2 * Math.PI * (cycles - Math.floor(cycles)));
+        overrides.translate(id, (basis?.[2] ?? 0) * offset, (basis?.[3] ?? 1) * offset);
+        written.add(id);
+        visible = true;
+      }
+      if (visible) frame.requestRedraw();
+    },
+    dispose: reset
   };
 }

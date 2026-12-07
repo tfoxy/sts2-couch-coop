@@ -112,7 +112,8 @@ public sealed record SettingsMessage(
     bool? StreamClientDecor = null,
     bool? StreamClientTweens = null,
     // True marks a device default. Omitted or false marks an explicit preference.
-    bool? StreamFreezeSpinesDefault = null)
+    bool? StreamFreezeSpinesDefault = null,
+    bool? StreamClientFlipbooks = null)
 {
     public string Type => "settings";
 }

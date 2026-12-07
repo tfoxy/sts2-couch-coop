@@ -245,7 +245,9 @@ public sealed record BrowserSettingsRequestEnvelope(
     bool? StreamClientDecor = null,
     bool? StreamClientTweens = null,
     // A game with a window ignores a request to enable stills by device default.
-    bool? StreamFreezeSpinesDefault = null);
+    bool? StreamFreezeSpinesDefault = null,
+    // Per-page flip-book playback grant. Null leaves the current capability unchanged.
+    bool? StreamClientFlipbooks = null);
 
 public sealed record BrowserServerReloadEnvelope(
     string Type,

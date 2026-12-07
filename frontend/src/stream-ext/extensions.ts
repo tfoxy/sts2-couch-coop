@@ -26,6 +26,7 @@ export interface StreamExtensionsOptions {
   readonly presentationWidth: number;
   /** The page sends input: install all live modules and the pointer-target module. */
   readonly interactive?: boolean;
+  readonly clientFlipbooks?: boolean;
   /** Frame lookup supplied by the page when client cards are enabled. */
   readonly frameOfSeq?: (seq: number) => number | undefined;
   /** Includes the button's momentary press override, when mounted by an interactive stage. */

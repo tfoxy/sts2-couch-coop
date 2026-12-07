@@ -94,6 +94,7 @@ public sealed class BrowserStateEnvelopeFactory(
         bool? freezeDecor = null;
         bool? streamFreezeSpines = null;
         bool? streamDecorFrozen = null;
+        bool? streamIntentsFrozen = null;
         bool? streamClientTweens = null;
         try
         {
@@ -109,6 +110,7 @@ public sealed class BrowserStateEnvelopeFactory(
             freezeDecor = freezes.Decor;
             streamFreezeSpines = CouchCoopHeadlessVisualSuspender.StreamFreezeSpines;
             streamDecorFrozen = CouchCoopStreamDecorFreeze.Active;
+            streamIntentsFrozen = CouchCoopStreamDecorFreeze.IntentsActive;
             streamClientTweens = CouchCoopStreamDecorFreeze.ClientTweensActive;
         }
         catch (Exception exception) when (
@@ -193,6 +195,7 @@ public sealed class BrowserStateEnvelopeFactory(
             FreezeDecor: freezeDecor,
             StreamFreezeSpines: streamFreezeSpines,
             StreamDecorFrozen: streamDecorFrozen,
+            StreamIntentsFrozen: streamIntentsFrozen,
             StreamClientTweens: streamClientTweens,
             TextEffects: textEffects,
             // Browsers key their asset caches by this token — the `?b=` on every asset url they mint

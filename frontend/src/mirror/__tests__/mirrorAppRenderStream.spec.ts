@@ -400,16 +400,22 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     streamAvailable();
     mirrorSettings.renderer = "stream";
     mirrorSettings.streamClientDecor = true;
-    const seat = await joinSeat({ streamDecorFrozen: false });
+    const seat = await joinSeat({ streamDecorFrozen: false, streamIntentsFrozen: false });
     expect(mirrorSettings.streamDecorFrozen).toBe(false);
+    expect(mirrorSettings.streamIntentsFrozen).toBe(false);
     expect(seat.ofType("settings").at(-1)).toMatchObject({ streamClientDecor: true, streamClientTweens: true });
     seat.emit(sessionMessage({ streamDecorFrozen: true }));
     await settle();
     expect(mirrorSettings.streamDecorFrozen).toBe(true);
+    expect(mirrorSettings.streamIntentsFrozen).toBe(false);
     expect(mirrorSettings.streamClientDecor).toBe(true);
+    seat.emit(sessionMessage({ streamDecorFrozen: true, streamIntentsFrozen: true }));
+    await settle();
+    expect(mirrorSettings.streamIntentsFrozen).toBe(true);
     seat.emit(sessionMessage({ streamDecorFrozen: false }));
     await settle();
     expect(mirrorSettings.streamDecorFrozen).toBe(false);
+    expect(mirrorSettings.streamIntentsFrozen).toBe(false);
     expect(mirrorSettings.streamClientDecor).toBe(true);
     seat.emit(sessionMessage({}));
     await settle();
@@ -905,6 +911,42 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     await settle();
     return seat;
   }
+
+  it.each(["ended", "failed", "leave stream", "unmount"] as const)(
+    "votes for flip-books on an accepted /22 session and retracts on %s", async (exit) => {
+      const seat = await joinStreamingSeat(22);
+      const votes = () => seat.ofType("settings").flatMap((message) =>
+        "streamClientFlipbooks" in message ? [message.streamClientFlipbooks] : []);
+      expect(fake.clients.at(-1)?.options).toMatchObject({
+        endpoint: { protocol: 22 }, clientFlipbooks: true, clientTweens: true,
+        loadingPlaceholder: "preview", loadingPreview: { page: 64, region: 32 }
+      });
+      expect(votes()).toEqual([]);
+      fail({ kind: "streaming", firstFrame: false });
+      expect(votes()).toEqual([true]);
+      fail({ kind: "streaming", firstFrame: true });
+      expect(votes()).toEqual([true]);
+      fail({ kind: "reconnecting", attempt: 1, inMs: 100 });
+      expect(votes()).toEqual([true, false]);
+      fail({ kind: "streaming", firstFrame: false });
+      expect(votes()).toEqual([true, false, true]);
+
+      if (exit === "ended") fail({ kind: "ended" });
+      if (exit === "failed") fail({ kind: "failed", reason: "host-error", detail: "bye" });
+      if (exit === "leave stream") mirrorSettings.renderer = "mirror";
+      if (exit === "unmount") { app!.unmount(); app = null; }
+      await settle();
+      expect(votes()).toEqual([true, false, true, false]);
+    }
+  );
+
+  it("sends no flip-book vote on an accepted /21 session", async () => {
+    const seat = await joinStreamingSeat(21);
+    expect(fake.clients.at(-1)?.options).not.toHaveProperty("clientFlipbooks");
+    fail({ kind: "streaming", firstFrame: false });
+    await settle();
+    expect(seat.ofType("settings").some((message) => "streamClientFlipbooks" in message)).toBe(false);
+  });
 
   // The host's LoadingView step completes on `client-frame-presented`; MirrorView is held under the stream, so
   // the stage's first drawn frame has to send it, for the attempt the join was answered with, on the host socket.

@@ -192,7 +192,7 @@ export function parseSpineMode(raw: string | null): SpineMode {
 /** Which renderer draws the game: the node-geometry mirror, or the render-stream (the "new renderer", Beta). */
 export type MirrorRenderer = "mirror" | "stream";
 /** The render-stream protocol version CouchCoop speaks. */
-export type RenderStreamWireVersion = 16 | 17 | 18 | 19 | 20 | 21;
+export type RenderStreamWireVersion = 16 | 17 | 18 | 19 | 20 | 21 | 22;
 /** Which live carrier the new renderer's client opens (godot-scene-web's `RenderStreamCarrier`). */
 export type RenderStreamCarrierChoice = "auto" | "websocket" | "webtransport";
 export const DEFAULT_RENDER_STREAM_PROTOCOL: RenderStreamWireVersion = 16;
@@ -257,6 +257,7 @@ export interface MirrorSettings {
   streamLowLatencyCanvas: boolean;
   /** Effective capture state, adopted on every seat session; never a saved vote. */
   streamDecorFrozen: boolean;
+  streamIntentsFrozen: boolean;
   // CLIENT render (browser-only) — THE QUALITY ROW (see QualityChoice). `auto` (the default) leaves this device to
   // auto-detection and leaves every row below at its product default; a rung is this device's tier AND a preset
   // over the three rows it implies (shaders, particles, static background — qualityPreset.ts). The rows stay
@@ -538,6 +539,7 @@ export const NEVER_PERSISTED_SETTING_KEYS = [
   "freezeSpines",
   "streamFreezeSpines",
   "streamDecorFrozen",
+  "streamIntentsFrozen",
   "streamPacingFallback",
   "freezeDecor",
   // textEffects — the GAME's setting, not this viewer's. Same reasoning as the freezes: a saved copy would speak
@@ -1018,6 +1020,7 @@ export function createMirrorSettings(
     streamLowLatencyCanvas: params.get("lowLatencyCanvas") === "0" ? false
       : urlOnOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas ?? false,
     streamDecorFrozen: false,
+    streamIntentsFrozen: false,
     effectModePinned: false,
     safeAreaPaddingEnabled: saved.safeAreaPaddingEnabled ?? isIphonePlatform(userAgent),
     stretchEnabled: urlOffFlag(params, "stretch") ?? saved.stretchEnabled ?? true,

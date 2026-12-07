@@ -86,6 +86,7 @@ if (args is ["stream-tweens", ..])
 if (args is ["stream-decor", ..])
 {
     StreamDecorFreezeTests.Run();
+    StreamIntentAnnouncerTests.Run();
     await BrowserServerRouteTests.RunStreamClientDecorAsync();
     return;
 }
@@ -1020,6 +1021,7 @@ if (args is ["beta-targets", ..])
     Leg(nameof(HeadlessAssetLoadingActivityTests), HeadlessAssetLoadingActivityTests.TargetsResolve);
     Leg(nameof(HeadlessViewportTests), HeadlessViewportTests.TargetsResolve);
     Leg(nameof(StreamStaticParticlesTests), StreamStaticParticlesTests.StartTargetsResolveWithoutTheEngine);
+    Leg(nameof(StreamDecorFreezeTests), StreamDecorFreezeTests.TargetsResolve);
     Leg(nameof(StreamDesignPlacementTests), StreamDesignPlacementTests.TargetsResolve);
     Leg(nameof(StreamMapDrawingToolsTests), StreamMapDrawingToolsTests.TargetsResolve);
     Leg(nameof(StreamHandPlacementTests), StreamHandPlacementTests.TargetsResolve);
@@ -1199,6 +1201,7 @@ HeadlessParticleFreezeExemptionTests.Run();
 HeadlessSpineFreezeTests.Run();
 StreamSpineStillsTests.Run();
 StreamDecorFreezeTests.Run();
+StreamIntentAnnouncerTests.Run();
 StreamTweenAnnouncerTests.Run();
 await BrowserServerRouteTests.RunStreamClientDecorAsync();
 StreamStaticParticlesTests.Run();
@@ -2763,6 +2766,12 @@ internal sealed partial class BrowserServerRouteTests
 
     internal static async Task RunStreamClientDecorAsync()
     {
+        var checks = 0;
+        void Check(bool valid, string message)
+        {
+            Expect(valid, message);
+            checks++;
+        }
         using var root = new TempStaticRoot();
         var renderer = new StaticBackgroundRendererHost();
         var runtime = new RecordingSpirectlRuntime { Mode = RuntimeStateMode.MultiplayerRun };
@@ -2785,44 +2794,51 @@ internal sealed partial class BrowserServerRouteTests
             _ = await ReadWsMessageAsync(socket);
             await Send(socket, new { type = "renderer", renderer = "stream", rendererProtocol = 2 });
         }
-        async Task Desired(bool expected, string message)
-            => Expect(await WaitForAsync(() => server.StreamDecorFreezeDesiredForTest == expected), message);
+        async Task Desired(bool decor, bool intents, string message)
+            => Check(await WaitForAsync(() => server.StreamDecorFreezeDesiredForTest == decor
+                && server.StreamIntentsFreezeDesiredForTest == intents), message);
 
         using var first = new ClientWebSocket();
         await Connect(first);
-        await Desired(true, "new pages default client decor on");
+        await Desired(true, false, "new pages default decor on and flip-books off");
+        await Send(first, new { type = "settings", streamClientFlipbooks = true });
+        await Desired(true, false, "an older capture cannot freeze intents even if the page supports flip-books");
+        renderer.SetStreamVersion(22);
+        await Desired(true, true, "the capable page and the /22 capture can freeze intents");
         await Send(first, new { type = "settings", streamClientDecor = false, streamClientTweens = false });
-        await Desired(false, "decor opt-out reaches the aggregate");
-        Expect(!server.StreamClientTweensDesiredForTest, "tween opt-out reaches the aggregate");
+        await Desired(false, false, "decor opt-out thaws intents even with flip-book capability");
+        Check(!server.StreamClientTweensDesiredForTest, "tween opt-out reaches the aggregate");
         await Send(first, new { type = "settings", streamClientDecor = true });
-        await Desired(true, "settings reach the seat aggregate");
+        await Desired(true, true, "settings reach the seat aggregate and keep the page capability");
         await Send(first, new { type = "settings", staticBg = false });
-        await Desired(true, "absent decor demand leaves the vote intact");
+        await Desired(true, true, "unrelated settings leave both votes intact");
         using var second = new ClientWebSocket();
         await Connect(second);
-        await Desired(true, "a new page defaults on");
-        Expect(server.StreamClientTweensDesiredForTest, "any stream page enables tween announcements");
+        await Desired(true, false, "a second page vetoes intent freeze until it declares playback capability");
+        Check(server.StreamClientTweensDesiredForTest, "any stream page enables tween announcements");
         await Send(first, new { type = "settings", streamClientTweens = true });
-        Expect(server.StreamClientTweensDesiredForTest, "tween wishes combine independently");
-        await Send(second, new { type = "settings", streamClientDecor = true });
-        await Desired(true, "every stream page opted in");
+        Check(server.StreamClientTweensDesiredForTest, "tween wishes combine independently");
+        await Send(second, new { type = "settings", streamClientFlipbooks = true });
+        await Desired(true, true, "every stream page wants decor and supports flip-books");
+        await Send(second, new { type = "settings", streamClientFlipbooks = false });
+        await Desired(true, false, "capability retraction thaws only intents");
         await Send(second, new { type = "settings", streamClientDecor = false });
-        await Desired(false, "one page retracting restores live decor");
+        await Desired(false, false, "one page retracting restores live decor");
         await CloseWebSocketSilentlyAsync(second);
-        await Desired(true, "disconnect removes the non-demanding page");
+        await Desired(true, true, "disconnect removes the veto");
         renderer.SetArmed(false);
-        await Desired(false, "disarming releases the aggregate");
+        await Desired(false, false, "disarming releases both votes");
         renderer.SetArmed(true);
-        await Desired(true, "arming recomputes retained page demand");
+        await Desired(true, true, "arming recomputes retained page demand");
         await Send(first, new { type = "renderer", renderer = "mirror" });
-        await Desired(false, "leaving the stream removes demand");
+        await Desired(false, false, "leaving the stream removes demand");
         await Send(first, new { type = "renderer", renderer = "stream", rendererProtocol = 2 });
-        await Desired(true, "returning to the stream resets the page vote to on");
-        await Send(first, new { type = "settings", streamClientDecor = true });
-        await Desired(true, "the page can opt in again");
+        await Desired(true, false, "returning to the stream requires a fresh capability declaration");
+        await Send(first, new { type = "settings", streamClientFlipbooks = true });
+        await Desired(true, true, "the page can declare its capability again");
         await server.StopGenerationAsync("test", CancellationToken.None);
-        await Desired(false, "server teardown releases demand");
-        Console.WriteLine("stream client decor/tweens socket lifecycle: 18 checks passed");
+        await Desired(false, false, "server teardown releases demand");
+        Console.WriteLine($"stream client decor/tweens/flip-books socket lifecycle: {checks} checks passed");
     }
 
     private sealed class StaticBackgroundRendererHost : IHotRendererSwapHost, IHotSelfRenderStreamHost
@@ -2830,9 +2846,10 @@ internal sealed partial class BrowserServerRouteTests
         private readonly HashSet<string> _pages = [];
         private event Action? Changed;
         private string _state = "armed";
+        private int _streamVersion = 16;
         public bool SupportsSelfRenderStream => true;
         public (string State, string? Reason, (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? Snapshot) RendererStatus
-            => (_state, null, ("127.0.0.1:1", "test", "", "1920x1080", 16));
+            => (_state, null, ("127.0.0.1:1", "test", "", "1920x1080", _streamVersion));
         public bool WantsRenderStream(string pageId) { lock (_pages) return _pages.Contains(pageId); }
         public void RequestRenderer(string pageId, bool wantsStream, double? aspect)
         {
@@ -2846,6 +2863,7 @@ internal sealed partial class BrowserServerRouteTests
             return new CallbackDisposable(() => Changed -= handler);
         }
         public void SetArmed(bool armed) { _state = armed ? "armed" : "mirror"; Changed?.Invoke(); }
+        public void SetStreamVersion(int version) { _streamVersion = version; Changed?.Invoke(); }
     }
 
     private static async Task AssertStreamBackgroundDemandAsync(string staticRoot)

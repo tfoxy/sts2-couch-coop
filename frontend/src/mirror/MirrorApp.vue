@@ -590,6 +590,7 @@ function adoptTextEffects(c: MirrorClient): void {
 function seedHostPerf(c: MirrorClient): void {
   adoptTextEffects(c);
   mirrorSettings.streamDecorFrozen = c.session?.streamDecorFrozen === true;
+  mirrorSettings.streamIntentsFrozen = c.session?.streamIntentsFrozen === true;
   adoptStreamStills(c);
   if (hostPerfSeeded.has(c)) return;
   // Capture reports effective suspension, not the viewer's preference.
@@ -1105,12 +1106,26 @@ const inertStage: Component = { render: () => null };
 // of its own: "Try again" (`stopped` back to null) bumps this and the next mount imports afresh.
 const stageAttempt = ref(0);
 const streamStageReady = ref(false);
-watch(stageAttempt, () => { streamStageReady.value = false; }, { flush: "sync" });
+// Keep the capability on the socket that owns the accepted stream so its retraction follows the same route.
+let streamFlipbookClient: MirrorClient | null = null;
+function setStreamFlipbookClient(next: MirrorClient | null): void {
+  if (streamFlipbookClient === next) return;
+  streamFlipbookClient?.sendSettings({ streamClientFlipbooks: false });
+  streamFlipbookClient = next;
+  next?.sendSettings({ streamClientFlipbooks: true });
+}
+watch(stageAttempt, () => {
+  streamStageReady.value = false;
+  setStreamFlipbookClient(null);
+}, { flush: "sync" });
 const streamCallbacks = computed(() => {
   const attempt = stageAttempt.value;
   return {
     failed: (reason: string) => onRenderStreamStageFailed(reason, attempt),
     ended: () => onRenderStreamEnded(attempt),
+    flipbooksReady: (ready: boolean) => {
+      if (!unmounted && attempt === stageAttempt.value) setStreamFlipbookClient(ready ? activeClient : null);
+    },
     frameReset: () => { if (!unmounted && attempt === stageAttempt.value) onStreamFrameReset(); },
     firstFrame: () => { if (attempt === stageAttempt.value) onStreamFirstFrame(); }
   };
@@ -1999,6 +2014,7 @@ onBeforeUnmount(() => {
   if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onAudioVisibilityChange);
   // Closing a socket can synchronously notify a disconnect; teardown must not start another connection.
   unmounted = true;
+  setStreamFlipbookClient(null);
   stopClientVitals();
   if (reconnectTimer !== null) {
     clearTimeout(reconnectTimer);
@@ -2145,6 +2161,7 @@ onBeforeUnmount(() => {
         :access-generation="hostAccess?.generation"
         @failed="streamCallbacks.failed"
         @ended="streamCallbacks.ended"
+        @flipbooks-ready="streamCallbacks.flipbooksReady"
         @chrome-ready="streamStageReady = true"
         @frame-reset="streamCallbacks.frameReset"
         @first-frame="streamCallbacks.firstFrame"

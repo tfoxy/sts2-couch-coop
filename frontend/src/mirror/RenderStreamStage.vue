@@ -112,6 +112,8 @@ const emit = defineEmits<{
   /** A negotiated stream ended; the app must settle it against the host's current session. */
   ended: [];
   status: [status: RenderStreamStatus];
+  /** The current stream negotiated flip-books, or that session has ended. */
+  "flipbooks-ready": [ready: boolean];
   /** The current client was retired or created; its replacement must draw before owning input. */
   "frame-reset": [];
   /** The canvas has a measured box, so the app can hand over the landscape controls. */
@@ -141,6 +143,7 @@ const pacing = ref<RenderStreamStats["pacing"]>(null);
 const pacingFallback = ref(false);
 const receiverThread = ref<ReturnType<WorkerRenderStreamClient["receiverThread"]>>("main");
 let client: RenderStreamClient | null = null;
+let flipbooksReady = false;
 let workerClient: WorkerRenderStreamClient | null = null;
 let disposeWorkerBindings: (() => void) | undefined;
 let streamProbe: LatStreamProbe | undefined;
@@ -269,7 +272,15 @@ function syncPacingStats(): void {
   mirrorSettings.streamPacingFallback = pacingFallback.value;
 }
 
-function onStatus(status: RenderStreamStatus): void {
+function setFlipbooksReady(ready: boolean): void {
+  if (flipbooksReady === ready) return;
+  flipbooksReady = ready;
+  emit("flipbooks-ready", ready);
+}
+
+function onStatus(status: RenderStreamStatus, clientFlipbooks: boolean): void {
+  // The receiver emits streaming only after accepting the session and its requested grant.
+  setFlipbooksReady(clientFlipbooks && status.kind === "streaming");
   receiverThread.value = workerClient?.receiverThread() ?? "main";
   emit("status", status);
   carrier.value = status.kind === "streaming" ? client?.stats().carrier ?? null : null;
@@ -416,6 +427,7 @@ function receiverSettings(): ReceiverSettings {
     confirmTap: mirrorSettings.confirmTap,
     streamClientDecor: mirrorSettings.streamClientDecor,
     streamDecorFrozen: mirrorSettings.streamDecorFrozen,
+    streamIntentsFrozen: mirrorSettings.streamIntentsFrozen,
     streamStaticBg: mirrorSettings.streamStaticBg,
     streamStaticBgMode: mirrorSettings.streamStaticBgMode
   };
@@ -444,16 +456,18 @@ function bindWorkerClient(current: WorkerRenderStreamClient, interactive: boolea
 
 function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: WorkerFactory): void {
   const interactive = props.sendInput !== undefined;
+  const protocol = streamProtocolFor(props.endpoint.protocol, mirrorSettings.streamClientTweens);
+  const clientFlipbooks = protocol === 22;
   const built = createWorker ? null : buildStreamExtensions({
     settings: mirrorSettings,
     presentationWidth: presentation.value[0],
     interactive,
+    clientFlipbooks,
     ...(clientCardsAck ? { frameOfSeq: clientCardsAck.frameOfSeq } : {}),
     raiseHandCards: () => effectiveRaiseHandCards.value,
     onHandPresent: updateHandPresence
   });
   confirmState.value = built?.confirmTap?.state ?? null;
-  const protocol = streamProtocolFor(props.endpoint.protocol, mirrorSettings.streamClientTweens);
   streamProbe = pageLatProbe?.stream(createWorker ? () => workerClient : undefined);
   const pacingObserver = clientCardsAck
     ? composePacingObservers(streamProbe?.observer, clientCardsAck.observer)
@@ -468,12 +482,13 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
       ...(recorder ? { recorder } : {}),
       ...(mirrorSettings.streamClientTweens ? { clientTweens: true } : {}),
       ...(textureTranscoder.value ? { textureTranscoder: textureTranscoder.value } : {}),
+      ...(clientFlipbooks ? { clientFlipbooks } : {}),
       // Size the budget to fit the host's curated list (12 atlas pages are about 250 MB raw RGBA, less when
       // block-compressed). Keep pages staged until a draw uses them to trade phone memory for faster first
       // appearance. A host with hints disabled sends nothing to preload.
       // Only negotiated streams have a curated list. A standalone hub can send plain hints for every texture.
       ...(props.negotiated ? { resourceHints: true, prefetchMaxInFlight: 1, prefetchBudgetBytes: 384 << 20 } : {}),
-      // Pending textures use previews on /21, staying omitted until a preview or full payload arrives.
+      // Pending textures use previews on /21 and later, staying omitted until a preview or full payload arrives.
       ...(protocol >= 21
         ? { loadingPlaceholder: "preview" as const, loadingPreview: { page: 64 as const, region: 32 as const } }
         : { loadingPlaceholder: "none" as const }),
@@ -487,7 +502,7 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
       carrier: mirrorSettings.renderStreamCarrier,
       transport: globalThis.__couchCoopTunnel
         ? createTunnelRenderStreamTransport(globalThis.__couchCoopTunnel) : undefined,
-      onStatus: (status) => { if (epoch === clientEpoch && !stopped) onStatus(status); }
+      onStatus: (status) => { if (epoch === clientEpoch && !stopped) onStatus(status, clientFlipbooks); }
     };
     if (createWorker) {
       const thread = options.transport || recorder ? "main" : "worker";
@@ -500,7 +515,7 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
         receiverThread: thread,
         worker: () => new Worker(new URL("../stream-ext/streamWorker.ts", import.meta.url), { type: "module" }),
         setup,
-        init: { settings: receiverSettings(), designWidth: presentation.value[0], interactive, latProbe: !!streamProbe }
+        init: { settings: receiverSettings(), designWidth: presentation.value[0], interactive, clientFlipbooks, latProbe: !!streamProbe }
       };
       const current = props.createClient
         ? props.createClient(workerOptions) as WorkerRenderStreamClient
@@ -610,6 +625,7 @@ function detachKeyPad(silent: boolean): void {
 
 function disposeClient(): void {
   clientEpoch += 1;
+  setFlipbooksReady(false);
   firstFrameReported = false;
   detachStreamInput(true);
   detachKeyPad(true);

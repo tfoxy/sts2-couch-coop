@@ -546,9 +546,10 @@ public sealed partial class CouchCoopBrowserServer(
         var streamStaticBg = 0;
         var streamPages = new List<(bool WantsStaticBg, string? Ready)>();
         var particlePages = new List<bool>();
-        var decorPages = new List<bool>();
+        var decorPages = new List<(bool Decor, bool Flipbooks)>();
         var tweenPages = new List<bool>();
-        foreach (var connection in _connections.Values)
+        var connections = _connections.ToArray();
+        foreach (var (_, connection) in connections)
         {
             var wantsSceneStream = connection.WantsSceneStream;
             var wantsStaticBg = connection.WantsStaticBg;
@@ -558,7 +559,7 @@ public sealed partial class CouchCoopBrowserServer(
             {
                 streamPages.Add((connection.WantsStreamStaticBg, connection.StreamStaticBgReady));
                 particlePages.Add(connection.WantsStreamStaticParticles);
-                decorPages.Add(connection.WantsStreamClientDecor);
+                decorPages.Add((connection.WantsStreamClientDecor, connection.SupportsStreamClientFlipbooks));
                 tweenPages.Add(connection.WantsStreamClientTweens);
             }
             if (NeedsBgStream(wantsSceneStream, wantsStaticBg))
@@ -587,7 +588,7 @@ public sealed partial class CouchCoopBrowserServer(
         var streamHide = ComputeStreamBgHideDesired(!_generationStopped && rendererSwapHost?.RendererStatus.State == "armed", descriptorId, streamHideNeeded, streamPages);
         // Several pages can share a seat: the first source admitted for the published descriptor wins, in
         // connection-id order.
-        var stillSource = SeatStillAdmission.Select(_connections.OrderBy(pair => pair.Key).Select(pair => pair.Value)
+        var stillSource = SeatStillAdmission.Select(connections.OrderBy(pair => pair.Key).Select(pair => pair.Value)
             .Where(connection => connection.IsRenderStreamPage && connection.WantsStreamStaticBg)
             .Select(connection => connection.StreamStaticBgAdmission), published?.Id);
         _staticBgTracker?.SetStreamStillSource(stillSource?.Path, stillSource?.SourceFor);
@@ -595,11 +596,14 @@ public sealed partial class CouchCoopBrowserServer(
         _streamParticleFreezeDesired = ComputeStreamParticleFreezeDesired(
             !_generationStopped && rendererSwapHost?.RendererStatus.State == "armed", particlePages);
         CouchCoopStreamStaticParticles.SetDesired(_streamParticleFreezeDesired);
-        var armed = !_generationStopped && rendererSwapHost?.RendererStatus.State == "armed";
-        _streamDecorFreezeDesired = ComputeStreamClientDesired(armed, decorPages);
+        var rendererStatus = rendererSwapHost?.RendererStatus;
+        var armed = !_generationStopped && rendererStatus?.State == "armed";
+        var (decor, intents) = ComputeStreamClientDesired(armed, CouchCoopStreamSpineStills.IsHeadedInstance, decorPages);
+        _streamDecorFreezeDesired = decor;
+        _streamIntentsFreezeDesired = intents && rendererStatus?.Snapshot?.StreamVersion >= StreamingSeatDescriptor.FlipbooksProtocol;
         _streamClientTweensDesired = ComputeStreamTweenDesired(armed, tweenPages);
         CouchCoopStreamTweenAnnouncer.SetDesired(_streamClientTweensDesired);
-        CouchCoopStreamDecorFreeze.SetDesired(_streamDecorFreezeDesired, _streamClientTweensDesired);
+        CouchCoopStreamDecorFreeze.SetDesired(_streamDecorFreezeDesired, _streamClientTweensDesired, _streamIntentsFreezeDesired);
 
         var desired = ComputeBgSkipDesired(_streamingMirrorConnectionCount, needed);
         if (desired == _bgSkipDesired)
@@ -619,11 +623,17 @@ public sealed partial class CouchCoopBrowserServer(
             && pages.All(page => page.WantsStaticBg);
 
     private volatile bool _streamDecorFreezeDesired;
+    private volatile bool _streamIntentsFreezeDesired;
     private volatile bool _streamClientTweensDesired;
     internal bool StreamDecorFreezeDesiredForTest => _streamDecorFreezeDesired;
+    internal bool StreamIntentsFreezeDesiredForTest => _streamIntentsFreezeDesired;
     internal bool StreamClientTweensDesiredForTest => _streamClientTweensDesired;
-    internal static bool ComputeStreamClientDesired(bool armed, IReadOnlyList<bool> pages)
-        => armed && pages.Count > 0 && pages.All(wants => wants);
+    internal static (bool Decor, bool Intents) ComputeStreamClientDesired(
+        bool armed, bool isHeadedInstance, IReadOnlyList<(bool Decor, bool Flipbooks)> pages)
+    {
+        var decor = armed && pages.Count > 0 && pages.All(page => page.Decor);
+        return (decor, decor && !isHeadedInstance && pages.All(page => page.Flipbooks));
+    }
 
     internal static bool ComputeStreamTweenDesired(bool armed, IReadOnlyList<bool> pages)
         => armed && pages.Any(wants => wants);
@@ -1538,9 +1548,10 @@ public sealed partial class CouchCoopBrowserServer(
             _streamParticleFreezeDesired = false;
             CouchCoopStreamStaticParticles.SetDesired(false);
             _streamDecorFreezeDesired = false;
+            _streamIntentsFreezeDesired = false;
             _streamClientTweensDesired = false;
             CouchCoopStreamTweenAnnouncer.SetDesired(false);
-            CouchCoopStreamDecorFreeze.SetDesired(false, false);
+            CouchCoopStreamDecorFreeze.SetDesired(false, false, false);
             _rendererSubscription?.Dispose();
             _rendererSubscription = null;
             if (_decorSubscribed) CouchCoopStreamDecorFreeze.Changed -= OnStreamDecorChanged;

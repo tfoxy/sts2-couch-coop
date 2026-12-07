@@ -164,6 +164,7 @@ export interface MirrorSettingsPayload {
   streamFreezeSpinesDefault?: boolean;
   streamClientDecor?: boolean;
   streamClientTweens?: boolean;
+  streamClientFlipbooks?: boolean;
   // The seat's current static-background descriptor URL, only after the HOST still loads. Empty retracts it;
   // absent leaves the connection's vote unchanged. Separate from the node mirror's staticBg walk-skip vote.
   streamStaticBgReady?: string;
@@ -879,7 +880,8 @@ export function connectMirrorClient(options: {
     // Connection capabilities remain available while the shared host is private.
     if (!client.hostAccess.allowed) {
       payload = Object.fromEntries(Object.entries(payload).filter(([key]) =>
-        key === "staticBg" || key === "streamStaticBg" || key === "streamStaticBgSource" || key === "streamStaticBgSourceFor" || key === "trailDrive" || key === "tweenReplay"));
+        key === "staticBg" || key === "streamStaticBg" || key === "streamStaticBgSource" || key === "streamStaticBgSourceFor"
+        || key === "streamClientFlipbooks" || key === "trailDrive" || key === "tweenReplay"));
       if (Object.keys(payload).length === 0) return;
     }
     settingsSequence += 1;
