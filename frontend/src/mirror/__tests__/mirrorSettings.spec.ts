@@ -392,6 +392,18 @@ describe("createMirrorSettings — URL overrides", () => {
     expect(build(quality(), "", fakeStorage({ streamReceiverWorker: "true" })).streamReceiverWorker).toBe(false);
   });
 
+  it("keeps low-latency drawing off by default and applies URL overrides without saving them", () => {
+    const storage = fakeStorage();
+    expect(build(quality(), "", storage).streamLowLatencyCanvas).toBe(false);
+    expect(build(quality(), "?lowLatencyCanvas=1", storage).streamLowLatencyCanvas).toBe(true);
+    expect(storage.raw()).toBeNull();
+    persistMirrorSetting("streamLowLatencyCanvas", true, storage);
+    expect(build(quality(), "", storage).streamLowLatencyCanvas).toBe(true);
+    expect(build(quality(), "?lowLatencyCanvas=0", storage).streamLowLatencyCanvas).toBe(false);
+    expect(readStoredMirrorSettings(storage)).toEqual({ streamLowLatencyCanvas: true });
+    expect(build(quality(), "", fakeStorage({ streamLowLatencyCanvas: "true" })).streamLowLatencyCanvas).toBe(false);
+  });
+
   it("seeds the static background ON unless the URL says ?staticBg=off", () => {
     expect(build(quality(), "").staticBgEnabled).toBe(true);
     expect(build(quality(), "?staticBg=on").staticBgEnabled).toBe(true);

@@ -177,6 +177,8 @@
   "settings.streamClientTweens": "Ara değerlemeli hareketleri tarayıcıda yumuşat",
   "settings.streamReceiverWorker": "Yayını arka plan iş parçacığında işle (Beta)",
   "settings.help.streamReceiverWorker": "Tarayıcı destekliyorsa yayını ayrı bir iş parçacığında işler. Bu ayarı değiştirmek yayını yeniden bağlar.",
+  "settings.streamLowLatencyCanvas": "Düşük gecikmeli çizim (Beta)",
+  "settings.help.streamLowLatencyCanvas": "Dokunmalara verilen tepki bazı cihazlarda daha erken, bazılarında daha geç görünebilir. Bu ayarı değiştirmek yayını yeniden bağlar.",
   "settings.help.streamClientDecor": "Tarayıcı, enerji küresinin halkalarını ve mum alevlerini kendi saatine göre canlandırır. Bu nedenle oyunla kare kare eşleşmeyebilirler. Bu oyuncuyu izleyen tüm sayfalarda bu ayar etkinleştirilmelidir.",
   "settings.help.streamClientTweens": "Tarayıcıda yalnızca ara değerlemeli hareketleri yumuşatır, her animasyonu değil. Oynatma, oyunla kare kare eşleşmeyebilir.",
   "settings.help.streamFreezeSpines": "Her karakter animasyonunu tek bir temsili poz olarak gösterir. Hem sunucunun hem de telefonunuzun yükünü azaltır. İzlediğiniz oyun bir televizyonda veya monitörde de gösteriliyorsa bu ayar varsayılan olarak kapalıdır. Ayarı açarsanız karakter animasyonları o ekranda da donar.",

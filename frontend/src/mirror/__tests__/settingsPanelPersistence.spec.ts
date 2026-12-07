@@ -1,6 +1,7 @@
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { en } from "@/i18n/messages";
 import SettingsPanel from "@/mirror/SettingsPanel.vue";
 import {
   clearStoredMirrorSettings,
@@ -246,29 +247,34 @@ describe("SettingsPanel — saving a viewer's choices", () => {
     wrapper.unmount();
   });
 
-  it("offers the receiver worker only for the stream and saves each toggle", async () => {
+  it.each([
+    { key: "streamReceiverWorker", testId: "mirror-stream-receiver-worker" },
+    { key: "streamLowLatencyCanvas", testId: "mirror-stream-low-latency-canvas" }
+  ] as const)("offers $key only for the stream and saves each toggle", async ({ key, testId }) => {
     const previousRenderer = mirrorSettings.runtimeRenderer;
-    const previousWorker = mirrorSettings.streamReceiverWorker;
+    const previousValue = mirrorSettings[key];
     mirrorSettings.runtimeRenderer = "mirror";
-    mirrorSettings.streamReceiverWorker = false;
+    mirrorSettings[key] = false;
     const wrapper = mountPanel();
-    const row = '[data-testid="mirror-stream-receiver-worker"]';
+    const row = `[data-testid="${testId}"]`;
     try {
       expect(wrapper.find(row).exists()).toBe(false);
       mirrorSettings.runtimeRenderer = "stream";
       await wrapper.vm.$nextTick();
       const checkbox = wrapper.get<HTMLInputElement>(row);
       expect(checkbox.element.checked).toBe(false);
+      await wrapper.get(`[data-testid="mirror-help-${key}"]`).trigger("click");
+      expect(wrapper.get(`[data-testid="mirror-help-bubble-${key}"]`).text()).toBe(en[`settings.help.${key}`]);
       await checkbox.setValue(true);
-      expect(mirrorSettings.streamReceiverWorker).toBe(true);
-      expect(saved()).toEqual({ streamReceiverWorker: true });
-      expect(serverSettingsPayload(mirrorSettings)).not.toHaveProperty("streamReceiverWorker");
+      expect(mirrorSettings[key]).toBe(true);
+      expect(saved()).toEqual({ [key]: true });
+      expect(serverSettingsPayload(mirrorSettings)).not.toHaveProperty(key);
       await checkbox.setValue(false);
-      expect(saved()).toEqual({ streamReceiverWorker: false });
+      expect(saved()).toEqual({ [key]: false });
     } finally {
       wrapper.unmount();
       mirrorSettings.runtimeRenderer = previousRenderer;
-      mirrorSettings.streamReceiverWorker = previousWorker;
+      mirrorSettings[key] = previousValue;
     }
   });
 

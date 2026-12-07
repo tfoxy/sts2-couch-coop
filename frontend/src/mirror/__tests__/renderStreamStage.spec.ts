@@ -145,6 +145,7 @@ beforeEach(() => {
   mirrorSettings.streamParticleMode = "dynamic";
   mirrorSettings.streamClientTweens = false;
   mirrorSettings.streamReceiverWorker = false;
+  mirrorSettings.streamLowLatencyCanvas = false;
   mirrorSettings.raiseHandCards = false;
   mirrorSettings.uiScaling = false;
   mirrorSettings.raiseHeldCard = false;
@@ -675,6 +676,34 @@ describe("RenderStreamStage", () => {
       expect(split).not.toHaveBeenCalled();
       expect(stage().attributes("data-receiver-thread")).toBe("main");
       expect(wrapper!.get("canvas").attributes()).toMatchObject({ width: "1920", height: "1080" });
+    });
+
+    it.each(["main", "worker"])("remounts the %s receiver on a fresh canvas when low-latency drawing changes", async (thread) => {
+      const plain = vi.spyOn(scenewire, "createRenderStreamClient").mockImplementation(createClient);
+      const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient").mockImplementation(createWorkerClient);
+      mirrorSettings.streamReceiverWorker = thread === "worker";
+      mountStage({ createClient: undefined });
+      await flushPromises();
+
+      const factory = thread === "worker" ? split : plain;
+      expect(factory).toHaveBeenCalledOnce();
+      expect(thread === "worker" ? plain : split).not.toHaveBeenCalled();
+      const first = clients[0];
+      const canvas = wrapper!.get("canvas").element;
+      expect(first.options.canvas).toBe(canvas);
+      expect(first.options.lowLatencyCanvas).toBe(false);
+      expect(stage().attributes("data-low-latency-canvas")).toBe("off");
+
+      mirrorSettings.streamLowLatencyCanvas = true;
+      await flushPromises();
+
+      expect(factory).toHaveBeenCalledTimes(2);
+      expect(first.disposed).toBe(true);
+      const newCanvas = wrapper!.get("canvas").element;
+      expect(newCanvas).not.toBe(canvas);
+      expect(clients[1].options.canvas).toBe(newCanvas);
+      expect(clients[1].options.lowLatencyCanvas).toBe(true);
+      expect(stage().attributes("data-low-latency-canvas")).toBe("on");
     });
 
     it("keeps client cards on the plain client when the worker is enabled", async () => {

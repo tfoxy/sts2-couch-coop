@@ -253,6 +253,7 @@ export interface MirrorSettings {
   streamClientDecor: boolean;
   streamClientTweens: boolean;
   streamReceiverWorker: boolean;
+  streamLowLatencyCanvas: boolean;
   /** Effective capture state, adopted on every seat session; never a saved vote. */
   streamDecorFrozen: boolean;
   // CLIENT render (browser-only) — THE QUALITY ROW (see QualityChoice). `auto` (the default) leaves this device to
@@ -448,6 +449,7 @@ export type PersistedSettingKey =
   | "streamClientDecor"
   | "streamClientTweens"
   | "streamReceiverWorker"
+  | "streamLowLatencyCanvas"
   | "safeAreaPaddingEnabled"
   | "stretchEnabled"
   | "raiseHeldCard"
@@ -483,6 +485,7 @@ export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
   "streamClientDecor",
   "streamClientTweens",
   "streamReceiverWorker",
+  "streamLowLatencyCanvas",
   "safeAreaPaddingEnabled",
   "stretchEnabled",
   "raiseHeldCard",
@@ -617,6 +620,7 @@ const STORED_VALIDATORS: { [K in PersistedSettingKey]: (raw: unknown) => MirrorS
   streamClientDecor: boolValue,
   streamClientTweens: boolValue,
   streamReceiverWorker: boolValue,
+  streamLowLatencyCanvas: boolValue,
   safeAreaPaddingEnabled: boolValue,
   stretchEnabled: boolValue,
   raiseHeldCard: boolValue,
@@ -1004,6 +1008,8 @@ export function createMirrorSettings(
     streamClientTweens: saved.streamClientTweens ?? true,
     streamReceiverWorker: params.get("receiverWorker") === "0" ? false
       : urlOnOffFlag(params, "receiverWorker") ?? saved.streamReceiverWorker ?? false,
+    streamLowLatencyCanvas: params.get("lowLatencyCanvas") === "0" ? false
+      : urlOnOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas ?? false,
     streamDecorFrozen: false,
     effectModePinned: false,
     safeAreaPaddingEnabled: saved.safeAreaPaddingEnabled ?? isIphonePlatform(userAgent),

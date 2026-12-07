@@ -177,6 +177,8 @@
   "settings.streamClientTweens": "Suavizar movimientos interpolados en el navegador",
   "settings.streamReceiverWorker": "Procesar la transmisión en segundo plano (beta)",
   "settings.help.streamReceiverWorker": "Procesa la transmisión en un hilo aparte si el navegador lo admite. Al cambiar esta opción, se vuelve a conectar la transmisión.",
+  "settings.streamLowLatencyCanvas": "Renderizado de baja latencia (beta)",
+  "settings.help.streamLowLatencyCanvas": "La respuesta a los toques puede aparecer antes en algunos dispositivos y después en otros. Al cambiar esta opción, se vuelve a conectar la transmisión.",
   "settings.help.streamClientDecor": "El navegador anima los anillos del orbe de energía y las llamas de las velas con su propio reloj. Es posible que no coincidan con el juego fotograma a fotograma. Todas las páginas que estén viendo esta plaza deben activar este ajuste.",
   "settings.help.streamClientTweens": "Suaviza solo los movimientos interpolados en el navegador, no todas las animaciones. La reproducción puede no coincidir fotograma a fotograma con el juego.",
   "settings.help.streamFreezeSpines": "Muestra cada animación de personaje en una sola pose representativa. Reduce la carga del anfitrión y de tu móvil. Esta opción está desactivada de forma predeterminada si el juego que estás viendo también se muestra en un televisor o monitor. Si la activas, las animaciones de los personajes también se congelan en esa pantalla.",

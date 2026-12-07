@@ -366,10 +366,10 @@ function useWorkerClient(): boolean {
   return mirrorSettings.streamReceiverWorker && !clientCardsAck;
 }
 
-// Presentation/input changes refresh extensions; tween changes need a fresh hello.
+// Presentation/input changes refresh extensions; tweens need a fresh hello and context attributes a fresh canvas.
 function extensionsKey(): string {
   return [presentation.value.join("x"), props.presentationEpoch, props.sendInput !== undefined,
-    mirrorSettings.streamClientTweens, useWorkerClient()].join("|");
+    mirrorSettings.streamClientTweens, useWorkerClient(), mirrorSettings.streamLowLatencyCanvas].join("|");
 }
 
 function mountClient(): void {
@@ -456,6 +456,7 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
     const options: RenderStreamClientOptions = {
       canvas,
       core: props.core,
+      lowLatencyCanvas: mirrorSettings.streamLowLatencyCanvas,
       // Seats keep /18 and later with or without client tweens; /17 opts out through /16.
       endpoint: { ...props.endpoint, protocol },
       ...(recorder ? { recorder } : {}),
@@ -808,6 +809,7 @@ defineExpose({
     data-testid="render-stream-stage"
     :data-stream-phase="phase"
     :data-receiver-thread="receiverThread"
+    :data-low-latency-canvas="mirrorSettings.streamLowLatencyCanvas ? 'on' : 'off'"
     :data-stream-carrier="carrier ?? undefined"
     :data-stream-pacing="pacing ?? undefined"
     :data-stream-pacing-fallback="pacingFallback"

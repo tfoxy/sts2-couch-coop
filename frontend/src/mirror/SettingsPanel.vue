@@ -232,6 +232,7 @@ function qualityLabel(choice: QualityChoice): string {
 // The render rows the Rust canvas (and the new renderer) force: the effective value is shown, a write is refused.
 const renderBlocked = computed(() => canvasActive.value || streamActive.value);
 const streamReceiverWorker = bind("streamReceiverWorker");
+const streamLowLatencyCanvas = bind("streamLowLatencyCanvas");
 const streamPacing = computed<StreamPacing>({
   get: () => settings.streamPacing,
   set: (value) => {
@@ -422,6 +423,7 @@ type HelpId =
   | "repro"
   | "streamPacing"
   | "streamReceiverWorker"
+  | "streamLowLatencyCanvas"
   | "refreshRate"
   | "tweenReplay"
   | "freezeParticles"
@@ -446,6 +448,7 @@ const HELP_KEYS: Record<HelpId, import("@/i18n").MessageKey> = {
   uiScaling: "settings.help.uiScaling", backstop: "settings.help.backstop", repro: "settings.help.repro",
   streamPacing: "settings.help.streamPacing",
   streamReceiverWorker: "settings.help.streamReceiverWorker",
+  streamLowLatencyCanvas: "settings.help.streamLowLatencyCanvas",
   streamStaticBgMode: "settings.help.streamStaticBgMode",
   refreshRate: "settings.help.refreshRate", tweenReplay: "settings.help.tweenReplay",
   freezeParticles: "settings.help.freezeParticles", freezeSpines: "settings.help.freezeSpines",
@@ -715,6 +718,13 @@ onBeforeUnmount(() => setHelpListeners(false));
             <span>{{ t('settings.streamReceiverWorker') }}</span>
           </label>
           <SettingsHelpTip v-bind="help('streamReceiverWorker', t('settings.streamReceiverWorker'))" />
+        </div>
+        <div v-if="streamActive" class="settings-item">
+          <label class="settings-row">
+            <input type="checkbox" v-model="streamLowLatencyCanvas" data-testid="mirror-stream-low-latency-canvas" />
+            <span>{{ t('settings.streamLowLatencyCanvas') }}</span>
+          </label>
+          <SettingsHelpTip v-bind="help('streamLowLatencyCanvas', t('settings.streamLowLatencyCanvas'))" />
         </div>
         <div v-if="streamActive" class="settings-item">
           <label class="settings-row settings-row-select">
