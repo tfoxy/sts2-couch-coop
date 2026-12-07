@@ -1447,6 +1447,11 @@ describe("RenderStreamStage", () => {
         const before = clients.length;
         mountStage();
         expect(clients[before].options).toMatchObject({ lowLatencyGate: false, measureGpuLag: true });
+        wrapper!.unmount();
+        window.history.replaceState(null, "", "?lowLatencyGate=1");
+        const third = clients.length;
+        mountStage();
+        expect(clients[third].options).toMatchObject({ lowLatencyGate: true });
       } finally {
         window.history.replaceState(null, "", "/");
       }

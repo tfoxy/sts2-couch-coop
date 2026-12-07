@@ -586,13 +586,15 @@ function noteLocalInput(): void {
 }
 
 // QA-only URL switches for low-latency drawing measurements, never saved and absent from the panel:
-// `?lowLatencyGate=0` turns the client's GPU-fence draw gate off; `?measureGpuLag=1` reports per-draw GPU lag
-// on a normal canvas too, so both modes can be compared on the same frames.
+// `?lowLatencyGate=1|0` turns the client's GPU-fence draw gate on or off (the client's default is off);
+// `?measureGpuLag=1` reports per-draw GPU lag on a normal canvas too, so both modes can be compared on the same
+// frames.
 function lowLatencyQaOptions(): Pick<RenderStreamClientOptions, "lowLatencyGate" | "measureGpuLag"> {
   try {
     const params = new URLSearchParams(window.location.search);
+    const gate = params.get("lowLatencyGate");
     return {
-      ...(params.get("lowLatencyGate") === "0" ? { lowLatencyGate: false } : {}),
+      ...(gate === "0" || gate === "1" ? { lowLatencyGate: gate === "1" } : {}),
       ...(params.get("measureGpuLag") === "1" ? { measureGpuLag: true } : {})
     };
   } catch {
