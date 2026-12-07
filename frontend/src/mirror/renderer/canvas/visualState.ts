@@ -31,7 +31,7 @@ import { designAabbOf, type ViewScaleEnv } from "@/mirror/viewScaleLayout";
 import { viewScaleSharedEnv } from "@/mirror/renderer/staticBackgroundPolicy";
 import { resolveSceneInfo } from "@/mirror/renderer/sceneIdentity";
 import { intentFrameIndex } from "@/mirror/renderer/intentPolicy";
-import { tipScaleOn } from "@/mirror/renderer/sharedFeatureFlags";
+import { uiScalingEnabled } from "@/mirror/uiScaling";
 import { type MirrorNode, type MirrorState } from "@/mirror/sceneTree";
 import { matrix6Equal } from "@/mirror/canvas/matrixLerp";
 import { placementBox } from "@/mirror/nodeStyles";
@@ -401,7 +401,7 @@ export function createCanvasVisualState(
   );
 
   const tipScaleEnv: CanvasTipScaleEnv = {
-    enabled: () => tipScaleOn(),
+    enabled: () => uiScalingEnabled(),
     hitTestAt: (x, y, exclude) => {
       let hit: string | null = null;
       for (const entry of ports.hitEntries()) {

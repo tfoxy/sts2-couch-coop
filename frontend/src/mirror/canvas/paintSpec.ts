@@ -465,13 +465,13 @@ export function intersectOverlayClip(
  * — a placement matrix applied to the box's four corners — so they share `placedAabb` rather than restating it.
  * Returns false when the node has no placeable box, which is the "no extent to compare" answer both callers want.
  */
-export function placedBoxAabbInto(input: NodePaintInput, out: Float64Array, at: number, global: Affine = input.global): boolean {
+export function placedBoxAabbInto(input: NodePaintInput, out: Float64Array, at: number): boolean {
   const lr = placementBox(input.node);
   if (!lr) {
     return false;
   }
   const w = input.renderWidthOverride && input.renderWidthOverride > 0 ? input.renderWidthOverride : lr.width;
-  const box = placedAabb(nodeMatrix(global, lr), w, lr.height);
+  const box = placedAabb(nodeMatrix(input.global, lr), w, lr.height);
   out[at] = box.minX;
   out[at + 1] = box.minY;
   out[at + 2] = box.maxX;
@@ -1423,17 +1423,6 @@ export function fxHostIsLive(node: MirrorNode, kind: OverlayKind, nodes?: Map<st
   }
   const binding = nodeShaderAttributes(node, nodes);
   return binding !== null && binding.attributes[SHADER_DORMANT_ATTR] === undefined;
-}
-
-/**
- * A strict stage may claim a shader record without a command only when gsw's
- * own dormant binding proves it produces no pixels. This deliberately does
- * not generalize a declined/unsupported host into a no-op.
- */
-export function fxHostIsProvablySilent(node: MirrorNode, kind: OverlayKind, nodes?: Map<string, MirrorNode>): boolean {
-  if (kind !== "shader") return false;
-  const binding = nodeShaderAttributes(node, nodes);
-  return binding !== null && binding.attributes[SHADER_DORMANT_ATTR] !== undefined;
 }
 
 /**

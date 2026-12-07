@@ -253,69 +253,6 @@ const INNER_PROFILE: TrailProfile = {
   bands: INNER_BANDS,
 };
 
-// ---- merged profile for the surface diet's `single` rung -------------------------------------------------------
-//
-// WHAT "SINGLE" IS. Every comet is TWO strokes, and each of them is hosted in an element carrying
-// `mix-blend-mode: plus-lighter` — so each is its own compositor render surface, sized to the arc it paints. The
-// A phone bench pinned the per-frame compositing of those surfaces (AREA × COUNT) as the largest single cause of
-// 3+-card flight lag, and pinned equally firmly that the paint-rate, band and point diets do NOT touch it: they
-// make each surface cheaper to FILL, and the phone is not paying for the fill. The only lever that moves the term
-// is fewer or smaller surfaces. `single` takes the count: ONE stroke is drawn, carrying the light both of them
-// used to carry, and the other's host is left blank (a 1×1-content surface ≈ free).
-//
-// WHERE THE NUMBERS COME FROM. Fit at t = 0.92 — the HEAD end. Both tapers put their bulge there and both alpha
-// ramps are at their plateau by then, so one cross-section stands in for the whole stretch that reads as "the
-// comet". Fitting mid-trail would be wrong in a way that is easy to miss: the inner ramp is still ~0.05 at t=0.5,
-// so a mid-trail fit would decide the inner trail contributes almost nothing and merge to something very close to
-// the outer alone.
-//
-// At that section the inner's half-width is ≈ 2/3 of the outer's (29.8px against 45.3px), so the inner staircase's
-// three steps — 1, 2/3, 1/3 of ITS half-width — land at 2/3, 4/9 and 2/9 of the OUTER's. Summing the two additive
-// fields ring by ring in outer cross-coordinates (outer × its 0.752941 default_color, inner × 1) gives, from the
-// centre line out: 1.574 / 1.316 / 1.065 / 0.420 / 0.076.
-//
-// Those first three are SATURATED to 1.0, and that is the load-bearing step. Two plus-lighter surfaces can pile a
-// combined field past white; ONE element cannot — `fill-opacity` is capped at 1 — and the display clamps either
-// way, so what the eye is shown by the pair is already the clamped field. Merging to the clamped field matches
-// what is on screen, not what the arithmetic says.
-//
-// Area-matching the clamped field onto this profile's own three rings (boundaries at 1/3 and 2/3, weighting each
-// sub-ring by its width) gives cumulative targets 0.076 / 0.613 / 1.0, i.e. per-band ADDS of 0.076 / 0.537 /
-// 0.387 — which, divided by the outer's baseAlpha so they can ride the outer's `default_color` unchanged, are the
-// 0.101 / 0.713 / 0.514 below.
-//
-// KNOWN APPROXIMATION. The merged stroke samples the OUTER alpha ramp, which starts at t=0, while the inner's
-// starts at t=0.261. Mid-trail the merge is therefore slightly TOO BRIGHT — it lights the inner's contribution
-// over a stretch where the real inner trail has not started yet. The RMSE harness is the judge of whether that
-// reads; if it does, the retreat knob is lowering the 0.713 / 0.514 (the two bands the inner dominates), never
-// touching the stops.
-//
-// THREE BANDS ON PURPOSE. `acquireTrailScaffold`'s pool is keyed on `paths.length === bandCount`, so a profile
-// with a different band count would miss the pool on every acquire and rebuild ~10 elements per stroke — paying
-// in element churn exactly where the diet is trying to save.
-//
-// THE OUTER STOPS, UNCHANGED, ON PURPOSE. The OUTER↔MERGED swap then rewrites no gradient stop at all: the arm
-// edge is popless (the along-length ramp is bit-identical across it) and the swap is safe under the mass diet's
-// stop freeze, which stops re-syncing the ramp after a stroke's first paint and would otherwise pin whichever
-// ramp happened to be in force when the stroke was born.
-const MERGED_BANDS: readonly TrailBand[] = [
-  { width: 1, alpha: 0.101 },
-  { width: 2 / 3, alpha: 0.713 },
-  { width: 1 / 3, alpha: 0.514 },
-];
-
-const MERGED_PROFILE: TrailProfile = {
-  width: 96,
-  baseAlpha: 0.752941,
-  widthCurve: OUTER_WIDTH_CURVE,
-  alphaStops: OUTER_ALPHA_STOPS,
-  bands: MERGED_BANDS,
-};
-
-export function mergedTrailProfile(): TrailProfile {
-  return MERGED_PROFILE;
-}
-
 // The two profiles are keyed by NODE NAME because the five per-character trail scenes are byte-identical in
 // everything this module needs (same curves, same gradients, same widths) and differ ONLY in `modulate` and the
 // texture — and `modulate` already streams. An unrecognised name falls back to the outer (wider, softer) profile

@@ -265,7 +265,7 @@ function reproWebSocketInit(config) {
   }
 
   // PURE PORT-BASED ROUTING — the only thing that tells the host and seat sockets apart.
-  // `buildHeadlessMirrorWebSocketUrl` (mirrorClient.ts) reuses the SAME origin and `/ws` path for a seat
+  // `buildSeatMirrorWebSocketUrl` (mirrorClient.ts), given a port, reuses the SAME origin and `/ws` path for a seat
   // reconnect and only changes the port, so a seat replay's second `new WebSocket(...)` call lands here with a
   // URL that differs from the first ONLY in its port. Deliberately duplicated (not imported) from
   // scripts/lib/repro-replay.mjs's `classifySeatSocketUrl` — this whole function is serialized into the page by

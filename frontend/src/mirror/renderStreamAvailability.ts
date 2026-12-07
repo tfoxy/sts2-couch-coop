@@ -309,11 +309,6 @@ export function seatRendererRequest(
     && !inputs.coreLoadFailed && inputs.webgl2 && reachable && inputs.qaEndpoint === null ? "stream" : undefined;
 }
 
-/** `seatRendererRequest` for this page, now. */
-export function currentSeatRendererRequest(settings: MirrorSettings = mirrorSettings): "stream" | undefined {
-  return currentSeatRendererRequestFor(settings.renderer, settings);
-}
-
 /** Check a renderer against this page's capabilities. Host watch intent speculates about self-capture before
  * admission advertises it; the server ignores that hint when it has no self-capture. */
 export function currentSeatRendererRequestFor(renderer: MirrorSettings["renderer"],

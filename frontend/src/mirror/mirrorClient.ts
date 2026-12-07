@@ -1336,17 +1336,6 @@ export function buildSeatMirrorWebSocketUrl(
   return wsUrl.toString();
 }
 
-// Keep the public direct-port builder for callers and tests that still select the legacy route.
-export function buildHeadlessMirrorWebSocketUrl(
-  port: number,
-  sourceLocation: Pick<Location, "href" | "protocol"> = window.location,
-  staticBg = false,
-  trailDrive = false,
-  visit: string | null = readVisitId()
-): string {
-  return buildSeatMirrorWebSocketUrl(port, sourceLocation, staticBg, trailDrive, visit);
-}
-
 /** Host-authoritative endpoints for the optional seat audio engine. */
 export function buildAudioRenderWebSocketUrl(pageHref: string = window.location.href): string {
   return hostWsUrl("/audio", pageHref);

@@ -8,14 +8,7 @@ const FRONTEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..
 const MIRROR_ROOT = join(FRONTEND_ROOT, "src/mirror");
 const CANVAS_ROOT = join(MIRROR_ROOT, "canvas");
 const CANVAS_RENDERER_ROOT = join(MIRROR_ROOT, "renderer/canvas");
-const FACADE_PATH = join(CANVAS_ROOT, "canvasRenderer.ts");
 const COMPOSER_PATH = join(CANVAS_RENDERER_ROOT, "createCanvasMirrorRenderer.ts");
-
-const EXPECTED_FACADE_EXPORTS = [
-  "CANVAS_STAGE_CLASS",
-  "CanvasBackendUnavailable",
-  "createCanvasMirrorRenderer",
-] as const;
 
 function sourceFile(path: string): ts.SourceFile {
   return ts.createSourceFile(
@@ -25,17 +18,6 @@ function sourceFile(path: string): ts.SourceFile {
     true,
     ts.ScriptKind.TS,
   );
-}
-
-function namedExports(source: ts.SourceFile): string[] {
-  const names: string[] = [];
-  for (const statement of source.statements) {
-    if (!ts.isExportDeclaration(statement) || !statement.exportClause || !ts.isNamedExports(statement.exportClause)) {
-      continue;
-    }
-    names.push(...statement.exportClause.elements.map((specifier) => specifier.name.text));
-  }
-  return names.sort();
 }
 
 function exportedTopLevelNames(source: ts.SourceFile): string[] {
@@ -189,50 +171,18 @@ function cyclesIn(graph: Map<string, string[]>): string[][] {
   return cycles;
 }
 
-describe("canvasRenderer compatibility facade architecture", () => {
-  it("freezes its four explicit named reexports", () => {
-    const names = namedExports(sourceFile(FACADE_PATH));
-    expect(new Set(EXPECTED_FACADE_EXPORTS).size).toBe(EXPECTED_FACADE_EXPORTS.length);
-    expect(new Set(names).size).toBe(names.length);
-    expect(names).toEqual(EXPECTED_FACADE_EXPORTS);
-  });
-
-  it("is a compact export-only facade", () => {
-    const text = readFileSync(FACADE_PATH, "utf8");
-    const source = sourceFile(FACADE_PATH);
-    expect(text.split(/\r?\n/).filter((line) => line.trim()).length).toBeLessThanOrEqual(8);
-    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(1024);
-    for (const statement of source.statements) {
-      expect(ts.isExportDeclaration(statement)).toBe(true);
-      if (!ts.isExportDeclaration(statement)) continue;
-      expect(statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)).toBe(true);
-      expect(statement.exportClause && ts.isNamedExports(statement.exportClause)).toBe(true);
-    }
-  });
-
-  it("keeps the composer one-way and does not re-export facade symbols", () => {
+describe("canvas renderer module architecture", () => {
+  it("keeps the composer to its one export and within its size budget", () => {
     const composer = sourceFile(COMPOSER_PATH);
     const text = readFileSync(COMPOSER_PATH, "utf8");
     expect(exportedTopLevelNames(composer)).toEqual(["createCanvasMirrorRenderer"]);
     expect(text.split(/\r?\n/).filter((line) => line.trim()).length).toBeLessThanOrEqual(800);
     expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(96 * 1024);
-    const facadeReferences = moduleSpecifiers(composer).filter(
-      (specifier) => resolveModule(COMPOSER_PATH, specifier) === FACADE_PATH,
-    );
-    expect(facadeReferences).toEqual([]);
   });
 
-  it("has no facade back-imports or cycles across canvas primitives and orchestration", () => {
+  it("has no cycles across canvas primitives and orchestration", () => {
     const files = canvasModuleFiles();
-    const implementations = files.filter((path) => path !== FACADE_PATH);
-    const facadeReferences = implementations.flatMap((path) =>
-      moduleSpecifiers(sourceFile(path))
-        .filter((specifier) => resolveModule(path, specifier) === FACADE_PATH)
-        .map((specifier) => relative(MIRROR_ROOT, path) + " -> " + specifier),
-    );
-    expect(files).toContain(FACADE_PATH);
     expect(files).toContain(COMPOSER_PATH);
-    expect(facadeReferences).toEqual([]);
     expect(cyclesIn(dependencyGraph(files))).toEqual([]);
   });
 });

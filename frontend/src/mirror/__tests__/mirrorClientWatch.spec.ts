@@ -4,7 +4,6 @@ import {
   buildSeatMirrorWebSocketUrl,
   buildAudioSeatWebSocketUrl,
   buildAudioRenderWebSocketUrl,
-  buildHeadlessMirrorWebSocketUrl,
   buildMirrorWebSocketUrl,
   connectMirrorClient
 } from "@/mirror/mirrorClient";
@@ -270,15 +269,15 @@ describe("buildMirrorWebSocketUrl", () => {
   });
 });
 
-describe("buildHeadlessMirrorWebSocketUrl", () => {
+describe("buildSeatMirrorWebSocketUrl with a direct port", () => {
   // The redirected connection carries the same complete selector set.
   it("mints the same complete selector set for a redirected client", () => {
-    const base = buildHeadlessMirrorWebSocketUrl(13347, { href: "http://host:13337/", protocol: "http:" });
+    const base = buildSeatMirrorWebSocketUrl(13347, { href: "http://host:13337/", protocol: "http:" });
     const parsed = new URL(base);
     expect(parsed.searchParams.get("rendererPage")).toMatch(/^[0-9a-f]{32}$/);
     parsed.searchParams.delete("rendererPage");
     expect(parsed.toString()).toBe("ws://host:13347/ws?watch=1&staticBg=0&cardFlight=1&handTween=1&trailDrive=0");
-    const on = buildHeadlessMirrorWebSocketUrl(13347, { href: "http://host:13337/", protocol: "http:" }, true);
+    const on = buildSeatMirrorWebSocketUrl(13347, { href: "http://host:13337/", protocol: "http:" }, true);
     expect(new URL(on).searchParams.get("staticBg")).toBe("1");
     expect(new URL(on).port).toBe("13347");
   });
@@ -286,9 +285,9 @@ describe("buildHeadlessMirrorWebSocketUrl", () => {
   // The redirected producer receives the declaration on its own socket.
   it("carries canonical trailDrive values onto the redirected socket", () => {
     const location = { href: "http://host:13337/", protocol: "http:" };
-    expect(new URL(buildHeadlessMirrorWebSocketUrl(13347, location, true, true)).searchParams.get("trailDrive"))
+    expect(new URL(buildSeatMirrorWebSocketUrl(13347, location, true, true)).searchParams.get("trailDrive"))
       .toBe("1");
-    const off = new URL(buildHeadlessMirrorWebSocketUrl(13347, location, false, false));
+    const off = new URL(buildSeatMirrorWebSocketUrl(13347, location, false, false));
     expect(off.searchParams.get("trailDrive")).toBe("0");
     expect(off.searchParams.get("rendererPage")).toMatch(/^[0-9a-f]{32}$/);
   });

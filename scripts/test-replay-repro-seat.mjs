@@ -12,7 +12,7 @@ import { buildSeatHostSession, classifySeatSocketUrl, partitionInboundBySock } f
 
 // ---------------------------------------------------------------------------------------------------------
 // classifySeatSocketUrl — the ONLY thing that tells the host and seat fake sockets apart (same origin, same
-// `/ws` path; buildHeadlessMirrorWebSocketUrl only changes the port — mirrorClient.ts).
+// `/ws` path; buildSeatMirrorWebSocketUrl with a port only changes it — mirrorClient.ts).
 // ---------------------------------------------------------------------------------------------------------
 
 assert.equal(classifySeatSocketUrl("ws://127.0.0.1:5312/ws?watch=1", 44199), "host");

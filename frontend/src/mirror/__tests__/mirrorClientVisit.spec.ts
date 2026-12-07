@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { buildAudioSeatWebSocketUrl, buildHeadlessMirrorWebSocketUrl, buildSeatMirrorWebSocketUrl, connectMirrorClient } from "@/mirror/mirrorClient";
+import { buildAudioSeatWebSocketUrl, buildSeatMirrorWebSocketUrl, connectMirrorClient } from "@/mirror/mirrorClient";
 import { resetVisitIdCache, VISIT_META_NAME } from "@/join/visitId";
 
 // PROMOTION, NOT GHOSTS. The host records the `GET /` that served this page under a visit id it embedded in
@@ -91,7 +91,7 @@ describe("visit id on the wire", () => {
 
   it("carries the visit id to the seat on its socket URL", () => {
     embedVisit(VISIT);
-    const url = new URL(buildHeadlessMirrorWebSocketUrl(13347, location, false, false));
+    const url = new URL(buildSeatMirrorWebSocketUrl(13347, location, false, false));
     expect(url.searchParams.get("visit")).toBe(VISIT);
     // …and the rest of the connect contract is untouched.
     expect(url.searchParams.get("watch")).toBe("1");
@@ -127,8 +127,8 @@ describe("visit id on the wire", () => {
   });
 
   it("omits only the diagnostic visit when none is supplied", () => {
-    const implicit = new URL(buildHeadlessMirrorWebSocketUrl(13347, location, false, false));
-    const explicit = new URL(buildHeadlessMirrorWebSocketUrl(13347, location, false, false, null));
+    const implicit = new URL(buildSeatMirrorWebSocketUrl(13347, location, false, false));
+    const explicit = new URL(buildSeatMirrorWebSocketUrl(13347, location, false, false, null));
     expect(implicit.toString()).toBe(explicit.toString());
     expect(implicit.searchParams.has("visit")).toBe(false);
     expect(implicit.searchParams.get("rendererPage")).toMatch(/^[0-9a-f]{32}$/);

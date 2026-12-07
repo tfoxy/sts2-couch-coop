@@ -377,9 +377,6 @@ export interface DrawListBuild {
    * approximated; see {@link LocalAnimFrame}.
    */
   localAnimFrames: ReadonlyMap<string, LocalAnimFrame>;
-  /** Canvas paint whose placed box entered the overlay coverage pass. */
-  coverPaintIds: readonly string[];
-  coverageRefreshCaptured: boolean;
   /** Nodes the view-scale pass resolved an entry for — the patcher's `viewScale` refusal. Empty as above. */
   viewScaleCandidates: ReadonlySet<string>;
   /** Overlay records resolved against a non-empty clip chain — the patcher's `overlayClip` refusal. As above. */
@@ -822,8 +819,6 @@ export interface BuildDrawListOptions {
    * reads it: a stamp is measured where the node is drawn, so a candidate cannot be re-posed by a translation.
    */
   trackViewScaleCandidates?: boolean;
-  /** Retain painted-box identities for the optional reference-patch cover refresh. */
-  coverageRefresh?: boolean;
   /**
    * PER-NODE PAINT SUBSTITUTES — a shallow clone of the node carrying a DIFFERENT
    * frame's texture fields, used for this node's paint and for nothing else.
@@ -1014,36 +1009,6 @@ function markCoveredOverlays(
       boxes[at + 1] < box.maxY &&
       boxes[at + 3] > box.minY;
   }
-}
-
-export interface CoverageRefreshScratch {
-  orders: Int32Array;
-  boxes: Float64Array;
-}
-
-export function createCoverageRefreshScratch(): CoverageRefreshScratch {
-  return { orders: new Int32Array(512), boxes: new Float64Array(512 * 4) };
-}
-
-/** Re-evaluate the builder's suffix cover test after locally animated placement changes. */
-export function refreshCoveredOverlays(
-  build: DrawListBuild,
-  translatedGlobalOf: (id: string, global: Affine) => Affine,
-  spine: SpineQuadSource | null,
-  scratch: CoverageRefreshScratch,
-): void {
-  const n = build.coverPaintIds.length;
-  if (scratch.orders.length < n) scratch.orders = new Int32Array(n);
-  if (scratch.boxes.length < n * 4) scratch.boxes = new Float64Array(n * 4);
-  let count = 0;
-  for (const id of build.coverPaintIds) {
-    const input = build.nodePaintInputs.get(id);
-    if (!input) continue;
-    if (!placedBoxAabbInto(input, scratch.boxes, count * 4, translatedGlobalOf(id, input.global))) continue;
-    scratch.orders[count++] = input.order;
-  }
-  for (const record of build.overlayRecords) record.coveredAbove = false;
-  markCoveredOverlays(build.overlayRecords, spine, scratch.orders, scratch.boxes, count);
 }
 
 /**
@@ -1329,7 +1294,6 @@ export function buildDrawList(
   const trackingLocalAnims = localAnims !== null;
   const trackingCandidates = trackingLocalAnims || options.trackViewScaleCandidates === true;
   const localAnimFrames = new Map<string, LocalAnimFrame>();
-  const coverPaintIds: string[] = [];
   /**
    * Every node the view-scale pass RESOLVED AN ENTRY FOR, whether or not it produced a stamp.
    *
@@ -2004,7 +1968,6 @@ export function buildDrawList(
         if (placedBoxAabbInto(input, coverBoxes, coverCount * 4)) {
           coverOrders[coverCount] = input.order;
           coverCount++;
-          if (options.coverageRefresh) coverPaintIds.push(id);
         }
       }
     } else if (cls === "overlay") {
@@ -2274,8 +2237,6 @@ export function buildDrawList(
     backstopAlpha,
     backstopBlack,
     localAnimFrames,
-    coverPaintIds,
-    coverageRefreshCaptured: options.coverageRefresh === true,
     viewScaleCandidates,
     overlayClipped,
     stats

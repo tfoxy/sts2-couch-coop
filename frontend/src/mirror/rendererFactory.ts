@@ -3,7 +3,7 @@
 // The legacy canvas constructor is reachable only through the unit-test override.
 
 import { createMirrorRenderer } from "@/mirror/mirrorRenderer";
-import { createCanvasMirrorRenderer } from "@/mirror/canvas/canvasRenderer";
+import { createCanvasMirrorRenderer } from "@/mirror/renderer/canvas/createCanvasMirrorRenderer";
 import { createRustMirrorRenderer } from "@/mirror/renderer/stage/createRustMirrorRenderer";
 import type { MirrorRenderer } from "@/mirror/renderer/contracts";
 import { isGeoclipPlaybackEnabled } from "@/mirror/spineAttributes";

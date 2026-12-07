@@ -23,7 +23,7 @@ describe("direct-IP HTTPS browser routes", () => {
     const sockets = [
       client.buildMirrorWebSocketUrl(page),
       client.buildSeatMirrorWebSocketUrl("/ws?seat=seat-a", page),
-      client.buildHeadlessMirrorWebSocketUrl(13357, page),
+      client.buildSeatMirrorWebSocketUrl(13357, page),
       client.buildAudioRenderWebSocketUrl(page.href),
       client.buildAudioSeatWebSocketUrl("/ws?seat=seat-a", page),
       client.buildAudioSeatWebSocketUrl(13357, page),

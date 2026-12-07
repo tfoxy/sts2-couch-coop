@@ -5,10 +5,6 @@ export function outputLeadMs(context: AudioContextLike, now = performance.now())
   const predictedOutputMs = stamp.performanceTime + (context.currentTime - stamp.contextTime) * 1000;
   return predictedOutputMs - now;
 }
-export function needsContextRecreate(context: AudioContextLike): boolean {
-  const lead = outputLeadMs(context);
-  return lead !== null && lead > 60;
-}
 
 declare global { interface Window {
   __couchCoopAudioDiag?: () => Record<string, unknown>;

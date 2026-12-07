@@ -177,9 +177,9 @@ const effectsRenderer = "auto";
 // the pair with gsw's `invalidateStaticSurfaces()`, called from its "change" reconcile pass (a mode change, a
 // stage resize, a spread re-layout): the direct replacement for the old `thawStaticStills()`.
 //
-// THE CANVAS-STAGE VETO (M2, Aug 27). Latched by `canvas/canvasRenderer.ts` when it builds an fx registry, i.e.
-// when the active canvas stage owns effect pixels — the latch itself is `effectPolicy.stageOwnsEffectPixelsNow`,
-// which the baked stills read for the same fact.
+// THE CANVAS-STAGE VETO (M2, Aug 27). Latched by `renderer/canvas/createCanvasMirrorRenderer.ts` when it builds
+// an fx registry, i.e. when the active canvas stage owns effect pixels — the latch itself is
+// `effectPolicy.stageOwnsEffectPixelsNow`, which the baked stills read for the same fact.
 //
 // The swap exists to REMOVE A COMPOSITOR LAYER: a quiet effect canvas becomes an `<img>` so the browser stops
 // giving it its own layer. On the canvas stage under M2 there is no layer to remove — the effect's host is

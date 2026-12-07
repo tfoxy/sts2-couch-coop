@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readReproUiFlag, REPRO_UI_ENABLED } from "@/mirror/buildFlags";
 
 // The repo's first PRODUCT build flag (the two existing `import.meta.env` reads — paintOrder's
-// `paintOrderAssertsOn` and canvasRenderer's `paintDumpEnabled` — are dev assertions, not shipped behaviour).
+// `paintOrderAssertsOn` and renderer/canvas/diagnostics' `paintDumpEnabled` — are dev assertions, not shipped behaviour).
 // Its whole job is to remove the repro recorder's UI from a published build, so the two things worth pinning are
 // the DEFAULT (present, because the bag is absent under bare Node and unset in `vite dev`) and the one string
 // that removes it.

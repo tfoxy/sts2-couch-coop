@@ -16,7 +16,6 @@ import {
   viewScaleOn,
   viewScaleSharedEnv,
 } from "@/mirror/renderer/staticBackgroundPolicy";
-import { tipScaleOn } from "@/mirror/renderer/sharedFeatureFlags";
 import { scaleAffineTranslation } from "@/mirror/stageFit";
 import type { RenderRecord } from "@/mirror/renderer/dom/recordModel";
 import { mirrorWalkStats } from "@/mirror/renderer/walkStats";
@@ -174,7 +173,7 @@ export function createScaleController(p: ScaleControllerPorts): ScaleController 
   }
 
   function registerHoverTip(id: string, leaf: string, visible: boolean): void {
-    if (tipScaleOn() && leaf === "NHoverTipSet") {
+    if (uiScalingEnabled() && leaf === "NHoverTipSet") {
       if (visible) hoverTipSetIds.add(id);
       else hoverTipSetIds.delete(id);
     }
@@ -302,7 +301,7 @@ export function createScaleController(p: ScaleControllerPorts): ScaleController 
   // moves the geometry and forces this pass back through. Cosmetic alpha is deliberately not epoch-modelled: a fading
   // child can retain its prior scale until the next geometry change, while real tooltips appear/disappear by visibility.
   function applyTipScale(): void {
-    if (!tipScaleOn() || hoverTipSetIds.size === 0) return;
+    if (!uiScalingEnabled() || hoverTipSetIds.size === 0) return;
     if (tipScalePassEpoch === p.geometryEpoch()) {
       mirrorWalkStats.geomPassSkips++;
       return;

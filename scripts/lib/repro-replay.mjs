@@ -175,7 +175,7 @@ export function buildSeatHostSession(inboundMessages) {
 }
 
 /** Pure port-based routing: the ONLY thing that tells the host and seat fake sockets apart (see
- * `buildHeadlessMirrorWebSocketUrl` — same path, same origin, only the port differs). Mirrored verbatim (not
+ * `buildSeatMirrorWebSocketUrl` with a port — same path, same origin, only the port differs). Mirrored verbatim (not
  * imported — see the file header) inside `reproWebSocketInit`'s serialized body. */
 export function classifySeatSocketUrl(url, seatPort) {
   try {

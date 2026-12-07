@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CANVAS_STAGE_CLASS } from "@/mirror/canvas/canvasRenderer";
+import { CANVAS_STAGE_CLASS } from "@/mirror/renderer/canvas/stageRuntime";
 import { OVERLAY_CONTAINER_CLASS } from "@/mirror/canvas/overlay";
 import { MAP_LIMIT_HI, MAP_LIMIT_LO } from "@/mirror/eagerScroll";
 import {

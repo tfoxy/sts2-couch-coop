@@ -685,57 +685,6 @@ export function parseBrowserEnvelopeValue(raw: unknown): BrowserEnvelope {
   };
 }
 
-export function buildBrowserActionRequest(input: {
-  requestId: string;
-  semanticActionId?: string;
-  actionRefId?: string;
-  snapshotId?: string;
-  viewerId?: string | null;
-  viewerPlayerId?: string | null;
-  screenType?: string | null;
-  args?: Record<string, unknown>;
-}): BrowserActionRequestEnvelope {
-  return {
-    type: "action",
-    requestId: input.requestId,
-    ...(input.semanticActionId ? { semanticActionId: input.semanticActionId } : {}),
-    ...(input.actionRefId ? { actionRefId: input.actionRefId } : {}),
-    ...(input.snapshotId ? { snapshotId: input.snapshotId } : {}),
-    ...(input.viewerId ? { viewerId: input.viewerId } : {}),
-    ...(input.viewerPlayerId ? { viewerPlayerId: input.viewerPlayerId } : {}),
-    ...(input.screenType ? { screenType: input.screenType } : {}),
-    ...(input.args && Object.keys(input.args).length ? { args: input.args } : {})
-  };
-}
-
-export function buildBrowserJoinRequest(input: {
-  requestId: string;
-  name: string;
-  playerId?: string | null;
-}): BrowserJoinRequestEnvelope {
-  return {
-    type: "join",
-    rendererProtocol: 2,
-    requestId: input.requestId,
-    name: input.name.trim(),
-    // Omitted entirely (not sent as null) when there is no picked seat, so a free-text join remains compact.
-    ...(input.playerId ? { playerId: input.playerId } : {})
-  };
-}
-
-export function buildBrowserValidationError(input: {
-  requestId: string;
-  code: string;
-  message: string;
-}): BrowserValidationErrorEnvelope {
-  return {
-    type: "error",
-    requestId: input.requestId,
-    code: input.code,
-    message: input.message
-  };
-}
-
 function normalizeSession(session: unknown): BrowserSessionAssignment {
   if (!session || typeof session !== "object") {
     throw new Error("Invalid current session assignment.");

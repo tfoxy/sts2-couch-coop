@@ -823,7 +823,7 @@ public sealed class CouchCoopWebSocketConnection
             }
 
             // TLS viewers must be redirected to the headless instance's SECURE port. The client
-            // builds its redirect URL from the PAGE's scheme (buildHeadlessMirrorWebSocketUrl picks
+            // builds its redirect URL from the PAGE's scheme (buildSeatMirrorWebSocketUrl picks
             // wss: for an https: page) and this port verbatim, so handing an https page the
             // plain-HTTP port produces `wss://host:<http-port>` — a socket that cannot complete,
             // which is how a secure-origin viewer could watch but never take a seat.

@@ -4,7 +4,7 @@
 // focus ramp's ends, the creature-HUD geometry, and the scene-identity tables that say which node is a hand
 // holder, a targeting arrow, a hand-choice prompt or a card tooltip.
 //
-// WHY IT IS ITS OWN MODULE. The DOM backend (`mirrorRenderer`) and the canvas backend (`canvas/canvasRenderer`)
+// WHY IT IS ITS OWN MODULE. The DOM backend (`mirrorRenderer`) and the canvas backend (`renderer/canvas/*`)
 // share one current policy. A constant a second backend has to copy is a constant that will disagree with itself,
 // so it lives here, in a leaf module both import and neither owns.
 //

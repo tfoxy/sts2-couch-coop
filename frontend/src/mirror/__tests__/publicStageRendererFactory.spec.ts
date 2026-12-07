@@ -7,7 +7,7 @@ const backendMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/mirror/mirrorRenderer", () => ({ createMirrorRenderer: backendMocks.dom }));
-vi.mock("@/mirror/canvas/canvasRenderer", () => ({ createCanvasMirrorRenderer: backendMocks.canvas }));
+vi.mock("@/mirror/renderer/canvas/createCanvasMirrorRenderer", () => ({ createCanvasMirrorRenderer: backendMocks.canvas }));
 vi.mock("@/mirror/renderer/stage/createRustMirrorRenderer", () => ({ createRustMirrorRenderer: backendMocks.rust }));
 
 import { mirrorSettings } from "@/mirror/mirrorSettings";
