@@ -363,7 +363,8 @@ function stop(reason: string): void {
 }
 
 function useWorkerClient(): boolean {
-  return mirrorSettings.streamReceiverWorker && !clientCardsAck;
+  // Browsers grant low-latency drawing only to a main-thread canvas.
+  return mirrorSettings.streamReceiverWorker && !clientCardsAck && !mirrorSettings.streamLowLatencyCanvas;
 }
 
 // Presentation/input changes refresh extensions; tweens need a fresh hello and context attributes a fresh canvas.
@@ -744,14 +745,16 @@ watch(canvasEl, (canvas, previous) => {
 type StageStats = RenderStreamStats & {
   receiverThread: ReturnType<WorkerRenderStreamClient["receiverThread"]>;
   fallbackReason: ReturnType<WorkerRenderStreamClient["fallbackReason"]>;
-  workerSkipped?: "clientCards";
+  workerSkipped?: "clientCards" | "lowLatencyCanvas";
 };
 type StatsSeam = { __renderStreamStats?: () => Readonly<StageStats> };
 const statsSeam = (): Readonly<StageStats> => ({
   ...readStats(),
   receiverThread: workerClient?.receiverThread() ?? "main",
   fallbackReason: workerClient?.fallbackReason() ?? null,
-  ...(clientCardsAck ? { workerSkipped: "clientCards" as const } : {})
+  ...(clientCardsAck ? { workerSkipped: "clientCards" as const }
+    : mirrorSettings.streamReceiverWorker && mirrorSettings.streamLowLatencyCanvas
+      ? { workerSkipped: "lowLatencyCanvas" as const } : {})
 });
 
 onMounted(() => {

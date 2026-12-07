@@ -678,7 +678,21 @@ describe("RenderStreamStage", () => {
       expect(wrapper!.get("canvas").attributes()).toMatchObject({ width: "1920", height: "1080" });
     });
 
-    it.each(["main", "worker"])("remounts the %s receiver on a fresh canvas when low-latency drawing changes", async (thread) => {
+    it("uses the plain client for low-latency drawing when the worker is enabled", async () => {
+      const plain = vi.spyOn(scenewire, "createRenderStreamClient").mockImplementation(createClient);
+      const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient").mockImplementation(createWorkerClient);
+      mirrorSettings.streamReceiverWorker = true;
+      mirrorSettings.streamLowLatencyCanvas = true;
+      mountStage({ createClient: undefined });
+      await flushPromises();
+
+      expect(plain).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ lowLatencyCanvas: true }));
+      expect(split).not.toHaveBeenCalled();
+      expect(stage().attributes("data-receiver-thread")).toBe("main");
+      expect(stats()).toMatchObject({ receiverThread: "main", fallbackReason: null, workerSkipped: "lowLatencyCanvas" });
+    });
+
+    it.each(["main", "worker"])("remounts the %s receiver onto a fresh main-thread canvas when low-latency drawing is enabled", async (thread) => {
       const plain = vi.spyOn(scenewire, "createRenderStreamClient").mockImplementation(createClient);
       const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient").mockImplementation(createWorkerClient);
       mirrorSettings.streamReceiverWorker = thread === "worker";
@@ -693,24 +707,37 @@ describe("RenderStreamStage", () => {
       expect(first.options.canvas).toBe(canvas);
       expect(first.options.lowLatencyCanvas).toBe(false);
       expect(stage().attributes("data-low-latency-canvas")).toBe("off");
+      expect(stats()).not.toHaveProperty("workerSkipped");
+      if (thread === "worker") {
+        const worker = split.mock.results[0].value as ReturnType<typeof createWorkerClient>;
+        worker.receiverThread.mockReturnValue("worker");
+        worker.emit({ kind: "streaming", firstFrame: false });
+        await nextTick();
+        expect(stage().attributes("data-receiver-thread")).toBe("worker");
+      }
 
       mirrorSettings.streamLowLatencyCanvas = true;
       await flushPromises();
 
-      expect(factory).toHaveBeenCalledTimes(2);
+      expect(plain).toHaveBeenCalledTimes(thread === "worker" ? 1 : 2);
+      expect(split).toHaveBeenCalledTimes(thread === "worker" ? 1 : 0);
       expect(first.disposed).toBe(true);
       const newCanvas = wrapper!.get("canvas").element;
       expect(newCanvas).not.toBe(canvas);
       expect(clients[1].options.canvas).toBe(newCanvas);
       expect(clients[1].options.lowLatencyCanvas).toBe(true);
       expect(stage().attributes("data-low-latency-canvas")).toBe("on");
+      expect(stage().attributes("data-receiver-thread")).toBe("main");
+      if (thread === "worker") expect(stats()).toHaveProperty("workerSkipped", "lowLatencyCanvas");
+      else expect(stats()).not.toHaveProperty("workerSkipped");
     });
 
-    it("keeps client cards on the plain client when the worker is enabled", async () => {
+    it.each([false, true])("keeps client cards on the plain client with the worker enabled (low latency=%s)", async (lowLatency) => {
       const plain = vi.spyOn(scenewire, "createRenderStreamClient").mockImplementation(createClient);
       const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient");
       probes.cards = createClientCardsAck();
       mirrorSettings.streamReceiverWorker = true;
+      mirrorSettings.streamLowLatencyCanvas = lowLatency;
       mountStage({ createClient: undefined, sendInput: vi.fn() });
       await flushPromises();
 
