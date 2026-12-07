@@ -55,6 +55,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
     private readonly CouchCoopSetupButton _setupAction = new("CouchCoopQrSetupButton");
     private readonly Label _unavailable = new() { Name = "CouchCoopQrUnavailable" };
     private readonly CouchCoopConnectionPanel _connections = new();
+    private readonly CouchCoopPhoneTextureButton _phoneTextures = new();
     private readonly CouchCoopSeatModPanel _seatMods = new() { Source = SeatModSelectionService.Shared };
 
     private readonly CouchCoopDirectIpSetupDialog _directIpSetup = new();
@@ -179,6 +180,9 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         // it runs for browser players. Hidden unless this machine has one to offer.
         _seatMods.FocusChainChanged = RefreshFocusChain;
         AddChild(_seatMods);
+        _phoneTextures.FocusChainChanged = RefreshFocusChain;
+        _seatMods.SelectionChanged = _phoneTextures.RefreshSelection;
+        AddChild(_phoneTextures);
         _couchPlay.FocusChainChanged = RefreshPickerFocus;
         _couchPlay.Opening = () => { ClearTips(); _select.Close(); _methodSelect.Close(); };
         AddChild(_couchPlay);
@@ -202,6 +206,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         _setupAction.Install();
         _connections.Install();
         _seatMods.Install();
+        _phoneTextures.Install();
         _couchPlay.Install();
         _enable.Install();
         _enable.Activated = () => CouchPlayModeStore.TrySet(CouchPlayPanelModel.EnableMode);
@@ -242,6 +247,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         // close. The card declares nothing while it is hidden, and its confirm pair only while one is pending.
         if (_enable.Visible && !_select.IsOpen && !_methodSelect.IsOpen && !_couchPlay.IsOpen)
             chain.Add(_enable);
+        _phoneTextures.AppendFocusChain(chain);
         _seatMods.AppendFocusChain(chain);
         _couchPlay.AppendFocusChain(chain);
     }
@@ -265,6 +271,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         CouchCoopGameUiTheme.ApplyBodyFont(_unavailable, Layout.UrlFontSize);
         RefreshDialogFont();
         _seatMods.RefreshLocalization();
+        _phoneTextures.RefreshLocalization();
         _couchPlay.Refresh(CouchPlayModeStore.Current);
         _enable.Text = CouchCoopLocalization.Resolve(CouchPlayPanelModel.EnableKey);
         _enable.AccessibilityName = _enable.Text;
@@ -317,6 +324,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         // Here and NOT in RefreshConnections, which the lobby scan calls four times a second: the inventory can
         // read manifests off disk, and the card applies its own presses while the dialog is up.
         if (!Solo) _seatMods.Refresh();
+        _phoneTextures.Bind(CouchCoopMod.HotServerHost?.HeadlessManager as HeadlessClientManager);
         _couchPlay.Refresh(CouchPlayModeStore.Current);
         OpenModal();
     }
@@ -329,6 +337,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         _methodSelect.Close();
         _copy.ResetFeedback();
         _couchPlay.Close();
+        _phoneTextures.Unbind();
         ClearTips();
     }
 
@@ -505,6 +514,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
             if (!reachable && action.HasFocus()) action.ReleaseFocus();
             action.FocusMode = reachable ? FocusModeEnum.All : FocusModeEnum.None;
         }
+        _phoneTextures.SetFocusEnabled(!optionsOpen);
         RefreshFocusChain();
     }
 

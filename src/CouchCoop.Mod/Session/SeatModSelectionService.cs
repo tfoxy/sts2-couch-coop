@@ -105,11 +105,12 @@ internal sealed class SeatModSelectionService : ISeatModSelectionSource
     /// included, anything no longer allowed dropped. Never the <c>couchcoop</c> copy pin, which the seeder
     /// applies itself. Empty whenever anything fails.
     /// </summary>
-    internal IReadOnlyList<SeatModRowKey> HostChosenSeatRows()
+    internal IReadOnlyList<SeatModRowKey> HostChosenSeatRows() => HostChosenSeatRows(Inventory());
+
+    internal IReadOnlyList<SeatModRowKey> HostChosenSeatRows(SeatModInventorySnapshot inventory)
     {
         try
         {
-            var inventory = Inventory();
             if (inventory.Mods.Count == 0) return [];
             var explicitlyDisabled = ReadExplicitlyDisabled();
             if (explicitlyDisabled.Count == 0) return [];

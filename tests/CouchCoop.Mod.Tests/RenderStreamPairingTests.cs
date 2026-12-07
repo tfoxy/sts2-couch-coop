@@ -154,9 +154,10 @@ internal static class RenderStreamPairingTests
 
     private static void LaunchEnvironmentIsTheAcceptanceTable()
     {
+        var textures = new StreamingSeatLaunch.TextureLaunch(() => "/home/p/couch-coop/cache/textures", null, ProcessorCount: 3, SeatCount: 1);
         var env = StreamingSeatLaunch.Environment(new StreamingSeatLaunch.Config(Extension, Calibration),
             StreamingSeatLaunch.HubPortForSlot(2), "/home/p/couch-coop/render-stream/slot-2",
-            StreamingSeatLaunch.AllowedOrigins(13337, null));
+            StreamingSeatLaunch.AllowedOrigins(13337, null), textures: textures);
         var expected = new Dictionary<string, string>
         {
             ["COUCHCOOP_STREAMING_SEAT"] = "1",
@@ -181,6 +182,11 @@ internal static class RenderStreamPairingTests
             ["GRC_UNKNOWN_ITEM"] = "skip",
             ["GRC_TEXTURE_DECODE"] = "engine",
             ["GRC_TEXTURE_WORKERS"] = "2",
+            ["GRC_TEXTURE_DELIVERY"] = "basis-uastc",
+            ["GRC_TEXTURE_CACHE_DIR"] = "/home/p/couch-coop/cache/textures",
+            ["GRC_TEXTURE_CACHE_MAX_BYTES"] = "1073741824",
+            ["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc",
+            ["GRC_TEXTURE_ENCODE_WORKERS"] = "1",
             ["GRC_ROOT_SIZE"] = "presentation:1920x1080",
             ["GRC_MIRROR_MAX_ITEMS"] = "32768",
             ["GRC_MIRROR_MAX_COMMANDS"] = "16384",
@@ -202,7 +208,7 @@ internal static class RenderStreamPairingTests
             "a live-only seat writes no recording and no store to disk");
         var derived = StreamingSeatLaunch.Environment(
             new StreamingSeatLaunch.Config(Extension, "", AbiTable: "/opt/capture/abi-table.godot-4.5.1-rendering-server"),
-            StreamingSeatLaunch.HubPortForSlot(2), "/ev", StreamingSeatLaunch.AllowedOrigins(13337, null));
+            StreamingSeatLaunch.HubPortForSlot(2), "/ev", StreamingSeatLaunch.AllowedOrigins(13337, null), textures: textures);
         Assert(!derived.ContainsKey("GRC_CALIBRATION")
                && derived["GRC_ABI_TABLE"] == "/opt/capture/abi-table.godot-4.5.1-rendering-server"
                && derived.Count == env.Count,
@@ -398,6 +404,10 @@ internal static class RenderStreamPairingTests
                 $"slot {slot} gets its own hub port");
             Assert(env["GRC_EVIDENCE_DIR"] == StreamingSeatLaunch.EvidenceDirectory(h.UserDir, slot),
                 $"slot {slot} gets its own evidence directory");
+            Assert(env["GRC_TEXTURE_CACHE_DIR"] == CouchCoopCacheRoot.TextureRootFor(CouchCoopCacheRoot.DefaultBaseRoot()!),
+                $"slot {slot} uses the host's shared texture cache");
+            Assert(env["GRC_TEXTURE_ENCODE_WORKERS"] == (Environment.ProcessorCount > i + 2 ? "1" : "0"),
+                $"slot {slot} budgets threads against the host and all seats launched so far");
         }
     }
 

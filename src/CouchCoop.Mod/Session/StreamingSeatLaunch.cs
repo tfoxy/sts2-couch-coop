@@ -36,6 +36,11 @@ internal static class StreamingSeatLaunch
     /// <summary>Optional: set to off, 0 or false to disable the render stream's lobby preload.</summary>
     internal const string PreloadEnvironmentVariable = "COUCHCOOP_RENDER_STREAM_PRELOAD";
 
+    internal const string TextureDeliveryEnvironmentVariable = "COUCHCOOP_RENDER_STREAM_TEXTURES";
+    internal const long TextureCacheMaxBytes = 1024L * 1024 * 1024;
+
+    internal sealed record TextureLaunch(Func<string?> WritableCacheDirectory, string? DeliveryOverride, int ProcessorCount, int SeatCount);
+
     /// <summary>The game's design size and every seat's initial presentation.</summary>
     internal const int PresentationBaseWidth = 1920;
     internal const int PresentationHeight = 1080;
@@ -339,7 +344,7 @@ internal static class StreamingSeatLaunch
     /// </param>
     internal static IReadOnlyDictionary<string, string> Environment(
         Config config, int hubPort, string evidenceDirectory, IReadOnlyList<string> allowedOrigins,
-        LanLaunch? lan = null, int hostBrowserPort = 0, bool streamAudio = false)
+        LanLaunch? lan = null, int hostBrowserPort = 0, bool streamAudio = false, TextureLaunch? textures = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(allowedOrigins);
@@ -387,6 +392,25 @@ internal static class StreamingSeatLaunch
             // Custom metadata is category-granted; the client requests only the CouchCoop tip owner keys.
             ["GRC_ITEM_META"] = "scene,path,script,groups,instance_id,mouse_filter,meta",
         };
+        if (textures is not null)
+        {
+            var delivery = textures.DeliveryOverride?.Trim().ToLowerInvariant() switch
+            {
+                "passthrough" => "passthrough",
+                "rgba" => "rgba",
+                _ => "basis-uastc",
+            };
+            if (delivery != "basis-uastc") environment["GRC_TEXTURE_DELIVERY"] = delivery;
+            else if (textures.WritableCacheDirectory() is { } cacheDirectory)
+            {
+                environment["GRC_TEXTURE_DELIVERY"] = delivery;
+                environment["GRC_TEXTURE_CACHE_DIR"] = cacheDirectory;
+                environment["GRC_TEXTURE_CACHE_MAX_BYTES"] = TextureCacheMaxBytes.ToString(CultureInfo.InvariantCulture);
+                environment["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc";
+                // Reserve one thread for the host and one per seat, including the new seat.
+                environment["GRC_TEXTURE_ENCODE_WORKERS"] = textures.ProcessorCount > 1 + textures.SeatCount ? "1" : "0";
+            }
+        }
         // Hint only the curated list so the browser can stage it in the lobby. Plain hints cost host CPU
         // and frame rate without shortening the cold-scene wait.
         if (config.Preload)
@@ -462,12 +486,16 @@ internal static class StreamingSeatLaunch
     {
         ArgumentNullException.ThrowIfNull(psi);
         StreamingSeatRole.ClearInheritedRole(psi);
+        var captureKeyComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         // A copy of the keys: the dictionary is edited while walking it.
         foreach (var key in psi.Environment.Keys.ToArray())
         {
-            if (key.StartsWith("GRC_", StringComparison.Ordinal)
+            if (key.StartsWith("GRC_", captureKeyComparison)
                 || key is RenderCaptureExtensionLoader.EnvironmentVariable or CalibrationEnvironmentVariable
                     or ExtraOriginsEnvironmentVariable or MaxPresentationWidthEnvironmentVariable or PreloadEnvironmentVariable
+                    or TextureDeliveryEnvironmentVariable
+                    or CouchCoopPhoneTexturePrepareJob.RoleEnvironmentVariable
+                    or CouchCoopPhoneTexturePrepareJob.ManifestEnvironmentVariable
                     or Server.CouchCoopSeatStillSource.HostOriginEnvironmentVariable or Audio.Seat.GrcAudioCue.EnvironmentVariable)
             {
                 psi.Environment.Remove(key);

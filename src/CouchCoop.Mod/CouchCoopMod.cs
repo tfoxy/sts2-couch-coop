@@ -119,7 +119,7 @@ public static class CouchCoopMod
         return Array.IndexOf(Environment.GetCommandLineArgs(), "--headless") >= 0;
     }
 
-    public static CouchCoopRuntimeHost Init()
+    public static CouchCoopRuntimeHost? Init()
     {
         lock (Gate)
         {
@@ -131,6 +131,12 @@ public static class CouchCoopMod
             // is exactly the kind of line a player's godot.log has to carry.
             EngineAvailable = true;
             Checkpoint("mod-init");
+
+            if (Environment.GetEnvironmentVariable(CouchCoopPhoneTexturePrepareJob.RoleEnvironmentVariable) == "1")
+            {
+                PhoneTexturePrepareInstance.Start(EnsureMonoModCanPatch);
+                return null;
+            }
 
             // FIRST, before a patch is applied, a cache is warmed or a runtime exists: a seat running a
             // different CouchCoop build than the host that spawned it reports that and terminates. Everything

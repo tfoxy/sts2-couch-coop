@@ -11,12 +11,25 @@ internal static class CouchCoopLocalizationTests
         ShippedCatalogsDoNotTranslateThePlaceholdersThemselves();
         LocaleSelectionFallsBackToEnglish();
         SoloQrCopyKeepsItsOwnLabels();
+        PhoneTextureCopyUsesRegionalSpanish();
         CouchPlayCopyIsTranslated();
         CaptureRefusalCopyIsMappedAndTranslated();
         GuidedSetupCopyPreservesTrustAndPlatformSteps();
         GuidedHelpHasLocalizedHeadingsAndNumberedRemovalSteps();
         SemanticMappingsAndFontPredicateUseTheLocale();
         Console.WriteLine("CouchCoopLocalizationTests: ok");
+    }
+
+    private static void PhoneTextureCopyUsesRegionalSpanish()
+    {
+        var latinAmerica = RawCatalog("esp");
+        var spain = RawCatalog("spa");
+        foreach (var suffix in new[] { "prepare", "starting", "ready" })
+        {
+            var key = "couchcoop_phone_textures_" + suffix;
+            Assert(latinAmerica[key].Contains("celulares", StringComparison.Ordinal), $"Latin American Spanish uses celulares for {suffix}");
+            Assert(spain[key].Contains("móviles", StringComparison.Ordinal), $"European Spanish uses móviles for {suffix}");
+        }
     }
 
     private static void CaptureRefusalCopyIsMappedAndTranslated()

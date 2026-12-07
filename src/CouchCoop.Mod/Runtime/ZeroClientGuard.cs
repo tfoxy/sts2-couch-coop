@@ -203,6 +203,12 @@ public static class ZeroClientAllowances
         + "These coalesced deferred applies do not wake at idle. A player's windowed host never installs them.",
         ZeroClientEntries.MainThreadDispatch);
 
+    public static readonly ZeroClientAllowance PhoneTexturePrepare = ZeroClientAllowance.Register(
+        "phone-texture-prepare",
+        "The host explicitly starts this bounded texture preparation job from the QR dialog. The job dispatches "
+        + "event-driven progress and completion notifications to the main thread only while it runs.",
+        ZeroClientEntries.MainThreadDispatch);
+
     public static IReadOnlyList<ZeroClientAllowance> All => ZeroClientAllowance.AllRegistered;
 }
 

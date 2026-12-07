@@ -71,6 +71,7 @@ internal sealed partial class CouchCoopSeatModPanel : Panel
     /// <summary>Where the inventory and the host's choices come from. The dialog hands it the host's own.</summary>
     public ISeatModSelectionSource Source { get; set; } = SeatModSelectionService.Shared;
     public Action? FocusChainChanged { get; set; }
+    public Action? SelectionChanged { get; set; }
 
     public CouchCoopSeatModPanel()
     {
@@ -399,6 +400,7 @@ internal sealed partial class CouchCoopSeatModPanel : Panel
         }
 
         _view = SeatModPanelModel.Rows(_mods, _chosen);
+        SelectionChanged?.Invoke();
     }
 
     private void ClearRows()

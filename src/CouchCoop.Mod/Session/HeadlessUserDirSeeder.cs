@@ -183,6 +183,11 @@ internal static class HeadlessUserDirSeeder
             hostChosenSeatModRows,
             Path.GetTempPath());
 
+    internal static HeadlessUserDirPrepareResult? PrepareForTextureJob(
+        string profileBase, IReadOnlyCollection<SeatModRowKey> disabledRows)
+        => Prepare(0, CurrentPlatform(), Environment.GetEnvironmentVariable, Environment.GetFolderPath,
+            HeadlessSeatModSelection.SourceToDisableForThisHost(), disabledRows, isolatedBase: profileBase);
+
     /// <param name="seatModSourceToDisable">
     /// The <c>couchcoop</c> mod-list row source the seeded profiles must disable, so the seat loads the same copy
     /// of the mod as this host. <see langword="null"/> leaves that row exactly as copied — which is what the
@@ -206,11 +211,12 @@ internal static class HeadlessUserDirSeeder
         string? seatModSourceToDisable = null,
         IReadOnlyCollection<SeatModRowKey>? hostChosenSeatModRows = null,
         string? hostTempPath = null,
-        Func<string, UnixPathStatus>? inspectTempDir = null)
+        Func<string, UnixPathStatus>? inspectTempDir = null,
+        string? isolatedBase = null)
     {
         try
         {
-            var policy = ResolvePolicy(slot, platform, getEnvironmentVariable, getFolderPath, hostTempPath);
+            var policy = ResolvePolicy(slot, platform, getEnvironmentVariable, getFolderPath, hostTempPath, isolatedBase);
             if (policy is null)
             {
                 // Was silent, and it is the one return in this file a player can be affected by without any
@@ -262,37 +268,9 @@ internal static class HeadlessUserDirSeeder
                 Directory.CreateDirectory(dir);
             }
 
-            // Symlink shared caches best-effort (skip if the host dir is absent; replace a stale/broken link).
-            // Windows often denies symlink creation without developer mode/admin; isolation still works without
-            // the warm shared cache, just slower on a cold slot.
-            foreach (var name in SharedCacheDirs)
+            if (isolatedBase is null)
             {
-                var target = Path.Combine(hostUserDir, name);
-                if (Directory.Exists(target))
-                {
-                    TryLinkSharedCache(slot, Path.Combine(slotUserDir, name), target);
-                }
-            }
-
-            // The mod's own caches: a REAL `couch-coop` dir in the slot holding one symlink per shared leaf (see
-            // SharedCouchCoopCacheDirs for why the whole dir must not be linked). Host leaves are created if
-            // absent so the link always resolves — they're inside the mod's own folder, which is the one place
-            // the mod is allowed to create things.
-            var slotCouchCoop = Path.Combine(slotUserDir, CouchCoopDirName);
-            Directory.CreateDirectory(slotCouchCoop);
-            foreach (var leaf in SharedCouchCoopCacheDirs)
-            {
-                var target = Path.Combine(hostUserDir, CouchCoopDirName, leaf);
-                try
-                {
-                    Directory.CreateDirectory(target);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    CouchCoopLog.Stderr($"headless user-dir host cache dir skipped slot={slot} name={CouchCoopDirName}/{leaf}: {ex.GetType().Name}: {ex.Message}");
-                    continue;
-                }
-                TryLinkSharedCache(slot, Path.Combine(slotCouchCoop, leaf), target);
+                LinkSeatCaches(slot, hostUserDir, slotUserDir);
             }
 
             // Re-seed config + the Steam profile from the host on EVERY spawn (per-file overwrite) so a new
@@ -333,7 +311,13 @@ internal static class HeadlessUserDirSeeder
             // mods the host switched off for its seats.
             if (seatModSourceToDisable is not null || hostChosenSeatModRows is not null)
             {
-                HeadlessSeatModSelection.ApplyToSeat(slotUserDir, seatModSourceToDisable, hostChosenSeatModRows, slot);
+                var outcome = HeadlessSeatModSelection.ApplyToSeat(
+                    slotUserDir, seatModSourceToDisable, hostChosenSeatModRows, slot);
+                if (isolatedBase is not null && hostChosenSeatModRows is { Count: > 0 } && outcome.FellShort)
+                {
+                    Log("texture prepare profile could not apply the seat mod selection");
+                    return null;
+                }
             }
 
             return new HeadlessUserDirPrepareResult(slotBase, slotUserDir, childEnvironment, hostUserDir);
@@ -342,6 +326,42 @@ internal static class HeadlessUserDirSeeder
         {
             Log($"headless user-dir seed failed slot={slot}: {ex.GetType().Name}: {ex.Message}");
             return null;
+        }
+    }
+
+    private static void LinkSeatCaches(int slot, string hostUserDir, string slotUserDir)
+    {
+        // Symlink shared caches best-effort (skip if the host dir is absent; replace a stale/broken link).
+        // Windows often denies symlink creation without developer mode/admin; isolation still works without
+        // the warm shared cache, just slower on a cold slot.
+        foreach (var name in SharedCacheDirs)
+        {
+            var target = Path.Combine(hostUserDir, name);
+            if (Directory.Exists(target))
+            {
+                TryLinkSharedCache(slot, Path.Combine(slotUserDir, name), target);
+            }
+        }
+
+        // The mod's own caches: a REAL `couch-coop` dir in the slot holding one symlink per shared leaf (see
+        // SharedCouchCoopCacheDirs for why the whole dir must not be linked). Host leaves are created if
+        // absent so the link always resolves — they're inside the mod's own folder, which is the one place
+        // the mod is allowed to create things.
+        var slotCouchCoop = Path.Combine(slotUserDir, CouchCoopDirName);
+        Directory.CreateDirectory(slotCouchCoop);
+        foreach (var leaf in SharedCouchCoopCacheDirs)
+        {
+            var target = Path.Combine(hostUserDir, CouchCoopDirName, leaf);
+            try
+            {
+                Directory.CreateDirectory(target);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                CouchCoopLog.Stderr($"headless user-dir host cache dir skipped slot={slot} name={CouchCoopDirName}/{leaf}: {ex.GetType().Name}: {ex.Message}");
+                continue;
+            }
+            TryLinkSharedCache(slot, Path.Combine(slotCouchCoop, leaf), target);
         }
     }
 
@@ -372,7 +392,8 @@ internal static class HeadlessUserDirSeeder
         HeadlessUserDirPlatform platform,
         Func<string, string?> getEnvironmentVariable,
         Func<Environment.SpecialFolder, string> getFolderPath,
-        string? hostTempPath = null)
+        string? hostTempPath = null,
+        string? isolatedBase = null)
     {
         // The data root does not depend on the slot — see ResolveDataRoot, which is also how a caller with no
         // slot at all reaches the HOST's user dir. Only the per-slot names below do.
@@ -384,7 +405,7 @@ internal static class HeadlessUserDirSeeder
 
         var (dataHome, hostHome) = dataRoot;
 
-        var resolvedSlotBase = SlotBase(Path.Combine(dataHome, UserDataDirName), slot);
+        var resolvedSlotBase = isolatedBase ?? SlotBase(Path.Combine(dataHome, UserDataDirName), slot);
         var environment = platform switch
         {
             HeadlessUserDirPlatform.Linux => new Dictionary<string, string>(StringComparer.Ordinal)
@@ -427,11 +448,17 @@ internal static class HeadlessUserDirSeeder
         // explicit path (SpirectlBridgeEndpointEnvironment). The runtime's named-mutex files sit under /tmp
         // whatever TMPDIR says, so the cache gates the host and its seats share still meet.
         string? seatTempDir = null;
-        if (platform is HeadlessUserDirPlatform.Linux or HeadlessUserDirPlatform.MacOs
-            && SeatTempDir(hostTempPath, hostUserDir, slot) is { } resolvedSeatTempDir)
+        if (platform is HeadlessUserDirPlatform.Linux or HeadlessUserDirPlatform.MacOs)
         {
-            seatTempDir = resolvedSeatTempDir;
-            environment[TempDirEnvironmentVariable] = seatTempDir;
+            if (isolatedBase is not null)
+            {
+                environment[TempDirEnvironmentVariable] = Path.Combine(Path.GetDirectoryName(isolatedBase)!, "temp");
+            }
+            else if (SeatTempDir(hostTempPath, hostUserDir, slot) is { } resolvedSeatTempDir)
+            {
+                seatTempDir = resolvedSeatTempDir;
+                environment[TempDirEnvironmentVariable] = seatTempDir;
+            }
         }
 
         return new HeadlessUserDirPolicy(hostUserDir, resolvedSlotBase, slotUserDir, environment, hostHome, seatTempDir);

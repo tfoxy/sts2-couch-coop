@@ -53,21 +53,19 @@ internal sealed class ManagedCacheQuota
     private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     /// <summary>
-    /// One budget for a whole cache root — every cache hung under it at once.
+    /// One budget for a cache root, including shared stream textures when supplied.
     /// </summary>
     /// <remarks>
-    /// <para>Coordinates on, and measures, the same directory: that directory holds every leaf
-    /// (<c>assets/</c>, <c>geoclips/</c>, <c>astc/</c>, <c>pending/</c>), so there is nothing to infer. Its own
-    /// <c>.cache-budget</c> sits inside and is excluded from measurement, and a purge takes the accounting with
-    /// the tree it describes.</para>
+    /// <para>The quota coordinates on the cache root. Its <c>.cache-budget</c> is excluded from measurement and
+    /// retires with the root. Scenewire manages writes and eviction for the optional shared texture directory.</para>
     /// <para>The path is RESOLVED, which is what makes a host and its headless seats share one budget: a seat
     /// reaches the same bytes through a symlinked <c>cache</c> leaf, and two spellings of one directory must not
     /// mean two independent ceilings over the same disk.</para>
     /// </remarks>
-    public static ManagedCacheQuota ForCacheRoot(string root)
+    public static ManagedCacheQuota ForCacheRoot(string root, string? sharedTextureRoot = null)
     {
         var full = ResolvedFilePath.Resolve(root);
-        return new ManagedCacheQuota(full, [full]);
+        return new ManagedCacheQuota(full, sharedTextureRoot is null ? [full] : [full, sharedTextureRoot]);
     }
 
     public Reservation? TryReserve(long bytes, bool enforceEntryLimit = true)
@@ -147,15 +145,22 @@ internal sealed class ManagedCacheQuota
             while (pending.TryPop(out var directory))
             {
                 if (!visited.Add(directory)) continue;
-                foreach (var path in Directory.EnumerateFileSystemEntries(directory))
+                try
                 {
-                    if (PathComparer.Equals(path, Path.GetDirectoryName(_statePath))) continue;
-                    var attributes = File.GetAttributes(path);
-                    // Operator links are not managed data. The configured root itself was resolved above.
-                    if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
-                    if ((attributes & FileAttributes.Directory) != 0) pending.Push(path);
-                    else total = checked(total + Round(new FileInfo(path).Length));
+                    foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+                    {
+                        if (PathComparer.Equals(entry.FullName, Path.GetDirectoryName(_statePath))) continue;
+                        // Operator links are not managed data. The configured root itself was resolved above.
+                        if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                        if (entry is DirectoryInfo) pending.Push(entry.FullName);
+                        else
+                        {
+                            try { total = checked(total + Round(((FileInfo)entry).Length)); }
+                            catch (FileNotFoundException) { /* Capture evicted the file during the census. */ }
+                        }
+                    }
                 }
+                catch (DirectoryNotFoundException) { /* Capture may retire a directory during a census. */ }
             }
         }
         return total;

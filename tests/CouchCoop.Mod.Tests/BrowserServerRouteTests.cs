@@ -857,6 +857,30 @@ if (args is ["localization", ..])
     return;
 }
 
+if (args is ["stream-textures", ..])
+{
+    StreamTextureLaunchTests.Run();
+    return;
+}
+
+if (args is ["phone-texture-prepare-test-child", var childMode, var childPath])
+{
+    await PhoneTexturePrepareTests.RunFakeChildAsync(childMode, childPath);
+    return;
+}
+
+if (args is ["phone-texture-prepare", ..])
+{
+    await PhoneTexturePrepareTests.RunAsync();
+    return;
+}
+
+if (args is ["phone-texture-button", ..])
+{
+    PhoneTextureButtonModelTests.Run();
+    return;
+}
+
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- cache` runs the branch-scoped cache ALONE, all three parts
 // of it: the stamp comparison that decides whether cached bytes are still trustworthy (plus the purge and the
 // two-directory cap), the `assetCacheToken` the same identity composes for the CLIENT caches, and the one
@@ -1068,6 +1092,7 @@ HostPatchHealthTests.Run();
 // filesystem, no Godot types, and everything from HeadlessAudioMuteTargetsTests down was unreachable while
 // that stretch aborted.
 CacheRootPurgeTests.Run();
+await PhoneTexturePrepareTests.RunAsync();
 CouchCoopGameHotkeysTests.Run();
 CouchCoopGameHotkeysTests.TargetsResolve();
 CouchCoopHostPanelSetupTests.Run();
@@ -1086,6 +1111,7 @@ HostOnlyInputGuardTests.Run();
 // The QR dialog's seat-mod card: what it lists and what a press writes. Pure C# over plain records, so it sits
 // up here with the other host-UI decisions. Also reachable alone as `-- host-ui`.
 SeatModPanelModelTests.Run();
+PhoneTextureButtonModelTests.Run();
 CouchPlayPanelModelTests.Run();
 CouchPlayPanelLayoutContractTests.Run();
 // …and the seat rule that protects the player's SAVES rather than their session: the verdict a failed cloud
@@ -1147,6 +1173,7 @@ CommandLineOverrideTests.Run();
 RenderCaptureExtensionLoaderTests.Run();
 StreamingSeatRoleTests.Run();
 RenderCaptureAvailabilityTests.Run();
+StreamTextureLaunchTests.Run();
 await RenderStreamPairingTests.RunAsync();
 await BrowserServerRouteTests.RunRenderStreamDescriptorRoutesAsync();
 // The composite Steam+ENet host — its shape (a missed override silently makes a message type Steam-only)

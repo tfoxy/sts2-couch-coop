@@ -309,14 +309,15 @@ lazy rendering or the remaining warmup work.
 
 ### Cache layout
 
-Everything CouchCoop caches on disk is derived from the game's own content, so it is keyed by the installed game
-version:
+CouchCoop's asset caches are keyed by the installed game version. New-renderer texture variants are keyed by
+their content and shared across installs that use the same cache base:
 
 ```
 user://couch-coop/cache/
   <version>/                    one per game version ("v0.111.1", "v0.113.0"), at most two
     .cache-identity.json        the stamp: game version, content hash, cache versions
     assets/  geoclips/  astc/  pending/
+  textures/                     shared new-renderer textures
   .trash/                       purged trees, deleted in the background
 ```
 
@@ -327,10 +328,19 @@ user://couch-coop/cache/
   large cache costs no startup time.
 - At most two version directories survive; the lowest version is retired first. Leftover branch-named directories
   from an older layout (`public/`, `public-beta/`) are reclaimed outright.
-- An install that reports no usable game version runs uncached and logs `cache disabled: this install reported no
+- An install that reports no usable game version skips the version cache and logs `cache disabled: this install reported no
   usable game version`. `release_info.json` is found by walking up from the mod assembly and then from the game
   executable, which is what makes a Steam Workshop install work.
 - `COUCHCOOP_CACHE_ROOT` moves the whole cache.
+
+The new renderer's browser seats default to UASTC textures. The shared `textures/` cache stores UASTC variants,
+with a 1 GiB budget and least recently used eviction. The QR dialog can prepare these variants ahead of play.
+A new seat encodes textures only when the host has more logical processors than running game instances,
+including the new seat. Otherwise it reuses cached variants. Set
+`COUCHCOOP_RENDER_STREAM_TEXTURES=passthrough` or `COUCHCOOP_RENDER_STREAM_TEXTURES=rgba` before launching the
+host to switch delivery modes and bypass the shared texture cache, or use `uastc` to select the default explicitly.
+If the host cannot write to `textures/`, UASTC seats fall back to the capture's default delivery and the
+preparation button is hidden.
 
 ## Local network name (mDNS responder)
 

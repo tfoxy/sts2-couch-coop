@@ -38,6 +38,7 @@ namespace CouchCoop.Mod.Server;
 ///   &lt;base&gt;/&lt;version&gt;/geoclips/             CouchCoopGeoclipStore
 ///   &lt;base&gt;/&lt;version&gt;/astc/ + pending/      AstcTranscodeCache
 ///   &lt;base&gt;/&lt;version&gt;/.cache-budget/        ManagedCacheQuota, per version
+///   &lt;base&gt;/textures/                       content-addressed stream textures shared across versions
 ///   &lt;base&gt;/.trash/&lt;guid&gt;/                   renamed-aside trees, deleted in the background
 /// </code>
 /// <para>
@@ -46,7 +47,7 @@ namespace CouchCoop.Mod.Server;
 /// writes nothing at all. See <see cref="ResolveOnce"/>.
 /// </para>
 /// <para>
-/// AN INSTALL THAT WILL NOT STATE ITS VERSION GETS NO CACHE. Everything here is keyed on the version, so a blank
+/// AN INSTALL THAT WILL NOT STATE ITS VERSION GETS NO VERSION CACHE. A blank
 /// one would put every build in one directory whose stamp also matches every build — one build serving another's
 /// pixels for the right key. Refusing costs a slower session and cannot be silent.
 /// </para>
@@ -159,13 +160,36 @@ public static class CouchCoopCacheRoot
     public const string AssetsFolderName = "assets";
     public const string GeoclipFolderName = "geoclips";
 
+    private const string TexturesFolderName = "textures";
+
+    internal static string TextureRootFor(string baseRoot) => Path.GetFullPath(Path.Combine(baseRoot, TexturesFolderName));
+
+    internal static string? DefaultWritableTextureRoot()
+    {
+        try
+        {
+            if (DefaultBaseRoot() is not { } baseRoot) return null;
+            var directory = TextureRootFor(baseRoot);
+            Directory.CreateDirectory(directory);
+            using var probe = new FileStream(Path.Combine(directory, $".write-test-{Guid.NewGuid():N}"),
+                FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.DeleteOnClose);
+            probe.WriteByte(0);
+            return directory;
+        }
+        catch (Exception exception) when (IsIoFailure(exception))
+        {
+            DefaultLog($"stream texture cache unavailable: {exception.GetType().Name}: {exception.Message}");
+            return null;
+        }
+    }
+
     public static string? AssetsRoot => Combine(AssetsFolderName);
     public static string? GeoclipRoot => Combine(GeoclipFolderName);
     // AstcTranscodeCache owns two leaves rather than one (`astc/` and `pending/`), so it takes the version root
     // directly and hangs both beside `assets/` and `geoclips/`.
 
     /// <summary>
-    /// The admission quota for this version's whole directory — one budget covering every cache under it.
+    /// The admission quota for this version's cache, including the shared stream textures' footprint.
     /// </summary>
     internal static ManagedCacheQuota? Quota => Current.Value.Quota;
 
@@ -267,7 +291,7 @@ public static class CouchCoopCacheRoot
             // once it has a root, so "root, no quota" is a null deref waiting for the first bake. The pair is
             // resolved together or not at all — which also keeps the log honest, since a failure here must not
             // follow a line that already announced the root.
-            var quota = ManagedCacheQuota.ForCacheRoot(versionRoot);
+            var quota = ManagedCacheQuota.ForCacheRoot(versionRoot, TextureRootFor(baseRoot));
 
             log($"cache game={content.GameVersion} hash={content.MainAssemblyHash} "
                 + $"cache=v{content.CacheVersion}+sp{content.AssetPayloadVersion} root={versionRoot}");
@@ -312,12 +336,8 @@ public static class CouchCoopCacheRoot
     }
 
     /// <summary>
-    /// The version directories under <paramref name="baseRoot"/> — everything that is not dot-prefixed.
+    /// The version directories under <paramref name="baseRoot"/>, excluding shared textures and dot-prefixed metadata.
     /// </summary>
-    /// <remarks>
-    /// Dot-prefixed is the rule rather than a list of known names, so anything added beside them later is
-    /// excluded by being named that way rather than by being remembered here.
-    /// </remarks>
     private static IEnumerable<string> VersionDirectories(string baseRoot)
     {
         if (!Directory.Exists(baseRoot))
@@ -326,7 +346,7 @@ public static class CouchCoopCacheRoot
         }
 
         return Directory.EnumerateDirectories(baseRoot)
-            .Where(path => !Path.GetFileName(path).StartsWith('.'))
+            .Where(path => !Path.GetFileName(path).StartsWith('.') && !IsSharedTextureDirectory(Path.GetFileName(path)))
             .ToArray();
     }
 
@@ -337,7 +357,7 @@ public static class CouchCoopCacheRoot
     /// <c>.</c> survives, because the whole point is that a directory called <c>v0.107.1</c> is readable by the
     /// person looking at it — but a name that is EMPTY, all dots, or leads with one is refused: a leading dot
     /// would hide the directory and put it in the class this file reserves for metadata, and <c>.</c>/<c>..</c>
-    /// are the traversal the sanitiser exists to stop.
+    /// are the traversal the sanitiser exists to stop. The shared texture directory name is reserved too.
     /// </remarks>
     internal static string? DirectoryNameFor(string version)
     {
@@ -353,8 +373,11 @@ public static class CouchCoopCacheRoot
         }
 
         var name = builder.ToString();
-        return name.Length == 0 || name.StartsWith('.') || name.All(c => c == '.') ? null : name;
+        return name.Length == 0 || name.StartsWith('.') || IsSharedTextureDirectory(name) ? null : name;
     }
+
+    private static bool IsSharedTextureDirectory(string name) =>
+        string.Equals(name.TrimEnd('.'), TexturesFolderName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Order two version directory names lowest-first: <c>v0.107.1</c> &lt; <c>v0.111.0</c>.
@@ -620,7 +643,7 @@ public static class CouchCoopCacheRoot
     private const string CacheFolderName = "cache";
 
     /// <summary>
-    /// The machine's cache BASE — the directory the branch directories hang under.
+    /// The machine's cache base, which holds the version directories and shared textures.
     /// </summary>
     /// <remarks>
     /// <c>COUCHCOOP_CACHE_ROOT</c> wins (the harnesses and benches point every cache at one scratch directory

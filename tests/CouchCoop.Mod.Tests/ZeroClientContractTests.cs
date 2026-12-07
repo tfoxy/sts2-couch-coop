@@ -158,6 +158,23 @@ internal static class ZeroClientContractTests
         ZeroClientGuard.Enter(ZeroClientEntries.HostFactsRead);
         Expect(ZeroClientGuard.Violations == 3, "a host-facts read outside its allowance is idle work");
 
+        Fresh();
+        var previousMainThread = GameMainThread.Source;
+        var mainThread = new FakeMainThread();
+        GameMainThread.Source = mainThread;
+        try
+        {
+            var notified = false;
+            HeadlessClientManager.DispatchPhoneTextureNotification(() => notified = true);
+            Expect(notified && mainThread.Dispatches == 1, "phone texture preparation delivers the main-thread notification");
+            Expect(!ZeroClientGuard.HasDemand && ZeroClientGuard.Violations == 0 && ZeroClientAllowances.PhoneTexturePrepare.Hits == 1,
+                "a phone texture preparation notification at zero demand uses its allowance once without a violation");
+        }
+        finally
+        {
+            GameMainThread.Source = previousMainThread;
+        }
+
         // Disarmed (a spawned seat) is silent, and owned seats are demand with the ledger's generation rules.
         Fresh(armed: false);
         ZeroClientGuard.Enter(ZeroClientEntries.HostFactsRead);
@@ -203,7 +220,7 @@ internal static class ZeroClientContractTests
                 $"allowance '{allowance.Name}' reads as a sentence");
         }
 
-        Expect(ZeroClientAllowances.All.Count == 4,
+        Expect(ZeroClientAllowances.All.Count == 5,
             "the allow-list is exactly the reviewed set; a new entry needs this count, its reason and a reviewer");
         Expect(ZeroClientEntries.All.Select(entry => entry.Name).Distinct().Count() == ZeroClientEntries.All.Count,
             "entry point names are unique");

@@ -1467,6 +1467,7 @@ public sealed partial class HeadlessClientManager : IDisposable
                         ? RenderStreamCaptureQuit.DisarmDeferredAsync : null);
             }
             _hostExiting = true;
+            _phoneTexturePrepareStop.Cancel();
             _hostExitStarted = Stopwatch.GetTimestamp();
             foreach (var slot in _browserReconnectPending.Keys.ToArray()) CancelBrowserReconnectGraceLocked(slot);
             foreach (var process in _processBySlot.Values)
@@ -2201,29 +2202,7 @@ public sealed partial class HeadlessClientManager : IDisposable
         var gameArgs = SeatGameArguments(preparedUserDir is null ? seatLogPath : null, _hostForceSteam.Value);
         CouchCoopLog.Stderr($"headless launching slot={slot} port={port} netId={netId} hostNetId={hostNetId} exe={_gameExe}");
 
-        ProcessStartInfo psi;
-        if (_headlessWrapper is not null)
-        {
-            // Wrapper is e.g. "gamescope --backend headless -W 1280 -H 720 -w 1280 -h 720 -r 16 --"
-            var spaceIdx = _headlessWrapper.IndexOf(' ');
-            var wrapperExe = spaceIdx > 0 ? _headlessWrapper[..spaceIdx] : _headlessWrapper;
-            var wrapperArgs = spaceIdx > 0 ? _headlessWrapper[(spaceIdx + 1)..] : string.Empty;
-            psi = new ProcessStartInfo
-            {
-                FileName = wrapperExe,
-                Arguments = $"{wrapperArgs} \"{_gameExe}\" {gameArgs}",
-                UseShellExecute = false,
-            };
-        }
-        else
-        {
-            psi = new ProcessStartInfo
-            {
-                FileName = _gameExe,
-                Arguments = gameArgs,
-                UseShellExecute = false,
-            };
-        }
+        var psi = HeadlessGameStartInfo(_gameExe!, gameArgs, _headlessWrapper);
 
         foreach (var kv in SeatLaunchEnvironment(
             slot, port, netId, hostNetId, Environment.ProcessId, Connections.CouchCoopModBuildIdentity.Current))
@@ -2371,6 +2350,23 @@ public sealed partial class HeadlessClientManager : IDisposable
         }
     }
 
+    internal static ProcessStartInfo HeadlessGameStartInfo(string gameExe, string gameArgs, string? wrapper = null)
+    {
+        if (wrapper is null)
+            return new ProcessStartInfo { FileName = gameExe, Arguments = gameArgs, UseShellExecute = false };
+
+        // Wrapper is e.g. "gamescope --backend headless -W 1280 -H 720 -w 1280 -h 720 -r 16 --"
+        var spaceIdx = wrapper.IndexOf(' ');
+        var wrapperExe = spaceIdx > 0 ? wrapper[..spaceIdx] : wrapper;
+        var wrapperArgs = spaceIdx > 0 ? wrapper[(spaceIdx + 1)..] : string.Empty;
+        return new ProcessStartInfo
+        {
+            FileName = wrapperExe,
+            Arguments = $"{wrapperArgs} \"{gameExe}\" {gameArgs}",
+            UseShellExecute = false,
+        };
+    }
+
     /// <summary>
     /// Load a standby capture on this launch: its private evidence directory (with any previous process's token and
     /// certificate hash removed, so a stale one can never be handed out), and <see cref="StreamingSeatLaunch.Environment"/>. Drops
@@ -2429,8 +2425,18 @@ public sealed partial class HeadlessClientManager : IDisposable
         var lanTls = "none";
         if (Environment.GetEnvironmentVariable(Protocol.StreamingSeatDescriptor.DirectEnvironmentVariable) == "1")
             (lan, lanTls) = PrepareStreamingSeatLanLocked(evidence, hostPort, ref origins);
-        StreamingSeatLaunch.Apply(psi, StreamingSeatLaunch.Environment(config!, hubPort, evidence, origins, lan, hostPort,
-            Audio.Host.GrcFmodModule.EnableForSeat()));
+        var textures = new StreamingSeatLaunch.TextureLaunch(Server.CouchCoopCacheRoot.DefaultWritableTextureRoot,
+            Environment.GetEnvironmentVariable(StreamingSeatLaunch.TextureDeliveryEnvironmentVariable),
+            Environment.ProcessorCount, CountLiveSeatProcesses() + 1);
+        var environment = StreamingSeatLaunch.Environment(config!, hubPort, evidence, origins, lan, hostPort,
+            Audio.Host.GrcFmodModule.EnableForSeat(), textures);
+        StreamingSeatLaunch.Apply(psi, environment);
+        if (environment.TryGetValue("GRC_TEXTURE_DELIVERY", out var delivery))
+        {
+            CouchCoopLog.Stderr($"streaming seat textures slot={slot} delivery={delivery} "
+                + $"encode_workers={environment.GetValueOrDefault("GRC_TEXTURE_ENCODE_WORKERS", "off")} "
+                + $"processors={textures.ProcessorCount} seats={textures.SeatCount}");
+        }
         CouchCoopLog.Stderr($"streaming seat launching slot={slot} hub={(lan is null ? "127.0.0.1" : "0.0.0.0")}:{hubPort.ToString(CultureInfo.InvariantCulture)} "
             + $"tls={lanTls} "
             + $"mode=standby root_size={StreamingSeatLaunch.RootSize(StreamingSeatLaunch.PresentationBaseWidth)} "
