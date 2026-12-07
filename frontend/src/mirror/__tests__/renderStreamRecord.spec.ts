@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Recording, RenderStreamClient, RenderStreamClientOptions } from "@scenewire/render-stream-client";
 import RenderStreamStage from "@/mirror/RenderStreamStage.vue";
+import { pinMainThreadReceiver } from "@/test-utils/streamReceiver";
 
 const MiB = 1024 * 1024;
 const pageUrl = window.location.href;
@@ -10,6 +11,7 @@ let wrapper: VueWrapper | undefined;
 
 function mountStage(search: string) {
   window.history.replaceState(null, "", search || window.location.pathname);
+  pinMainThreadReceiver();
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const recording = vi.fn<() => Recording | null>().mockReturnValue(null);
   const client: RenderStreamClient = {

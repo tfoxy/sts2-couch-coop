@@ -31,6 +31,7 @@ import { clearStoredMirrorSettings } from "@/mirror/mirrorSettings";
 import * as clientCardsModule from "@/stream-ext/clientCards";
 import { HAND_PRESENCE_ID } from "@/stream-ext/raisedHand";
 import { RS_GROUP_HAND_ROOT, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_COVER, RS_GROUP_HAND_HOLDER, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
+import { pinMainThreadReceiver } from "@/test-utils/streamReceiver";
 
 const probes = vi.hoisted((): { cards?: ClientCardsAck; latency?: ReturnType<typeof createLatProbe> } => ({}));
 vi.mock("@/mirror/clientCardsAck", async (importOriginal) => ({
@@ -146,7 +147,7 @@ beforeEach(() => {
   mirrorSettings.streamParticleMode = "dynamic";
   mirrorSettings.streamClientTweens = false;
   mirrorSettings.streamCompressedTextures = false;
-  mirrorSettings.streamReceiverWorker = false;
+  pinMainThreadReceiver();
   mirrorSettings.streamLowLatencyCanvas = false;
   mirrorSettings.raiseHandCards = false;
   mirrorSettings.uiScaling = false;

@@ -380,16 +380,18 @@ describe("createMirrorSettings — URL overrides", () => {
     expect(build(quality(), "?raiseHand=off", fakeStorage({ raiseHandCards: true })).raiseHandCards).toBe(false);
   });
 
-  it("keeps the receiver worker off until opted in and layers the URL over the saved preference", () => {
-    expect(build().streamReceiverWorker).toBe(false);
+  it("honors the saved receiver preference and lets the URL override it for the session", () => {
     const storage = fakeStorage({ streamReceiverWorker: false });
+    expect(build(quality(), "", storage).streamReceiverWorker).toBe(false);
     expect(build(quality(), "?receiverWorker=1", storage).streamReceiverWorker).toBe(true);
     expect(readStoredMirrorSettings(storage)).toEqual({ streamReceiverWorker: false });
     persistMirrorSetting("streamReceiverWorker", true, storage);
     expect(build(quality(), "", storage).streamReceiverWorker).toBe(true);
     expect(build(quality(), "?receiverWorker=0", storage).streamReceiverWorker).toBe(false);
     expect(readStoredMirrorSettings(storage)).toEqual({ streamReceiverWorker: true });
-    expect(build(quality(), "", fakeStorage({ streamReceiverWorker: "true" })).streamReceiverWorker).toBe(false);
+    const invalidStorage = fakeStorage({ streamReceiverWorker: "true" });
+    expect(readStoredMirrorSettings(invalidStorage)).toEqual({});
+    expect(build(quality(), "", invalidStorage).streamReceiverWorker).toBe(build().streamReceiverWorker);
   });
 
   it("keeps low-latency drawing off by default and applies URL overrides without saving them", () => {

@@ -6,6 +6,7 @@ import type { RenderStreamClientOptions, RenderStreamStatus } from "@scenewire/r
 import type { AudioTrack, OpenAudioTrackOptions } from "@scenewire/render-stream-client/audio";
 import type { AudioContextLike } from "@/audio/audioUnlock";
 import { FakeContext } from "@/audio/__tests__/fakes";
+import { pinMainThreadReceiver } from "@/test-utils/streamReceiver";
 
 // MirrorApp's stream branch with a fake render-stream client: the switch
 // pushes settings and gates node-geometry admission (`watch:false`), retains a compatible mirror beneath the
@@ -180,6 +181,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/");
   globalThis.sessionStorage?.clear();
   globalThis.localStorage?.clear();
+  pinMainThreadReceiver();
   MockWebSocket.instances = [];
   fake.clients.length = 0;
   audio.engines.length = 0;
