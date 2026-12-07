@@ -97,6 +97,7 @@ import {
   type TextSpan,
   type TextSpec
 } from "@/mirror/canvas/textLayout";
+import { nowMs } from "@/mirror/pureHelpers";
 
 /** The key-space prefix that tells `textureBridge` a key belongs to this registry rather than to a page url. */
 export const TEXT_KEY_PREFIX = "text://";
@@ -484,10 +485,6 @@ interface Surface {
   lastNamedBuild: number;
   /** The (text, font) this digest was FIRST rastered from — the collision detector. See `digestCollisions`. */
   witness: string;
-}
-
-function nowMs(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 }
 
 function normalizeCap(value: number | undefined, fallback: number): number {

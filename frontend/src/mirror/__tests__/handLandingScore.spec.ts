@@ -11,8 +11,6 @@
 
 import { describe, expect, it } from "vitest";
 
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore — a .mjs sibling of the harness; there are no types for the scripts tree.
 import { CORRECTION_PX, findRest, freshLandingRows, scoreCorrections } from "../../../../scripts/lib/handLandingScore.mjs";
 
 interface Row {

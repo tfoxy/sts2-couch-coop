@@ -53,6 +53,7 @@
 // kilobytes against a paint of several milliseconds.
 
 import type { DrawList, StageProjection } from "@godot-scene-web/canvas";
+import { nowMs } from "@/mirror/pureHelpers";
 
 export interface PaintGuardStats {
   /** Paints skipped because the picture was already on screen. */
@@ -83,11 +84,6 @@ export interface PaintGuard<TTexture> {
   bank(list: DrawList<TTexture>, projection: StageProjection, epoch: number): void;
   /** The framebuffer no longer holds the banked picture (a clear, a context loss, a source we cannot see). */
   invalidate(): void;
-}
-
-/** `performance.now`, or a monotonic-enough fallback for a jsdom spec that has no `performance`. */
-function nowMs(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 }
 
 export function createPaintGuard<TTexture>(): PaintGuard<TTexture> {

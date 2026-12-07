@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-// @ts-expect-error The CLI-owned ESM helper stays plain JavaScript so Node can import it without a build step.
 import { h15CoordinateVerdict, h15FocusedGrabFailure, planH15FifthPlay } from "../../../../scripts/lib/h15-plan.mjs";
 
 describe("H15 deterministic planning", () => {

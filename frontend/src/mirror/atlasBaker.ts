@@ -71,6 +71,7 @@ import {
   bakeAtlasStripInWorker,
   __resetAtlasBakePoolForTest
 } from "@/mirror/atlasBakePool";
+import { nowMs as now } from "@/mirror/pureHelpers";
 
 export interface AtlasRegion {
   x: number;
@@ -1033,8 +1034,6 @@ function syncPoolStats(): void {
 if (typeof window !== "undefined") {
   (window as unknown as Record<string, unknown>).__mirrorAtlasBakeStats = atlasBakeStats;
 }
-
-const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 // Regions dropped by a suspension, in queue order (the Map preserves it), each holding everything a re-arm needs
 // to put it back: its region rect and the decoded atlas it draws from. Their WAITERS are deliberately kept in

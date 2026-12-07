@@ -35,6 +35,7 @@
 // `line_builder.cpp` samples at `current_distance / total_distance`).
 
 import type { MirrorNode } from "@/mirror/sceneTree";
+import { clamp01 } from "@/mirror/pureHelpers";
 
 // ---- the point-list constants: how long the comet is and how finely it is sampled ----------------------------
 
@@ -1099,10 +1100,6 @@ function projectArcStop(
     }
   }
   return { x: xy[(n - 1) * 2], y: xy[(n - 1) * 2 + 1] };
-}
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 // 2 dp — the same quantization the producer uses for positional wire data, and enough to keep the `d` string

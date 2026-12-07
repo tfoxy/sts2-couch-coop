@@ -4,6 +4,7 @@ import type { QuadView } from "@godot-scene-web/canvas";
 
 import type { Affine } from "@/mirror/affine";
 import type { TrailStrip } from "@/mirror/cardTrail";
+import { clamp01 } from "@/mirror/pureHelpers";
 
 export interface TrailStripQuadInput<TTexture> {
   strip: TrailStrip;
@@ -18,10 +19,6 @@ export interface TrailStripQuadInput<TTexture> {
 
 export interface TrailStripQuadSink<TTexture> {
   quad(view: QuadView, texture: TTexture | null): void;
-}
-
-function clamp01(value: number): number {
-  return value < 0 ? 0 : value > 1 ? 1 : value;
 }
 
 /** Emit both ribbon cells and seam-fill cells as premultiplied stage-global quads. */

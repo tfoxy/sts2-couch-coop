@@ -63,6 +63,7 @@
 // That is the property that lets the caps be tight — the failure mode is the status quo, not a missing creature.
 
 import type { CanvasTextureCache, ExecutorTexture } from "@godot-scene-web/canvas";
+import { nowMs } from "@/mirror/pureHelpers";
 
 /** The key-space prefix that tells `textureBridge` a key belongs to this registry rather than to a page url. */
 export const SPINE_KEY_PREFIX = "spine://";
@@ -233,10 +234,6 @@ interface Surface {
   decoding: boolean;
   /** The bytes could not be decoded. Falls back to the caller's `<img>` and never asks again. */
   bitmapFailed: boolean;
-}
-
-function nowMs(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 }
 
 /** A cap: absent ⇒ the default, anything non-positive or non-finite ⇒ `0`, the documented OFF switch. */

@@ -9,6 +9,32 @@
 // wiring. Zero cost when nothing is watching — the check happens before any `performance.mark` call, not after.
 import { warmAckTraceEnabled } from "@/mirror/warmAckTrace";
 
+// Every mark and measure is cleared from the performance timeline once its measure has been taken, so a long
+// session does not grow the timeline without bound. A trace capture records each entry when it is created, so
+// clearing afterwards changes nothing it shows. A start or sync-end mark stays held while any span that may still
+// name it is open (a nested or overlapping span of the same name), so a later `measure` never loses its mark and
+// still resolves the name to the most recent one, exactly as before.
+const heldMarks = new Map<string, number>();
+
+function holdMark(name: string): void {
+  heldMarks.set(name, (heldMarks.get(name) ?? 0) + 1);
+}
+
+function releaseMark(name: string): void {
+  const held = (heldMarks.get(name) ?? 1) - 1;
+  if (held > 0) {
+    heldMarks.set(name, held);
+    return;
+  }
+  heldMarks.delete(name);
+  performance.clearMarks(name);
+}
+
+function measureAndClear(measureName: string, startMark: string, endMark: string): void {
+  performance.measure(measureName, startMark, endMark);
+  performance.clearMeasures(measureName);
+}
+
 /** Wrap a synchronous operation in a named mark/measure pair. A no-op wrapper (still calls `fn`) when no bench
  * is observing — callers do not need their own `if (enabled)` guard. */
 export function wirePhase<T>(name: string, fn: () => T): T {
@@ -17,12 +43,15 @@ export function wirePhase<T>(name: string, fn: () => T): T {
   }
   const startMark = `mirror-wire:${name}:start`;
   const endMark = `mirror-wire:${name}:end`;
+  holdMark(startMark);
   performance.mark(startMark);
   try {
     return fn();
   } finally {
     performance.mark(endMark);
-    performance.measure(`mirror-wire:${name}`, startMark, endMark);
+    measureAndClear(`mirror-wire:${name}`, startMark, endMark);
+    performance.clearMarks(endMark);
+    releaseMark(startMark);
   }
 }
 
@@ -39,13 +68,24 @@ export function wirePhaseFlushTail(name: string, fn: () => void): void {
   }
   const startMark = `mirror-wire:${name}:start`;
   const syncEndMark = `mirror-wire:${name}:sync-end`;
+  holdMark(startMark);
   performance.mark(startMark);
-  fn();
+  try {
+    fn();
+  } catch (error) {
+    // No span is measured for a throw, as before; the start mark is still let go.
+    releaseMark(startMark);
+    throw error;
+  }
   performance.mark(syncEndMark);
-  performance.measure(`mirror-wire:${name}:sync`, startMark, syncEndMark);
+  measureAndClear(`mirror-wire:${name}:sync`, startMark, syncEndMark);
+  releaseMark(startMark);
+  holdMark(syncEndMark);
   queueMicrotask(() => {
     const flushEndMark = `mirror-wire:${name}:flush-end`;
     performance.mark(flushEndMark);
-    performance.measure(`mirror-wire:${name}:flush-tail`, syncEndMark, flushEndMark);
+    measureAndClear(`mirror-wire:${name}:flush-tail`, syncEndMark, flushEndMark);
+    performance.clearMarks(flushEndMark);
+    releaseMark(syncEndMark);
   });
 }

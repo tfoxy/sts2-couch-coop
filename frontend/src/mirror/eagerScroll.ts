@@ -50,6 +50,7 @@
 // Self-contained per the mirror decoupling rule: `@/mirror/*` only.
 
 import type { MirrorInputMessage, MirrorScrollAck } from "@/mirror/mirrorClient";
+import { nowMs } from "@/mirror/pureHelpers";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Contract with the renderer
@@ -606,10 +607,6 @@ export interface EagerScroll {
   dispose(): void;
 }
 
-function defaultNow(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
-}
-
 // Cubic ease-out for the settle glide — decelerating, so the last pixels are the slowest and the arrival is
 // invisible. (A linear glide reads as a small constant-speed slide, which is exactly what a settle should not.)
 function easeOutCubic(t: number): number {
@@ -618,7 +615,7 @@ function easeOutCubic(t: number): number {
 }
 
 export function createEagerScroll(deps: EagerScrollDeps): EagerScroll {
-  const now = deps.now ?? defaultNow;
+  const now = deps.now ?? nowMs;
   const raf =
     deps.raf ?? (typeof requestAnimationFrame === "function" ? (cb: () => void) => requestAnimationFrame(cb) : null);
   const caf = deps.caf ?? (typeof cancelAnimationFrame === "function" ? (h: number) => cancelAnimationFrame(h) : null);

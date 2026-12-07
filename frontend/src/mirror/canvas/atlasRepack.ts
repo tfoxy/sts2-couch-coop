@@ -102,6 +102,7 @@
 // path `fxSurfaces` has been shipping for a while.
 
 import type { CanvasTextureCache, ExecutorTexture } from "@godot-scene-web/canvas";
+import { nowMs } from "@/mirror/pureHelpers";
 
 /** The key-space prefix for a re-packed region. Internal: no draw-list handle ever carries it (see the header). */
 export const REPACK_KEY_PREFIX = "rp://";
@@ -369,12 +370,6 @@ interface PageState {
   worstCropMs: number;
   /** Build ordinal of the last crop CHARGED to the one-per-build rule, so the rule can be per-build. */
   hostileCropBuild: number;
-}
-
-function nowMs(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function"
-    ? performance.now()
-    : Date.now();
 }
 
 function normalizePositive(value: number | undefined, fallback: number): number {

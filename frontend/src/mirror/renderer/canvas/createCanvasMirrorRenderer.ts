@@ -66,12 +66,9 @@ import { createPaintOrderCache, type PaintOrder, type PaintOrderCache } from "@/
 import { createPaintScratch, type PaintScratch } from "@/mirror/canvas/paintSpec";
 import type { TextureBridge } from "@/mirror/canvas/textureBridge";
 import { type TweenLoop } from "@/mirror/canvas/tweenLoop";
+import { nowMs } from "@/mirror/pureHelpers";
 
 const EMPTY_CAPTURED_GLOBALS: ReadonlyMap<string, CapturedGlobal> = new Map();
-
-function nowMs(): number {
-  return typeof performance !== "undefined" ? performance.now() : Date.now();
-}
 
 export function createCanvasMirrorRenderer(
   stage: HTMLElement,

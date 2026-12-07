@@ -282,23 +282,6 @@ export default defineConfig({
       "@spirectl/presentation/render": spirectl("render/index.ts"),
       // DOM-free Spine/geoclip parsing and sampling. The stage owns I/O, decode and GPU residency.
       "@spirectl/presentation/spine": spirectl("spine/index.ts"),
-      // M0 — the single-canvas stage's draw-list package. Aliased to gsw source like every sibling above, so a
-      // draw-list edit hot-reloads with no build. Nothing imports it yet (the canvas backend is scaffold only).
-      //
-      // …and the GPU GLYPH PATH beside it, which is THREE more entries and every one of them a subpath, so they
-      // all sit above their bare siblings per the rule at the top of this block:
-      //
-      //   canvas/glyphs — gsw keeps the hb-gpu-backed `GlyphPass` OFF the canvas barrel on purpose, so that a
-      //                   scene with no text does not pull a glyph renderer and its wasm into the bundle.
-      //   hb-gpu/webgl  — the borrowed-context renderer `canvas/glyphs` imports. Never imported by this app
-      //                   directly; the alias exists because the aliased SOURCE above imports it by name.
-      //   hb-gpu/vendor — the committed emscripten glue + `.wasm`. A DIRECTORY alias, deliberately: the wasm is
-      //                   loaded as `…/hb-gpu.wasm?url`, and a per-file alias key would not match an id with a
-      //                   query on it (Vite matches `find` or `find + "/"` prefixes, never a substring).
-      //
-      // `server.fs.allow` below already covers the gsw root, which is what lets DEV serve those two vendor files
-      // from outside this project. That is not enough on its own: `?url` is what also makes a production `vite
-      // build` emit the 417 KB binary as an asset instead of leaving a dangling absolute path in the bundle.
       // Scenewire's render-stream client powers the new renderer (Beta).
       // renderStreamClientAssets serves its wasm by URL.
       "@scenewire/direct-peer": scenewire("direct-peer/src/index.ts"),
@@ -313,6 +296,17 @@ export default defineConfig({
       "@scenewire/input/gamepad": scenewire("input/src/gamepad.ts"),
       "@scenewire/input/pointer": scenewire("input/src/pointer.ts"),
       "@scenewire/input": scenewire("input/src/index.ts"),
+      // godot-scene-web's canvas stack, used by the mirror's canvas renderer (mirror/canvas/, mirror/renderer/):
+      // the draw-list package (`canvas`), its subpath entries, the canvas effects, and the GPU glyph path. Subpath
+      // entries sit above their bare siblings, since Vite matches `find` or `find + "/"` prefixes.
+      //
+      //   canvas/glyphs — the hb-gpu-backed glyph pass, kept off the canvas barrel so a scene with no text does
+      //                   not pull a glyph renderer and its wasm into the bundle.
+      //   hb-gpu/vendor — the committed emscripten glue + `.wasm`. A DIRECTORY alias, deliberately: the wasm is
+      //                   loaded as `…/hb-gpu.wasm?url`, and a per-file alias key would not match an id with a
+      //                   query on it. `server.fs.allow` below lets DEV serve these files from outside this
+      //                   project; `?url` makes a production build emit the wasm as an asset instead of leaving a
+      //                   dangling absolute path in the bundle.
       "@godot-scene-web/canvas/glyphs": gsw("canvas/src/glyph-pass-hbgpu.ts"),
       "@godot-scene-web/canvas/rust-prototype": gsw("canvas/src/rust-prototype-scene.ts"),
       "@godot-scene-web/canvas/msdf-generator": gsw("canvas/src/msdf-generator.ts"),

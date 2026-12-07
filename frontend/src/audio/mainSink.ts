@@ -20,6 +20,7 @@ import type { AudioContextLike } from "./audioUnlock";
 import { AUDIO_SAMPLE_RATE } from "./audioWire";
 import { createKeepAlive, shouldKeepAlive, type KeepAliveHandle } from "./keepAlive";
 import { LaneJitterBuffer, type JitterDecision } from "./laneJitterBuffer";
+import { clampPitch } from "./mixerCore";
 import { VoiceCap, type VoiceRecord } from "./voiceCap";
 
 type SinkDiag = (type: string, fields: Record<string, unknown>) => void;
@@ -29,7 +30,6 @@ const TAKE_RATE = 48_000;
 
 
 function laneName(lane: number): "music" | "ambience" | "loops" { return lane === 1 ? "music" : lane === 2 ? "ambience" : "loops"; }
-const clampPitch = (pitch: number): number => Number.isFinite(pitch) ? Math.max(.25, Math.min(4, pitch)) : 1;
 const diagSeatTUs = (cue: SinkCueParams): number | undefined => cue.seatTUs === undefined ? undefined : Number(cue.seatTUs);
 
 /** Copies a `SinkPcm` into `buffer` starting at `offset` frames. */

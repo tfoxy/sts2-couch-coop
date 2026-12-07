@@ -117,6 +117,7 @@ import type { AtlasRepackHost, AtlasRepackStats, AtlasRepacker, RepackSrcRect } 
 import { FX_KEY_PREFIX, type FxTextureSource } from "@/mirror/canvas/fxSurfaces";
 import { SPINE_KEY_PREFIX, type SpineTextureSource } from "@/mirror/canvas/spineSurfaces";
 import { TEXT_KEY_PREFIX, type TextTextureSource } from "@/mirror/canvas/textSurfaces";
+import { nowMs } from "@/mirror/pureHelpers";
 
 /** How long a url the scene stopped naming stays resident before its texture is released. */
 const EVICT_AFTER_BUILDS = 240;
@@ -539,12 +540,6 @@ interface Entry {
  * next page needs.
  */
 const PAGE_BITMAP_STALE_BUILDS = 2;
-
-function nowMs(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function"
-    ? performance.now()
-    : Date.now();
-}
 
 export function createTextureBridge(options: TextureBridgeOptions): TextureBridge {
   const cache = options.cache;

@@ -80,6 +80,7 @@ import {
   type ExecutorTexture
 } from "@godot-scene-web/canvas";
 import type { GodotEffectRenderInfo } from "@godot-scene-web/html/runtime";
+import { nowMs } from "@/mirror/pureHelpers";
 
 /** The key-space prefix that tells `textureBridge` a key belongs to this registry rather than to a page url. */
 export const FX_KEY_PREFIX = "fx://";
@@ -508,12 +509,6 @@ interface Entry {
   declined: boolean;
   /** The most recent build that named ANY holder; the age-out and the resident cap read it. */
   lastNamedBuild: number;
-}
-
-function nowMs(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function"
-    ? performance.now()
-    : Date.now();
 }
 
 /** A pacing cap: absent ⇒ the default, anything non-positive or non-finite ⇒ `0`, the documented OFF switch. */

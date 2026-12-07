@@ -25,6 +25,7 @@ import { affineInverse, nodeMatrix } from "@/mirror/affine";
 import type { InteractiveRect, SpreadPainter } from "@/mirror/renderer/contracts";
 import { domSpreadPainterAt } from "@/mirror/renderer/domHitProbes";
 import { MIRROR_DESIGN_HEIGHT, MIRROR_DESIGN_WIDTH } from "@/mirror/sceneTree";
+import { clamp01 } from "@/mirror/pureHelpers";
 
 // The horizontal FIELD affine at a resolved point: `coordX = a·designX + b`. A gesture freezes this and replays it
 // with pure math on drag-motion frames (no DOM probe). Prop world content → the squeeze `a = 1920/designW, b = 0`;
@@ -47,10 +48,6 @@ export interface PointerMapping {
   // painter's own translation (`designX − dx`). A squeezed coordinate carries NO per-painter misregistration — which
   // is the only thing the near-miss pass exists to undo — so the pass is SUPPRESSED for it (see nearMissApplies).
   squeezed: boolean;
-}
-
-function clamp01(value: number): number {
-  return value < 0 ? 0 : value > 1 ? 1 : value;
 }
 
 function clampGameX(value: number): number {

@@ -66,6 +66,7 @@ import type { StreamInputReader } from "@/mirror/streamInputReader";
 import type { ClientCardsController, ClientCardsEdge } from "@/stream-ext/clientCards";
 import { lastPressModality, onPressModalityChange } from "@/inputModality";
 import { createRewardFocusCoordinator } from "@/mirror/rewardFocusCoordinator";
+import { nowMs } from "@/mirror/pureHelpers";
 
 /** The render-stream client surface the channel reads (INP1's `clientToGame`). */
 export interface StreamInputClient {
@@ -178,10 +179,6 @@ function couchButton(button: number): CouchButton | null {
 
 /** DOM `button` 0..5 → its `buttons` bit (left, middle, right, back, forward, pen eraser). */
 const DOM_BUTTON_BIT: readonly number[] = [1, 4, 2, 8, 16, 32];
-
-function nowMs(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
-}
 
 type Listener = (event: { type: string }) => void;
 

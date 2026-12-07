@@ -54,6 +54,7 @@ import { mirrorResourceUrl } from "@/mirror/sceneTree";
 import { CREATURE_PLACEHOLDER_RES } from "@/mirror/creaturePlaceholder";
 import { warmImage } from "@/mirror/textureCache";
 import type { BrowserAtlasManifestDescriptor, BrowserStaticBackgroundDescriptor } from "@/protocol/browserEnvelope";
+import { nowMs as now } from "@/mirror/pureHelpers";
 
 const NEOW_STATIC_BACKGROUND_SCENE = "res://scenes/events/background_scenes/neow.tscn";
 
@@ -221,8 +222,6 @@ const stats: MirrorImagePrefetchStats = {
 if (typeof window !== "undefined") {
   (window as unknown as Record<string, unknown>).__mirrorImagePrefetch = stats;
 }
-
-const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 /** Test override for the query param (undefined = read the real URL). */
 let prefetchParamOverride: string | null | undefined;

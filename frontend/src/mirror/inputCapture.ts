@@ -76,6 +76,7 @@ import { claimViewScaleStamp, remapViewScaleInverse, type ViewScaleInputStamp } 
 import type { ConfirmTapHit, InteractiveRect, MirrorRenderer, TouchStack } from "@/mirror/renderer/contracts";
 import { domSpreadPainterAt, domTouchStackAt } from "@/mirror/renderer/domHitProbes";
 import type { MirrorInputMessage } from "@/mirror/mirrorClient";
+import { clamp01, nowMs } from "@/mirror/pureHelpers";
 
 export interface InputCapture {
   dispose(): void;
@@ -90,16 +91,6 @@ export interface InputCapture {
   // taps land a fixed fraction off across the whole stage. MirrorView calls this whenever `design`/`scale` move.
   // Exported (not inlined into a listener) so a later feature — eager scrolling, a fullscreen re-fit — can reuse it.
   invalidateStageRect(): void;
-}
-
-function clamp01(value: number): number {
-  return value < 0 ? 0 : value > 1 ? 1 : value;
-}
-
-// Wall-clock ms for the hover-probe memo's time bound (HOVER_REPROBE_MS) — guarded the same way mirrorRenderer's
-// spine-clip clock is, so a `performance`-less environment degrades to Date.now() rather than throwing.
-function nowMs(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 }
 
 function buttonName(button: number): "left" | "right" | "middle" | null {

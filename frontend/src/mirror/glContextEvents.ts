@@ -15,6 +15,8 @@
 // whether its loss is recoverable, and a passive observer that quietly changed that would be a defect wearing an
 // instrument's clothes.
 
+import { nowMs as now } from "@/mirror/pureHelpers";
+
 export interface MirrorGlContextEventsReport {
   /** `webglcontextlost` events seen anywhere on the page. */
   losses: number;
@@ -44,8 +46,6 @@ const report: MirrorGlContextEventsReport = {
   lastEventAtMs: null,
   events: []
 };
-
-const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 function describeTarget(target: EventTarget | null): string {
   const el = target as Element | null;

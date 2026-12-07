@@ -49,6 +49,7 @@
 // are expressed in that unit; `cardFlightTiming` is the closed-form conversion to seconds.
 
 import type { MirrorCardFlightHint } from "@/mirror/sceneTree";
+import { clamp01 } from "@/mirror/pureHelpers";
 
 // How far ahead along the curve the facing is sampled, in pseudo-time units: the card points at where it is about
 // to be, which is what keeps its long axis lying along the arc instead of wobbling.
@@ -166,10 +167,6 @@ export function flightPopScale(progress: number): number {
     FLIGHT_POP_SCALE_FROM + (FLIGHT_POP_SCALE_TO - FLIGHT_POP_SCALE_FROM) * progress,
     0
   );
-}
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 /** The discard's ABSOLUTE arc scale at pseudo-time `time`: 1 → 0.1 over the first third, then held. */

@@ -72,6 +72,7 @@ import type { FxSurface } from "@/mirror/canvas/fxSurfaces";
 // TYPE ONLY, AND THAT IS LOAD-BEARING — see `PPEM_FIDELITY_FLOOR`. `import type` is erased entirely, so this
 // module still pulls in no glyph renderer and no wasm; only the compiler ever reads it.
 import type * as GswGlyphs from "@godot-scene-web/canvas/glyphs";
+import { clamp01 } from "@/mirror/pureHelpers";
 
 /** Which of the three buckets a node falls in. See the header. */
 export type NodeClass = "canvas" | "overlay" | "skip";
@@ -1513,10 +1514,6 @@ function setQuadColor(
   } else {
     view.hasColorMatrix = false;
   }
-}
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 /** A modulate may exceed 1 (Godot over-brightens); clamp only the negative side, as the SVG tint filter does. */

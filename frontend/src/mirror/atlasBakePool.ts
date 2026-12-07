@@ -108,6 +108,8 @@
 // `gb = 4` is the same reading, and it lands on the TIER LINE (4 × 16MB = 64MB, mid-way through the 48-128MB
 // clamp) rather than on a desktop's 8GB. Guessing high there would hand an iPhone a 64MB share per worker.
 
+import { nowMs as now } from "@/mirror/pureHelpers";
+
 /**
  * Absolute cap. Was 4 on the reasoning that past four the encodes stop being the bottleneck; a device
  * sweep measured that the bottleneck is already gone at ONE, and that the third and fourth workers are a net
@@ -539,8 +541,6 @@ const pageBytes = new Map<string, number>();
 const loadsPerUrl = new Map<string, number>();
 /** Pages no worker could load — their regions go inline for the rest of the session. */
 const deadPages = new Set<string>();
-
-const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 /**
  * Close a job's books: how long it waited here, what the worker spent, and the encode inside that. Called on EVERY

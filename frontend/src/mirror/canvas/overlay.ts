@@ -155,6 +155,7 @@ import {
 } from "@/mirror/canvas/fxPixelRatio";
 import type { OverlayClip, OverlayRecord } from "@/mirror/canvas/paintSpec";
 import { resolveSceneInfo } from "@/mirror/canvas/hitTest";
+import { nowMs as now } from "@/mirror/pureHelpers";
 
 /** The class on the overlay's container — one element, so a stylesheet or a probe can find it by name. */
 export const OVERLAY_CONTAINER_CLASS = "mirror-canvas-overlay";
@@ -1936,10 +1937,6 @@ export function createMirrorOverlay(
       }
       cursor = next;
     }
-  }
-
-  function now(): number {
-    return typeof performance !== "undefined" ? performance.now() : Date.now();
   }
 
   /** Are these records already in `order`? One scan, no allocation — see the call site in `reconcile`. */

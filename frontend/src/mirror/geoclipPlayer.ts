@@ -45,14 +45,7 @@ import {
   type RecoveringGeoclipSlot,
   type RecoveringGeoclipVertexBin,
 } from "@spirectl/presentation/spine";
-
-/** `performance.now` where it exists, `Date.now` otherwise — the bench seams' clock, and nothing else's. */
-function nowMs(): number {
-  return typeof performance !== "undefined" &&
-    typeof performance.now === "function"
-    ? performance.now()
-    : Date.now();
-}
+import { nowMs } from "@/mirror/pureHelpers";
 
 // ---- the artifact, decoded ----------------------------------------------------------------------------------
 
