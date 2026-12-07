@@ -12,7 +12,7 @@
 // newer TS is a silent protocol mismatch, so it must never mount: availability reports `core-build` instead, and
 // the client itself refuses a `build.json` whose tree differs from `expectedTree`.
 
-import type { RenderStreamCore } from "@scenewire/render-stream-client";
+import type { RenderStreamCore, TextureTranscoderOptions } from "@scenewire/render-stream-client";
 import coreStatus from "virtual:couch-render-stream-core";
 
 /** Why the core cannot be used: no build, a build from other sources, or a tree the plugin could not identify. */
@@ -21,6 +21,7 @@ export type RenderStreamCoreProblem = "missing" | "stale" | "unverified";
 export interface RenderStreamCoreConfig {
   core: RenderStreamCore | null;
   problem: RenderStreamCoreProblem | null;
+  textureTranscoder?: TextureTranscoderOptions;
 }
 
 /** The core URLs for this page, or the reason there is no usable core. */
@@ -42,6 +43,9 @@ export function renderStreamCoreConfig(): RenderStreamCoreConfig {
       buildUrl: new URL("core-build", base).href,
       expectedTree: coreStatus.expectedTree
     },
+    ...(coreStatus.textureTranscoderAvailable
+      ? { textureTranscoder: { wasmUrl: new URL("basis_transcoder.wasm", base).href } }
+      : {}),
     problem: null
   };
 }

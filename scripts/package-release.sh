@@ -312,6 +312,12 @@ for manifest in render-stream/web/gsw-rs/Cargo.toml render-stream/rs-net/Cargo.t
   cargo fetch --locked --manifest-path "$COUCHCOOP_SCENEWIRE_ROOT/$manifest"
 done
 "$repo_root/scripts/build-render-stream-client.sh"
+for name in basis_transcoder.wasm basis-worker.js; do
+  [[ -s "$repo_root/.sts2/render-stream-client-web/$name" ]] || {
+    echo "package-release: render-stream texture transcoder build is missing $name" >&2
+    exit 1
+  }
+done
 capture_targets=(linux windows)
 # The release workflows build the optional host module into the macOS bundle whenever the Scenewire checkout ships
 # its builder, so from then on a bundle without it is an error rather than a legacy-audio fallback.

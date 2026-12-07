@@ -97,6 +97,7 @@ is_allowed_payload_file() {
     # The new renderer's client core, emitted by the frontend build (renderStreamClientAssets). build.json is
     # served and shipped as the extensionless `core-build` for the same manifest reason.
     frontend/app/render-stream/rs_gsw_wasm_client.js|frontend/app/render-stream/rs_gsw_wasm_bg.wasm|frontend/app/render-stream/core-build) return 0 ;;
+    frontend/app/render-stream/basis_transcoder.wasm|frontend/app/render-stream/basis-worker.js) return 0 ;;
     licenses/npm/*.LICENSE)
       leaf="${path#licenses/npm/}"
       [[ "$leaf" != */* && -n "$leaf" ]]
@@ -162,6 +163,8 @@ required_files=(
   frontend/app/render-stream/rs_gsw_wasm_client.js
   frontend/app/render-stream/rs_gsw_wasm_bg.wasm
   frontend/app/render-stream/core-build
+  frontend/app/render-stream/basis_transcoder.wasm
+  frontend/app/render-stream/basis-worker.js
   render-capture/linux/librender_stream_capture.so
   render-capture/linux/render_stream_capture.gdextension
   render-capture/linux/librender_stream_net.so

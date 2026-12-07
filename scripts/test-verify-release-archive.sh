@@ -150,7 +150,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
   done
   # The new renderer: the client core the frontend build emits and the streaming seat's capture.
   mkdir -p "$root/frontend/app/render-stream" "$root/render-capture" "$root/licenses/render-capture"
-  for file in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm core-build; do
+  for file in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm core-build basis_transcoder.wasm basis-worker.js; do
     printf 'fixture\n' > "$root/frontend/app/render-stream/$file"
   done
   mkdir -p "$root/render-capture/linux" "$root/render-capture/windows" "$root/licenses/render-capture/windows"
@@ -596,19 +596,21 @@ with zipfile.ZipFile(sys.argv[1]) as source, zipfile.ZipFile(sys.argv[2], "w") a
 PY
 expect_reject empty-hot-reload-archive "$verifier" --archive "$empty_hot_reload_archive"
 
-missing_build_info_archive="$fixture_root/missing-build-info.zip"
-python3 - "$valid_archive" "$missing_build_info_archive" <<'PY'
+for file in build-info.txt frontend/app/render-stream/{basis_transcoder.wasm,basis-worker.js}; do
+  label="missing-$(basename "$file")-archive"
+  incomplete_archive="$fixture_root/$label.zip"
+  python3 - "$valid_archive" "$incomplete_archive" "$file" <<'PY'
 import sys
 import zipfile
 
 with zipfile.ZipFile(sys.argv[1]) as source, zipfile.ZipFile(sys.argv[2], "w") as target:
     for info in source.infolist():
-        if info.filename == "couchcoop/build-info.txt":
+        if info.filename == f"couchcoop/{sys.argv[3]}":
             continue
         target.writestr(info, source.read(info.filename))
 PY
-expect_reject_saying missing-build-info-archive 'missing: build-info.txt' \
-  "$verifier" --archive "$missing_build_info_archive"
+  expect_reject_saying "$label" "missing: $file" "$verifier" --archive "$incomplete_archive"
+done
 
 # Extracting every entry IS the CRC check: a payload byte rewritten under the stored CRC must fail.
 corrupt_archive="$fixture_root/corrupt-entry.zip"

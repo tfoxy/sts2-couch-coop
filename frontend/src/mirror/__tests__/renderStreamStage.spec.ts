@@ -144,6 +144,7 @@ beforeEach(() => {
   mirrorSettings.streamShaderMode = "dynamic";
   mirrorSettings.streamParticleMode = "dynamic";
   mirrorSettings.streamClientTweens = false;
+  mirrorSettings.streamCompressedTextures = false;
   mirrorSettings.streamReceiverWorker = false;
   mirrorSettings.streamLowLatencyCanvas = false;
   mirrorSettings.raiseHandCards = false;
@@ -665,6 +666,38 @@ describe("RenderStreamStage", () => {
       else for (const key of Object.keys(preloadOptions)) expect(options).not.toHaveProperty(key);
     }
 
+    it.each([false, true])("renegotiates compressed textures when available (worker=%s)", async (worker) => {
+      mirrorSettings.streamReceiverWorker = worker;
+      const textureTranscoder = { wasmUrl: "https://game.test/app/render-stream/basis_transcoder.wasm" };
+      mountStage({ textureTranscoder, createClient: worker ? createWorkerClient : createClient });
+      await flushPromises();
+      expect(clients[0].options).not.toHaveProperty("textureTranscoder");
+
+      mirrorSettings.streamCompressedTextures = true;
+      await flushPromises();
+      expect(clients).toHaveLength(2);
+      expect(clients[0].disposed).toBe(true);
+      expect(clients[1].options).toHaveProperty("textureTranscoder", textureTranscoder);
+      if (worker) expect(clients[1].options).toHaveProperty("receiverThread", "worker");
+
+      mirrorSettings.streamCompressedTextures = false;
+      await flushPromises();
+      expect(clients).toHaveLength(3);
+      expect(clients[2].options).not.toHaveProperty("textureTranscoder");
+    });
+
+    it.each([false, true])("streams without the transcoder files (worker=%s)", async (worker) => {
+      mirrorSettings.streamReceiverWorker = worker;
+      mirrorSettings.streamCompressedTextures = true;
+      mountStage({ createClient: worker ? createWorkerClient : createClient });
+      await flushPromises();
+      expect(clients[0].options).not.toHaveProperty("textureTranscoder");
+
+      mirrorSettings.streamCompressedTextures = false;
+      await flushPromises();
+      expect(clients).toHaveLength(1);
+    });
+
     it.each([true, false])("uses the plain client and gates preload (negotiated=%s)", (negotiated) => {
       const plain = vi.spyOn(scenewire, "createRenderStreamClient").mockImplementation(createClient);
       const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient");
@@ -695,8 +728,10 @@ describe("RenderStreamStage", () => {
     it.each(["main", "worker"])("remounts the %s receiver onto a fresh main-thread canvas when low-latency drawing is enabled", async (thread) => {
       const plain = vi.spyOn(scenewire, "createRenderStreamClient").mockImplementation(createClient);
       const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient").mockImplementation(createWorkerClient);
+      const textureTranscoder = { wasmUrl: "https://game.test/app/render-stream/basis_transcoder.wasm" };
       mirrorSettings.streamReceiverWorker = thread === "worker";
-      mountStage({ createClient: undefined });
+      mirrorSettings.streamCompressedTextures = true;
+      mountStage({ createClient: undefined, textureTranscoder });
       await flushPromises();
 
       const factory = thread === "worker" ? split : plain;
@@ -705,7 +740,7 @@ describe("RenderStreamStage", () => {
       const first = clients[0];
       const canvas = wrapper!.get("canvas").element;
       expect(first.options.canvas).toBe(canvas);
-      expect(first.options.lowLatencyCanvas).toBe(false);
+      expect(first.options).toMatchObject({ lowLatencyCanvas: false, textureTranscoder });
       expect(stage().attributes("data-low-latency-canvas")).toBe("off");
       expect(stats()).not.toHaveProperty("workerSkipped");
       if (thread === "worker") {
@@ -725,11 +760,17 @@ describe("RenderStreamStage", () => {
       const newCanvas = wrapper!.get("canvas").element;
       expect(newCanvas).not.toBe(canvas);
       expect(clients[1].options.canvas).toBe(newCanvas);
-      expect(clients[1].options.lowLatencyCanvas).toBe(true);
+      expect(clients[1].options).toMatchObject({ lowLatencyCanvas: true, textureTranscoder });
       expect(stage().attributes("data-low-latency-canvas")).toBe("on");
       expect(stage().attributes("data-receiver-thread")).toBe("main");
       if (thread === "worker") expect(stats()).toHaveProperty("workerSkipped", "lowLatencyCanvas");
       else expect(stats()).not.toHaveProperty("workerSkipped");
+
+      mirrorSettings.streamCompressedTextures = false;
+      await flushPromises();
+      expect(plain).toHaveBeenCalledTimes(thread === "worker" ? 2 : 3);
+      expect(clients[2].options.lowLatencyCanvas).toBe(true);
+      expect(clients[2].options).not.toHaveProperty("textureTranscoder");
     });
 
     it.each([false, true])("keeps client cards on the plain client with the worker enabled (low latency=%s)", async (lowLatency) => {

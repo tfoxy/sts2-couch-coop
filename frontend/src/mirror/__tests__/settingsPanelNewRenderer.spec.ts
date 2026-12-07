@@ -126,6 +126,24 @@ describe("SettingsPanel — Use new renderer (Beta)", () => {
     expect(wrapper!.find('[data-testid="mirror-stream-pacing"]').exists()).toBe(false);
   });
 
+  it("shows compressed textures only while streaming and saves the checkbox", async () => {
+    available();
+    mirrorSettings.streamCompressedTextures = false;
+    mountPanel();
+    const selector = '[data-testid="mirror-stream-compressed-textures"]';
+    expect(wrapper!.find(selector).exists()).toBe(false);
+    await wrapper!.get('[data-testid="mirror-renderer"]').setValue(true);
+    expect(el("mirror-stream-compressed-textures").checked).toBe(false);
+    expect(wrapper!.get(selector).element.parentElement?.textContent).toContain("Compressed textures");
+    await wrapper!.get(selector).setValue(true);
+    expect(mirrorSettings.streamCompressedTextures).toBe(true);
+    expect(JSON.parse(localStorage.getItem(MIRROR_SETTINGS_STORAGE_KEY) ?? "{}")).toMatchObject({
+      streamCompressedTextures: true
+    });
+    await wrapper!.get('[data-testid="mirror-renderer"]').setValue(false);
+    expect(wrapper!.find(selector).exists()).toBe(false);
+  });
+
   it("shows the pacing fallback note only for an active stream that fell back", async () => {
     available();
     mountPanel();

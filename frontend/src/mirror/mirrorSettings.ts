@@ -248,6 +248,7 @@ export interface MirrorSettings {
   streamPacingFallback: boolean;
   streamShaderMode: StreamShaderMode;
   streamParticleMode: StreamParticleMode;
+  streamCompressedTextures: boolean;
   streamStaticBg: boolean;
   streamStaticBgMode: "client" | "host";
   streamClientDecor: boolean;
@@ -444,6 +445,7 @@ export type PersistedSettingKey =
   | "streamPacing"
   | "streamShaderMode"
   | "streamParticleMode"
+  | "streamCompressedTextures"
   | "streamStaticBg"
   | "streamStaticBgMode"
   | "streamClientDecor"
@@ -480,6 +482,7 @@ export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
   "streamPacing",
   "streamShaderMode",
   "streamParticleMode",
+  "streamCompressedTextures",
   "streamStaticBg",
   "streamStaticBgMode",
   "streamClientDecor",
@@ -615,6 +618,7 @@ const STORED_VALIDATORS: { [K in PersistedSettingKey]: (raw: unknown) => MirrorS
   streamPacing: (raw) => raw === "fidelity" || raw === "balanced" ? raw : undefined,
   streamShaderMode: (raw) => raw === "dynamic" || raw === "static" ? raw : undefined,
   streamParticleMode: (raw) => raw === "dynamic" || raw === "static" ? raw : undefined,
+  streamCompressedTextures: boolValue,
   streamStaticBg: boolValue,
   streamStaticBgMode: (raw) => raw === "client" || raw === "host" ? raw : undefined,
   streamClientDecor: boolValue,
@@ -1002,6 +1006,7 @@ export function createMirrorSettings(
     streamPacingFallback: false,
     streamShaderMode: saved.streamShaderMode ?? (streamLite ? "static" : "dynamic"),
     streamParticleMode: saved.streamParticleMode ?? (streamLite ? "static" : "dynamic"),
+    streamCompressedTextures: saved.streamCompressedTextures ?? streamLite,
     streamStaticBg: saved.streamStaticBg ?? streamLite,
     streamStaticBgMode: saved.streamStaticBgMode ?? "client",
     streamClientDecor: saved.streamClientDecor ?? true,

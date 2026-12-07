@@ -26,3 +26,9 @@ for name in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm build.json; do
     exit 1
   fi
 done
+for name in basis_transcoder.wasm basis-worker.js; do
+  if [[ ! -s "$GSW_RENDER_STREAM_CLIENT_OUT/$name" ]]; then
+    echo "render-stream client: warning: compressed textures unavailable, missing $GSW_RENDER_STREAM_CLIENT_OUT/$name" >&2
+    break
+  fi
+done

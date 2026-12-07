@@ -207,6 +207,37 @@ else
   failures=$((failures + 1))
 fi
 
+# Exercise the client build wrapper against both current and legacy builders.
+cp "$here/build-render-stream-client.sh" "$couch/scripts/"
+cat > "$gsw/packages/render-stream-client/scripts/build-web.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+out="$GSW_RENDER_STREAM_CLIENT_OUT"
+mkdir -p "$out"
+for name in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm build.json basis_transcoder.wasm basis-worker.js; do
+  [[ "$name" == "${OMIT_ASSET:-}" ]] || printf 'fixture\n' > "$out/$name"
+done
+EOF
+expect_client_build() {
+  local omitted="$1" want_exit="$2" needle="$3" result=0
+  rm -rf "$couch/.sts2/render-stream-client-web"
+  OMIT_ASSET="$omitted" COUCHCOOP_SCENEWIRE_ROOT="$gsw" bash "$couch/scripts/build-render-stream-client.sh" \
+    > "$tmp/client.log" 2>&1 || result=$?
+  if [[ "$result" == "$want_exit" ]] && {
+    if [[ -n "$needle" ]]; then grep -Fq "$needle" "$tmp/client.log"; else [[ ! -s "$tmp/client.log" ]]; fi
+  }; then
+    echo "ok   client build (omitted: ${omitted:-none})"
+  else
+    echo "FAIL client build (omitted: ${omitted:-none}, exit: $result)" >&2
+    cat "$tmp/client.log" >&2
+    failures=$((failures + 1))
+  fi
+}
+expect_client_build "" 0 ""
+expect_client_build basis_transcoder.wasm 0 'warning: compressed textures unavailable'
+expect_client_build basis-worker.js 0 'warning: compressed textures unavailable'
+expect_client_build rs_gsw_wasm_bg.wasm 1 'client build did not produce'
+
 if (( failures > 0 )); then
   echo "test-build-render-stream: $failures failure(s)" >&2
   exit 1

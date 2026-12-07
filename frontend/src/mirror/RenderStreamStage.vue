@@ -35,7 +35,8 @@ import {
   type RenderStreamCore,
   type RenderStreamEndpoint,
   type RenderStreamStats,
-  type RenderStreamStatus
+  type RenderStreamStatus,
+  type TextureTranscoderOptions
 } from "@scenewire/render-stream-client";
 import type { RenderStreamWorkerClientOptions, WorkerRenderStreamClient } from "@scenewire/render-stream-client/worker";
 
@@ -70,6 +71,7 @@ type WorkerFactory = (options: WorkerOptions) => WorkerRenderStreamClient;
 const props = withDefaults(defineProps<{
   endpoint: RenderStreamEndpoint;
   core: RenderStreamCore;
+  textureTranscoder?: TextureTranscoderOptions;
   /** Injectable for specs; return a worker client when passed worker options. */
   createClient?: (options: RenderStreamClientOptions | WorkerOptions) => RenderStreamClient;
   /** The upstream input sender (the seat socket's `input` message); absent ⇒ the stage stays view-only. */
@@ -367,10 +369,13 @@ function useWorkerClient(): boolean {
   return mirrorSettings.streamReceiverWorker && !clientCardsAck && !mirrorSettings.streamLowLatencyCanvas;
 }
 
-// Presentation/input changes refresh extensions; tweens need a fresh hello and context attributes a fresh canvas.
+const textureTranscoder = computed(() => mirrorSettings.streamCompressedTextures ? props.textureTranscoder : undefined);
+
+// Tweens and texture encodings need a fresh hello, and context attributes need a fresh canvas.
 function extensionsKey(): string {
   return [presentation.value.join("x"), props.presentationEpoch, props.sendInput !== undefined,
-    mirrorSettings.streamClientTweens, useWorkerClient(), mirrorSettings.streamLowLatencyCanvas].join("|");
+    mirrorSettings.streamClientTweens, textureTranscoder.value?.wasmUrl, useWorkerClient(),
+    mirrorSettings.streamLowLatencyCanvas].join("|");
 }
 
 function mountClient(): void {
@@ -462,6 +467,7 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
       endpoint: { ...props.endpoint, protocol },
       ...(recorder ? { recorder } : {}),
       ...(mirrorSettings.streamClientTweens ? { clientTweens: true } : {}),
+      ...(textureTranscoder.value ? { textureTranscoder: textureTranscoder.value } : {}),
       // Size the budget to fit the host's curated list (12 atlas pages are about 250 MB raw RGBA, less when
       // block-compressed). Keep pages staged until a draw uses them to trade phone memory for faster first
       // appearance. A host with hints disabled sends nothing to preload.
@@ -648,9 +654,8 @@ function onVisibilityChange(): void {
   if (!client && !stopped) void nextTick(mountClient);
 }
 
-// The mounted client runs a stale extension list: replace it with a fresh client (on a fresh canvas, since dispose
-// loses the old one's context) built for the current input capability and presentation. A suspended stage has no client and
-// builds from the current values when it next mounts.
+// Start a fresh client when its extensions or hello options change. Disposal loses the canvas context, so use a
+// fresh canvas. A suspended stage builds from the current values when it next mounts.
 function remountIfStale(): void {
   if (stopped || mountedExtensionsKey === null || mountedExtensionsKey === extensionsKey()) return;
   if (!client) canvasGeneration.value += 1;

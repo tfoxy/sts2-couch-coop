@@ -543,6 +543,12 @@ a window, such as a browser player's own game. Desktop browsers start with anima
 and leave character animations alone. Saved choices in Settings override these defaults. When a game is shown
 on a TV or monitor, Freeze spines starts off. Turning it on also freezes character animations on that screen.
 
+The new renderer's **Compressed textures** setting uses compressed textures from the host when available to
+save graphics memory. It starts on for phones and tablets and off for desktop browsers. Set
+`COUCHCOOP_RENDER_STREAM_TEXTURES=passthrough` before launching the host to disable delivery of the extra
+compressed variants. Building the render-stream client from source requires Emscripten 4.0.11. Set `EMSDK_DIR`
+if the activated SDK is outside `~/.cache/godot-render-stream/emsdk`.
+
 `COUCHCOOP_STREAM_AUDIO=gsw` opts streaming seats into the experimental GSW audio track; it is off by
 default. The host grants a separate audio credential to viewers of the stream renderer.
 `COUCHCOOP_AUDIO=off` takes precedence. Mirror viewers keep the existing audio lane. On the stream renderer,

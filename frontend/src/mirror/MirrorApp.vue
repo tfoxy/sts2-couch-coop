@@ -1121,7 +1121,7 @@ const RenderStreamStage = computed(() => {
 });
 watch(() => renderStreamContext.stopped, (stopped) => { if (stopped === null) stageAttempt.value += 1; });
 // The stream's endpoint and core, while it is available. `core` is the served wasm (renderStreamCore.ts).
-const renderStreamCore = renderStreamCoreConfig().core;
+const { core: renderStreamCore, textureTranscoder } = renderStreamCoreConfig();
 const renderStreamEndpoint = computed(() => {
   const availability = renderStreamAvailability.value;
   return availability.available ? availability.endpoint : null;
@@ -2135,6 +2135,7 @@ onBeforeUnmount(() => {
       <RenderStreamStage
         :endpoint="renderStreamEndpoint"
         :core="renderStreamCore"
+        :texture-transcoder="textureTranscoder"
         :send-input="viewControls.sendInput"
         :on-input-result="viewControls.onInputResult"
         :input-enabled="renderStreamContext.firstFrame && !hostAccessBlocked && viewRendererState?.presentationReady !== false"

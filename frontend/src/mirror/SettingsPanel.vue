@@ -285,6 +285,7 @@ const streamStaticBgMode = computed<MirrorSettings["streamStaticBgMode"]>({
     persistMirrorSetting("streamStaticBgMode", value);
   }
 });
+const streamCompressedTextures = bind("streamCompressedTextures");
 const textMethod = computed<TextMethod>({
   get: () => settings.textMethod,
   set: (value) => {
@@ -409,6 +410,7 @@ type HelpId =
   | "quality"
   | "shaders"
   | "particles"
+  | "streamCompressedTextures"
   | "staticBg"
   | "streamStaticBgMode"
   | "stretch"
@@ -442,6 +444,7 @@ const HELP_KEYS: Record<HelpId, import("@/i18n").MessageKey> = {
   textMethod: "settings.help.textMethod",
   quality: "settings.help.quality",
   shaders: "settings.help.shaders", particles: "settings.help.particles", staticBg: "settings.help.staticBg",
+  streamCompressedTextures: "settings.help.streamCompressedTextures",
   stretch: "settings.help.stretch", raiseCard: "settings.help.raiseCard", unfocus: "settings.help.unfocus",
   safeAreaPadding: "settings.help.safeAreaPadding",
   tapFocus: "settings.help.tapFocus", confirmTap: "settings.help.confirmTap", raiseHand: "settings.help.raiseHand",
@@ -603,6 +606,13 @@ onBeforeUnmount(() => setHelpListeners(false));
             </select>
           </label>
           <SettingsHelpTip v-bind="help('particles', t('settings.particles'), 'below', streamActive ? t('settings.help.streamParticles') : undefined)" />
+        </div>
+        <div v-if="streamActive" class="settings-item">
+          <label class="settings-row">
+            <input type="checkbox" v-model="streamCompressedTextures" data-testid="mirror-stream-compressed-textures" />
+            <span>{{ t('settings.streamCompressedTextures') }}</span>
+          </label>
+          <SettingsHelpTip v-bind="help('streamCompressedTextures', t('settings.streamCompressedTextures'))" />
         </div>
         <div class="settings-item">
           <label class="settings-row">

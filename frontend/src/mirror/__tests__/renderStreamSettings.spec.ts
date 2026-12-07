@@ -81,8 +81,17 @@ describe("stream lite defaults", () => {
     const settings = createMirrorSettings(undefined, "", { storage });
     const mode = lite ? "static" : "dynamic";
     expect(settings).toMatchObject({ streamShaderMode: mode, streamParticleMode: mode, streamStaticBg: lite,
-      streamStaticBgMode: "client" });
+      streamStaticBgMode: "client", streamCompressedTextures: lite });
     expect(storage.raw()).toEqual({});
+  });
+
+  it.each([true, false])("restores a saved compressed textures choice of %s independently of low-latency drawing", (enabled) => {
+    const storage = memoryStorage();
+    persistMirrorSetting("streamLowLatencyCanvas", !enabled, storage);
+    persistMirrorSetting("streamCompressedTextures", enabled, storage);
+    const saved = { streamCompressedTextures: enabled, streamLowLatencyCanvas: !enabled };
+    expect(storage.raw()).toEqual(saved);
+    expect(createMirrorSettings(undefined, "", { storage })).toMatchObject(saved);
   });
 
   it("keeps explicit dynamic and off choices on a phone and sends static particles by default", () => {

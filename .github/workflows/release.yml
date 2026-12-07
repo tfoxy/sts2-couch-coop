@@ -109,6 +109,15 @@ jobs:
           rustup target add wasm32-unknown-unknown x86_64-pc-windows-gnullvm
           cargo install wasm-bindgen-cli --version 0.2.129 --locked
 
+      - name: Set up Emscripten for the texture transcoder
+        run: |
+          set -euo pipefail
+          emsdk_dir="$RUNNER_TEMP/emsdk"
+          git clone --quiet --depth 1 --branch 4.0.11 https://github.com/emscripten-core/emsdk.git "$emsdk_dir"
+          "$emsdk_dir/emsdk" install 4.0.11
+          "$emsdk_dir/emsdk" activate 4.0.11
+          echo "EMSDK_DIR=$emsdk_dir" >> "$GITHUB_ENV"
+
       - name: Download the macOS capture
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
