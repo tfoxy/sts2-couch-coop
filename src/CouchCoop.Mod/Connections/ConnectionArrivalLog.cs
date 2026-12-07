@@ -129,8 +129,6 @@ public sealed class ConnectionArrivalLog
     private int _next;
     private long _total;
     private long _viewerTotal;
-    private DateTimeOffset? _firstViewerAtUtc;
-    private DateTimeOffset? _lastViewerAtUtc;
     private long _logWindowStartMs;
     private int _logged;
     private int _suppressed;
@@ -190,8 +188,6 @@ public sealed class ConnectionArrivalLog
             if (fromViewer)
             {
                 _viewerTotal++;
-                _firstViewerAtUtc ??= now;
-                _lastViewerAtUtc = now;
             }
 
             coalesced = TryCoalesceLocked(entry, now);
@@ -266,23 +262,6 @@ public sealed class ConnectionArrivalLog
         }
     }
 
-    /// <summary>
-    /// READ API — "has any DEVICE ever reached this process?", counted over the process's whole life rather
-    /// than over the ring, and excluding this machine's own loopback traffic. This is the signal a seat
-    /// reports upstream: zero here, with the seat listening and its loopback probe answering, is the
-    /// difference between "the path from the phone is blocked" and "the seat is not up yet".
-    /// </summary>
-    public ConnectionArrivalSummary SummarizeViewerArrivals()
-    {
-        lock (_gate)
-        {
-            var count = (int)Math.Min(int.MaxValue, _viewerTotal);
-            return count == 0
-                ? ConnectionArrivalSummary.None
-                : new(count, _firstViewerAtUtc, _lastViewerAtUtc, null, false);
-        }
-    }
-
     /// <summary>Lifetime count of arrivals from something other than this machine.</summary>
     public long ViewerArrivalCount { get { lock (_gate) return _viewerTotal; } }
 
@@ -350,7 +329,6 @@ public sealed class ConnectionArrivalLog
             Array.Clear(_ring);
             _count = _next = 0;
             _total = _viewerTotal = 0;
-            _firstViewerAtUtc = _lastViewerAtUtc = null;
             _logged = _suppressed = 0;
         }
     }

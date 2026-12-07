@@ -2119,8 +2119,8 @@ public readonly record struct StaticBakePlan(
         return touched;
     }
 
-    // Back-compat single-region accessors (the v2 tests + the controller's single-region path read these). For one
-    // region they ARE that region's fields (v2-identical); for multi-region they aggregate for telemetry only.
+    // Single-region convenience accessors, read only by the tests and probes. For one region they ARE that region's
+    // fields; for several they concatenate every region's list (diagnostics only, not a bake order).
     public IReadOnlyList<string> BakedIds => Regions.Count == 1 ? Regions[0].BakedIds : Aggregate(static r => r.BakedIds);
 
     public IReadOnlyList<string> CarrierIds => Regions.Count == 1 ? Regions[0].CarrierIds : Aggregate(static r => r.CarrierIds);
@@ -2152,12 +2152,10 @@ public enum BakeReject
 {
     None,          // bakeable (or the boundary node was simply eligible up to the end)
     EmptyScene,    // no ordered ids at all
-    StaleId,       // an ordered id with no live node (BuildPaintOrder filters these now — kept for wire compatibility)
     Effect,        // particle / spine / intent / a shader not cleared for Static / (retreat) a material ref
     Dynamic,       // tween / anim-ticker / input-lift / unsettled-texture (from the controller's excluded set)
     Thrash,        // benched by the thrash guard
     Unstable,      // has not sat still long enough (stability window)
-    ZIndex,        // (legacy) non-zero z-index — no longer used; the planner is z-aware
     ZOrderUncertain,// a cross-z ShowBehindParent node the paint-order model can't place
     Blend,         // an unsupported canvas blend mode
     UnknownBounds, // paints but has no trusted design-space box

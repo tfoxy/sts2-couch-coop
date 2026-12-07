@@ -62,10 +62,6 @@ public static class QrHoverTipCopy
     public static (string TitleKey, string Description) MethodSelectorTip
         => (MethodSelectorTitleKey, L("couchcoop_qr_method_selector_description"));
 
-    public static (string TitleKey, string Description)? UnavailableTipFor(QrHostOption? option)
-        => option is { Selectable: false, DisabledReason: { } reason }
-            ? (UnavailableTitleKey, reason.Resolve()) : null;
-
     public static string CopyLinkDescription => L("couchcoop_qr_copy_link_description");
 
     public static string AdapterEthernetDescription => L("couchcoop_qr_adapter_ethernet_description");

@@ -20,15 +20,6 @@ public static class AssetFetchPolicy
     // (worst case MaxAttempts × the store's HttpRequest.Timeout).
     public const int MaxAttempts = 3;
 
-    // The per-request timeout the stores apply (seconds). `COUCHCOOP_ASSET_TIMEOUT_SEC` overrides BOTH tiers —
-    // a test/dev knob (the stall e2e leg forces fast timeouts); production uses the defaults (30s standard,
-    // 60s spine — multi-MB clips on the single-slot store).
-    public static double TimeoutSeconds(double defaultSeconds)
-    {
-        var raw = Environment.GetEnvironmentVariable("COUCHCOOP_ASSET_TIMEOUT_SEC");
-        return raw is not null && double.TryParse(raw, out double sec) && sec > 0 ? sec : defaultSeconds;
-    }
-
     // Godot HttpRequest.Result values that indicate a transient transport failure (numeric mirrors of the Godot
     // enum, kept here so this stays Godot-free): CantConnect=2, CantResolve=3, ConnectionError=4, NoResponse=6,
     // RequestFailed=9, Timeout=13. Success=0 is never retryable at the transport level.

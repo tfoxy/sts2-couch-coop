@@ -102,7 +102,6 @@ public static partial class ConnectionReportFormatter
     private static void Line(StringBuilder text, string label, string value) => text.Append(label).Append(": ").AppendLine(Sanitize(value));
     private static void Block(StringBuilder text, string label, string value) { text.Append(label).AppendLine(":"); text.AppendLine(Sanitize(value)); }
     private static string Value(string? value) => string.IsNullOrWhiteSpace(value) ? "unknown" : value;
-    public static string SanitizeDiagnostic(string? value) => Sanitize(value);
 
     private static string Sanitize(string? value)
     {

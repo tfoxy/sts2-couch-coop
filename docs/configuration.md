@@ -622,6 +622,26 @@ already gone when `OpenProcess` runs. It cannot cover a seat that stalls before 
 host handle that Windows refuses to open; those exceptional cases need manual process cleanup. Linux
 and macOS retain their existing host-watchdog behavior.
 
+## Diagnostic switches
+
+These environment variables are for development and QA. Set them in the game's environment before launch;
+players never need them, and each is off (or at its default) when unset.
+
+- `COUCHCOOP_ROSTER_TRACE=1` logs the change signature of every read the roster observer makes to `godot.log`, so
+  a live session can compare the last one with the real roster at a settled moment. Default: off.
+- `COUCHCOOP_AUDIO_DIAG=1` writes `[audio-diag]` lines (per-stage audio timings, losses and a final seal line) to
+  `godot.log` for the audio QA leg. Default: off.
+- `COUCHCOOP_HEADLESS_DEATH_DELAY_CAP=<seconds>` is the timeout for one boss death effect that would otherwise
+  wait forever while a windowless instance has its animations frozen. Other deaths, and instances whose
+  animations are not frozen, are unaffected. Only a positive number takes effect. Default: 10.
+- `COUCHCOOP_PRERENDER_BACKGROUNDS=1` fills the static background cache in the background at startup, the same as
+  passing `--prerender-backgrounds` on the game's command line. Default: off.
+- `COUCHCOOP_HEADLESS_WRAPPER="<command> --"` puts a command in front of the game executable when the host
+  launches a headless seat. Use a command or script that ends by `exec`-ing its arguments (`exec "$@"`), so the
+  host holds the game's own process id. A wrapper that stays alive as the game's parent, such as a compositor,
+  still works but loses the seat status-file fallback. Seats never inherit it. Default: unset, which launches
+  the game executable directly.
+
 ## Artifact Policy
 
 Do not commit `.sts2/`, `sts2.local.yaml`, official STS2 assets, copied game DLLs, generated `__sts2_assets__`, screenshots, visual baselines, build output, frontend `dist/`, or `node_modules/`.

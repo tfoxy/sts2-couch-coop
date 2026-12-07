@@ -117,16 +117,16 @@ internal static class StreamTextureLaunchTests
             File.WriteAllBytes(variantPath, new byte[4097]);
 
             var content = new CouchCoopCacheContent("v0.1.0", 1, CouchCoopCacheRoot.CacheVersion, 1);
-            var first = CouchCoopCacheRoot.ResolveOnce(baseRoot, content, _ => { }, sweepLegacy: false);
-            var second = CouchCoopCacheRoot.ResolveOnce(baseRoot, content with { GameVersion = "v0.2.0" }, _ => { }, sweepLegacy: false);
-            var third = CouchCoopCacheRoot.ResolveOnce(baseRoot, content with { GameVersion = "v0.3.0" }, _ => { }, sweepLegacy: false);
+            var first = CouchCoopCacheRoot.ResolveOnce(baseRoot, content, _ => { });
+            var second = CouchCoopCacheRoot.ResolveOnce(baseRoot, content with { GameVersion = "v0.2.0" }, _ => { });
+            var third = CouchCoopCacheRoot.ResolveOnce(baseRoot, content with { GameVersion = "v0.3.0" }, _ => { });
             Check(new[] { first, second, third }.All(version => Path.GetDirectoryName(version.VersionRoot) == baseRoot
                     && version.VersionRoot != textures), "every version is a sibling of the texture cache");
             Check(!Directory.Exists(first.VersionRoot) && Directory.Exists(second.VersionRoot) && Directory.Exists(third.VersionRoot),
                 "the cap keeps two game versions alongside the texture cache");
 
             var refreshed = CouchCoopCacheRoot.ResolveOnce(baseRoot,
-                content with { GameVersion = "v0.3.0", MainAssemblyHash = 2 }, _ => { }, sweepLegacy: false);
+                content with { GameVersion = "v0.3.0", MainAssemblyHash = 2 }, _ => { });
             Check(File.Exists(variantPath), "retiring a version and refreshing a stamp both preserve shared variants");
 
             using var reservation = refreshed.Quota!.TryReserve(1);

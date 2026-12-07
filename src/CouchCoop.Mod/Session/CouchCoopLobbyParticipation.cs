@@ -106,25 +106,22 @@ public sealed class CouchCoopLobbyParticipation(CouchCoopRuntimeHost runtimeHost
     public void ClearClientName(ulong netId) => SetClientName(netId, null);
 
     /// <summary>
-    /// Every netId this process can put a NAME to right now, read from a snapshot the caller already holds, for
-    /// publishing to the couch seats (<see cref="HeadlessClientManager.PublishRosterNames"/> →
-    /// <c>mp_names.json</c>). Pure, so it is unit-testable. This snapshot form is the retired read, kept as the
-    /// test-only parity oracle for <see cref="RosterNames(RosterFacts)"/> until the last WP3 read path lands.
+    /// Every netId the typed roster can put a NAME to, for publishing to the couch seats
+    /// (<see cref="HeadlessClientManager.PublishRosterNames"/> → <c>mp_names.json</c>). Pure: it reads only the
+    /// roster the caller already holds, with no further game read, so it is unit-testable.
     /// <para>
-    /// WHY THE HOST HAS TO PUBLISH THIS. A name is never sent over the wire: every label the game draws goes
-    /// through <c>PlatformUtil.GetPlayerNameRaw(NetService.Platform, netId)</c>, and a couch seat's platform is
-    /// <c>None</c> — its <c>NullPlatformUtilStrategy</c> knows only <c>mp_names.json</c> and otherwise prints the
-    /// raw netId. So a seat can only ever name a player the HOST wrote down for it. That includes the host
-    /// itself (whose netId is its SteamID64 on a Steam-hosted session — hence a 17-digit "name" on every seat)
-    /// and any genuine remote Steam friend, neither of which the seat can resolve on its own.
+    /// WHY THE HOST HAS TO PUBLISH THIS. A name is never sent over the wire, and a couch seat runs with no
+    /// platform that could resolve one: without <c>mp_names.json</c> it prints the raw netId. So a seat can only
+    /// ever name a player the HOST wrote down for it. That includes the host itself (whose netId is its SteamID64
+    /// on a Steam-hosted session — hence a 17-digit "name" on every seat) and any genuine remote Steam friend,
+    /// neither of which the seat can resolve on its own.
     /// </para>
     /// <para>
-    /// Read from the host's OWN resolution, which is already correct for everyone: a Steam id resolves through
-    /// the Steam persona lookup, and a couch seat through the display-name override registry
+    /// The roster carries the host's OWN resolution, which is already correct for everyone: a Steam id resolves
+    /// through the Steam persona lookup, and a couch seat through the display-name override registry
     /// (<see cref="SetClientName"/>) — both behind spirectl's lobby name resolver.
     /// </para>
     /// </summary>
-    /// <summary>The names in the typed roster, without another game read.</summary>
     public static IReadOnlyList<(ulong NetId, string Name)> RosterNames(RosterFacts roster)
     {
         ArgumentNullException.ThrowIfNull(roster);

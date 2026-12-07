@@ -30,7 +30,6 @@ internal static class CacheRootPurgeTests
         TheFastPathWritesNothing();
         AVersionNameIsReducedToOneSafeSegment();
         VersionNamesCompareNumerically();
-        LegacyLayoutIsSweptOnce();
         NoFailureAnywhereInResolutionEscapes();
         ARootAndAQuotaAreResolvedTogetherOrNotAtAll();
         Console.WriteLine("cache root: ok");
@@ -269,22 +268,6 @@ internal static class CacheRootPurgeTests
         Expect(CouchCoopCacheRoot.CompareVersionNames("v0.1.0", "public-beta") > 0, "…in both directions");
     }
 
-    // TEMPORARY — delete this case with SweepLegacyLayout (once the legacy layout is out of circulation). Before caches were scoped at
-    // all they lived beside the new `cache` directory and are now unreachable; this reclaims them once.
-    private static void LegacyLayoutIsSweptOnce()
-    {
-        using var temp = new TempDir();
-        var couchCoop = Path.Combine(temp.Path, "couch-coop");
-        var legacyAsset = Seed(Path.Combine(couchCoop, "assets"), "couchcoop-asset-cache-v13/res/deadbeef.bin");
-        var legacyAstc = Seed(Path.Combine(couchCoop, "astc-cache"), "astc/deadbeef.cctx");
-
-        // The sweep only fires for a base root named `cache`, which is the layout the mod itself resolves.
-        CouchCoopCacheRoot.ResolveOnce(Path.Combine(couchCoop, "cache"), Content(), _ => { }, sweepLegacy: true);
-
-        Expect(WaitUntilGone(legacyAsset), "the pre-scoping asset cache is reclaimed");
-        Expect(WaitUntilGone(legacyAstc), "and so is the pre-scoping astc cache");
-    }
-
     // THE CHEAPEST GUARD AGAINST THE WHOLE CLASS, and the class is worth naming. Resolution builds two NAMED
     // MUTEXES — the cross-process gate and the quota's — and both used to sit OUTSIDE the guarded region, one
     // before it and one in the final `return`. On Unix a named mutex is backed by files the runtime keeps under
@@ -313,7 +296,7 @@ internal static class CacheRootPurgeTests
         CouchCoopCacheRoot.Resolution resolution;
         try
         {
-            resolution = CouchCoopCacheRoot.ResolveOnce(poisoned, Content(), lines.Add, sweepLegacy: false);
+            resolution = CouchCoopCacheRoot.ResolveOnce(poisoned, Content(), lines.Add);
         }
         catch (Exception exception)
         {
@@ -355,7 +338,7 @@ internal static class CacheRootPurgeTests
         TempDir temp,
         CouchCoopCacheContent content,
         List<string>? log = null)
-        => CouchCoopCacheRoot.ResolveOnce(temp.Path, content, line => log?.Add(line), sweepLegacy: false);
+        => CouchCoopCacheRoot.ResolveOnce(temp.Path, content, line => log?.Add(line));
 
     private static string Seed(string root, string relativePath)
     {
@@ -369,17 +352,6 @@ internal static class CacheRootPurgeTests
     // never counts as a version directory here either.
     private static List<string> VersionDirectories(string baseRoot) =>
         [.. Directory.EnumerateDirectories(baseRoot).Where(path => !Path.GetFileName(path).StartsWith('.'))];
-
-    // The delete runs on a background thread by design — the rename is what makes the tree unreachable, and a
-    // multi-gigabyte recursive delete must not hold up the Godot main thread at startup.
-    private static bool WaitUntilGone(string path)
-    {
-        for (var attempt = 0; attempt < 100 && File.Exists(path); attempt++)
-        {
-            Thread.Sleep(20);
-        }
-        return !File.Exists(path);
-    }
 
     private static void Expect(bool condition, string what)
     {

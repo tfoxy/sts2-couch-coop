@@ -179,29 +179,6 @@ public static class ViewScaleStampIndex
         return result;
     }
 
-    // The stamps as the pure input-registry / HoverTip-compose type, in paint order (topmost last) — the shape
-    // ViewScaleInputRegistry.Build and MapThroughContainingStamps consume. `state.OrderedIds` drives the order so the
-    // list parallels the old ViewScaler.Registry exactly.
-    public static List<ViewScaleInputRegistry.Applied> ToApplied(
-        MirrorState state, IReadOnlyDictionary<string, Stamped> index)
-    {
-        var applied = new List<ViewScaleInputRegistry.Applied>(index.Count);
-        if (index.Count == 0)
-        {
-            return applied;
-        }
-
-        foreach (var id in state.OrderedIds)
-        {
-            if (index.TryGetValue(id, out var s))
-            {
-                applied.Add(new ViewScaleInputRegistry.Applied(s.Id, s.Design, s.DesignBox, s.ScaledBox, s.IsGroup));
-            }
-        }
-
-        return applied;
-    }
-
     // BELT (the StaticBake half of the fix): every view-scaled node AND its whole subtree is kept out of the static
     // bake. The fold is already correct by construction inside a bake clone (a clone carries the live wire id, so it
     // resolves the same stamp), but a pre-composited quad of a cosmetically-scaled subtree is also a class of frozen

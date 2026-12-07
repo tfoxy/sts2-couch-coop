@@ -1778,15 +1778,6 @@ public sealed partial class HeadlessClientManager : IDisposable
         return null;
     }
 
-    /// <summary>Lock-taking form of <see cref="ClaimedNameForSlotLocked"/>, for callers outside the lock.</summary>
-    private string? ClaimedNameForSlot(int slot)
-    {
-        lock (_lock)
-        {
-            return ClaimedNameForSlotLocked(slot);
-        }
-    }
-
     private void RemoveNameForSlotLocked(int slot)
     {
         var name = ClaimedNameForSlotLocked(slot);

@@ -125,7 +125,6 @@ public sealed class CullIndex
     private readonly HashSet<string> _computed = new(System.StringComparer.Ordinal);
 
     private bool _firstRun = true;
-    private bool _forceFull;
     private double _lastDesignWidth = -1;
     private double _margin;
 
@@ -137,11 +136,6 @@ public sealed class CullIndex
     public IReadOnlyList<string> DecisionDirty => _decisionDirty;
 
     public bool TryGetDecision(string id, out Decision decision) => _decision.TryGetValue(id, out decision);
-
-    // Force the NEXT Update to take the full-recompute branch regardless of the transform index's changed set. Used
-    // when something outside the streamed-delta path invalidated every view's cull-relevant state (the reconciler's
-    // effect-mode re-Apply re-stamps Visible on all views, clobbering subtree culls).
-    public void MarkDirtyAll() => _forceFull = true;
 
     // Recompute cull decisions for this drain. `transforms` MUST already be updated for this drain (the reconciler
     // runs after MirrorStore.FinishDrain's Transforms.Update). `designWidth` is the widened design width (1920·factor);
@@ -162,9 +156,8 @@ public sealed class CullIndex
 
         // A design-width change moves the cull rect → every decision must re-derive; a transform-index full pass
         // (keyframe / revision reset) dropped the globals we'd trust → recompute from scratch too.
-        bool full = _firstRun || _forceFull || transforms.LastWasFull || designWidth != _lastDesignWidth;
+        bool full = _firstRun || transforms.LastWasFull || designWidth != _lastDesignWidth;
         _firstRun = false;
-        _forceFull = false;
         _lastDesignWidth = designWidth;
 
         if (full)

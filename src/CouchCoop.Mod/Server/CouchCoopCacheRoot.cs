@@ -210,8 +210,7 @@ public static class CouchCoopCacheRoot
     internal static Resolution ResolveOnce(
         string? baseRoot,
         CouchCoopCacheContent content,
-        Action<string> log,
-        bool sweepLegacy = true)
+        Action<string> log)
     {
         if (string.IsNullOrWhiteSpace(baseRoot))
         {
@@ -269,8 +268,6 @@ public static class CouchCoopCacheRoot
                     WriteStamp(versionRoot, stamp, log);
                 }
 
-                DeleteTheRetiredVersionMap(baseRoot);
-
                 // EVERY start, not just one that created a directory. Enforcing the cap costs a directory
                 // listing and some string compares — it reads no stamps — and running it unconditionally is
                 // what drains a machine that arrived with more than two (the branch-named directories the old
@@ -296,7 +293,7 @@ public static class CouchCoopCacheRoot
             log($"cache game={content.GameVersion} hash={content.MainAssemblyHash} "
                 + $"cache=v{content.CacheVersion}+sp{content.AssetPayloadVersion} root={versionRoot}");
 
-            StartBackgroundSweep(trashRoot, sweepLegacy ? LegacyRootsFor(baseRoot) : []);
+            StartBackgroundSweep(trashRoot);
             return new Resolution(versionRoot, content, quota);
         }
         catch (Exception exception)
@@ -309,31 +306,6 @@ public static class CouchCoopCacheRoot
     }
 
     private static string Show(string value) => string.IsNullOrWhiteSpace(value) ? "(none)" : value;
-
-    /// <summary>
-    /// REMOVE THIS METHOD AND ITS ONE CALL SITE ON OR AFTER 2026-11-14.
-    /// </summary>
-    /// <remarks>
-    /// v0.2.0 shipped a <c>.cache-versions.json</c> recording which version each Steam branch was on, so a
-    /// directory could be released the moment its branch moved. Retiring the lowest version needs no such
-    /// bookkeeping, so the file is now meaningless — and a meaningless file sitting beside the caches is a
-    /// question somebody will eventually have to answer. Deleting the method and its call is the whole removal.
-    /// </remarks>
-    private static void DeleteTheRetiredVersionMap(string baseRoot)
-    {
-        try
-        {
-            var path = Path.Combine(baseRoot, ".cache-versions.json");
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception exception) when (IsIoFailure(exception))
-        {
-            // A leftover file we could not delete costs nothing but the confusion it was meant to save.
-        }
-    }
 
     /// <summary>
     /// The version directories under <paramref name="baseRoot"/>, excluding shared textures and dot-prefixed metadata.
@@ -558,24 +530,19 @@ public static class CouchCoopCacheRoot
         return false;
     }
 
-    private static void StartBackgroundSweep(string trashRoot, IReadOnlyList<string> legacyRoots)
+    private static void StartBackgroundSweep(string trashRoot)
     {
-        if (!Directory.Exists(trashRoot) && legacyRoots.Count == 0)
+        if (!Directory.Exists(trashRoot))
         {
             return;
         }
 
         _ = Task.Run(() =>
         {
-            if (Directory.Exists(trashRoot))
+            foreach (var directory in SafeEnumerate(trashRoot))
             {
-                foreach (var directory in SafeEnumerate(trashRoot))
-                {
-                    TryDeleteTree(directory);
-                }
+                TryDeleteTree(directory);
             }
-
-            SweepLegacyLayout(legacyRoots);
         });
     }
 
@@ -595,47 +562,6 @@ public static class CouchCoopCacheRoot
     {
         try { Directory.Delete(directory, recursive: true); }
         catch (Exception exception) when (IsIoFailure(exception)) { }
-    }
-
-    // ---- TEMPORARY: pre-branch-scoping layout cleanup ------------------------------------------------------
-
-    /// <summary>
-    /// REMOVE THIS METHOD AND ITS ONE CALL SITE ON OR AFTER 2026-10-13.
-    /// </summary>
-    /// <remarks>
-    /// <para>Before caches were branch scoped they lived at <c>user://couch-coop/assets/</c> (with a
-    /// <c>couchcoop-asset-cache-v13</c> / <c>couchcoop-geoclip-cache-v1</c> namespace under it) and
-    /// <c>user://couch-coop/astc-cache/</c>. Nothing reads those paths any more, so on an install that ran the
-    /// old layout they are simply gigabytes of unreachable files. This reclaims them once.</para>
-    /// <para>It is deliberately a self-contained method with a single call site and no state anywhere else: no
-    /// stamp field, no migration flag, nothing to unwind. Deleting the method and its call is the entire removal.
-    /// After a month every install that is going to start has started, and it is pure dead code.</para>
-    /// </remarks>
-    private static void SweepLegacyLayout(IReadOnlyList<string> legacyRoots)
-    {
-        foreach (var root in legacyRoots)
-        {
-            TryDeleteTree(root);
-        }
-    }
-
-    /// <summary>
-    /// The pre-branch-scoping directories under <paramref name="baseRoot"/>'s parent, or empty when the base was
-    /// operator-supplied (where no such layout ever existed, and where guessing at siblings could delete
-    /// something that is not ours).
-    /// </summary>
-    /// <remarks>Removed together with <see cref="SweepLegacyLayout"/> — see its remarks for the date.</remarks>
-    private static IReadOnlyList<string> LegacyRootsFor(string baseRoot)
-    {
-        if (!string.Equals(Path.GetFileName(baseRoot.TrimEnd(Path.DirectorySeparatorChar)), CacheFolderName, StringComparison.Ordinal))
-        {
-            return [];
-        }
-
-        var couchCoop = Path.GetDirectoryName(baseRoot.TrimEnd(Path.DirectorySeparatorChar));
-        return string.IsNullOrWhiteSpace(couchCoop)
-            ? []
-            : [Path.Combine(couchCoop, "assets"), Path.Combine(couchCoop, "astc-cache")];
     }
 
     // ---- base root ----------------------------------------------------------------------------------------

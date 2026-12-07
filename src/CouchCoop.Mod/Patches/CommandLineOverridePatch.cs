@@ -94,7 +94,7 @@ internal static class CommandLineOverridePatch
             _applied = true; // one-shot regardless of outcome
 
             _overrides = BuildOverrides(
-                Environment.GetEnvironmentVariable(HeadlessClientEnvVar) == "1",
+                CouchCoopMod.IsHeadlessClient,
                 Environment.GetEnvironmentVariable(ClientIdEnvVar));
 
             var harmony = new Harmony("com.couchcoop.commandline-override");

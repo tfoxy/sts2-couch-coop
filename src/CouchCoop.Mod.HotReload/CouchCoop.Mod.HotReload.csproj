@@ -5,6 +5,9 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    <!-- The linked ../CouchCoop.Mod/Server/*.cs (and the other linked sources below) also exist in the referenced
+         CouchCoop.Mod, so every one of their types is defined twice. The locally compiled copy wins, which is
+         exactly what is wanted: the hot-reloaded server must run its own code, not the mod assembly's. -->
     <NoWarn>$(NoWarn);CS0436</NoWarn>
     <!-- STS2's ModManager scans the whole mods/couchcoop/ tree and treats ANY non-dot-dir *.json as a mod
          manifest, erroring on every one that lacks an 'id'. A .deps.json / .runtimeconfig.json next to the

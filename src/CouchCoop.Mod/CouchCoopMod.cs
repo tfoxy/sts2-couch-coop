@@ -51,7 +51,7 @@ public static class CouchCoopMod
     // browser player in co-op. Headless clients skip the QR overlay (no display) and do
     // not spawn sub-headless instances of their own.
     public static bool IsHeadlessClient { get; } =
-        Environment.GetEnvironmentVariable("COUCHCOOP_HEADLESS_CLIENT") == "1";
+        Environment.GetEnvironmentVariable(CommandLineOverridePatch.HeadlessClientEnvVar) == "1";
 
     /// <summary>
     /// "A real game process is running behind this assembly." Latched TRUE by <see cref="Init"/>, which is the
