@@ -499,6 +499,7 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
       // the static-shaders setting.
       damageRedraw: mirrorSettings.streamShaderMode === "static",
       staticParticles: mirrorSettings.streamParticleMode === "static",
+      ...lowLatencyQaOptions(),
       carrier: mirrorSettings.renderStreamCarrier,
       transport: globalThis.__couchCoopTunnel
         ? createTunnelRenderStreamTransport(globalThis.__couchCoopTunnel) : undefined,
@@ -582,6 +583,21 @@ function attachStreamInput(): void {
 // every pointer, key and pad message sent to the host opens the client's ungated window.
 function noteLocalInput(): void {
   client?.noteLocalInput?.();
+}
+
+// QA-only URL switches for low-latency drawing measurements, never saved and absent from the panel:
+// `?lowLatencyGate=0` turns the client's GPU-fence draw gate off; `?measureGpuLag=1` reports per-draw GPU lag
+// on a normal canvas too, so both modes can be compared on the same frames.
+function lowLatencyQaOptions(): Pick<RenderStreamClientOptions, "lowLatencyGate" | "measureGpuLag"> {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      ...(params.get("lowLatencyGate") === "0" ? { lowLatencyGate: false } : {}),
+      ...(params.get("measureGpuLag") === "1" ? { measureGpuLag: true } : {})
+    };
+  } catch {
+    return {};
+  }
 }
 
 function moveFlushFromUrl(): "frame" | "event" {

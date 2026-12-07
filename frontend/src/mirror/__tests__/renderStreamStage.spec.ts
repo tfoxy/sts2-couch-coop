@@ -1437,6 +1437,21 @@ describe("RenderStreamStage", () => {
       expect(clients[0].noteLocalInput).toHaveBeenCalledTimes(1);
     });
 
+    it("passes the low-latency QA switches from the URL only when present", () => {
+      try {
+        mountStage();
+        expect(clients[0].options).not.toHaveProperty("lowLatencyGate");
+        expect(clients[0].options).not.toHaveProperty("measureGpuLag");
+        wrapper!.unmount();
+        window.history.replaceState(null, "", "?lowLatencyGate=0&measureGpuLag=1");
+        const before = clients.length;
+        mountStage();
+        expect(clients[before].options).toMatchObject({ lowLatencyGate: false, measureGpuLag: true });
+      } finally {
+        window.history.replaceState(null, "", "/");
+      }
+    });
+
     it("passes the streamed widget policy to touch input", () => {
       const sent: MirrorInputMessage[] = [];
       mirrorSettings.tapToFocus = true;
