@@ -82,6 +82,7 @@ function createClient(options: RenderStreamClientOptions): RenderStreamClient {
     setStaticShaders: vi.fn(),
     setDamageRedraw: vi.fn(),
     setStaticParticles: vi.fn(),
+    noteLocalInput: vi.fn(),
     hints: () => [],
     cssToPresentation: vi.fn(() => null),
     presentationToCss: vi.fn((r) => r),
@@ -1417,6 +1418,18 @@ describe("RenderStreamStage", () => {
       }
     });
 
+    it("opens the client's ungated window on every pointer message it sends", async () => {
+      const sent: MirrorInputMessage[] = [];
+      mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
+      clients[0].clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: null, drawn: { x, y } }));
+      const canvas = wrapper!.get('[data-testid="render-stream-canvas"]').element;
+      expect(clients[0].noteLocalInput).not.toHaveBeenCalled();
+      mouse(canvas, "pointermove", 100, 50, 0);
+      await Promise.resolve();
+      expect(sent).toHaveLength(1);
+      expect(clients[0].noteLocalInput).toHaveBeenCalledTimes(1);
+    });
+
     it("passes the streamed widget policy to touch input", () => {
       const sent: MirrorInputMessage[] = [];
       mirrorSettings.tapToFocus = true;
@@ -1511,6 +1524,17 @@ describe("RenderStreamStage", () => {
 
       mountStage();
       expect(() => key("keydown", "KeyE")).not.toThrow();
+    });
+
+    it("opens the client's ungated window on every key message it sends, not on ignored keys", () => {
+      const sent: MirrorInputMessage[] = [];
+      mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
+      key("keydown", "ShiftLeft");
+      expect(clients[0].noteLocalInput).not.toHaveBeenCalled();
+      key("keydown", "KeyE");
+      key("keyup", "KeyE");
+      expect(sent).toHaveLength(2);
+      expect(clients[0].noteLocalInput).toHaveBeenCalledTimes(2);
     });
 
     it("draws with input disabled, then enables input without replacing the client", async () => {

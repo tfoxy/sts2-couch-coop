@@ -544,9 +544,11 @@ function attachStreamInput(): void {
     clientCardsAck,
     ...(clientCards ? { clientCards } : {}),
     getClient: () => client,
-    send: (message) => epoch === streamInputEpoch
-      ? props.sendInput?.({ ...message, ...(presentationEpoch !== undefined ? { presentationEpoch } : {}) }) ?? null
-      : null,
+    send: (message) => {
+      if (epoch !== streamInputEpoch) return null;
+      noteLocalInput();
+      return props.sendInput?.({ ...message, ...(presentationEpoch !== undefined ? { presentationEpoch } : {}) }) ?? null;
+    },
     tapToFocus: () => mirrorSettings.tapToFocus,
     reader: inputReader ?? undefined,
     raiseHeldCard: () => mirrorSettings.raiseHeldCard,
@@ -561,6 +563,12 @@ function attachStreamInput(): void {
 // well below the display rate, waiting for the next animation frame delays every drag and targeting move by about
 // a page frame, and the seat already merges back-to-back hovers. `?moveFlush=frame` restores frame batching for a
 // comparison.
+// Low-latency drawing gates animation frames on the GPU but never the frames that answer the viewer's own input:
+// every pointer, key and pad message sent to the host opens the client's ungated window.
+function noteLocalInput(): void {
+  client?.noteLocalInput?.();
+}
+
 function moveFlushFromUrl(): "frame" | "event" {
   try {
     return new URLSearchParams(window.location.search).get("moveFlush") === "frame" ? "frame" : "event";
@@ -583,8 +591,9 @@ function attachKeyPad(neutralizeHeldOnStart: boolean): void {
   const presentationEpoch = props.presentationEpoch;
   keyPadInput = createKeyPadInput({
     send: (message) => {
-      if (epoch === keyPadEpoch) props.sendInput?.({ ...message,
-        ...(presentationEpoch !== undefined ? { presentationEpoch } : {}) });
+      if (epoch !== keyPadEpoch) return;
+      noteLocalInput();
+      props.sendInput?.({ ...message, ...(presentationEpoch !== undefined ? { presentationEpoch } : {}) });
     },
     keyboard: () => mirrorSettings.keyboard,
     gamepad: () => mirrorSettings.gamepad,
