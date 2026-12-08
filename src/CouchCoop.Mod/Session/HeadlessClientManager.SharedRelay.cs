@@ -152,7 +152,6 @@ public sealed partial class HeadlessClientManager
 
     private sealed class SharedSeatSignals : IDisposable
     {
-        private readonly OwnedConnection _owned;
         private readonly Func<RosterFacts?, bool> _isMember;
         private readonly SemaphoreSlim _wake = new(0, 1);
         private readonly CancellationTokenSource _stop = new();
@@ -163,7 +162,6 @@ public sealed partial class HeadlessClientManager
 
         public SharedSeatSignals(OwnedConnection owned, Func<RosterFacts?, bool> isMember)
         {
-            _owned = owned;
             _isMember = isMember;
             _onStatus = snapshot =>
             {

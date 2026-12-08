@@ -85,8 +85,6 @@ public readonly record struct CouchCoopText
     public static bool operator ==(CouchCoopText value, string? other)
         => string.Equals(value.Resolve(), other, StringComparison.Ordinal);
     public static bool operator !=(CouchCoopText value, string? other) => !(value == other);
-
-    internal bool IsBlankLiteral => Literal is not null && string.IsNullOrWhiteSpace(Literal);
 }
 
 /// <summary>A safe text argument, either player/external text or another catalog value.</summary>

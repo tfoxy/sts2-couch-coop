@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using static CouchCoop.MirrorProtocol.SceneModel.ShaderLexing;
 
 namespace CouchCoop.MirrorProtocol.SceneModel;
 
@@ -83,8 +84,6 @@ public static class ShaderStaticRewrite
 
         return true;
     }
-
-    private static bool IsIdentChar(char c) => c == '_' || char.IsLetterOrDigit(c);
 
     // Insert `uniform float couch_static_time;` at a legal global-scope point: after the `shader_type ...;` statement,
     // and after an immediately-following `render_mode ...;` statement if present. Defensively prepends when there is no

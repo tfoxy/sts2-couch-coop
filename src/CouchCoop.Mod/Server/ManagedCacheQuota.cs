@@ -196,13 +196,7 @@ internal sealed class ManagedCacheQuota
         catch (AbandonedMutexException) { return true; }
     }
 
-    private void Save(UsageState state)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(_statePath)!);
-        var temp = _statePath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(state));
-        File.Move(temp, _statePath, overwrite: true);
-    }
+    private void Save(UsageState state) => AtomicFile.WriteAllText(_statePath, JsonSerializer.Serialize(state));
 
     private static Reservation? Denied()
     {

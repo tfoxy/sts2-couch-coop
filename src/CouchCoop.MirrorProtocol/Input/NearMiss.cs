@@ -1,4 +1,5 @@
 using CouchCoop.MirrorProtocol.SceneModel;
+using static CouchCoop.MirrorProtocol.Input.PointerMath;
 
 // The legit-hit guard's switch-off leg is exercised by a unit test (env is read once, so the test flips the cached
 // flag directly). Same shape as CouchCoop.Mod's InternalsVisibleTo.
@@ -198,6 +199,4 @@ public static class NearMiss
         var max = Math.Max(Math.Max(x0, x1), Math.Max(x2, x3));
         return (min, max);
     }
-
-    private static double ClampGameX(double value) => value < 0 ? 0 : value > GameWidth ? GameWidth : value;
 }

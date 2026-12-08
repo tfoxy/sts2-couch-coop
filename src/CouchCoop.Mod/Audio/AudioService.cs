@@ -30,7 +30,6 @@ public sealed class AudioService : IDisposable
     private bool disposed;
     public string Bankset { get; }
     internal int SubscriberCount { get { lock (gate) return subscribers; } }
-    internal bool HasRenderer { get { lock (gate) return renderers is not null; } }
     public event Action<string>? StreamFailed;
 
     public AudioService(string packagePath)

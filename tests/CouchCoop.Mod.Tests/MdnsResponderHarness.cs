@@ -55,7 +55,4 @@ internal static class MdnsResponderHarness
 
         Console.WriteLine("[harness] stopping — sending goodbye (TTL 0)");
     }
-
-    // Convenience for a caller that only wants the fallback address decision printed.
-    public static IPAddress? RankedFallback() => LanAddressRanking.Best(LanAddressRanking.GatherFromOs())?.Address;
 }

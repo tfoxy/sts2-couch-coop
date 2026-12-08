@@ -1,4 +1,5 @@
 using CouchCoop.MirrorProtocol.Input;
+using static CouchCoop.MirrorProtocol.SceneModel.MirrorNodeFacts;
 
 namespace CouchCoop.MirrorProtocol.SceneModel;
 
@@ -657,13 +658,6 @@ public sealed class SpreadIndex
         }
 
         return true;
-    }
-
-    // The leaf (final dotted segment) of a Godot type name — mirrorRenderer nodeTypeLeaf.
-    private static string NodeTypeLeaf(string nodeType)
-    {
-        var dot = nodeType.LastIndexOf('.');
-        return dot >= 0 ? nodeType[(dot + 1)..] : nodeType;
     }
 
     // The horizontal redistribution factor for a child of a widened BoxContainer, or null when `containerLayout` is

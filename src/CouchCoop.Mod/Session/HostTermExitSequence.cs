@@ -114,15 +114,5 @@ internal sealed class HostTermExitSequence
     }
 
     private static void ScheduleOnBackgroundThread(TimeSpan delay, Action action)
-    {
-        new Thread(() =>
-        {
-            Thread.Sleep(delay);
-            action();
-        })
-        {
-            IsBackground = true,
-            Name = "couchcoop-host-term-exit",
-        }.Start();
-    }
+        => DelayedBackgroundThread.Start("couchcoop-host-term-exit", delay, action);
 }

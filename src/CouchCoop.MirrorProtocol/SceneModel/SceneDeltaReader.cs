@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using static CouchCoop.MirrorProtocol.JsonValueFacts;
 
 namespace CouchCoop.MirrorProtocol.SceneModel;
 
@@ -1062,8 +1063,6 @@ public static class SceneDeltaReader
 
     // TS `x == null`: undefined OR null.
     private static bool IsNullish(JsonElement? v) => v is null || v.Value.ValueKind == JsonValueKind.Null;
-
-    private static bool IsTrue(JsonElement? v) => v is { ValueKind: JsonValueKind.True };
 
     // TS `x !== false`: everything except an explicit boolean false.
     private static bool NotFalse(JsonElement? v) => v is not { ValueKind: JsonValueKind.False };

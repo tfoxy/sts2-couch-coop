@@ -1,4 +1,6 @@
 using CouchCoop.MirrorProtocol.SceneModel;
+using static CouchCoop.MirrorProtocol.SceneModel.MirrorNodeFacts;
+using static CouchCoop.MirrorProtocol.Input.PointerMath;
 
 namespace CouchCoop.MirrorProtocol.Input;
 
@@ -218,26 +220,9 @@ public static class PointerField
         return true;
     }
 
-    private static bool EffectivelyVisible(MirrorState state, MirrorNode node)
-    {
-        for (var cur = node; cur is not null; cur = Parent(state, cur))
-        {
-            if (!cur.Visible)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     private static MirrorNode? Parent(MirrorState state, MirrorNode node) =>
         node.ParentId is { } pid && state.Nodes.TryGetValue(pid, out var parent) ? parent : null;
 
     private static PointerMapping Mapping(double coordX, double coordY, double designX, FieldAffine affine, bool squeezed = false) =>
         new(coordX, coordY, designX - coordX, affine, designX, squeezed);
-
-    private static double ClampGameX(double value) => value < 0 ? 0 : value > GameWidth ? GameWidth : value;
-
-    private static double Clamp(double value, double lo, double hi) => value < lo ? lo : value > hi ? hi : value;
 }

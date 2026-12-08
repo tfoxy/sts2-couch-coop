@@ -36,18 +36,6 @@ internal static class CouchCoopQrLayoutContractTests
         Console.WriteLine("CouchCoopQrLayoutContractTests: ok");
     }
 
-    /// <summary>
-    /// The two companion cards' geometry alone, for `-- host-ui`: pure constants, none of the hot-reload
-    /// assembly load the rest of this suite needs.
-    /// </summary>
-    public static void RunCompanions()
-    {
-        ConnectionCompanionClearsTheQrCard();
-        SeatModCompanionMirrorsTheConnectionCard();
-
-        Console.WriteLine("CouchCoopQrLayoutContractTests (companion cards): ok");
-    }
-
     private static JsonSerializerOptions JsonOptions { get; } = new(JsonSerializerDefaults.Web);
 
     // Reached by reflection, not by a compile reference: CouchCoop.Mod.HotReload is deliberately NOT

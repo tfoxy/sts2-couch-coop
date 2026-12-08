@@ -10,5 +10,6 @@
     <!-- One policy implementation: this sidecar compiles the mod's quota source into a tiny BCL-only process. -->
     <Compile Include="../../src/CouchCoop.Mod/Server/ManagedCacheQuota.cs" Link="ManagedCacheQuota.cs" />
     <Compile Include="../../src/CouchCoop.Mod/Server/ResolvedFilePath.cs" Link="ResolvedFilePath.cs" />
+    <Compile Include="../../src/CouchCoop.Mod/Server/AtomicFile.cs" Link="AtomicFile.cs" />
   </ItemGroup>
 </Project>

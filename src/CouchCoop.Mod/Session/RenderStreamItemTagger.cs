@@ -94,7 +94,7 @@ internal static class RenderStreamItemTagger
         }
 
         _installed = true;
-        _ = Task.Run(InstallLoopAsync);
+        SceneTreeInstall.Start("[rs-tag] install", AttachOnMainThread);
     }
 
     // On-demand attachment already runs on the main thread with a live tree; no startup retry is needed.
@@ -112,30 +112,6 @@ internal static class RenderStreamItemTagger
         if (_tree is { } tree && GodotObject.IsInstanceValid(tree)) tree.NodeAdded -= OnNodeAdded;
         _tree = null;
         _installed = false;
-    }
-
-    private static async Task InstallLoopAsync()
-    {
-        for (var attempt = 0; attempt < 120; attempt++)
-        {
-            try
-            {
-                if (Engine.GetMainLoop() is SceneTree { Root: { } root } tree && GodotObject.IsInstanceValid(root))
-                {
-                    GameDeferred.Post(() => AttachOnMainThread(tree, root));
-                    return;
-                }
-            }
-            catch (Exception exception)
-            {
-                CouchCoopLog.Stderr(
-                    $"[rs-tag] install attempt failed: {exception.GetType().Name}: {exception.Message}");
-            }
-
-            await Task.Delay(250).ConfigureAwait(false);
-        }
-
-        CouchCoopLog.Stderr("[rs-tag] install gave up (SceneTree never became ready)");
     }
 
     private static void AttachOnMainThread(SceneTree tree, Node root)

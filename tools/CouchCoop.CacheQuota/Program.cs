@@ -9,12 +9,9 @@ if (args.Length != 4
     return 2;
 }
 
-using var reservation = ManagedCacheQuota.ForAstcRoot(args[0]).TryReserveUpTo(maximum, minimum);
+using var reservation = ManagedCacheQuota.ForCacheRoot(args[0]).TryReserveUpTo(maximum, minimum);
 var grantFile = Path.GetFullPath(args[3]);
-Directory.CreateDirectory(Path.GetDirectoryName(grantFile)!);
-var temporary = grantFile + ".tmp";
-File.WriteAllText(temporary, JsonSerializer.Serialize(new { grantedBytes = reservation?.Bytes ?? 0 }));
-File.Move(temporary, grantFile, overwrite: true);
+AtomicFile.WriteAllText(grantFile, JsonSerializer.Serialize(new { grantedBytes = reservation?.Bytes ?? 0 }));
 Console.WriteLine(JsonSerializer.Serialize(new { grantedBytes = reservation?.Bytes ?? 0 }));
 Console.Out.Flush();
 

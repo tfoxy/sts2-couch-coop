@@ -21,6 +21,7 @@
     <Compile Include="../../src/CouchCoop.Mod/Session/SeatModList.cs" Link="SeatModList.cs" />
     <Compile Include="../../src/CouchCoop.Mod/Session/SeatModSelectionPlan.cs" Link="SeatModSelectionPlan.cs" />
     <Compile Include="../../src/CouchCoop.Mod/Connections/CouchCoopModBuildIdentity.cs" Link="CouchCoopModBuildIdentity.cs" />
+    <Compile Include="../../src/CouchCoop.Mod/Server/AtomicFile.cs" Link="AtomicFile.cs" />
     <!-- The shipping loader has to pick a payload before any game-bound implementation assembly is loaded.
          Source-link it here so synthetic .app trees test that exact code on every host OS. -->
     <Compile Include="../../src/CouchCoop.Mod.Loader/CouchCoopLaneSelection.cs" Link="CouchCoopLaneSelection.cs" />

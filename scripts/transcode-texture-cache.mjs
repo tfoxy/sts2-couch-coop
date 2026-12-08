@@ -183,8 +183,10 @@ function ensureQuotaHelper() {
   const inputs = [
     DEFAULT_QUOTA_PROJECT,
     join(REPO_ROOT, "tools", "CouchCoop.CacheQuota", "Program.cs"),
+    join(REPO_ROOT, "tools", "CouchCoop.CacheQuota", "CouchCoopLog.cs"),
     join(REPO_ROOT, "src", "CouchCoop.Mod", "Server", "ManagedCacheQuota.cs"),
     join(REPO_ROOT, "src", "CouchCoop.Mod", "Server", "ResolvedFilePath.cs"),
+    join(REPO_ROOT, "src", "CouchCoop.Mod", "Server", "AtomicFile.cs"),
   ];
   const newestInput = Math.max(...inputs.map((path) => statSync(path).mtimeMs));
   if (!existsSync(dll) || statSync(dll).mtimeMs < newestInput) {

@@ -212,18 +212,7 @@ internal static class HeadlessHostWatchdog
     }
 
     private static void ScheduleOnBackgroundThread(TimeSpan delay, Action action)
-    {
-        var thread = new Thread(() =>
-        {
-            Thread.Sleep(delay);
-            action();
-        })
-        {
-            IsBackground = true,
-            Name = "couchcoop-host-watchdog-exit",
-        };
-        thread.Start();
-    }
+        => DelayedBackgroundThread.Start("couchcoop-host-watchdog-exit", delay, action);
 
     // LINUX ONLY, and deliberately left exactly as it shipped.
     private static bool HostAlive(int hostPid, string? expectedStartTime)

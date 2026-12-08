@@ -56,34 +56,7 @@ public static class CouchCoopHeadlessCpuProfiler
         }
 
         CouchCoopLog.Stderr("[profile] headless CPU profiler enabling (COUCHCOOP_HEADLESS_PROFILE=1)");
-        _ = Task.Run(InstallLoopAsync);
-    }
-
-    // Poll from a background task until the SceneTree root exists, then marshal the timer create + attach onto the
-    // GAME MAIN THREAD via GameDeferred.Post(...) (creating a Godot node / touching the tree off-thread
-    // is unsafe; the mod's Init runs before the pump is marshaling, so this is the reliable path).
-    private static async Task InstallLoopAsync()
-    {
-        for (var attempt = 0; attempt < 120; attempt++)
-        {
-            try
-            {
-                if (Engine.GetMainLoop() is SceneTree { Root: { } root } && GodotObject.IsInstanceValid(root))
-                {
-                    GameDeferred.Post(() => AttachOnMainThread(root));
-                    return;
-                }
-            }
-            catch (Exception exception)
-            {
-                CouchCoopLog.Stderr(
-                    $"[profile] profiler install attempt failed: {exception.GetType().Name}: {exception.Message}");
-            }
-
-            await Task.Delay(250).ConfigureAwait(false);
-        }
-
-        CouchCoopLog.Stderr("[profile] profiler install gave up (SceneTree never became ready)");
+        SceneTreeInstall.Start("[profile] profiler install", AttachOnMainThread);
     }
 
     // Runs on the game main thread (deferred). Attaches a repeating Timer whose Timeout drives sampling.

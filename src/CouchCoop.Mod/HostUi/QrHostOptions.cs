@@ -61,7 +61,6 @@ public static class QrHostOptions
 
     /// <summary>Idle explanation while TLS is not yet ready and no better reason is known.</summary>
     public static string SecurePendingReason => CouchCoopLocalization.Resolve("couchcoop_option_secure_pending");
-    internal static CouchCoopText SecurePendingText => CouchCoopSecureText.Pending;
 
     /// <summary>
     /// Build the ordered option list. The first ENABLED entry is the dialog's default selection.

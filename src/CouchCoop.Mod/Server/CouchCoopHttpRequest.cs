@@ -55,8 +55,8 @@ public sealed class CouchCoopHttpRequest
 
     public static async Task<CouchCoopHttpRequest?> TryReadAsync(Stream stream, CancellationToken cancellationToken = default)
     {
-        // Preserve this legacy public entry point's exact-read contract: callers receive only the parsed request,
-        // so it must leave a following body/frame on the underlying stream rather than overread and discard it.
+        // Test-only entry point (the server reads through TryReadWithPrefixAsync). Callers receive only the parsed
+        // request, so it reads one byte at a time and leaves any following body or frame on the stream.
         using var read = await TryReadWithPrefixAsync(
             stream, ArrayPool<byte>.Shared, HeaderReadTimeout, readChunkBytes: 1,
             cancellationToken: cancellationToken).ConfigureAwait(false);

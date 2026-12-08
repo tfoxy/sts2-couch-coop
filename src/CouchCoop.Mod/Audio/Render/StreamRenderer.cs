@@ -28,7 +28,6 @@ internal sealed unsafe class StreamRenderer : IDisposable
     private Thread? _worker;
     private volatile bool _stop;
     private bool _disposed;
-    private long _lastAppliedUs;
     private string? _failure;
 
     /// <summary>Raised once on the worker when native rendering becomes unavailable for this session.</summary>
@@ -73,7 +72,6 @@ internal sealed unsafe class StreamRenderer : IDisposable
     internal bool Available => Volatile.Read(ref _failure) is null;
     internal string? LastError => Volatile.Read(ref _failure);
     internal int SubscriberCount { get { lock (_gate) return _subscribers.Count; } }
-    internal long LastAppliedTimeUs => Interlocked.Read(ref _lastAppliedUs);
 
     internal IDisposable Subscribe(HostAudioLane lane, Action<StreamLaneBlock> callback)
     {
@@ -180,11 +178,7 @@ internal sealed unsafe class StreamRenderer : IDisposable
             while (true)
             {
                 if (_stop) break;
-                while (_ops.TryDequeue(out var op))
-                {
-                    Replay(studio, slots, op);
-                    Interlocked.Exchange(ref _lastAppliedUs, NowUs());
-                }
+                while (_ops.TryDequeue(out var op)) Replay(studio, slots, op);
                 long dueUs = startedUs + LeadUs + index * FramesPerBlock * 1_000_000L / SampleRate;
                 long waitUs = dueUs - LeadUs - NowUs();
                 if (waitUs > 0)

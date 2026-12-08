@@ -147,34 +147,7 @@ public static class HeadlessTextureImageEvictor
             _started = true;
         }
 
-        _ = Task.Run(InstallLoopAsync);
-    }
-
-    // Poll from a background task until the SceneTree root exists, then marshal the timer create + attach onto
-    // the GAME MAIN THREAD (creating a Godot node / touching the tree off-thread is unsafe). Mirrors
-    // CouchCoopHeadlessCpuProfiler.InstallLoopAsync, which runs at the same point in Init for the same reason.
-    private static async Task InstallLoopAsync()
-    {
-        for (var attempt = 0; attempt < 120; attempt++)
-        {
-            try
-            {
-                if (Engine.GetMainLoop() is SceneTree { Root: { } root } && GodotObject.IsInstanceValid(root))
-                {
-                    GameDeferred.Post(() => AttachOnMainThread(root));
-                    return;
-                }
-            }
-            catch (Exception exception)
-            {
-                CouchCoopLog.Stderr(
-                    $"[texevict] install attempt failed: {exception.GetType().Name}: {exception.Message}");
-            }
-
-            await Task.Delay(250).ConfigureAwait(false);
-        }
-
-        CouchCoopLog.Stderr("[texevict] install gave up (SceneTree never became ready)");
+        SceneTreeInstall.Start("[texevict] install", AttachOnMainThread);
     }
 
     private static void AttachOnMainThread(Node root)

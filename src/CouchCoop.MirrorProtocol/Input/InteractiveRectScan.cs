@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using CouchCoop.MirrorProtocol.SceneModel;
+using static CouchCoop.MirrorProtocol.SceneModel.MirrorNodeFacts;
 
 namespace CouchCoop.MirrorProtocol.Input;
 
@@ -33,10 +34,6 @@ public static class InteractiveRectScan
         "NRemoteMouseCursor",
         "NRemoteTargetingIndicator",
     };
-
-    // mirrorRenderer ECHO_CONTAINER (case-sensitive) — a non-interactive card copy re-rendered on top of the real one
-    // (previews / hover-tips / inspect popup). Its inner NCard must never anchor the map.
-    private static readonly Regex EchoContainer = new("Preview|HoverTip|Inspect", RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Invoke <paramref name="cb"/> for each eligible interactive rect, in paint order (back-to-front). Allocation-free
@@ -100,13 +97,11 @@ public static class InteractiveRectScan
     // ---- exclusion predicates (mirrorRenderer isHitTestExcluded L230-232) ----
 
     // A follower itself, an ECHO card, or an owner-anchored floater — anchoring to any would feed back a
-    // self-referential or transient shift.
+    // self-referential or transient shift. An echo container's inner NCard must never anchor the map.
     private static bool IsHitTestExcluded(MirrorNode node) =>
         IsRemoteFollower(node) || IsEchoContainer(node) || node.AnchorOwnerId is not null;
 
     public static bool IsRemoteFollower(MirrorNode node) => RemoteFollowerTypes.Contains(NodeTypeLeaf(node.NodeType));
-
-    private static bool IsEchoContainer(MirrorNode node) => EchoContainer.IsMatch(NodeTypeLeaf(node.NodeType));
 
     private static bool AncestorHidden(MirrorState state, MirrorNode node)
     {
@@ -123,11 +118,4 @@ public static class InteractiveRectScan
 
     private static MirrorNode? Parent(MirrorState state, MirrorNode node) =>
         node.ParentId is { } pid && state.Nodes.TryGetValue(pid, out var parent) ? parent : null;
-
-    // The leaf (final dotted segment) of a Godot type name — mirrorRenderer nodeTypeLeaf.
-    private static string NodeTypeLeaf(string nodeType)
-    {
-        var dot = nodeType.LastIndexOf('.');
-        return dot >= 0 ? nodeType[(dot + 1)..] : nodeType;
-    }
 }

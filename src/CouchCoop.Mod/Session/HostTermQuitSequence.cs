@@ -70,17 +70,6 @@ internal sealed class HostTermQuitSequence
         catch { /* Logging must not prevent the bounded exit. */ }
     }
 
-    // Arm on the signal thread; pool starvation must not delay the independent backstop.
     private static void ScheduleOnBackgroundThread(TimeSpan delay, Action action)
-    {
-        new Thread(() =>
-        {
-            Thread.Sleep(delay);
-            action();
-        })
-        {
-            IsBackground = true,
-            Name = "couchcoop-host-term-quit",
-        }.Start();
-    }
+        => DelayedBackgroundThread.Start("couchcoop-host-term-quit", delay, action);
 }

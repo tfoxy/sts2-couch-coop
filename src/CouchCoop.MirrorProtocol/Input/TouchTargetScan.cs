@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using CouchCoop.MirrorProtocol.SceneModel;
+using static CouchCoop.MirrorProtocol.SceneModel.MirrorNodeFacts;
 
 namespace CouchCoop.MirrorProtocol.Input;
 
@@ -67,10 +68,6 @@ public static class TouchTargetScan
         "NHandCardHolder",
         "NPlayerHand",
     };
-
-    // mirrorRenderer ECHO_CONTAINER (case-sensitive) — a non-interactive card copy re-rendered on top of the real
-    // one (previews / hover-tips / inspect popup). ANYWHERE in the ancestry ⇒ the widget carries no touch id.
-    private static readonly Regex EchoContainer = new("Preview|HoverTip|Inspect", RegexOptions.CultureInvariant);
 
     // mirrorRenderer DECORATIVE_OVERLAY (case-insensitive) — an oversized flat-DOM effect that must not steal a
     // neighbour's tap. Matched on the node NAME or the type LEAF.
@@ -156,6 +153,7 @@ public static class TouchTargetScan
         string? targetId = null;
         while (cur is not null)
         {
+            // An echo container ANYWHERE in the ancestry ⇒ the widget carries no touch id.
             if (IsEchoContainer(cur))
             {
                 return new TouchInfo(TouchInfoKind.None, null);
@@ -342,22 +340,6 @@ public static class TouchTargetScan
         return true;
     }
 
-    private static bool EffectivelyVisible(MirrorState state, MirrorNode node)
-    {
-        var cur = node;
-        while (cur is not null)
-        {
-            if (!cur.Visible)
-            {
-                return false;
-            }
-
-            cur = cur.ParentId is { } pid && state.Nodes.TryGetValue(pid, out var parent) ? parent : null;
-        }
-
-        return true;
-    }
-
     private static bool IsVisibleCardGridSelectionCard(MirrorState state, string id)
     {
         var card = state.Nodes.TryGetValue(id, out var start) ? start : null;
@@ -457,15 +439,6 @@ public static class TouchTargetScan
         return parents;
     }
 
-    private static bool IsEchoContainer(MirrorNode node) => EchoContainer.IsMatch(NodeTypeLeaf(node.NodeType));
-
     private static bool IsDecorativeOverlay(MirrorNode node) =>
         DecorativeOverlay.IsMatch(node.Name) || DecorativeOverlay.IsMatch(NodeTypeLeaf(node.NodeType));
-
-    // The leaf (final dotted segment) of a Godot type name — mirrorRenderer nodeTypeLeaf.
-    private static string NodeTypeLeaf(string nodeType)
-    {
-        var dot = nodeType.LastIndexOf('.');
-        return dot >= 0 ? nodeType[(dot + 1)..] : nodeType;
-    }
 }

@@ -4665,14 +4665,6 @@ internal sealed partial class BrowserServerRouteTests
             : null;
     }
 
-    private static async Task<bool> ReadWsCloseAsync(ClientWebSocket socket)
-    {
-        var buffer = new byte[256];
-        var result = await socket.ReceiveAsync(buffer, CancellationToken.None);
-        return result.MessageType == WebSocketMessageType.Close
-               || socket.State is WebSocketState.CloseReceived or WebSocketState.Closed;
-    }
-
     private static async Task<JsonElement> SendActionAsync(ClientWebSocket socket, object envelope)
     {
         var json = JsonSerializer.Serialize(envelope, BrowserJson.Options);

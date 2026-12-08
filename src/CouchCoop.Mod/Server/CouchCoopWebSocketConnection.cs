@@ -182,7 +182,6 @@ public sealed partial class CouchCoopWebSocketConnection
     private long _streamAccessGeneration = -1;
     private volatile bool _accessReady;
     private volatile bool _closing;
-    private static readonly HostBrowserAccessState SeatAccess = new(true, "allowed", 0);
     private static readonly HostBrowserAccessState UnavailableAccess = new(false, "unavailable", 0);
     private HostBrowserAccessState AccessState => _isHeadlessClient
         ? new(true, "allowed", Presentation.Epoch) : _hostAccess?.State ?? UnavailableAccess;

@@ -1,4 +1,5 @@
 using CouchCoop.MirrorProtocol.SceneModel;
+using static CouchCoop.MirrorProtocol.Input.PointerMath;
 
 namespace CouchCoop.MirrorProtocol.Input;
 
@@ -175,8 +176,6 @@ public sealed class PointerResolver
 
         return (coordX, coordY);
     }
-
-    private static double Clamp(double value, double lo, double hi) => value < lo ? lo : value > hi ? hi : value;
 
     // The last FRESH widened-stage probe: a later plain hover within HOVER_REPROBE_PX/MS of it (and at the SAME
     // design width) replays its field affine with pure math instead of re-probing. X/Y are design-space here.

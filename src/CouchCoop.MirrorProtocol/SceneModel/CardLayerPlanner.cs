@@ -2,6 +2,7 @@ namespace CouchCoop.MirrorProtocol.SceneModel;
 
 using System;
 using System.Collections.Generic;
+using static CouchCoop.MirrorProtocol.SceneModel.MirrorNodeFacts;
 
 // Track-C "full-resolution card layer" — the PURE-C# eligibility + paint-order planner (Godot-free, Exe-testable,
 // exactly like TextOverlayPlanner / StaticBakePlanner). At a Half/Quarter render scale the whole mirror stage
@@ -922,12 +923,6 @@ public sealed class CardLayerPlanner
     // portrait on the layer above).
     private static bool IsLiveOnlyEffect(MirrorNode node) =>
         node.ParticleSpec is not null || node.SpineSceneResPath is not null;
-
-    private static string NodeTypeLeaf(string nodeType)
-    {
-        int dot = nodeType.LastIndexOf('.');
-        return dot >= 0 ? nodeType[(dot + 1)..] : nodeType;
-    }
 
     private void Bump(CardReject reject)
     {

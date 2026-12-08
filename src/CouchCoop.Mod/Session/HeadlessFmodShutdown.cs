@@ -127,33 +127,7 @@ public static class HeadlessFmodShutdown
         }
 
         CouchCoopLog.Stderr("[fmod] headless FMOD disable enabling");
-        _ = Task.Run(InstallLoopAsync);
-    }
-
-    // Background poll only for the SceneTree root (exactly like the profiler/suspender). Everything that touches the
-    // tree or the singleton is deferred onto the main thread; nothing races off-thread.
-    private static async Task InstallLoopAsync()
-    {
-        for (var attempt = 0; attempt < 120; attempt++)
-        {
-            try
-            {
-                if (Engine.GetMainLoop() is SceneTree { Root: { } root } && GodotObject.IsInstanceValid(root))
-                {
-                    GameDeferred.Post(() => AttachOnMainThread(root));
-                    return;
-                }
-            }
-            catch (Exception exception)
-            {
-                CouchCoopLog.Stderr(
-                    $"[fmod] install attempt failed: {exception.GetType().Name}: {exception.Message}");
-            }
-
-            await Task.Delay(250).ConfigureAwait(false);
-        }
-
-        CouchCoopLog.Stderr("[fmod] install gave up (SceneTree never became ready)");
+        SceneTreeInstall.Start("[fmod] install", AttachOnMainThread);
     }
 
     // Runs on the game main thread (deferred). Attaches a repeating Timer whose Timeout drives the readiness Probe.

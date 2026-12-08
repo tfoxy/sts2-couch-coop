@@ -2,6 +2,7 @@ namespace CouchCoop.MirrorProtocol.SceneModel;
 
 using System;
 using System.Collections.Generic;
+using static CouchCoop.MirrorProtocol.SceneModel.MirrorNodeFacts;
 
 // Track-B "perceived Full" text overlay — the PURE-C# eligibility + occlusion planner (Godot-free, Exe-testable,
 // exactly like CullIndex / StaticBakePlanner). At a Half/Quarter render scale the whole mirror stage rasterizes at
@@ -885,13 +886,6 @@ public sealed class TextOverlayPlanner
         }
 
         return false;
-    }
-
-    // The leaf of a dotted node type ("Godot.NCard" → "NCard") for card-subtree eligibility.
-    private static string NodeTypeLeaf(string nodeType)
-    {
-        int dot = nodeType.LastIndexOf('.');
-        return dot >= 0 ? nodeType[(dot + 1)..] : nodeType;
     }
 
     private void Bump(TextReject reject)

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.Server;
 
 namespace CouchCoop.Mod.Session;
 
@@ -286,9 +287,7 @@ internal static class HeadlessSeatModSelection
             {
                 // Same-directory temp plus a replacing move: the seat is not running yet, but the HOST may be
                 // reading its own tree, and a half-written settings.save is a mod list the game cannot parse.
-                var temporary = settingsPath + ".couchcoop-pin.tmp";
-                File.WriteAllText(temporary, edit.Updated);
-                File.Move(temporary, settingsPath, overwrite: true);
+                AtomicFile.WriteAllText(settingsPath, edit.Updated);
                 copyDisabled = HasDisabledCopy(edit.Updated, rowsToEnable);
             }
 

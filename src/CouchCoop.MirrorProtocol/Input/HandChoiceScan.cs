@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using CouchCoop.MirrorProtocol.SceneModel;
+using static CouchCoop.MirrorProtocol.SceneModel.MirrorNodeFacts;
 
 namespace CouchCoop.MirrorProtocol.Input;
 
@@ -93,27 +94,5 @@ public static class HandChoiceScan
         }
 
         return false;
-    }
-
-    private static bool EffectivelyVisible(MirrorState state, MirrorNode node)
-    {
-        var cur = node;
-        while (cur is not null)
-        {
-            if (!cur.Visible)
-            {
-                return false;
-            }
-
-            cur = cur.ParentId is { } pid && state.Nodes.TryGetValue(pid, out var parent) ? parent : null;
-        }
-
-        return true;
-    }
-
-    private static string NodeTypeLeaf(string nodeType)
-    {
-        var dot = nodeType.LastIndexOf('.');
-        return dot >= 0 ? nodeType[(dot + 1)..] : nodeType;
     }
 }

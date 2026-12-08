@@ -294,19 +294,6 @@ internal sealed class HeadlessDisconnectExitSequence
         _forceExit();
     }
 
-    // A background thread (not a Timer) so it matches HeadlessHostWatchdog's shape and, being IsBackground, never
-    // keeps the process alive on its own: if the process exit lands, this thread simply dies with the process.
     private static void ScheduleOnBackgroundThread(TimeSpan delay, Action action)
-    {
-        var thread = new Thread(() =>
-        {
-            Thread.Sleep(delay);
-            action();
-        })
-        {
-            IsBackground = true,
-            Name = "couchcoop-disconnect-exit",
-        };
-        thread.Start();
-    }
+        => DelayedBackgroundThread.Start("couchcoop-disconnect-exit", delay, action);
 }

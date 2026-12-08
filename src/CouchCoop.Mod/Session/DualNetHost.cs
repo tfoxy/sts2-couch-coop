@@ -89,9 +89,6 @@ internal sealed class DualNetHost : SteamHost
         _enet = new ENetHost(_enetHandler);
     }
 
-    /// <summary>True once the ENet listener is bound and couch seats can join.</summary>
-    internal bool EnetStarted => _enetStarted;
-
     /// <summary>
     /// Brings the ENet side up ALONGSIDE the already-started Steam lobby. A bind failure is not fatal — the Steam
     /// session stays up and the host simply has no couch seats — so this reports success rather than throwing.

@@ -484,7 +484,7 @@ public sealed class CouchCoopGeoclipStore
         if (reservation is null) return false;
         try
         {
-            await WriteAtomicAsync(
+            await AtomicFile.WriteAllBytesAsync(
                 path,
                 payload,
                 cancellationToken).ConfigureAwait(false);
@@ -682,20 +682,20 @@ public sealed class CouchCoopGeoclipStore
 
         // Clear any marker from an earlier adopt BEFORE rewriting the files it describes, so a crash midway
         // through leaves the directory unresolvable rather than resolvable-and-inconsistent.
-        TryDeleteFile(Path.Combine(directory, CompleteMarkerName));
+        AtomicFile.TryDelete(Path.Combine(directory, CompleteMarkerName));
 
-        await WriteAtomicAsync(
+        await AtomicFile.WriteAllBytesAsync(
             Path.Combine(directory, ManifestFileName),
             JsonSerializer.SerializeToUtf8Bytes(manifest),
             cancellationToken).ConfigureAwait(false);
 
-        await WriteAtomicAsync(
+        await AtomicFile.WriteAllBytesAsync(
             Path.Combine(directory, VertsFileName),
             await File.ReadAllBytesAsync(vertsSource, cancellationToken).ConfigureAwait(false),
             cancellationToken).ConfigureAwait(false);
 
         // LAST. Everything above is invisible until this lands.
-        await WriteAtomicAsync(
+        await AtomicFile.WriteAllBytesAsync(
             Path.Combine(directory, CompleteMarkerName),
             JsonSerializer.SerializeToUtf8Bytes(new CouchCoopGeoclipCompleteMarker(
                 BuildGeoclipKey(spineKey),
@@ -707,7 +707,7 @@ public sealed class CouchCoopGeoclipStore
         // whatever an earlier bake decided, this identity is now IN the store. Nothing reads a refusal for a key
         // that resolves (the store probe comes first), so this is hygiene rather than correctness — but a cache a
         // human can read and believe is worth one delete.
-        TryDeleteFile(Path.Combine(_root!, RefusalsFolderName, RefusalFileNameFor(BuildGeoclipKey(spineKey))));
+        AtomicFile.TryDelete(Path.Combine(_root!, RefusalsFolderName, RefusalFileNameFor(BuildGeoclipKey(spineKey))));
 
         return CouchCoopGeoclipAdoptResult.Ok(Path.GetFullPath(directory), adoptedPages);
     }
@@ -757,7 +757,7 @@ public sealed class CouchCoopGeoclipStore
         var target = Path.Combine(pages, name);
         if (!File.Exists(target))
         {
-            await WriteAtomicAsync(target, bytes, cancellationToken).ConfigureAwait(false);
+            await AtomicFile.WriteAllBytesAsync(target, bytes, cancellationToken).ConfigureAwait(false);
         }
 
         return name;
@@ -809,39 +809,6 @@ public sealed class CouchCoopGeoclipStore
             return name;
         }
         return null;
-    }
-
-    /// <summary>
-    /// Temp-then-move, per file: a reader either sees the previous bytes or the new ones, never a prefix. The
-    /// temp name is per-write so two concurrent adopts of the same page cannot truncate each other's staging
-    /// file (the move itself is the atomic step, and both moves carry identical bytes).
-    /// </summary>
-    private static async Task WriteAtomicAsync(string path, byte[] bytes, CancellationToken cancellationToken)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
-        try
-        {
-            await File.WriteAllBytesAsync(temp, bytes, cancellationToken).ConfigureAwait(false);
-            File.Move(temp, path, overwrite: true);
-        }
-        catch
-        {
-            TryDeleteFile(temp);
-            throw;
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // Best effort.
-        }
     }
 }
 

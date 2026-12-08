@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using static CouchCoop.MirrorProtocol.SceneModel.ShaderLexing;
 
 namespace CouchCoop.MirrorProtocol.SceneModel;
 
@@ -255,8 +256,6 @@ public static class ShaderBakeRewrite
 
         return i;
     }
-
-    private static bool IsIdentChar(char c) => c == '_' || char.IsLetterOrDigit(c);
 
     private static bool IsWholeWordAt(string s, int i, string word)
     {

@@ -65,9 +65,10 @@ internal static class AtomicFile
         return path + "." + Guid.NewGuid().ToString("N") + ".tmp";
     }
 
-    private static void TryDelete(string temporary)
+    /// <summary>Best-effort delete: a missing file, an IO failure or a refused permission is not an error.</summary>
+    internal static void TryDelete(string path)
     {
-        try { File.Delete(temporary); }
+        try { File.Delete(path); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
     }
 }

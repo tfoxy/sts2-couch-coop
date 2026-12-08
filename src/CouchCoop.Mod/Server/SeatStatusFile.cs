@@ -83,7 +83,7 @@ public static class SeatStatusFile
     /// </summary>
     /// <remarks>
     /// ATOMIC, because the reader is another process on a 200 ms loop and a torn record read as a real one
-    /// would be worse than no record at all: the bytes go to a sibling <c>.tmp</c> and are then moved over the
+    /// would be worse than no record at all: the bytes go to a sibling temporary file and are then moved over the
     /// record in one step. (A torn file would in fact be REFUSED — it cannot carry a valid MAC — but a
     /// refusal counted against this seat is evidence about the wrong thing.)
     /// </remarks>
@@ -101,14 +101,12 @@ public static class SeatStatusFile
             Directory.CreateDirectory(directory);
             var statusJson = JsonSerializer.Serialize(status);
             var pid = Environment.ProcessId;
-            var temporary = path + ".tmp";
-            File.WriteAllText(
-                temporary,
+            AtomicFile.WriteAllText(
+                path,
                 "{\"status\":" + statusJson
                 + ",\"pid\":" + pid.ToString(CultureInfo.InvariantCulture)
                 + ",\"generation\":" + generation.ToString(CultureInfo.InvariantCulture)
                 + ",\"mac\":\"" + Mac(token, statusJson, pid, generation) + "\"}\n");
-            File.Move(temporary, path, overwrite: true);
             return true;
         }
         catch (Exception exception) when (exception is IOException

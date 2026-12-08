@@ -132,7 +132,8 @@ public sealed class DirectIpCertificates : IDirectIpCertificateAuthority
     {
         var storage = new DirectIpCertificateStorage(seatMaterialRoot ?? DefaultSeatMaterialRoot());
         var now = (clock ?? (() => DateTimeOffset.UtcNow))();
-        if (!IsFingerprint(bundleId) || !IsFingerprint(caFingerprint)) throw new ArgumentException("Invalid certificate identity.");
+        if (!DirectIpSeatPreparation.IsFingerprint(bundleId) || !DirectIpSeatPreparation.IsFingerprint(caFingerprint))
+            throw new ArgumentException("Invalid certificate identity.");
         return storage.Locked(() =>
         {
             var bytes = storage.Read(bundleId.ToUpperInvariant() + ".json");
@@ -306,6 +307,5 @@ public sealed class DirectIpCertificates : IDirectIpCertificateAuthority
         return addresses.Distinct().OrderBy(address => address.ToString(), StringComparer.Ordinal).ToArray();
     }
 
-    private static bool IsFingerprint(string value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
     public void Dispose() => _disposed = true;
 }

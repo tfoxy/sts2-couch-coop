@@ -47,5 +47,6 @@ public sealed record DirectIpSeatPreparation(string BundleId, string Address, st
         && System.Net.IPAddress.TryParse(Address, out var ip)
         && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
 
-    private static bool IsFingerprint(string value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+    /// <summary>A SHA-256 identity: exactly 64 hex digits, either case.</summary>
+    internal static bool IsFingerprint(string value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using static CouchCoop.MirrorProtocol.JsonValueFacts;
 
 namespace CouchCoop.MirrorProtocol.Envelopes;
 
@@ -259,8 +260,6 @@ public sealed record SessionEnvelope(
 
     private static bool IsExplicitNullableString(JsonElement? v) =>
         v is { ValueKind: JsonValueKind.Null or JsonValueKind.String };
-
-    private static bool IsTrue(JsonElement? v) => v is { ValueKind: JsonValueKind.True };
 
     // typeof x === "string" ? x : null
     private static string? AsStringOrNull(JsonElement? v) =>

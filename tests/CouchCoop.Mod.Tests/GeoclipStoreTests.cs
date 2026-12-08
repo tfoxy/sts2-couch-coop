@@ -130,7 +130,7 @@ internal static class GeoclipStoreTests
         Expect(mixed.All(id => id.Length == 16 && id.All(char.IsAsciiHexDigit)),
             "an announced id is bare hex — no extension leaks into the contract the producer matches against");
 
-        // A half-written sheet (`sheet-<id>.png.<8hex>.tmp`, the temp-then-move staging name) is caught by the
+        // A half-written sheet (`sheet-<id>.png.<hex>.tmp`, the temp-then-move staging name) is caught by the
         // family glob but must never be announced: a bake told to skip it would reference bytes that vanish.
         await File.WriteAllTextAsync(Path.Combine(scope.Store.PagesPath!, "sheet-0123456789abcdef.png.a1b2c3d4.tmp"), "half");
         Expect(scope.Store.KnownPageContentIds().Count == 2, "a temp-then-move staging file is not a known page id");

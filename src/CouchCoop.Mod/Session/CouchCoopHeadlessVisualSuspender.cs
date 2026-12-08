@@ -363,7 +363,7 @@ public static class CouchCoopHeadlessVisualSuspender
             Patches.HeadlessParticleRestartNudgePatch.Apply();
         }
 
-        _ = Task.Run(InstallLoopAsync);
+        SceneTreeInstall.Start("[suspend] install", AttachOnMainThread);
         return true;
     }
 
@@ -456,32 +456,6 @@ public static class CouchCoopHeadlessVisualSuspender
     /// decayed into a half-frozen scene. The Timer's once-per-second rescan is what makes it stick.
     /// </summary>
     private static bool EnsureFreezeMachinery() => _started || Install(rescanOnly: true);
-
-    // Poll from a background task until the SceneTree root exists, then marshal the timer create + attach onto the
-    // game main thread (creating a Godot node / touching the tree off-thread is unsafe). Same shape as the profiler.
-    private static async Task InstallLoopAsync()
-    {
-        for (var attempt = 0; attempt < 120; attempt++)
-        {
-            try
-            {
-                if (Engine.GetMainLoop() is SceneTree { Root: { } root } && GodotObject.IsInstanceValid(root))
-                {
-                    GameDeferred.Post(() => AttachOnMainThread(root));
-                    return;
-                }
-            }
-            catch (Exception exception)
-            {
-                CouchCoopLog.Stderr(
-                    $"[suspend] install attempt failed: {exception.GetType().Name}: {exception.Message}");
-            }
-
-            await Task.Delay(250).ConfigureAwait(false);
-        }
-
-        CouchCoopLog.Stderr("[suspend] install gave up (SceneTree never became ready)");
-    }
 
     // Runs on the game main thread (deferred). Attaches a repeating Timer whose Timeout drives Tick.
     private static void AttachOnMainThread(Node root)
@@ -1547,21 +1521,4 @@ public static class CouchCoopHeadlessVisualSuspender
 
     private static Node? RootOrNull()
         => Engine.GetMainLoop() is SceneTree { Root: { } root } && GodotObject.IsInstanceValid(root) ? root : null;
-}
-
-/// <summary>First-write-wins prior state, independent of Godot so freeze/thaw round-trips can be tested.</summary>
-internal sealed class FrozenNodeStates<T>
-{
-    private readonly Dictionary<ulong, T> _prior = [];
-
-    public int Count => _prior.Count;
-    public bool Contains(ulong id) => _prior.ContainsKey(id);
-    public bool Remember(ulong id, T state) => _prior.TryAdd(id, state);
-    public bool TryRemove(ulong id, out T state) => _prior.Remove(id, out state!);
-
-    public void Restore(Action<ulong, T> restore)
-    {
-        foreach (var (id, state) in _prior) restore(id, state);
-        _prior.Clear();
-    }
 }
