@@ -137,7 +137,7 @@ internal sealed class CouchCoopPhoneTexturePrepareJob
             ["GRC_TEXTURE_DECODE"] = "engine",
             ["GRC_TEXTURE_CACHE_DIR"] = request.CacheDirectory,
             ["GRC_TEXTURE_CACHE_MAX_BYTES"] = StreamingSeatLaunch.TextureCacheMaxBytes.ToString(CultureInfo.InvariantCulture),
-            ["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc",
+            ["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc,opacity",
             ["GRC_TEXTURE_DELIVERY"] = "basis-uastc",
             ["GRC_TEXTURE_ENCODE_DRAIN"] = "1",
             ["GRC_TEXTURE_ENCODE_WORKERS"] = workers.ToString(CultureInfo.InvariantCulture),

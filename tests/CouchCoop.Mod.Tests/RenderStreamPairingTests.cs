@@ -169,7 +169,7 @@ internal static class RenderStreamPairingTests
             ["GRC_CALIBRATION"] = Calibration,
             ["GRC_LIVE_LISTEN"] = "127.0.0.1:13366",
             ["GRC_LIVE_CARRIERS"] = "ws",
-            ["GRC_STREAM_VERSION"] = "22",
+            ["GRC_STREAM_VERSION"] = "23",
             ["GRC_RESOURCE_HINTS"] = "integrator",
             ["GRC_RESOURCE_HINT_PATHS"] = CouchCoopStreamPreload.BuildHintPaths(CouchCoopAtlasManifest.Pages),
             ["GRC_LIVE_AUTH"] = "token",
@@ -185,8 +185,9 @@ internal static class RenderStreamPairingTests
             ["GRC_TEXTURE_DELIVERY"] = "basis-uastc",
             ["GRC_TEXTURE_CACHE_DIR"] = "/home/p/couch-coop/cache/textures",
             ["GRC_TEXTURE_CACHE_MAX_BYTES"] = "1073741824",
-            ["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc",
+            ["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc,opacity",
             ["GRC_TEXTURE_ENCODE_WORKERS"] = "1",
+            ["GRC_OPACITY_MAPS"] = "on",
             ["GRC_ROOT_SIZE"] = "presentation:1920x1080",
             ["GRC_MIRROR_MAX_ITEMS"] = "32768",
             ["GRC_MIRROR_MAX_COMMANDS"] = "16384",
@@ -476,7 +477,7 @@ internal static class RenderStreamPairingTests
     private static void DescriptorsAcceptTheRunningSeatVersion()
     {
         var env = SeatEnvironment(auth: "token");
-        foreach (var version in new[] { 16, 17, 18, 19, 20, 21, 22 })
+        foreach (var version in new[] { 16, 17, 18, 19, 20, 21, 22, 23 })
         {
             var snapshot = Snapshot(version: version);
             var direct = StreamingSeatDescriptor.Build(snapshot, "http://127.0.0.1:13337", env.GetValueOrDefault);
@@ -503,7 +504,7 @@ internal static class RenderStreamPairingTests
             "no armed snapshot: no descriptor");
         Assert(StreamingSeatDescriptor.Build(Snapshot(listen: "0.0.0.0:13366"), "http://127.0.0.1:13337", env.GetValueOrDefault) is null,
             "a non-loopback listener without LAN exposure is never described");
-        foreach (var version in new[] { 8, 11, 12, 13, 14, 15, 23 })
+        foreach (var version in new[] { 8, 11, 12, 13, 14, 15, 24 })
         {
             Assert(StreamingSeatDescriptor.Build(Snapshot(version: version), "http://127.0.0.1:13337", env.GetValueOrDefault) is null,
                 $"direct descriptors reject unsupported wire version {version}");
@@ -846,7 +847,7 @@ internal static class RenderStreamPairingTests
             || key == StreamingSeatDescriptor.LanPlaintextEnvironmentVariable), "host has no LAN, TLS or WT settings");
         Assert(!environment.Keys.Any(key => key is "GRC_HEADLESS_CANVAS_TEXTURE" or "GRC_HEADLESS_PARTICLES"
             or "GRC_PREDRAW_PUMP"), "host omits shims that refuse a rendered display");
-        Assert(environment["GRC_STREAM_VERSION"] == "22", "host uses the same wire version as the seat");
+        Assert(environment["GRC_STREAM_VERSION"] == "23", "host uses the same wire version as the seat");
         Assert(environment["GRC_RESOURCE_HINTS"] == "integrator"
             && environment["GRC_RESOURCE_HINT_PATHS"] == CouchCoopStreamPreload.BuildHintPaths(CouchCoopAtlasManifest.Pages),
             "host hints the same curated paths as a seat");
@@ -1078,7 +1079,7 @@ internal static class RenderStreamPairingTests
     {
         ["GRC_LIVE_ALLOWED_ORIGINS"] = "http://127.0.0.1:13337, http://localhost:13337",
         ["GRC_LIVE_LISTEN"] = "127.0.0.1:13366",
-        ["GRC_STREAM_VERSION"] = "22",
+        ["GRC_STREAM_VERSION"] = "23",
         ["GRC_LIVE_AUTH"] = auth,
         ["GRC_EVIDENCE_DIR"] = "/home/p/ev",
         ["GRC_ROOT_SIZE"] = "presentation:1920x1080",

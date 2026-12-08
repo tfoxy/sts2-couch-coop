@@ -391,6 +391,7 @@ export function resolveRuntimeRenderer(
  * opt-in on it. A /17 seat is used at /17 only for client tweens; otherwise the page keeps /16's bytes.
  */
 export function streamProtocolFor(advertised: number | undefined, clientTweens: boolean): RenderStreamWireVersion {
+  if (advertised === 23) return 23;
   if (advertised === 22) return 22;
   if (advertised === 21) return 21;
   if (advertised === 20) return 20;

@@ -7,7 +7,7 @@ internal static class StreamTextureLaunchTests
 {
     private static int _checks;
     private static readonly string[] CacheKeys =
-        ["GRC_TEXTURE_CACHE_DIR", "GRC_TEXTURE_CACHE_MAX_BYTES", "GRC_TEXTURE_CACHE_ENCODINGS", "GRC_TEXTURE_ENCODE_WORKERS"];
+        ["GRC_TEXTURE_CACHE_DIR", "GRC_TEXTURE_CACHE_MAX_BYTES", "GRC_TEXTURE_CACHE_ENCODINGS", "GRC_TEXTURE_ENCODE_WORKERS", "GRC_OPACITY_MAPS"];
 
     internal static void Run()
     {
@@ -55,7 +55,8 @@ internal static class StreamTextureLaunchTests
             Check(probes == 1, "UASTC checks that the cache is writable");
             Check(seat.Environment["GRC_TEXTURE_CACHE_DIR"] == cacheDirectory, "the shared cache replaces an inherited path");
             Check(seat.Environment["GRC_TEXTURE_CACHE_MAX_BYTES"] == "1073741824", "the capture gets a 1 GiB budget");
-            Check(seat.Environment["GRC_TEXTURE_CACHE_ENCODINGS"] == "uastc", "seats persist only UASTC variants");
+            Check(seat.Environment["GRC_TEXTURE_CACHE_ENCODINGS"] == "uastc,opacity", "seats persist UASTC variants and their opacity proofs");
+            Check(seat.Environment["GRC_OPACITY_MAPS"] == "on", "UASTC seats send opacity proofs");
             Check(seat.Environment["GRC_TEXTURE_ENCODE_WORKERS"] == "0", "the seat only looks up textures when all processors are occupied");
 
             var spare = StreamingSeatLaunch.Environment(config, 13366, "evidence", [], textures: textures with { ProcessorCount = 5 });

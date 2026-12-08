@@ -11,6 +11,8 @@ namespace CouchCoop.Mod.Protocol;
 internal static class StreamingSeatDescriptor
 {
     internal const int FlipbooksProtocol = 22;
+    /// <summary>render-stream/23: /22 plus opacity proofs on UASTC textures, so phones keep cover culling.</summary>
+    internal const int UastcOpacityProtocol = 23;
 
     /// <summary>godot-scene-web's <c>GRC_LIVE_LAN_PLAINTEXT</c>: <c>allow</c> serves plain ws to LAN peers beside wss.</summary>
     internal const string LanPlaintextEnvironmentVariable = "GRC_LIVE_LAN_PLAINTEXT";
@@ -42,7 +44,7 @@ internal static class StreamingSeatDescriptor
 
     private static System.Security.Cryptography.X509Certificates.X509Certificate2? _consumerCertificate;
 
-    private static bool SupportsProtocol(int version) => version is >= 16 and <= FlipbooksProtocol;
+    private static bool SupportsProtocol(int version) => version is >= 16 and <= UastcOpacityProtocol;
 
     /// <summary>Describe this arm only to a page the hub serves; credentials come from its armed signal.</summary>
     internal static BrowserRenderStreamDto? Build(

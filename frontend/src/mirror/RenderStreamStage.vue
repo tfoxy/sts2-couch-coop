@@ -457,7 +457,7 @@ function bindWorkerClient(current: WorkerRenderStreamClient, interactive: boolea
 function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: WorkerFactory): void {
   const interactive = props.sendInput !== undefined;
   const protocol = streamProtocolFor(props.endpoint.protocol, mirrorSettings.streamClientTweens);
-  const clientFlipbooks = protocol === 22;
+  const clientFlipbooks = protocol >= 22;
   const built = createWorker ? null : buildStreamExtensions({
     settings: mirrorSettings,
     presentationWidth: presentation.value[0],

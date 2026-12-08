@@ -247,7 +247,7 @@ internal static class PhoneTexturePrepareTests
                 ["GRC_TEXTURE_DECODE"] = "engine",
                 ["GRC_TEXTURE_CACHE_DIR"] = request.CacheDirectory,
                 ["GRC_TEXTURE_CACHE_MAX_BYTES"] = "1073741824",
-                ["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc",
+                ["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc,opacity",
                 ["GRC_TEXTURE_DELIVERY"] = "basis-uastc",
                 ["GRC_TEXTURE_ENCODE_DRAIN"] = "1",
                 ["GRC_TEXTURE_ENCODE_WORKERS"] = "3",

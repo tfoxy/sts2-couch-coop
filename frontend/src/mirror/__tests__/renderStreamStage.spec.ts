@@ -333,7 +333,7 @@ describe("RenderStreamStage", () => {
       expect(clients[0].options).toMatchObject({ endpoint: tweenEndpoint, clientTweens: true });
     });
 
-    it.each([[18, false], [18, true], [19, false], [19, true], [20, false], [20, true], [21, false], [21, true], [22, false], [22, true]] as const)(
+    it.each([[18, false], [18, true], [19, false], [19, true], [20, false], [20, true], [21, false], [21, true], [22, false], [22, true], [23, false], [23, true]] as const)(
       "uses fidelity pacing for a /%s seat (client tweens %s)", (protocol, tweens) => {
         mirrorSettings.streamClientTweens = tweens;
         const offered = { ...endpoint, protocol };
@@ -343,7 +343,7 @@ describe("RenderStreamStage", () => {
         expect(clients[0].options.creditStage).toBeUndefined();
         if (tweens) expect(clients[0].options.clientTweens).toBe(true);
         else expect(clients[0].options).not.toHaveProperty("clientTweens");
-        if (protocol === 22) expect(clients[0].options.clientFlipbooks).toBe(true);
+        if (protocol >= 22) expect(clients[0].options.clientFlipbooks).toBe(true);
       }
     );
 

@@ -88,9 +88,10 @@ internal static class StreamingSeatLaunch
     internal const string PerfTimelineMaxBytes = "8388608";
 
     /// <summary>
-    /// The seat offers render-stream/22 with optional client flip-books, alongside /21 through /16.
+    /// The seat offers render-stream/23 (UASTC opacity proofs) and /22 with optional client flip-books, alongside
+    /// /21 through /16.
     /// </summary>
-    internal const int StreamVersion = StreamingSeatDescriptor.FlipbooksProtocol;
+    internal const int StreamVersion = StreamingSeatDescriptor.UastcOpacityProtocol;
 
     /// <summary>
     /// The hub listens on the last port of the seat's 10-port band (<see cref="HeadlessClientManager.SlotToPort"/>
@@ -406,7 +407,10 @@ internal static class StreamingSeatLaunch
                 environment["GRC_TEXTURE_DELIVERY"] = delivery;
                 environment["GRC_TEXTURE_CACHE_DIR"] = cacheDirectory;
                 environment["GRC_TEXTURE_CACHE_MAX_BYTES"] = TextureCacheMaxBytes.ToString(CultureInfo.InvariantCulture);
-                environment["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc";
+                // Keep each UASTC variant's opacity proof beside it: without it a phone cannot skip what opaque
+                // compressed backgrounds hide, and draws those layers again.
+                environment["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc,opacity";
+                environment["GRC_OPACITY_MAPS"] = "on";
                 // Reserve one thread for the host and one per seat, including the new seat.
                 environment["GRC_TEXTURE_ENCODE_WORKERS"] = textures.ProcessorCount > 1 + textures.SeatCount ? "1" : "0";
             }
