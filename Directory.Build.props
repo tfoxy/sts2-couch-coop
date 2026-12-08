@@ -37,11 +37,6 @@
   -->
   <Import Project="$(CouchCoopSts2GameApiProps)" Condition="Exists('$(CouchCoopSts2GameApiProps)')" />
 
-  <!-- Shared API shapes introduced in v111 also apply when a lane is explicitly selected. -->
-  <PropertyGroup Condition="'$(Sts2GameApi)' == 'v111' or '$(Sts2GameApi)' == 'v113'">
-    <DefineConstants>$(DefineConstants);STS2_API_V111_OR_LATER</DefineConstants>
-  </PropertyGroup>
-
   <Target Name="ValidateSts2GameApiTable" BeforeTargets="ResolveReferences">
     <!--
       Gated on actually compiling against a game install: the game-free projects (the wire protocol, the

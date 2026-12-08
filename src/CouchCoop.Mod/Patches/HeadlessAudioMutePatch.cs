@@ -112,14 +112,10 @@ internal static class HeadlessAudioMutePatch
         (typeof(NRunMusicController), "TriggerEliteSecondPhase", []),
         (typeof(NRunMusicController), "TriggerCampfireGoingOut", []),
         (typeof(NRunMusicController), "StopMusic", []),
-#if STS2_API_V111_OR_LATER
         // v0.111.0: LoadActBank(bankPath, verifyEvent) returns whether the bank loaded, and wraps a retry loop
         // of its own. Skipping it reports "not loaded", which is the truth on a seat with no FMOD — see
         // SkipOriginalReturningFalse.
         (typeof(NRunMusicController), "LoadActBank", [typeof(string), typeof(string)]),
-#else
-        (typeof(NRunMusicController), "LoadActBank", [typeof(string)]),
-#endif
         (typeof(NRunMusicController), "UnloadActBanks", []),
     ];
 

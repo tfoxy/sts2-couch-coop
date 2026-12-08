@@ -206,11 +206,7 @@ public static class CouchCoopStreamSpineStills
         var state = sprite.GetAnimationState();
         var skeleton = sprite.GetSkeleton();
         if (skeleton is null) return PoseNotReady(id, "skeleton is not ready");
-#if STS2_API_V111_OR_LATER
         using var entry = state.GetCurrent(0);
-#else
-        var entry = state.GetCurrent(0);
-#endif
         if (entry is null) return PoseNotReady(id, "animation track is empty");
         var scale = state.BoundObject.Call("get_time_scale").AsSingle();
         PlaybackScales[id] = scale;
@@ -254,11 +250,7 @@ public static class CouchCoopStreamSpineStills
                     try { state.SetAnimation(target.Animation!, target.Looping, 0); }
                     finally { _selectingAnimation = null; }
                 }
-#if STS2_API_V111_OR_LATER
                 using var current = state.GetCurrent(0);
-#else
-                var current = state.GetCurrent(0);
-#endif
                 if (current is null) throw new InvalidOperationException("No track after selecting the recorded animation.");
                 var sample = Sts2SpineAnimationSchedules.ChooseSampleTime(
                     current.GetAnimationName(), current.GetAnimationDuration(), target.PinnedTime);

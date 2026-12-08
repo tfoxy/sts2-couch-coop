@@ -6,10 +6,8 @@ using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Multiplayer.Messages.Lobby;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Saves;
-#if STS2_API_V111_OR_LATER
 using System.Reflection;
 using HarmonyLib;
-#endif
 
 namespace CouchCoop.Mod.Runtime;
 
@@ -113,9 +111,8 @@ internal sealed partial class GameFactsReader
             _ => null,
         };
 
-#if STS2_API_V111_OR_LATER
     /// <summary>
-    /// The one by-name game member CouchCoop reads: the start-run lobby's live player cap. On this lane the game keeps
+    /// The one by-name game member CouchCoop reads: the start-run lobby's live player cap. The game keeps
     /// it in a private field and offers no public way to learn it. It has to be the live value, not one seen when
     /// the lobby was built, because a multiplayer limit mod raises it later than that, from its own join hooks. A
     /// value recorded at construction would keep answering the stock four for a sixteen-player lobby and keep the
@@ -126,7 +123,7 @@ internal sealed partial class GameFactsReader
     /// and the only one of its kind here. It stays a single method so it can be found and removed. Its member is
     /// pinned by <c>CouchCoopGameFactsTests.LobbyCapMemberResolves</c> and by <c>LobbyCapTargets</c> in the
     /// metadata-only lane; a build that moves it is a failed test, and at run time a read that throws (see the
-    /// front) is "no cap known", never a guess. The other lane reads a public property and needs none of this.
+    /// front) is "no cap known", never a guess.
     /// </remarks>
     internal const string LobbyCapMemberName = LobbyCapTargets.FieldName;
 
@@ -140,8 +137,4 @@ internal sealed partial class GameFactsReader
     {
         internal static readonly FieldInfo? Member = AccessTools.Field(typeof(StartRunLobby), LobbyCapMemberName);
     }
-#else
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static int StartRunLobbyCap(StartRunLobby lobby) => lobby.MaxPlayers;
-#endif
 }

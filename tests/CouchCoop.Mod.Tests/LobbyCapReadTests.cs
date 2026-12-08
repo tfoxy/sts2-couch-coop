@@ -300,7 +300,6 @@ internal static class LobbyCapReadTests
     // Internal because the `beta-targets` verb runs this leg rather than a copy.
     internal static void LobbyCapMemberResolves()
     {
-#if STS2_API_V111_OR_LATER
         // The one by-name read (a granted exception): the private field must exist, be an instance int, and be the
         // one the reader names. A build that renames or retypes it fails here instead of reading nothing at run time.
         var field = AccessTools.Field(typeof(StartRunLobby), GameFactsReader.LobbyCapMemberName);
@@ -311,12 +310,6 @@ internal static class LobbyCapReadTests
         // Nothing public is expected to replace it; if one appears this pin is the place that says so.
         Expect(typeof(StartRunLobby).GetProperty("MaxPlayers", BindingFlags.Instance | BindingFlags.Public) is null,
             "the lane has no public MaxPlayers, which is why the read is by name (if this fails, drop the by-name read)");
-#else
-        // The public property the reader calls directly is compile-checked; pin that it is still a readable int.
-        var property = typeof(StartRunLobby).GetProperty("MaxPlayers", BindingFlags.Instance | BindingFlags.Public);
-        Expect(property is { CanRead: true } && property.PropertyType == typeof(int), "StartRunLobby.MaxPlayers is a public readable int");
-        Expect(property!.GetMethod!.Name == LobbyCapTargets.PropertyGetterName, "the metadata lane names the same getter");
-#endif
         // Both lanes: the saved-run lobby's cap comes from the save's players, typed.
         Expect(typeof(SerializableRun).GetProperty("Players")?.PropertyType == typeof(List<SerializablePlayer>),
             "SerializableRun.Players is the saved roster");

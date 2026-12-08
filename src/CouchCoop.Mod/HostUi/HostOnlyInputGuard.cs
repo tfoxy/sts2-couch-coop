@@ -73,11 +73,7 @@ public static class HostOnlyInputGuard
         if (request.Kind == BrowserInputKinds.Key)
         {
             if (NInputManager.Instance is not { } inputs) return true;
-#if STS2_API_V111_OR_LATER
             return MatchesKey(request.Key, inputs.GetMKbHotkey(action), inputs.GetKbOnlyHotkey(action));
-#else
-            return MatchesKey(request.Key, inputs.GetShortcutKey(action), Key.None);
-#endif
         }
 
         if (request.Kind != BrowserInputKinds.Pad) return false;

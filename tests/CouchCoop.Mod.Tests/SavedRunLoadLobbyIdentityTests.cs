@@ -115,20 +115,15 @@ internal static class SavedRunLoadLobbyIdentityTests
     }
 
     /// <summary>
-    /// Every netId the loaded lobby has registered, in registration order. v0.107.1 exposes them as a
-    /// <c>HashSet</c> (<c>ConnectedPlayerIds</c>); v0.111.0 replaced that with a projection over the new
-    /// per-player records (<c>PlayerIds</c>). One element either way here, so ordering costs this test nothing.
+    /// Every netId the loaded lobby has registered, in registration order: a projection over the lobby's
+    /// per-player records (<c>PlayerIds</c>). One element here, so ordering costs this test nothing.
     /// <para>Nothing calls this any more — see the note in <see cref="SavedSteamHostIsRegisteredByLoadLobby"/> for
     /// why a lobby cannot be built here. It stays because it still COMPILES, which is the cheap half of the guard:
     /// if a game update moves the registered-player projection again, this stops building on that lane and says so
     /// at build time instead of at whatever live session next tries to resume a saved Steam run.</para>
     /// </summary>
     private static IReadOnlyList<ulong> RegisteredNetIds(LoadRunLobby lobby)
-#if STS2_API_V111_OR_LATER
         => lobby.PlayerIds.ToList();
-#else
-        => lobby.ConnectedPlayerIds.ToList();
-#endif
 
     private static SerializableRun Run(params ulong[] playerIds) => new()
     {
@@ -183,7 +178,6 @@ internal static class SavedRunLoadLobbyIdentityTests
             ClientDisconnected?.Invoke(peerId, new NetErrorInfo(reason, selfInitiated: true));
         }
         public void SetPeerReadyForBroadcasting(ulong peerId) { }
-#if STS2_API_V111_OR_LATER
         // v0.111.0 widened both service interfaces with the peer-version handshake and a connection-FAILED
         // event (distinct from a disconnect: the peer never got in). Nothing this test asserts goes near them;
         // they are here so the fake still satisfies the interface on that build.
@@ -194,7 +188,6 @@ internal static class SavedRunLoadLobbyIdentityTests
             remove { }
         }
         public MegaCrit.Sts2.Core.Multiplayer.PeerVersionInfo? GetVersionInfoForPeer(ulong peerId) => null;
-#endif
     }
 
     /// <summary>
@@ -206,12 +199,8 @@ internal static class SavedRunLoadLobbyIdentityTests
     {
         public List<ulong> ConnectedPlayerIds { get; } = [];
 
-#if STS2_API_V111_OR_LATER
         // v0.111.0 hands the listener the whole lobby-player record rather than a bare netId.
         public void PlayerConnected(LoadRunLobbyPlayer player) => ConnectedPlayerIds.Add(player.id);
-#else
-        public void PlayerConnected(ulong playerId) => ConnectedPlayerIds.Add(playerId);
-#endif
         public void RemotePlayerDisconnected(ulong playerId) { }
         public Task<bool> ShouldAllowRunToBegin() => Task.FromResult(true);
         public void BeginRun() { }

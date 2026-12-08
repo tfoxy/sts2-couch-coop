@@ -5,9 +5,7 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Quality;
 using MegaCrit.Sts2.Core.Multiplayer.Transport.ENet;
-#if STS2_API_V111_OR_LATER
 using MegaCrit.Sts2.Core.Multiplayer.Connection;
-#endif
 
 namespace CouchCoop.Mod.Patches;
 
@@ -73,9 +71,7 @@ internal static class HostNetIdPatch
 
     private static ulong _hostNetId;
     private static FieldInfo? _netServiceField;
-#if STS2_API_V111_OR_LATER
     private static FieldInfo? _handshakeHandlerField;
-#endif
 
     /// <summary>The game members this patch binds to, shared with the reflection guard test.</summary>
     internal static IReadOnlyList<(Type Type, string Name, Type[] Args)> Targets { get; } =
@@ -83,11 +79,9 @@ internal static class HostNetIdPatch
         (typeof(ENetClient), "get_HostNetId", []),
         (typeof(NetQualityTracker), "HandleHeartbeatRequestMessage",
             [typeof(MegaCrit.Sts2.Core.Multiplayer.Messages.HeartbeatRequestMessage), typeof(ulong)]),
-#if STS2_API_V111_OR_LATER
         // Layer 3. Bind the peer-version handshake on supported API lanes.
         (typeof(HandshakeManager), "HandshakeMessageReceived",
             [typeof(ulong), typeof(MegaCrit.Sts2.Core.Multiplayer.Serialization.PacketReader)]),
-#endif
     ];
 
     /// <summary>
@@ -141,9 +135,7 @@ internal static class HostNetIdPatch
             // a layer that cannot bind must not take the others down with it.
             ApplyHostNetIdGetter(harmony);
             ApplyHeartbeatCoercion(harmony);
-#if STS2_API_V111_OR_LATER
             ApplyHandshakeSenderCoercion(harmony);
-#endif
         }
     }
 
@@ -183,7 +175,6 @@ internal static class HostNetIdPatch
         TryPatch(harmony, heartbeat, nameof(PrefixHandleHeartbeatRequestMessage), "NetQualityTracker.HandleHeartbeatRequestMessage");
     }
 
-#if STS2_API_V111_OR_LATER
     // Layer 3.
     private static void ApplyHandshakeSenderCoercion(Harmony harmony)
     {
@@ -208,7 +199,6 @@ internal static class HostNetIdPatch
 
         TryPatch(harmony, received, nameof(PrefixHandshakeMessageReceived), "HandshakeManager.HandshakeMessageReceived");
     }
-#endif
 
     // Harmony prefix on ENetClient.HostNetId's getter: report the host's real netId instead of the stock one.
     private static bool PrefixHostNetId(ref ulong __result)
@@ -239,7 +229,6 @@ internal static class HostNetIdPatch
         return true;
     }
 
-#if STS2_API_V111_OR_LATER
     // Harmony prefix on HandshakeManager.HandshakeMessageReceived(ulong senderId, PacketReader reader).
     // Rewrites the transport's placeholder sender to the host id this seat was launched with, so the handshake is
     // matched to — and answered at — the identity the rest of the client already uses. Runs only on a CLIENT's
@@ -261,7 +250,6 @@ internal static class HostNetIdPatch
 
         return true;
     }
-#endif
 
     private static void TryPatch(Harmony harmony, MethodBase target, string prefix, string label)
     {

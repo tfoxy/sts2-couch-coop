@@ -191,15 +191,11 @@ internal sealed partial class GameFactsReader
     }
 
     /// <summary>
-    /// Whether the saved-run lobby has admitted <paramref name="netId"/>. The lobby's admitted players are a set of ids
-    /// on v0.107.1 and a list of per-player records on v0.111.0.
+    /// Whether the saved-run lobby has admitted <paramref name="netId"/>. The lobby projects its admitted ids from its
+    /// per-player records.
     /// </summary>
     private static bool IsAdmitted(LoadRunLobby lobby, ulong netId)
-#if STS2_API_V111_OR_LATER
         => lobby.PlayerIds.Contains(netId);
-#else
-        => lobby.ConnectedPlayerIds.Contains(netId);
-#endif
 
     // ---- shared reads ----------------------------------------------------------------------------------------
 

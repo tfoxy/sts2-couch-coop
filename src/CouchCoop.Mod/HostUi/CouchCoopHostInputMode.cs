@@ -1,11 +1,9 @@
 using System;
 using CouchCoop.Mod.Session;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
-#if STS2_API_V111_OR_LATER
 // Aliased rather than imported: the game's enum shares its name with the controller manager's property that
 // carries it, and an unqualified `InputType` in both positions reads as a typo.
 using GameInputType = MegaCrit.Sts2.Core.ControllerInput.InputType;
-#endif
 
 namespace CouchCoop.Mod.HostUi;
 
@@ -21,7 +19,7 @@ namespace CouchCoop.Mod.HostUi;
 /// semantically richer answer.
 /// </para>
 /// <para>
-/// The two facts are separated because they are genuinely different questions on the newer build, and the
+/// The two facts are separated because they are genuinely different questions, and the
 /// callers want different ones:
 /// </para>
 /// <list type="bullet">
@@ -32,10 +30,6 @@ namespace CouchCoop.Mod.HostUi;
 /// game's <c>GetHotkeyIcon</c> resolves through the controller map, so showing it to a keyboard-only host
 /// would name a button they do not have.</item>
 /// </list>
-/// <para>
-/// On v0.107.1 the two are the same fact, because that build has no keyboard-only mode to distinguish. So the
-/// two lanes behave differently on purpose: the difference is the game's, not a compatibility shim.
-/// </para>
 /// <para>
 /// <b>Keep it the only reader.</b> Two separate call sites grew an unguarded
 /// <c>NControllerManager.Instance?.IsUsingController</c> within a day of each other, and the second one broke
@@ -58,16 +52,10 @@ internal static class CouchCoopHostInputMode
                 return default;
             }
 
-#if STS2_API_V111_OR_LATER
             var inputType = controllers.InputType;
             return new HostInputMode(
                 WithoutMouse: inputType is GameInputType.Controller or GameInputType.KeyboardOnlyMode,
                 OnController: inputType is GameInputType.Controller);
-#else
-            // v0.107.1 has no keyboard-only mode to distinguish, so the one boolean answers both questions.
-            var usingController = controllers.IsUsingController;
-            return new HostInputMode(WithoutMouse: usingController, OnController: usingController);
-#endif
         }
         catch (Exception exception)
         {

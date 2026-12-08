@@ -45,12 +45,10 @@ internal static class RosterSignalPatch
     /// <summary>
     /// The typed binding for each entry of <see cref="RosterSignalTargets.Targets"/>, in the same order: <c>typeof</c>
     /// parameter types and <c>nameof</c> members, so a rename or reshape in a game update is a compile error rather than a
-    /// silently missing hook. The lobby listener callbacks differ by lane in their parameter type (a lobby-player record
-    /// on v0.111.0, a bare net id on v0.107.1 for the saved-run screen), so those are split.
+    /// silently missing hook. The few signatures that differ between API lanes are split.
     /// </summary>
     internal static IReadOnlyList<RosterSignalBinding> Bindings { get; } =
     [
-#if STS2_API_V111_OR_LATER
         new(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.PlayerConnected),
             [typeof(StartRunLobbyPlayer)], nameof(PostfixWake)),
         new(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.PlayerChanged),
@@ -97,28 +95,6 @@ internal static class RosterSignalPatch
 #endif
         new(typeof(NMultiplayerLoadGameScreen), nameof(NMultiplayerLoadGameScreen.PlayerConnected),
             [typeof(LoadRunLobbyPlayer)], nameof(PostfixWake)),
-#else
-        new(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.PlayerConnected),
-            [typeof(LobbyPlayer)], nameof(PostfixWake)),
-        new(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.PlayerChanged),
-            [typeof(LobbyPlayer), typeof(bool)], nameof(PostfixWake)),
-        new(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.RemotePlayerDisconnected),
-            [typeof(LobbyPlayer)], nameof(PostfixWake)),
-        new(typeof(NDailyRunScreen), nameof(NDailyRunScreen.PlayerConnected),
-            [typeof(LobbyPlayer)], nameof(PostfixWake)),
-        new(typeof(NDailyRunScreen), nameof(NDailyRunScreen.PlayerChanged),
-            [typeof(LobbyPlayer), typeof(bool)], nameof(PostfixWake)),
-        new(typeof(NDailyRunScreen), nameof(NDailyRunScreen.RemotePlayerDisconnected),
-            [typeof(LobbyPlayer)], nameof(PostfixWake)),
-        new(typeof(NCustomRunScreen), nameof(NCustomRunScreen.PlayerConnected),
-            [typeof(LobbyPlayer)], nameof(PostfixWake)),
-        new(typeof(NCustomRunScreen), nameof(NCustomRunScreen.PlayerChanged),
-            [typeof(LobbyPlayer), typeof(bool)], nameof(PostfixWake)),
-        new(typeof(NCustomRunScreen), nameof(NCustomRunScreen.RemotePlayerDisconnected),
-            [typeof(LobbyPlayer)], nameof(PostfixWake)),
-        new(typeof(NMultiplayerLoadGameScreen), nameof(NMultiplayerLoadGameScreen.PlayerConnected),
-            [typeof(ulong)], nameof(PostfixWake)),
-#endif
         new(typeof(NMultiplayerLoadGameScreen), nameof(NMultiplayerLoadGameScreen.RemotePlayerDisconnected),
             [typeof(ulong)], nameof(PostfixWake)),
         new(typeof(StartRunLobby), RosterSignalTargets.Constructor,

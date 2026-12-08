@@ -165,7 +165,6 @@ internal static class NetTransportPatchTargetsTests
             "ENetClient.HostNetId getter resolves (the hardcoded 1uL a Steam-hosted seat must not believe)");
         Assert(AccessTools.Field(typeof(MegaCrit.Sts2.Core.Multiplayer.Quality.NetQualityTracker), "_netService") is not null,
             "NetQualityTracker._netService resolves (the coercion reads the client's own HostNetId through it)");
-#if STS2_API_V111_OR_LATER
         // Layer 3's own seams, named rather than left to the loop above: on this lane their absence is not a
         // degraded seat but a seat that cannot join a Steam-hosted session at all.
         Assert(HostNetIdPatch.Targets.Any(t =>
@@ -177,7 +176,6 @@ internal static class NetTransportPatchTargetsTests
         // The handler field is as load-bearing as the method: the prefix declines to coerce without it.
         Assert(AccessTools.Field(typeof(MegaCrit.Sts2.Core.Multiplayer.Connection.HandshakeManager), "_handler") is not null,
             "HandshakeManager._handler resolves (how layer 3 proves it is inside a CLIENT's handshake manager)");
-#endif
     }
 
     // Layer 3's decision, as arithmetic: no Harmony or game process, so every supported lane runs these.
