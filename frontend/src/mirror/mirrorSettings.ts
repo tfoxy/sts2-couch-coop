@@ -1008,9 +1008,8 @@ export function createMirrorSettings(
     streamPacingFallback: false,
     streamShaderMode: saved.streamShaderMode ?? (streamLite ? "static" : "dynamic"),
     streamParticleMode: saved.streamParticleMode ?? (streamLite ? "static" : "dynamic"),
-    // Off by default until the stream client never selects a compressed variant larger than the
-    // context's MAX_TEXTURE_SIZE: an oversized compressed upload stops the stream on phones capped at 4096.
-    streamCompressedTextures: saved.streamCompressedTextures ?? false,
+    // On for phones and tablets (graphics and heap memory), off for desktop browsers, which take block textures.
+    streamCompressedTextures: saved.streamCompressedTextures ?? streamLite,
     streamStaticBg: saved.streamStaticBg ?? streamLite,
     streamStaticBgMode: saved.streamStaticBgMode ?? "client",
     streamClientDecor: saved.streamClientDecor ?? true,

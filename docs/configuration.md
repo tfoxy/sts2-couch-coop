@@ -549,7 +549,7 @@ and leave character animations alone. Saved choices in Settings override these d
 on a TV or monitor, Freeze spines starts off. Turning it on also freezes character animations on that screen.
 
 The new renderer's **Compressed textures** setting uses compressed textures from the host when available to
-save graphics memory. It starts off on every device for now; turn it on to try it. Set
+save graphics memory. It starts on for phones and tablets and off for desktop browsers. Set
 `COUCHCOOP_RENDER_STREAM_TEXTURES=passthrough` before launching the host to disable delivery of the extra
 compressed variants. Building the render-stream client from source requires Emscripten 4.0.11. Set `EMSDK_DIR`
 if the activated SDK is outside `~/.cache/godot-render-stream/emsdk`.

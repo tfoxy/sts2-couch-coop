@@ -81,7 +81,7 @@ describe("stream lite defaults", () => {
     const settings = createMirrorSettings(undefined, "", { storage });
     const mode = lite ? "static" : "dynamic";
     expect(settings).toMatchObject({ streamShaderMode: mode, streamParticleMode: mode, streamStaticBg: lite,
-      streamStaticBgMode: "client", streamCompressedTextures: false });
+      streamStaticBgMode: "client", streamCompressedTextures: lite });
     expect(storage.raw()).toEqual({});
   });
 
