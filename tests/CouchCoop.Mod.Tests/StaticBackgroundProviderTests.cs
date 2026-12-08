@@ -3,6 +3,7 @@ using CouchCoop.Mod.Server;
 using Spirectl.Sts2.Core.Models;
 using Spirectl.Sts2.Core.SceneInspection;
 using Spirectl.Sts2.Embedding;
+using static TestAssert.InvalidOperation;
 
 // Stage-A static background (the mirror's "Static background" setting): the /bg/ image producer and the
 // tracker's publish half. Covers the pure grammar (id parser, layer digest, cache-key/URL fan-out), the
@@ -539,14 +540,6 @@ internal static class StaticBackgroundProviderTests
     }
 
     private static string TempRoot() => TestTempDirs.NewRoot("couchcoop-static-bg-");
-
-    private static void Assert(bool condition, string because)
-    {
-        if (!condition)
-        {
-            throw new InvalidOperationException(because);
-        }
-    }
 
     private static EmbeddableAssetResult PngResult(EmbeddableAssetRequest request)
         => new(

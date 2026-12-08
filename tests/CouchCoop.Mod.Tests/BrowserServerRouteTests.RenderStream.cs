@@ -11,6 +11,7 @@ using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 using CouchCoop.Mod.Tests;
+using static TestAssert.InvalidOperation;
 
 // Runtime renderer changes travel through the host relay and the seat's real WebSocket receive loop.
 // Capture signals are injected at the process-lifetime host; no credential files or native engine are needed.

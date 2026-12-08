@@ -4,6 +4,7 @@ using CouchCoop.Mod.Session;
 using Spirectl.Sts2.Core.Protocol;
 using Spirectl.Sts2.Core.Artifacts;
 using Spirectl.Sts2.Embedding;
+using static TestAssert.BaseException;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -96,10 +97,5 @@ internal static class ConnectionStatusTests
             RuntimeAttachmentState.Attached, DataSourceKind.Stub, false,
             [new(CouchCoopRuntimeHost.SemanticActionsCapability, "actions", true, false, null)], []);
         public EmbeddableActionResult ExecuteAction(EmbeddableActionRequest request) => throw new Exception("peer cleanup must not use a semantic action");
-    }
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new Exception(message);
     }
 }

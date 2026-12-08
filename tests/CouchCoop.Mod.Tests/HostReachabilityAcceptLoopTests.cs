@@ -6,6 +6,7 @@ using CouchCoop.Mod.Server;
 using Spirectl.Sts2.Core.Artifacts;
 using Spirectl.Sts2.Core.Protocol;
 using Spirectl.Sts2.Embedding;
+using static TestAssert.BaseException;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -124,10 +125,5 @@ internal static class HostReachabilityAcceptLoopTests
         public EmbeddableAssetBatchResult GetPresentationAssets(PresentationAssetBatchRequest request)
             => throw new NotSupportedException();
 
-    }
-
-    private static void Expect(bool condition, string message)
-    {
-        if (!condition) throw new Exception(message);
     }
 }

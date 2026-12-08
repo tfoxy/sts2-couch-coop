@@ -10,6 +10,7 @@ using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 using Spirectl.Sts2.Core.SceneInspection;
+using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
 {

@@ -3,6 +3,7 @@ using Godot;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+using static TestAssert.InvalidOperation;
 
 internal static class HeadlessViewportTests
 {
@@ -674,10 +675,5 @@ internal static class HeadlessViewportTests
             ResetContent();
             _size = new(1920, 1920);
         }
-    }
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
     }
 }

@@ -5,6 +5,7 @@ using System.Text.Json;
 using CouchCoop.Mod.Session;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.HoverTips;
+using static TestAssert.InvalidOperation;
 
 internal static class RenderStreamHoverTipOwnerTests
 {
@@ -40,10 +41,5 @@ internal static class RenderStreamHoverTipOwnerTests
         entries.Clear();
         RenderStreamHoverTipOwner.WriteOwnerMetadata(1UL, Vector2.Zero, (key, value) => entries.Add(key, value));
         Assert(entries["couchcoop_rs_tip_owner_size"] == "[0,0]", "zero-size holders remain distinguishable from hitboxes");
-    }
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
     }
 }

@@ -4,6 +4,7 @@ using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
+using static TestAssert.InvalidOperation;
 
 internal static class StreamCreaturePlacementTests
 {
@@ -578,8 +579,4 @@ internal static class StreamCreaturePlacementTests
     }
     private static void Near(float actual, float expected, string message)
         => Assert(Math.Abs(actual - expected) < 0.001f, $"{message}: expected {expected}, got {actual}");
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
-    }
 }

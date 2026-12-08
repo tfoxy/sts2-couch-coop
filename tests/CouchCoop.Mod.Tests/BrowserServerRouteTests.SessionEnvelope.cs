@@ -9,6 +9,7 @@ using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 using Spirectl.Sts2.Embedding;
+using static TestAssert.InvalidOperation;
 
 // The session envelope's read path (WP3 path 3), over the real browser server and a real WebSocket.
 //

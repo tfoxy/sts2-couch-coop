@@ -57,6 +57,8 @@
     <Compile Include="../CouchCoop.Mod.Tests/HeadlessClientManagerTests.cs" Link="HeadlessClientManagerTests.cs" />
     <Compile Include="../CouchCoop.Mod.Tests/HeadlessConnectionLifecycleTests.cs" Link="HeadlessConnectionLifecycleTests.cs" />
     <Compile Include="../CouchCoop.Mod.Tests/TestPorts.cs" Link="TestPorts.cs" />
+    <!-- The shared Assert/Expect helpers several linked suites import with `using static`. -->
+    <Compile Include="../CouchCoop.Mod.Tests/TestAssert.cs" Link="TestAssert.cs" />
     <!-- Compiled for its IGameFacts fake, which the lifecycle tests' shared-relay legs feed the roster through. -->
     <Compile Include="../CouchCoop.Mod.Tests/CouchCoopGameFactsTests.cs" Link="CouchCoopGameFactsTests.cs" />
     <Compile Include="../CouchCoop.Mod.Tests/SeatModBuildTests.cs" Link="SeatModBuildTests.cs" />

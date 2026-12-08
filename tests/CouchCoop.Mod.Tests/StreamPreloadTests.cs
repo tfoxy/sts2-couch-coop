@@ -1,5 +1,6 @@
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
+using static TestAssert.InvalidOperation;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -90,10 +91,5 @@ internal static class StreamPreloadTests
         }
 
         Console.WriteLine("stream preload: 19 assertions passed.");
-    }
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
     }
 }

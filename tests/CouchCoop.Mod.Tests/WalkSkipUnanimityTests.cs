@@ -3,6 +3,7 @@ using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Server;
 using CouchCoop.MirrorProtocol.Envelopes;
 using Spirectl.Sts2.Core.SceneInspection;
+using static TestAssert.InvalidOperation;
 
 // Stage-B walk skip (static background): the PURE halves of the "skip the combat bg subtree from the producer
 // walk" feature — the unanimity decision (skip ⇔ valve on AND somebody streams AND nobody streaming still needs
@@ -214,13 +215,5 @@ internal static class WalkSkipUnanimityTests
         Assert(
             brokenMap[BgId] is { Name: null, SceneFilePath: null, FillColor: null },
             "a volatile-only re-admission would strand a style-less node (the shape the contract forbids)");
-    }
-
-    private static void Assert(bool condition, string because)
-    {
-        if (!condition)
-        {
-            throw new InvalidOperationException(because);
-        }
     }
 }

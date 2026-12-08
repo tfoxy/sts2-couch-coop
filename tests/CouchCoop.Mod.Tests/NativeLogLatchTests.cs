@@ -1,6 +1,7 @@
 using System.Net;
 using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Session;
+using static TestAssert.BaseException;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -50,10 +51,5 @@ internal static class NativeLogLatchTests
 
         Expect(ConnectionArrivalLog.Shared.ViewerArrivalCount == before + 1,
             "the record landed — the sink ran to completion rather than taking the process with it");
-    }
-
-    private static void Expect(bool condition, string message)
-    {
-        if (!condition) throw new Exception(message);
     }
 }

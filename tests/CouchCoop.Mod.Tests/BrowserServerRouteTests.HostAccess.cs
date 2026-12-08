@@ -6,6 +6,7 @@ using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 using CouchCoop.Mod.Tests;
+using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
 {

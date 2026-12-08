@@ -1,4 +1,5 @@
 using CouchCoop.Mod.Server;
+using static TestAssert.InvalidOperation;
 
 // WARM-AT-PUBLISH: the fix for the permanently-404ing qualified variant.
 //
@@ -179,12 +180,4 @@ internal static class StaticBackgroundWarmPublishTests
             Digest: null,
             CouchCoopStaticBackgroundProvider.BuildImageUrl(StaticBackgroundFamily.Rooms, "merchant_room", null, frame),
             EventFrame: frame);
-
-    private static void Assert(bool condition, string because)
-    {
-        if (!condition)
-        {
-            throw new InvalidOperationException(because);
-        }
-    }
 }

@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Server;
+using static TestAssert.InvalidOperation;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -251,10 +252,5 @@ internal static class InternalServerErrorReportTests
                 $"{language} script carries its status messages");
             Expect(html.Contains(WebUtility.HtmlEncode(report.ToText()), StringComparison.Ordinal), $"{language} copy block stays English");
         }
-    }
-
-    private static void Expect(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
     }
 }

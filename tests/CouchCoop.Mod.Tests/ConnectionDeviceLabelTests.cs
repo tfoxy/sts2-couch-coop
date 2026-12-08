@@ -1,4 +1,5 @@
 using CouchCoop.Mod.Connections;
+using static TestAssert.BaseException;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -18,5 +19,4 @@ internal static class ConnectionDeviceLabelTests
             == "Chrome 120", "reduced UA keeps the useful browser label without inventing a device");
         Assert(ConnectionDeviceLabel.FromUserAgent(new string('x', 2049)) is null, "oversized UA is discarded");
     }
-    private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
 }

@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using CouchCoop.Mod.Localization;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Server;
+using static TestAssert.InvalidOperation;
 
 internal static class CouchCoopLocalizationTests
 {
@@ -295,9 +296,4 @@ internal static class CouchCoopLocalizationTests
 
     private static IEnumerable<string> Placeholders(string value)
         => Regex.Matches(value, "\\{([A-Za-z][A-Za-z0-9_-]*)\\}").Select(match => match.Groups[1].Value).Order();
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
-    }
 }

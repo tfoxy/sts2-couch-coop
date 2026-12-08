@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
 using CouchCoop.Mod.Server;
+using static TestAssert.InvalidOperation;
 
 internal static class DirectIpCertificatesTests
 {
@@ -266,10 +267,6 @@ internal static class DirectIpCertificatesTests
         }
     }
 
-    private static void Expect(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
-    }
     private static void Throws(Action action, string message)
     {
         try { action(); } catch (Exception error) when (error is CryptographicException or IOException or ArgumentException or System.Text.Json.JsonException or ObjectDisposedException) { return; }

@@ -2,6 +2,7 @@ using System.Text.Json;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Server.LanRtc;
 using Transport = LanRtcTunnelTests.FakeTransport;
+using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
 {

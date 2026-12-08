@@ -1,6 +1,7 @@
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Localization;
 using CouchCoop.Mod.Server;
+using static TestAssert.InvalidOperation;
 
 internal static class DirectIpSetupFlowTests
 {
@@ -90,10 +91,5 @@ internal static class DirectIpSetupFlowTests
         Assert(flow.Stage == DirectIpSetupStage.Prepare && flow.ExportPath is null && !flow.IsBusy,
             "export completion reconciles readiness lost during the operation");
         Console.WriteLine("DirectIpSetupFlowTests: ok");
-    }
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
     }
 }

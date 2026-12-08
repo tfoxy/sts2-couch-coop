@@ -1,4 +1,5 @@
 using CouchCoop.Mod.Connections;
+using static TestAssert.BaseException;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -526,8 +527,6 @@ internal static class ConnectionRegistryTests
         for (var i = 0; i < 140; i++) { var id = Guid.NewGuid(); registry.Connected(id, null); registry.Fail(id, "x", "x", "x"); registry.Disconnected(id); }
         Assert(registry.Snapshot().OverflowCount > 0, "failure overflow is reported");
     }
-
-    private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
 
     /// <summary>
     /// The registry's revision once the asynchronous log capture behind <c>SaveIssue</c> has stopped moving it.

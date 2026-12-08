@@ -1,4 +1,5 @@
 using CouchCoop.Mod.Connections;
+using static TestAssert.BaseException;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -72,6 +73,4 @@ internal static class ConnectionAttemptLogsTests
         }
         finally { Directory.Delete(root, true); }
     }
-
-    private static void Assert(bool condition, string message) { if (!condition) throw new Exception(message); }
 }

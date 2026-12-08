@@ -1,5 +1,6 @@
 using CouchCoop.Mod.Server;
 using Spirectl.Sts2.Core.SceneInspection;
+using static TestAssert.InvalidOperation;
 
 // THE HOST'S PUBLISH IS THE SOURCE OF TRUTH: a browser watching from a headless seat shows the HOST's static
 // background descriptor, received over its gated host socket. These pin the host-side halves that make that
@@ -335,13 +336,5 @@ internal static class StaticBackgroundHostProbeTests
         Assert(
             CouchCoopStaticBackgroundTracker.NormalizeProbedFrameSpec(105.6f, 99.44f, 0.89f, 0f, 1080f) == LegacySpec(105.6f, 99.44f, 0.89f, 1080f),
             "a zero width alone does not shift x");
-    }
-
-    private static void Assert(bool condition, string because)
-    {
-        if (!condition)
-        {
-            throw new InvalidOperationException(because);
-        }
     }
 }

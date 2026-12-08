@@ -1,5 +1,6 @@
 using System.Text;
 using CouchCoop.Mod.Connections;
+using static TestAssert.BaseException;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -79,10 +80,5 @@ internal static class ConnectionReportFormatterTests
         Assert(Encoding.UTF8.GetByteCount(report) <= ConnectionReportFormatter.MaximumUtf8Bytes, "UTF-8 cap");
         Assert(report.Contains("[detail truncated]", StringComparison.Ordinal), "truncation marker");
         Assert(!report.Contains("\uFFFD", StringComparison.Ordinal), "surrogate not split");
-    }
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new Exception(message);
     }
 }

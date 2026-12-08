@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CouchCoop.Mod.Connections;
+using static TestAssert.BaseException;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -138,6 +139,4 @@ internal static class ClientVitalsReceiptTests
         using var document = JsonDocument.Parse(json);
         return ClientVitalsReceipt.Render(document.RootElement);
     }
-
-    private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
 }

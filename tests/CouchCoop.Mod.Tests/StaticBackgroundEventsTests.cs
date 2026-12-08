@@ -2,6 +2,7 @@ using CouchCoop.Mod.Server;
 using Spirectl.Sts2.Core.SceneInspection;
 using Spirectl.Sts2.Embedding;
 using Spirectl.Sts2.Live;
+using static TestAssert.InvalidOperation;
 
 // The EVENT half of the static-background feature (the mirror's "Static background" setting on event screens):
 // the /bg/events/<id> grammar, the provider's single literal-scene render rung riding the same
@@ -645,14 +646,6 @@ internal static class StaticBackgroundEventsTests
     private static TestNode N(string? scene, params TestNode[] children) => new(scene, children);
 
     private static string TempRoot() => TestTempDirs.NewRoot("couchcoop-static-bg-events-");
-
-    private static void Assert(bool condition, string because)
-    {
-        if (!condition)
-        {
-            throw new InvalidOperationException(because);
-        }
-    }
 
     // Succeeds for any key with tiny JPEG-tagged bytes; the event chain has no rungs to script, so recording the
     // requests is the whole job.

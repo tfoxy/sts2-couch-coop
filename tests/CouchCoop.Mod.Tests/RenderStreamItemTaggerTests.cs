@@ -1,5 +1,6 @@
 using System.Reflection;
 using CouchCoop.Mod.Session;
+using static TestAssert.InvalidOperation;
 
 internal static class RenderStreamItemTaggerTests
 {
@@ -154,9 +155,4 @@ internal static class RenderStreamItemTaggerTests
 
     private static void Replace(RenderStreamItemTagger.ItemTagFacts facts, HashSet<string> groups) =>
         RenderStreamItemTagger.ReplaceGroups(facts, groups.ToArray(), group => groups.Add(group), group => groups.Remove(group));
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
-    }
 }

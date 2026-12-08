@@ -4,6 +4,7 @@ using System.Text.Json;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
+using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
 {

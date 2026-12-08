@@ -3,6 +3,7 @@ using CouchCoop.Mod.Session;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
+using static TestAssert.InvalidOperation;
 
 internal static class StreamHandPlacementTests
 {
@@ -226,9 +227,4 @@ internal static class StreamHandPlacementTests
 
     private static void Near(float actual, float expected, string message)
         => Assert(Math.Abs(actual - expected) < 0.001f, $"{message}: expected {expected}, got {actual}");
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
-    }
 }

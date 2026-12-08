@@ -1,6 +1,7 @@
 using CouchCoop.Mod.Session;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.Combat;
+using static TestAssert.InvalidOperation;
 
 internal static class StreamDesignPlacementTests
 {
@@ -92,9 +93,4 @@ internal static class StreamDesignPlacementTests
     private static void Equal(Vector2 actual, Vector2 expected, string message)
         => Assert(Math.Abs(actual.X - expected.X) < 0.001f && actual.Y == expected.Y,
             $"{message}: expected {expected}, got {actual}");
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
-    }
 }
