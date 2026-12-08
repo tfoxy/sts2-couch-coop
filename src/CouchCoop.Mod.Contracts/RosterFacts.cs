@@ -107,7 +107,7 @@ public sealed record RosterFacts(string RootScene, RosterLobby? Lobby, RosterRun
 
 public partial interface IGameFacts
 {
-    // ---- Roster (WP3 path 2) -------------------------------------------------------------------------------
+    // ---- Roster -------------------------------------------------------------------------------------------
 
     /// <summary>
     /// Who is in the lobby or the run right now, or <see langword="null"/> when that could not be read (no engine, or

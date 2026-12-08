@@ -86,7 +86,7 @@ assert.equal(sendKey({ type: "scene-ack" }), "scene-ack");
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// replaySession — the fix for WP0 item 1: a bare `{"type":"session","directView":true}` is REJECTED by
+// A bare `{"type":"session","directView":true}` is REJECTED by
 // browserEnvelope.ts (it requires hostName, scrollAction, screen, players). replaySession must always produce a
 // complete envelope, whether or not the recording carries a real session to reuse fields from.
 // ---------------------------------------------------------------------------------------------------------
@@ -173,9 +173,8 @@ assert.equal(parseWindowArg("nonsense"), null);
 assert.equal(parseWindowArg(undefined), null);
 
 // ---------------------------------------------------------------------------------------------------------
-// partitionInputBySeed — gestures recorded before the keyframe cannot be replayed meaningfully (WP0 review
-// item 3: they used to be dispatched anyway, landing on whatever pre-scene chrome happened to occupy that
-// point instead of being skipped and reported).
+// partitionInputBySeed skips and reports gestures from before the keyframe. Dispatching them could hit the
+// pre-scene controls at the recorded coordinates.
 // ---------------------------------------------------------------------------------------------------------
 
 {
@@ -203,7 +202,7 @@ assert.equal(parseWindowArg(undefined), null);
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// applyRecordingSettings — mapping a recording's meta.settings onto the replay page (WP0 review item 1).
+// applyRecordingSettings maps a recording's meta.settings onto the replay page.
 // ---------------------------------------------------------------------------------------------------------
 
 {

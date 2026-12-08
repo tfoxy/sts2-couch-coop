@@ -464,7 +464,7 @@ for (const idleArm of [false, true]) describe(`frame scheduler build requests (r
     expect(stats.workPerFrame["1"]).toBe(2);
   });
 
-  // No authored cadence cap (WP7): an idle-only tick is always booked, so a pinned diagnostic clock would
+  // With no authored cadence cap, an idle-only tick is always booked, so a pinned diagnostic clock would
   // otherwise resample and retry a blocked admission on every one of those bookings forever — an empty rAF
   // booked every vsync is polling-shaped, and this scheduler's contract forbids it. A stale tick must post no
   // epoch close and must NOT re-arm: the chain goes fully quiet until something external (the diagnostic

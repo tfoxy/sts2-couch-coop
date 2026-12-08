@@ -2,7 +2,7 @@ import { onScopeDispose, shallowRef, watch, type ShallowRef } from "vue";
 
 import { usePortraitViewport, type ViewportMediaQuerySeam } from "@/composables/usePortraitViewport";
 
-// WS3 — PORTRAIT NAG.
+// PORTRAIT NAG.
 //
 // The game is landscape. A phone held (or LOCKED) in portrait letterboxes the mirror into a useless strip, and
 // the user report for that failure is "the mod is broken" — the player has no way to know the cause is their own
@@ -11,7 +11,7 @@ import { usePortraitViewport, type ViewportMediaQuerySeam } from "@/composables/
 // platform-specific "your rotation lock is on" line is held back a further few seconds so the common case (just
 // turn the phone) is not buried under instructions nobody needs.
 //
-// This never fires when WS2's `screen.orientation.lock("landscape")` was granted — the browser is holding the
+// This never fires when `screen.orientation.lock("landscape")` was granted — the browser is holding the
 // phone landscape for us there, so a nag would be both wrong and unactionable.
 
 /** How long the game view may sit in portrait before we say anything. */
@@ -64,7 +64,7 @@ export function portraitRotationHint(
 export interface PortraitNagInput {
   /** The game view is up (a nag over the join picker would be noise — the picker reads fine in portrait). */
   active: boolean;
-  /** WS2 got a landscape lock, so portrait is not a state the player can be stuck in. */
+  /** The landscape lock is active, so the player cannot get stuck in portrait. */
   suppressed: boolean;
   /** `matchMedia("(orientation: portrait)").matches`. */
   portrait: boolean;

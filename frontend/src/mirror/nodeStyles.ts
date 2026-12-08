@@ -65,7 +65,7 @@ export interface RenderItem {
 // godot-scene-web scales outline width ×0.5 for non-MSDF fonts (cssOutlineSizeForFont, text.ts) — without
 // this the stroke renders ~2× too thick. We don't capture the MSDF flag yet, so default to the non-MSDF rule.
 //
-// EXPORTED for the canvas text rasterizer (M4, `canvas/textLayout.ts`), which needs the same number and must not
+// EXPORTED for the canvas text rasterizer (`canvas/textLayout.ts`), which needs the same number and must not
 // restate it. `-webkit-text-stroke` and canvas2D `strokeText` are the same primitive, a CENTRED stroke straddling
 // the glyph edge, so half the declared width lands outside. Godot's outline grows entirely OUTWARD.
 export const OUTLINE_SCALE = 0.5;
@@ -663,8 +663,8 @@ export function nodeStyle(item: RenderItem): Record<string, string> {
     // Two exceptions preserve the intended content visibility:
     if (node.richText) {
       // (1) RICH TEXT IS NEVER CLIPPED. Godot's `RichTextLabel.clip_contents` defaults to TRUE, and a label that
-      // does not author the property inherits that default — so WP-4 began clipping every RichTextLabel the
-      // producer probes, without any scene authoring anything. That collides head-on with this repo's readability
+      // does not author the property inherits that default, so honoring it would clip every probed RichTextLabel
+      // that uses the default. That collides head-on with this repo's readability
       // rule, which scales `.mirror-text` up about its own centre and states the contract literally
       // ("Overflow beyond the card bg is ACCEPTABLE (cropping is not)" — the generated text-scale declarations):
       // the enlarged glyphs are MEANT to spill past the label rect and paint over the

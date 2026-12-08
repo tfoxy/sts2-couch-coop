@@ -12,14 +12,14 @@ using System;
 // inside the see-through middle of a scroll-edge fade scrim (a deck-dialog `BorderGradient` is a 2×256 vertical fade
 // stretched over the whole 1920×1002 grid — opaque only at its extreme rows, transparent across the middle band).
 //
-// ALPHA THRESHOLD (WS-crisp2): a pixel counts as PAINTED only when alpha >= `alphaThreshold`. The pre-crisp2 scan used
-// a strict alpha != 0 test (threshold 1); a GradientTexture2D fade that only APPROACHES 0 across its middle then never
-// produced a hole. A <=3%-alpha (threshold 8/255) scrim region is visually imperceptible, so treating it as
+// A pixel counts as PAINTED only when alpha >= `alphaThreshold`. With a strict alpha != 0 test (threshold 1),
+// a GradientTexture2D fade that only APPROACHES 0 across its middle produces no hole.
+// A <=3%-alpha (threshold 8/255) scrim region is visually imperceptible, so treating it as
 // transparent lets a crisp clone render above it unchanged — safe — while the >=threshold fade band near the edges
 // keeps its opaque status so edge cards/labels stay legitimately occluded (the scroll-fade look is preserved).
 public static class ArtAlphaScan
 {
-    // The strict (pre-crisp2) alpha test: any non-zero alpha is painted. Passing this restores the exact old scan.
+    // The strict alpha test counts any non-zero alpha as painted.
     public const int StrictThreshold = 1;
 
     // A texture-space pixel rect (matches Godot's Rect2I shape without depending on Godot).

@@ -444,7 +444,7 @@ describe("eagerScroll — the state machine", () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 // THE SHAKE. The composed position of a scroll container is `base matrix + cosmetic translate` (CSS
-// applies the `translate` property outside `transform`). Round 2 had TWO independent rAF writers for those two
+// applies the `translate` property outside `transform`). Separate rAF writers could update those two
 // halves, so on the unlucky (and deterministic) ordering every reconciled frame painted `eagerY + one host lerp
 // step`. These tests drive a simulated renderer — a "reconcile" writes the element's base matrix and hands the
 // engine a fresh `renderedY` — and assert the composed sum against BOTH call orders.

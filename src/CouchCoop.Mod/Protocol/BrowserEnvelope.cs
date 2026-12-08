@@ -88,7 +88,7 @@ public sealed record BrowserEnvelope(
     // This arm's render-stream descriptor, only on a connection whose page Origin the hub allows. The token is a
     // credential: it travels on this already-authorized socket only, never in a log line or a URL.
     BrowserRenderStreamDto? RenderStream = null,
-    // The new renderer on the LAN (CAR7b): on the HOST's connections only, while a capture is configured, what its
+    // The new renderer on the LAN: on the HOST's connections only, while a capture is configured, what its
     // streaming seat would offer this page, so the page can tell whether it could use the stream before it joins.
     // Null (omitted) with no capture.
     BrowserRenderStreamLanDto? RenderStreamLan = null,
@@ -103,7 +103,7 @@ public sealed record BrowserEnvelope(
 // `webTransport`: the seat serves WebTransport (any secure-context page can use it). `tls`: the seat serves wss with a
 // certificate of this host's (Direct-IP HTTPS or the secure origin) that names THIS page's host. `ws`: the seat serves
 // plain ws to LAN pages, which it always does (beside wss when the host has a certificate). A page reading a host
-// without `ws` (before CAR9) takes `tls: false` as plain ws.
+// without `ws` takes `tls: false` as plain ws.
 public sealed record BrowserRenderStreamLanDto(bool WebTransport, bool Tls, bool Ws, bool? Relay = null);
 
 // The wire shape Stage B also consumes: { "scenePath": "res://scenes/backgrounds/<id>/<id>_background.tscn",

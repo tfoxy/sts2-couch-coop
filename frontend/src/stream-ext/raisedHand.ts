@@ -1,4 +1,4 @@
-// stream-ext/raisedHand.ts — the render-stream client's READABLE-HAND module (TAG3).
+// The render-stream client's READABLE-HAND module.
 //
 // The same policy as the old mirror's `mirror/raise/handRaisePlan.ts`, applied through godot-scene-web's extension
 // API instead of the DOM/canvas walk: holders, the focus ramp, the stand-downs (targeting / hand choice / a dragged

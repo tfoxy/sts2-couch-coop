@@ -244,7 +244,7 @@ internal static class ViewScaleTapReplayProbe
                 }
 
                 // Faithful to ViewScaler.Apply: a group whose PRE-scale box is fully off-stage (the closed/parked shop
-                // SlotsContainer at y≈-1000 — WS-shopfix P4) is NEVER stamped, so it produces no input registry entry.
+                // SlotsContainer at y≈-1000) is never stamped, so it produces no input registry entry.
                 if (box.FullyOutside(W, H, 0))
                 {
                     continue;

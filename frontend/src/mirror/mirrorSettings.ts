@@ -228,7 +228,7 @@ export interface MirrorSettings {
   runtimeRenderer: MirrorRenderer;
   /**
    * The QA endpoint (`?renderStream=<ws url>`), session-only. Until the host hands a seat's descriptor out in its
-   * `session` envelope (MIR-3) this is the only way to point the new renderer at a stream. Validated at parse:
+   * `session` envelope this is the only way to point the new renderer at a stream. Validated at parse:
    * anything but an absolute ws(s) URL is dropped.
    */
   renderStreamUrl: string | null;
@@ -237,7 +237,7 @@ export interface MirrorSettings {
   /**
    * QA only (`?rsCarrier=auto|websocket|webtransport`, default `auto`), session-only: the client's `carrier`. `auto`
    * prefers WebTransport on a secure page and falls back to the socket once; `websocket` forces ws/wss, so a QA leg can
-   * prove wss on a page that would otherwise choose WebTransport (CAR9).
+   * prove wss on a page that would otherwise choose WebTransport.
    */
   renderStreamCarrier: RenderStreamCarrierChoice;
   // Stream-only settings. Keep the instance's spine stills report separate from the viewer's request.
@@ -807,7 +807,7 @@ export function staticBgWireValue(settings: MirrorSettings): boolean {
 // Widescreen stretch, which updates the active stream's requested width (shared seats use the squarest viewer), and
 // Raise hand cards and Readability scaling, which run as opt-in render-stream extension modules
 // (stream-ext/raisedHand.ts and viewScale.ts) on the viewer's saved value. Stage is disabled but keeps its saved
-// value — see STREAM_DISABLED_ROWS. Since INP2, Tap to focus is the viewer's again: the input channel
+// value — see STREAM_DISABLED_ROWS. Tap to focus uses the viewer's setting. The input channel
 // (streamInput.ts) implements the touch two-step on the hit item's identity. Raise held card, Un-focus on release
 // and Confirm tap leave this table too: they run as the held-card and confirm-tap stream-ext modules plus the input
 // channel's peek / confirm gestures. Spine freeze, shaders, particles and static background use their own stream-scoped

@@ -35,8 +35,7 @@ public static class HandChoiceScan
     // does NOT instantiate an NChooseACardSelectionScreen (that leaf hosts the pick-1-of-N choose-a-card OVERLAY, whose
     // cards are not hand cards). Its ONE select-mode-exclusive node is the player_hand.tscn backstop named
     // "SelectModeBackstop" (a plain ColorRect, so it has no distinctive type leaf — the NAME is the signal). It is
-    // effectively visible ONLY while an in-hand choice is active (confirmed by a live QA dump/dumptypes diff: absent in
-    // plain combat, present under the hand during the discard prompt — WS-smoke), so keying on its name lets a hand-card
+    // effectively visible ONLY while an in-hand choice is active, so keying on its name lets a hand-card
     // tap single-tap-select through the discard/exhaust/enchant prompt. Exact-name match (System.StringComparer.Ordinal).
     private static readonly HashSet<string> HandChoiceNodeNames = new(System.StringComparer.Ordinal)
     {

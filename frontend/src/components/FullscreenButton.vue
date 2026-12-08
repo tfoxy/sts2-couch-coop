@@ -27,7 +27,7 @@ const props = defineProps<{
 
 const { isFullscreen, isSupported, toggle } = useFullscreen();
 
-// WS1: a home-screen / installed app has no browser chrome LEFT to hide, so the toggle is an 80×80 hole in an
+// A home-screen / installed app has no browser chrome LEFT to hide, so the toggle is an 80×80 hole in an
 // already-chromeless UI that does nothing a player can see. `isSupported` does not catch this on its own — an
 // installed Android PWA still reports `fullscreenEnabled: true` — which is why the display-mode signals are
 // checked separately. (On iPhone the point is moot: there is no element Fullscreen API, installed or not.)

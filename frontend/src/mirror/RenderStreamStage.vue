@@ -149,7 +149,7 @@ let disposeWorkerBindings: (() => void) | undefined;
 let streamProbe: LatStreamProbe | undefined;
 const recorder = renderStreamRecorderOptions(typeof window !== "undefined" ? window.location.search : "");
 let removeRecordingHooks: (() => void) | undefined;
-// INP2: the pointer channel, created/disposed alongside the client (the canvas is re-keyed per client generation, so a
+// The pointer channel is created and disposed alongside the client (the canvas is re-keyed per client generation, so a
 // fresh client gets a fresh capture on the fresh canvas), and recreated on a new access generation like the pair
 // below. `streamInputEpoch` retires a replaced channel's sends the same way `keyPadEpoch` does.
 let streamInput: StreamInput | null = null;
@@ -367,7 +367,7 @@ function stop(reason: string): void {
   phase.value = "failed";
   // The fallback is emitted whatever the teardown does: this runs inside the client's own status callback, which
   // swallows a throw, so a dispose that threw here used to leave the stage on "failed" over a blank canvas with
-  // MirrorApp never told (MIR-4's real hidden-page repro).
+  // MirrorApp never told.
   try {
     disposeClient();
   } finally {
@@ -802,7 +802,7 @@ watch(canvasEl, (canvas, previous) => {
   if (canvas) layoutObserver?.observe(canvas);
 }, { flush: "post" });
 
-// QA seam (CAR9): `window.__renderStreamStats()` reads the mounted stage's client counters (applies/s, carrier, …) on
+// `window.__renderStreamStats()` reads the mounted stage's client counters (applies/s, carrier, …) on
 // a real page, where the component's own `stats()` is out of reach. Installed while mounted; removed only if it is
 // still this stage's.
 type StageStats = RenderStreamStats & {
@@ -963,7 +963,7 @@ defineExpose({
 
 .render-stream-canvas {
   display: block;
-  /* The canvas is a game surface driven by pointer events (INP2): no browser pan/zoom gesture may claim a touch.
+  /* The canvas is a game surface driven by pointer events, so it must keep all touches from browser pan/zoom.
      .game-surface's `touch-action: manipulation` still allows panning, so without this a phone drag past the slop
      arrives as `pointercancel`; and a long press must not start a text selection. MirrorView's stage does the same. */
   touch-action: none;

@@ -235,16 +235,16 @@ public sealed class CardLayerPlanner
 
             DesignAabb? labelBox = PaintOrderTables.RenderedAabb(id, node, transforms, spreadDxOf, widened, CardSlackPx, SpreadSlackPx);
 
-            // WS-crisp2: a client-MEASURED drawn-art box for a textured occluder (decode-time alpha used-rect,
+            // A client-MEASURED drawn-art box for a textured occluder (decode-time alpha used-rect,
             // stretch-mapped into the drawn frame by the live view) tightens the layout-rect blocker box — the same
             // occluder-tightening the TextOverlay planner already applies (a deck-dialog `BorderGradient` streams no
             // TextureRegion, so BlockerAabb can only give its full 1920×1002 rect). Can only SHRINK vs the rect ⇒
-            // never under-covers real art. Absent id → the conservative BlockerAabb (byte-identical to pre-crisp2).
+            // never under-covers real art. An absent id uses the conservative BlockerAabb.
             DesignAabb? blockerBox = !paintsSelf ? null
                 : blockerArtExtents is { } artMap && artMap.TryGetValue(id, out var art) ? art
                 : PaintOrderTables.BlockerAabb(id, node, transforms, spreadDxOf, widened);
 
-            // WS-crisp2: a measured transparent HOLE inside this blocker's art (the see-through middle band of a
+            // A measured transparent HOLE inside this blocker's art (the see-through middle band of a
             // stretched scroll-edge fade covering the whole grid) — a card whose box sits entirely inside the hole is
             // NOT covered. Only trusted for a STATIC blocker (a jittering one's hole moves), mirroring the text side.
             DesignAabb? blockerHole = paintsSelf && !dynamicallyExcluded.Contains(id)
@@ -820,7 +820,7 @@ public sealed class CardLayerPlanner
         return false;
     }
 
-    // One accumulated occluder of a card: its (haloed) box, its id, and (WS-crisp2) an optional transparent HOLE
+    // One accumulated occluder of a card: its (haloed) box, its id, and an optional transparent HOLE
     // inside its art — the card is only covered when the overlapped region reaches OUTSIDE the hole. Mirrors
     // TextOverlayPlanner.BlockerEntry.
     private readonly record struct CardBlocker(DesignAabb Box, string Id, DesignAabb? Hole);

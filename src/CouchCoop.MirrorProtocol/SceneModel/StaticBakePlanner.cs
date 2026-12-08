@@ -196,7 +196,7 @@ public sealed class StaticBakePlanner
     // changed/new ids stamp, vanished ids prune. Pure and KEYDIFF-independent.
     private readonly Dictionary<string, MirrorNode> _lastSeen = new(System.StringComparer.Ordinal);
 
-    // The ids the LAST keyframe drain re-stamped (value-compared changed / brand-new / hint-targeted) — the C3
+    // The ids the LAST keyframe drain re-stamped (value-compared changed / brand-new / hint-targeted). The
     // keyframe-survival gate intersects this with the bake's watched ids: empty intersection ⇒ the keyframe changed
     // nothing the bake depends on ⇒ the bake can SURVIVE the seam outright. Rebuilt on every keyframe drain.
     private readonly HashSet<string> _lastKeyframeChanged = new(System.StringComparer.Ordinal);

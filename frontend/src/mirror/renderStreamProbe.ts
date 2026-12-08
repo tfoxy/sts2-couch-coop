@@ -1,5 +1,5 @@
 // DEV ONLY — the new renderer's live probe page (render-stream-probe.html). MirrorApp cannot show a scene without a
-// game, so this mounts the two pieces MIR-2 adds on their own: the real SettingsPanel (whose checkbox is the
+// game, so this mounts the real SettingsPanel (whose checkbox is the
 // toggle) and RenderStreamStage, against the `?renderStream=` QA endpoint, with the same renderer rule MirrorApp
 // applies. `window.__renderStreamProbe` is the driver's seam: stats, statuses and the live renderer.
 import { createApp, defineComponent, h, ref, watch } from "vue";

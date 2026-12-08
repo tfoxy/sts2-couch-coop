@@ -4,7 +4,7 @@
 // posted it. This harness exercises the scheduler's generic park/fold/due-frame mechanics against a passive deadline
 // paced slower than the display (the default, `1000 / 30` — still a real production shape, e.g. a spine clip or an
 // intent bob's own authored fps, a trail): most of this file's tests model that case. `immediatePassive` instead
-// models the real post-WP7 idle path: no authored cadence cap, so `visualState.idleDeadline` reports an active idle
+// models the production idle path with no authored cadence cap, so `visualState.idleDeadline` reports an active idle
 // loop as due on every display frame, and the scheduler's generic immediate-admission path (not fold, not park)
 // books it every time — see the "production idle path" describe block below for that shape specifically.
 import { describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ interface LoopOptions {
   delay?: (frame: number) => number;
   /** Patch cost on the scheduler clock. */
   work?: (frame: number) => number;
-  /** No authored cadence cap (WP7): passive demand is due on every display frame instead of paced at `1000 / 30`,
+  /** Without an authored cadence cap, passive demand is due on every display frame instead of paced at `1000 / 30`,
    *  matching `visualState.idleDeadline` for an active idle loop. This reaches the scheduler's unconditional
    *  immediate-admission arm directly — never the fold or the park timer, both of which stay for a genuinely
    *  slower passive source (the default this harness otherwise models). */
@@ -104,7 +104,7 @@ function createIdleLoop(options: LoopOptions) {
       loopHasPerFrameDemand: () => perFrame,
       trailDeadline: () => Infinity,
       // See the file header: paced at 1000/30 by default (a generic slower-than-display passive source), or
-      // display-paced (due now, `immediatePassive`) — the real post-WP7 idle shape.
+      // display-paced (due now, `immediatePassive`) for production idle loops.
       passiveDeadline: (at) => !idleActive ? Infinity
         : options.immediatePassive ? at : lastIdleAt + 1000 / 30,
       idleStageBypass: () => perFrame ? "tween" : null,
@@ -427,7 +427,7 @@ describe("frame scheduler idle cadence (rustIdleScheduler)", () => {
   });
 });
 
-// No authored cadence cap (WP7): `visualState.idleDeadline` reports an active idle loop as due on every display
+// Without an authored cadence cap, `visualState.idleDeadline` reports an active idle loop as due on every display
 // frame, which reaches the scheduler's unconditional immediate-admission arm directly (`immediatePassive` here) —
 // never the fold, never a park timer. These are the frame-count guarantees that change must still hold: nothing is
 // booked without an installed, visible loop; an idle-only frame still costs exactly one present per tick; and the
@@ -503,8 +503,7 @@ describe("frame scheduler production idle path (no authored cadence)", () => {
     expect(loop.idleCommits).toBeGreaterThan(commitsBeforeStale);
   });
 
-  // Restored from the pre-WP7 suite (then keyed off the `displayPacedPassive`/`idleCadence=display` comparison
-  // arm, now the only cadence there is): a plain display-paced booking is never "eagerly closed" the way a
+  // A plain display-paced booking is never "eagerly closed" the way a
   // folded tick is, so its posted close stays open — a non-urgent request raised between frames waits for the
   // already-booked tick to serve it rather than forcing a build of its own.
   it("posts the close for a plain display-paced booking, so a non-urgent request between frames waits for it", () => {

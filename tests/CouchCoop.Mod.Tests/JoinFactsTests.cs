@@ -7,7 +7,7 @@ using CouchCoop.Mod.Tests;
 using CouchCoop.MirrorProtocol.Envelopes;
 using Spirectl.Sts2.Embedding;
 
-// A browser join's read of the game (WP3 path 4) and the seat wait's membership check (WP3 path 6), both made from
+// A browser join's read of the game and the seat wait's membership check, both made from
 // CouchCoop's own typed facts instead of a full game-state snapshot.
 //
 // What must hold, and where it is pinned:

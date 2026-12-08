@@ -1,10 +1,7 @@
 // `window.__mirrorStaticBg()` — static-background fetch/decode failures, as COUNTERS instead of inference.
 //
-// WHY THIS EXISTS. A room's baked picture can fail to fetch or decode, and what happens next is deliberately
-// silent — which is exactly the problem. On combat the two states are 10 fx surfaces versus 32, and 80.3 MB of
-// textures versus 108.8 MB, so a session that failed without anyone noticing produced numbers describing a scene
-// nobody thought they were measuring. Round 6's phone matrix logged ~16 `/bg/` 404s per cell and the question
-// "did it fire" could not be answered from any artifact it left.
+// A room's baked picture can fail to fetch or decode silently. A missing still changes the scene being
+// measured, and a `/bg/` 404 alone cannot tell whether the fallback kept a still on screen.
 //
 // A failure never releases covered live scenery. Combat may walk a picture-only retry ladder; every family then
 // keeps a valid same-target still or leaves the stage blank. These counters name that otherwise silent outcome.

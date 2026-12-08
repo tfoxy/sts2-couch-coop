@@ -342,7 +342,7 @@ describe("MirrorApp seat hold", () => {
   });
 });
 
-// WI-3. The same three verdicts, arriving as the answer that ENDED the join rather than on the seat-notice
+// The same three verdicts, arriving as the answer that ENDED the join rather than on the seat-notice
 // channel. Before this they all collapsed into "spawn-failed" — "Couldn't start your game view — please try
 // again" — while the sentence the player needed was already translated in all 14 catalogs.
 describe("MirrorApp join rejection copy", () => {

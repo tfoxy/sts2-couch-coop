@@ -11,7 +11,7 @@ using CouchCoop.Mod.Session;
 using Spirectl.Sts2.Embedding;
 using static TestAssert.InvalidOperation;
 
-// The session envelope's read path (WP3 path 3), over the real browser server and a real WebSocket.
+// The session envelope's read path over the real browser server and a real WebSocket.
 //
 // What must hold, and where it is pinned:
 //   * an envelope is built from ONE roster read (the roster and the lobby cap in a single hop to the game's main thread)
@@ -300,8 +300,8 @@ internal sealed partial class BrowserServerRouteTests
         Expect(rig.Since(readControl) is { Rosters: 1, Caps: 1, Hops: 1 }, "control: a session read is one roster, one cap, one hop");
 
         // CONNECT. The envelope is one roster read and one cap read in ONE hop, no snapshot, and the manager's probe is not
-        // asked. The upgrade itself asks the lobby's cap once more for browser admission (WP3 path 5: live, per upgrade,
-        // from the listener thread), which is the second hop and the second cap read of a connect and is not the envelope's.
+        // asked. Each upgrade also reads the live lobby cap from the listener thread for browser admission.
+        // That is the second cap read and the second hop for the connection.
         var before = rig.Mark();
         using var gated = await rig.ConnectAsync(GatedQuery, readSession: false);
         var connectSession = await ReadNextWsMessageOfTypeAsync(gated, "session");

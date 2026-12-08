@@ -67,7 +67,7 @@ public static class ViewScaleStampIndex
     //   `designWidth`  the widened design width (1920·spreadFactor).
     //   `designHeight` StageStretch.DesignHeight (1080).
     //   `tweenEndpointLocals` optional id → END LOCAL transform 6-tuple for a transform tween pending/active THIS
-    //                  drain. A GROUP with an endpoint is measured THERE rather than at its streamed box (WS6): the
+    //                  drain. A GROUP with an endpoint is measured THERE rather than at its streamed box. The
     //                  consumer folds the endpoint as that node's transform for the tween window, so the stamp has to
     //                  be measured in the same frame — that is what makes the shop OPEN slide render scaled and stops
     //                  the CLOSE slide being clamped back on-stage off a stale open-position measure. With no
@@ -281,8 +281,8 @@ public static class ViewScaleStampIndex
 
     // Measure a GROUP at a pending/active transform tween's ENDPOINT (the shop open/close slide). Mirrors the group
     // measure exactly; only the transform differs. False when there is no usable endpoint or the parent global is
-    // missing (the compose frame would be untrustworthy). WS6: it no longer rejects an off-stage endpoint itself —
-    // the caller applies the SHARED FullyOutside guard to whichever box it ends up with, so a close slide (off-stage
+    // missing (the compose frame would be untrustworthy). The caller applies the SHARED FullyOutside guard
+    // to whichever box it ends up with, so a close slide (off-stage
     // endpoint) and a resting parked group are rejected by the same test.
     private static bool TryMeasureAtTweenEndpoint(
         MirrorState state, GlobalTransformIndex transforms, SpreadIndex spread, MirrorNode node,

@@ -8,7 +8,7 @@ import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorState }
 import { __clearSpineSkelRequiredForTest, spineClipUrl } from "@/mirror/spineAttributes";
 import type { LoadedSpineClip } from "@/mirror/spineClip";
 
-// Round-8 items 8/9/13 — the RUNTIME-INJECTED spine skeletons (the treasure chest and the boss map point: their
+// Runtime-injected Spine skeletons include the treasure chest and the boss map point (their
 // .tscn carries no `skeleton_data_res`, so the host's scene-addressed render has no skeleton to drive and only the
 // `&skel=` fallback lane can bake them).
 //
@@ -123,7 +123,7 @@ afterEach(() => {
 });
 
 describe("mirror spine — a runtime-injected skeleton arriving after the anim", () => {
-  // THE item-9/13 REGRESSION. Pre-fix this test's second phase requested NOTHING: the anim was unchanged, so the
+  // Before the fix the second phase requested nothing. The anim was unchanged, so the
   // identity looked unchanged, and the node stayed blank forever.
   it("re-requests (and reaches the &skel= fallback) when skelResPath arrives late", async () => {
     const { renderer } = harness();

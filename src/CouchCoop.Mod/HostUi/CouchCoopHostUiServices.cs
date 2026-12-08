@@ -280,7 +280,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
                 _log($"LAN RTC off; set {LanRtcHost.EnableEnvironmentVariable}=1 to advertise the Website tunnel.");
         }
 
-        // WS8: publish `<machine>.local` ourselves. The QR dialog's default row is that name, and until now
+        // Publish `<machine>.local` ourselves. The QR dialog's default row is that name, and until now
         // we only PREDICTED that the OS would publish it — true for avahi/Bonjour, false on a stock Windows
         // box (no `.local` responder at all, and Environment.MachineName is the NetBIOS name, so even a
         // Bonjour install may publish a DIFFERENT string than the QR shows). Feeding the responder the exact
@@ -318,7 +318,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
             };
         }
 
-        // WS4 macOS: start the "bound but unreachable" clock HERE and nowhere else. The listener itself came up
+        // On macOS, start the "bound but unreachable" clock HERE and nowhere else. The listener itself came up
         // at mod init and stays up for the whole process, so a threshold measured from the bind would warn every
         // player who launched the game and never opened a co-op lobby. `_deferDiscoveryServices` is true only for
         // the windowed host, and in that mode this method runs only once a HOST LOBBY is on screen — which is

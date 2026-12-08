@@ -4,7 +4,7 @@ using CouchCoop.Mod.Session;
 
 namespace CouchCoop.Mod.Runtime;
 
-// The roster read of the CouchCoopGameFacts front (WP3 path 2). Kept in its own file beside the gate read.
+// The roster read of the CouchCoopGameFacts front, kept in its own file beside the gate read.
 public static partial class CouchCoopGameFacts
 {
     /// <summary>

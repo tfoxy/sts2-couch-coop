@@ -38,7 +38,7 @@ internal interface IPointerTargetFinder
 }
 
 /// <summary>
-/// GSW input plan row C3: the host half of pointer targets on couch's own wire. A viewer's hover/click names the node
+/// The host half of pointer targets on CouchCoop's wire. A viewer's hover/click names the node
 /// the user pointed at, as the render stream DREW it (<c>targetScene</c> + <c>targetPath</c>: the item's instance
 /// scene and its path inside that instance, as render-stream <c>item_meta</c> carries them) and the point in that
 /// node's own coordinates (<c>localX</c>/<c>localY</c>). By the time the message runs on the game thread the node may

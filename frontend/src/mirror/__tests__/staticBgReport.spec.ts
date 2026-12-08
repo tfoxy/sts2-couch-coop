@@ -40,7 +40,7 @@ describe("staticBg image reporter", () => {
     expect(r.lastFailedUrl).toBeNull();
   });
 
-  // THE FIELD THAT NAMES WHAT 404'd. Round 6 could see 404s in a log and could not connect them to a latch.
+  // Retaining the failed URL connects a logged 404 to the affected latch.
   it("keeps the failing url, and keeps it after a later success", () => {
     noteStaticBgAttempt("/bg/overgrowth.png");
     noteStaticBgFailure(false);

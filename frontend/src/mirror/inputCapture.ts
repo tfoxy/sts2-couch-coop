@@ -192,7 +192,7 @@ const TAP_ARM_DEBOUNCE_MS = 200;
 // map legend resolve into a legend row's game rect. When ON, such a point is ejected from the single rect it
 // resolves into if the raw widened-design pointer is not inside that rect's RENDERED box (pushOutOfSqueezeMiss).
 // PointerResolver runs NearMiss on EVERY fresh resolve — it has no squeeze suppression, so it has no hole to fill.
-// C5 — the CONFIRM-TAP COMMIT FIREWALL (default ON). Every touch-originated LEFT click/press that would land
+// The CONFIRM-TAP COMMIT FIREWALL is on by default. Every touch-originated LEFT click/press that would land
 // inside a confirm-eligible widget's TRUE game box (touch.confirmTapAt) is withheld and downgraded to the
 // focus+button pair — one choke point instead of a guard per gesture branch, so no branch (present or future)
 // can commit an irreversible choice with a bare tap or a slop-reclassified drag. Web-only: there is no native twin.
@@ -508,7 +508,7 @@ export function createInputCapture(
     focusedRootIdAtDown: string | null;
     moved: boolean; // crossed the drag threshold → a drag
     pressed: boolean; // a drag is underway (the deferred left press has fired — unless scrollGesture withheld it)
-    // C5: the drag's press landed in a confirm-eligible widget's true box, so the FIREWALL withheld it — no
+    // The drag's press landed in a confirm-eligible widget's true box, so the FIREWALL withheld it — no
     // `pressed:true` went out, no release/cancel may send `pressed:false`, and the release ends the gesture as a
     // focus (hover, plus the button if the finger is still on an eligible widget) instead of a commit.
     confirmPressWithheld: boolean;
@@ -739,7 +739,7 @@ export function createInputCapture(
     send({ kind: "click", button, ...designCoord(clientX, clientY) });
   }
 
-  // C2 — the single "is this resolved point an irreversible choice" question. Null when the feature is off, the
+  // The single "is this resolved point an irreversible choice" question. Null when the feature is off, the
   // button can't be drawn (sprites unresolved — the widget then falls back to the ordinary two-step, matching the
   // pre-feature behaviour rather than becoming uncommittable), the classifier is unwired, or the point is outside
   // every eligible widget's true game box.
@@ -774,7 +774,7 @@ export function createInputCapture(
     showConfirmTap(id, kind);
   }
 
-  // C5 — the firewalled LEFT-click sender for the touch TAP branches: the click flows unless the point lands in an
+  // The firewalled LEFT-click sender for the touch TAP branches: the click flows unless the point lands in an
   // eligible box (then the tap becomes the focus+button pair instead). The top-of-tap classification usually makes
   // this a provable no-op — it already returned for any eligible point — so this is defence in depth for branches
   // added later. Always sends at the already-resolved release coordinate, so
@@ -1501,7 +1501,7 @@ export function createInputCapture(
         maybeBeginPan({ ids: p.ids, blocked: p.blocked, blockKind: p.blockKind, topStamp: p.topStamp }, pressCoord)
       );
       if (!p.scrollGesture) {
-        // C5 FIREWALL: a drag whose press lands in a confirm-eligible widget's true box must not PRESS it — the
+        // A drag whose press lands in a confirm-eligible widget's true box must not PRESS it — the
         // press+release pair IS a commit, and the slop reclassification (a border tap's finger roll) was the main
         // door mis-taps committed through. The gesture still runs (freeze + hover stream); the RELEASE decides
         // whether it ends as focus+button or a plain hover (see onTouchUp). Vetoed when the finger is ON a plain
@@ -1888,7 +1888,7 @@ export function createInputCapture(
       onHeldCard?.(null, releaseCoord.coordX, releaseCoord.coordY);
       pressedRootId = null;
       clearRemovalServiceArm();
-      // C5: the firewall withheld this drag's press, so there is nothing to release. The gesture ends as a FOCUS:
+      // The firewall withheld this drag's press, so there is nothing to release. The gesture ends as a FOCUS:
       // still on an eligible widget → the button comes up for it (the rolled border tap's happy ending); rolled
       // off → just the hover. Never a click — a roll-off must not press whatever the finger stopped on.
       if (p.confirmPressWithheld) {
@@ -2054,7 +2054,7 @@ export function createInputCapture(
     // gesture, so no removal-specific arm may leak into it.
     clearRemovalServiceArm();
 
-    // CONFIRM TAP (C2) — the COORDINATE decides, deliberately AHEAD of every click branch below (the `!top`
+    // CONFIRM TAP uses the resolved COORDINATE ahead of every click branch below (the `!top`
     // immediate click included — an unstamped pixel inside a widget's real box used to click straight through).
     // On a point inside a confirm-eligible widget's TRUE game box, a tap NEVER clicks: it focuses (or, on a
     // re-tap, just moves the cursor to where the finger landed) and puts the client-side confirm button up; that
@@ -2202,7 +2202,7 @@ export function createInputCapture(
       heldTouchCardId = null;
       heldFromProbe = false;
       onHeldCard?.(null, releaseCoord.coordX, releaseCoord.coordY);
-      // C5: a firewall-withheld press sent no `pressed:true`, so a cancel has nothing to retract either.
+      // A firewall-withheld press sent no `pressed:true`, so a cancel has nothing to retract either.
       if (!p.confirmPressWithheld) {
         send({ kind: "click", button: "left", pressed: false, ...releaseCoord });
       }

@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 namespace CouchCoop.Mod.Session;
 
 /// <summary>
-/// The streaming seat's item-identity tags (render-stream TAG3, client-extensions-design.md §6).
+/// The streaming seat's item-identity tags.
 ///
 /// <para><b>Why.</b> The render-stream client's opt-in extension modules (couch <c>stream-ext/raisedHand.ts</c> and
 /// <c>viewScale.ts</c>) match items by the <c>item_meta</c> fields the host grants: <c>scene</c>, <c>path</c>,

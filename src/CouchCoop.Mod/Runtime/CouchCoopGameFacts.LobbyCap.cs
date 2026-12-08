@@ -11,8 +11,7 @@ using HarmonyLib;
 
 namespace CouchCoop.Mod.Runtime;
 
-// WP3 path 5: the lobby player cap. The front and the reader halves of one read, in a file of their own so this path
-// does not edit the lines the other read paths add to.
+// The lobby player cap shares a file with its reader, beside the other game fact reads.
 
 public static partial class CouchCoopGameFacts
 {

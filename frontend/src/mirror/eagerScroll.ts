@@ -100,9 +100,8 @@ export interface EagerScrollTarget {
   viewport: EagerScrollBox;
   // The visible SCROLLBAR's own box, when the grid is showing one (null otherwise). Carved OUT of the RELATIVE
   // claim surface: the bar is the game's own ABSOLUTE channel (a press jumps the grid's scroll target straight to
-  // a fraction of its bottom limit and then drags it), which a relative eager gesture can only fight. Round 2
-  // claimed the whole dialog box, so pressing the bar armed a phantom pan that ran the content one way while the
-  // host's jump-to-fraction ran it the other, and the 800ms deadline ended it with a snap-back.
+  // a fraction of its bottom limit and then drags it). Claiming the whole dialog box would arm a relative
+  // pan on a bar press, fighting the host's jump-to-fraction and snapping back when the pan expires.
   //
   // Under scroll authority the client has an absolute channel of its OWN, so the strip stops being
   // no-man's-land and becomes a claim of its own kind — see `beginBarPan` / PanClaim "bar". It is still carved out

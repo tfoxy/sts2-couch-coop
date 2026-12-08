@@ -2,7 +2,7 @@ using CouchCoop.MirrorProtocol.SceneModel;
 
 namespace CouchCoop.MirrorProtocol.Tests;
 
-// WS-crisp2: the pure alpha USED-RECT + transparent-HOLE scan (ArtAlphaScan) behind TextureStore.RecordArtInfo.
+// Tests the pure alpha used-rect and transparent-hole scan behind TextureStore.RecordArtInfo.
 // Proves the threshold lets a scroll-edge fade whose middle only APPROACHES 0 register a hole (the strict alpha!=0
 // scan did not), that a genuinely opaque middle stays hole-free, that the exact-0 real-BorderGradient case is found
 // under BOTH thresholds, and the used-rect + row/column-orientation geometry.
@@ -21,7 +21,7 @@ internal static class ArtAlphaScanTests
     }
 
     private const int DefaultThreshold = 8;   // TextureStore.ArtAlphaThreshold default (~3%)
-    private const int Strict = ArtAlphaScan.StrictThreshold; // 1 == the pre-crisp2 alpha!=0 test
+    private const int Strict = ArtAlphaScan.StrictThreshold; // 1 treats every nonzero alpha as painted.
 
     // A W×H vertical fade: `edge` opaque rows top+bottom, `midAlpha` across the middle band (like a GradientTexture2D
     // scroll-edge scrim whose middle fades toward — but not necessarily to — 0).
@@ -70,7 +70,7 @@ internal static class ArtAlphaScanTests
         Check.Equal(used.Height, 256, "used-rect full height (both opaque edge bands painted)");
     }
 
-    // The pre-crisp2 strict alpha!=0 scan sees alpha 5 as PAINTED, so it finds NO hole — this is the crisp2 fix.
+    // The strict alpha!=0 scan sees alpha 5 as painted, so it finds no hole.
     private static void MidAlpha5FindsNoHoleUnderStrictThreshold()
     {
         var (_, hole) = ArtAlphaScan.Scan(VerticalFade(2, 256, 13, 5), 2, 256, Strict);

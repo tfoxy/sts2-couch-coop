@@ -24,7 +24,7 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
     private static readonly RateLimitedDiagnosticLog HostOnlyLog = new(CouchCoopLog.Stderr, TimeSpan.Zero);
     private readonly ISemanticActionSource _actions = actions ?? throw new ArgumentNullException(nameof(actions));
     private readonly Func<long> _frameSource = static () => (long)Godot.Engine.GetProcessFrames();
-    // C3: this connection's pointer-target placement (and its press binding). Built on the first pointer message.
+    // This connection's pointer-target placement and press binding. Built on the first pointer message.
     private PointerTargetPlacement? _placement;
     private readonly Func<IPointerTargetFinder> _finder = () => new GodotPointerTargetFinder();
     private readonly Func<BrowserInputRequestEnvelope, bool> _hostOnly = request => HostOnlyInputGuard.Refuses(
@@ -114,7 +114,7 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
         return Error(requestId, BrowserActionErrorCodes.InternalFailure, "The game could not apply the input.");
     }
 
-    // C3: a hover/click that names a pointer target (or arrives while a press is bound to one) goes where the
+    // A hover/click that names a pointer target (or arrives while a press is bound to one) goes where the
     // placement puts it; anything else is returned as is. Runs on the game thread (the connection's drain invokes
     // Execute there), which the placement's node reads need. An element-addressed request is never touched.
     internal BrowserInputRequestEnvelope PlaceTarget(BrowserInputRequestEnvelope request)

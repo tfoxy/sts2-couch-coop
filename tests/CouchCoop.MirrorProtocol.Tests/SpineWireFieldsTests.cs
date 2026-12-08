@@ -2,7 +2,7 @@ using CouchCoop.MirrorProtocol.SceneModel;
 
 namespace CouchCoop.MirrorProtocol.Tests;
 
-// WS-spine wire fields: the reader picks up the new SpineSkin (top-level, VOLATILE) + spine.skelResPath (in the
+// The reader picks up SpineSkin (top-level, volatile) and spine.skelResPath (in the
 // spine block, STATIC), MergeNode retains the static one while the volatile one rides the upsert, and the change
 // differ classifies both as Effects (a skin change re-requests the clip → never light-eligible).
 internal static class SpineWireFieldsTests

@@ -1,4 +1,4 @@
-// Wire contract between the main thread, the audio Worker, and the AudioWorklet mixer (WP-0).
+// Wire contract between the main thread, the audio Worker, and the AudioWorklet mixer.
 //
 // TYPES ONLY, plus two tiny runtime guards. This file must load unchanged in three different global
 // scopes — Window, DedicatedWorkerGlobalScope, AudioWorkletGlobalScope — so it imports nothing that

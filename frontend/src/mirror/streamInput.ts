@@ -1,4 +1,4 @@
-// streamInput.ts — the render-stream POINTER channel (INP2, rebuilt on Scenewire's capture in C2). Mouse, pen,
+// The render-stream POINTER channel uses Scenewire's pointer capture. Mouse, pen,
 // touch and wheel over the stream canvas reach the seat as the SAME coordinate-only `MirrorInputMessage`s the old
 // mirror's inputCapture emits, so nothing host-side changed:
 //   * hover           {kind:"hover", coordX, coordY}                                  (one per animation frame)
@@ -10,7 +10,7 @@
 // button edges from the `buttons` diff (chords included), the one-mouse state, hover-first presses, the touch slop,
 // tap / drag / two-finger wheel, and every release guarantee (a press that went out is released on pointerup off the
 // picture at the last mapped point, on pointercancel, lost capture, blur, a hidden tab, pagehide and dispose). Its
-// `map` is INP1's `clientToGame(..)?.point`, so a raised or scaled card's tap still reaches its game centre (the hit
+// `map` is `clientToGame(..)?.point`, so a raised or scaled card's tap still reaches its game centre (the hit
 // item's override inverse) and a letterbox bar maps to nothing. This module is couch's ADAPTER around it:
 //
 //   * THE SINK turns GSW's records into couch messages: `mouse_motion` → hover; a `mouse_button` LEFT/RIGHT/MIDDLE
@@ -21,7 +21,7 @@
 //     pointerdown always holds its own button, a pointerup never does, an untrusted move that reports no buttons
 //     keeps the held ones), which a trusted event already satisfies. GSW buffers ordinary moves and
 //     calls `map` once per motion record at its motion flush (Scenewire docs/input.md "When `map` is called"),
-//     so INP1's `clientToGame` (a hit test) runs once per flush, not per raw sample, and an edge still maps at its
+//     so `clientToGame` (a hit test) runs once per flush, and an edge still maps at its
 //     own event. The flush is the next animation frame (`moveFlush: "frame"`) or the end of the input event
 //     (`"event"`, which the stream stage uses by default).
 //   * CLIENT CARDS see each touch sample in presentation space. After pickup, their drags send that same point.
@@ -40,7 +40,7 @@
 //     Releases (`drag-end`) and `touch-end` are observe-only (GSW decision D6): no hook can keep a press held.
 //   * RIGHT CLICK: the mouse's right button is an edge pair like any other. A `contextmenu` that no pointer made
 //     (the keyboard's menu key) stays what it was before: one full right click at the mapped point.
-//   * POINTER TARGETS (C3, with `resolveTarget`): GSW's capture runs `targets: "all"`, resolving the node under each
+//   * POINTER TARGETS: GSW's capture runs `targets: "all"` with `resolveTarget`, resolving the node under each
 //     press, release, wheel event and coalesced motion frame (stream-ext/pointerTargets.ts: couch's identity climb
 //     over Scenewire's render-stream resolver). The sink keeps GSW's `target` declarations (handle → scene +
 //     path) and stamps the named node and the point in it (`targetScene`, `targetPath`, `localX`, `localY`) on the
@@ -68,12 +68,12 @@ import { lastPressModality, onPressModalityChange } from "@/inputModality";
 import { createRewardFocusCoordinator } from "@/mirror/rewardFocusCoordinator";
 import { nowMs } from "@/mirror/pureHelpers";
 
-/** The render-stream client surface the channel reads (INP1's `clientToGame`). */
+/** The channel uses the render-stream client's `clientToGame` to resolve pointer coordinates. */
 export interface StreamInputClient {
   clientToGame(clientX: number, clientY: number): StreamGamePoint | null;
 }
 
-/** A point in the game's input space plus the topmost drawn item there (INP1's `GamePoint`). */
+/** A point in the game's input space plus the topmost drawn item there. */
 export interface StreamGamePoint {
   readonly point: { readonly x: number; readonly y: number };
   /** The topmost drawn item at the point (a card's child, say); null on bare clear colour. */

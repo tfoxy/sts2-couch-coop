@@ -45,7 +45,7 @@ public static partial class CouchCoopGameFacts
         }
     }
 
-    // ---- WP3 path 7: run presence for a browser disconnect and a seat launch -----------------------------------
+    // ---- Run presence for a browser disconnect and a seat launch -----------------------------------------------
 
     /// <summary>
     /// Whether the host's game is in a run, or <see langword="null"/> when that could not be read (see
@@ -102,7 +102,7 @@ internal sealed partial class GameFactsReader : IGameFacts
         return new GateFacts(running, LobbyNetType(currentScreen), runNetType);
     }
 
-    // ---- WP3 path 7: run presence for a browser disconnect and a seat launch -----------------------------------
+    // ---- Run presence for a browser disconnect and a seat launch -----------------------------------------------
 
     public bool? ReadRunInProgress()
         => CouchCoopMod.EngineAvailable ? RunInProgressFromGame() : null;

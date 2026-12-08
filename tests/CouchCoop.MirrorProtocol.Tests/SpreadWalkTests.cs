@@ -55,7 +55,7 @@ internal static class SpreadWalkTests
         RemoteCursorPositionalClaimInDeadSpace();
         FChangeIsDeterministic();
 
-        // WS container re-layout: a boxed child of a widened BoxContainer rides the container's own re-layout
+        // A boxed child of a widened BoxContainer rides the container's own re-layout
         // (Godot BoxContainer ignores child anchors) instead of the anchor algebra — the card-reward "Skip" fix.
         ContainerCenterHBoxRecentersBoxedChild();
         ContainerBeginEndHBoxRedistributeBoxedChild();
@@ -755,7 +755,7 @@ internal static class SpreadWalkTests
         }
     }
 
-    // ---- WS container re-layout (card-reward "Skip" fix) ----
+    // ---- Container re-layout for the card-reward Skip button ----
 
     // The REAL card-reward-picker chain (cardpick-live.ndjson): a full-anchored UI frame → a full-width (0/1)
     // HBoxContainer `RewardAlternatives` (containerLayout) → a 0/0-anchored boxed `CardRewardAlternativeButton`

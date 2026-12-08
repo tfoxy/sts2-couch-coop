@@ -45,7 +45,7 @@ internal static class CouchCoopGameFactsTests
             return read?.Invoke(currentScreen);
         }
 
-        // ---- WP3 path 7: run presence for a browser disconnect and a seat launch ---------------------------------
+        // ---- Run presence for a browser disconnect and a seat launch ---------------------------------------------
 
         private int _runReads;
         private int _runReadThread;
@@ -66,7 +66,7 @@ internal static class CouchCoopGameFactsTests
             return RunRead?.Invoke();
         }
 
-        // ---- WP3 path 5: the lobby player cap --------------------------------------------------------------------
+        // ---- The lobby player cap --------------------------------------------------------------------------------
 
         private int _capReads;
 
@@ -82,7 +82,7 @@ internal static class CouchCoopGameFactsTests
             return CapRead?.Invoke();
         }
 
-        // ---- WP3 path 2: the lobby and run roster ----------------------------------------------------------------
+        // ---- The lobby and run roster ----------------------------------------------------------------------------
 
         private int _rosterReads;
         private int _rosterReadThread;

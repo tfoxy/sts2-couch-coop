@@ -12,9 +12,9 @@ namespace CouchCoop.MirrorProtocol.SceneModel;
 /// re-requesting once under a distinct key (<c>&amp;retry=1</c>) to force a fresh render.
 /// </para>
 /// <para>
-/// Round-8 item 14 added a second, LEGITIMATE source of 1-frame clips: the host DEGRADES a bake to a single frame
-/// while the machine is oversubscribed and says so on the response. Escalating that would be the worst possible
-/// reaction — it re-asks for the expensive bake precisely when the host just declined to run it, once per spine
+/// A degraded bake is a second, legitimate source of a 1-frame result. The host returns a single frame
+/// and marks it as degraded when the machine is oversubscribed. Escalating that would re-ask for the
+/// expensive bake precisely when the host just declined to run it, once per spine
 /// node, i.e. a request storm exactly when the machine is least able to serve it. A deliberate still (the tier's
 /// still-only mode, or the still-first placeholder) is the same story and was already exempt.
 /// </para>

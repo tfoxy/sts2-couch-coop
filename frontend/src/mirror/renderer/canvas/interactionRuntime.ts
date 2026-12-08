@@ -548,9 +548,9 @@ export function createCanvasInteractionRuntime(ports: CanvasInteractionRuntimePo
    * (a live channel's endpoint wins every other leg — that is what the ramp wants). The raise pass runs after the
    * arms, by design, so by then only the destination is left to read.
    *
-   * THE DEFECT THIS CLOSES — the canvas twin of live H10 (see `handController.noteTransformArmPose`, the DOM half
-   * fixed since). One producer delta can carry a streamed STEP of an un-focus AND the tween hint for the
-   * rest of it. The step is painted immediately and the ease starts from it; the lift, meanwhile, was ramped from
+   * THE DEFECT THIS CLOSES also affected the DOM (see `handController.noteTransformArmPose`). One producer delta
+   * can carry a streamed STEP of an un-focus AND the tween hint for the rest of it. The step is painted
+   * immediately and the ease starts from it; the lift, meanwhile, was ramped from
    * whatever the retained offset still held — the value conjugate to the pose BEFORE the step — so one frame of
    * new pose composed with an old lift drew the card `step − (journey − lift)` PAST its own resting place, and the
    * error decayed over the tween's window. Measured on this fixture before the fix: 24.4 design px past.

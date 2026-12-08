@@ -49,7 +49,7 @@ internal sealed class SeatNoticeSpeaker(TimeProvider? time = null)
     /// their router is broken. It is also short enough to still be useful. Nothing else will ever speak — the
     /// browser's own 90 s join timeout is disarmed by the redirect, so a blocked viewer waits on "Loading…"
     /// indefinitely — and it lands inside the "this can take up to a minute" the join screen has already
-    /// promised (WI-2), rather than after a player has concluded the minute is up.
+    /// promised, rather than after a player has concluded the minute is up.
     /// </para>
     /// <para>
     /// It does not overlap the 20-60 second cold spawn, despite being smaller than it: this cause cannot be

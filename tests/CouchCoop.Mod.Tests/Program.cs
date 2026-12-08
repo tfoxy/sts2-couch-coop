@@ -140,7 +140,7 @@ if (args is ["audio-tmpsfx", ..])
     return;
 }
 
-// WS8: `dotnet run --project tests/CouchCoop.Mod.Tests -- mdns-harness [seconds] [name]` runs ONLY the mDNS
+// `dotnet run --project tests/CouchCoop.Mod.Tests -- mdns-harness [seconds] [name]` runs ONLY the mDNS
 // responder, so it can be probed with a real resolver (`dig @224.0.0.251 -p 5353 <name> A`) alongside a live
 // avahi. It is a manual verification path — the suite below never opens port 5353. See MdnsResponderHarness.
 if (args is [MdnsResponderHarness.Verb, ..])
@@ -157,7 +157,7 @@ if (args is [WireReportHarness.Verb, ..])
     Environment.Exit(await WireReportHarness.RunAsync(args));
 }
 
-// WS6 live check: `dotnet run --project tests/CouchCoop.Mod.Tests -- secure-origin-harness` proves the
+// `dotnet run --project tests/CouchCoop.Mod.Tests -- secure-origin-harness` checks that the
 // published-private-key provider is STILL alive — real fetch, real listener, real system-trust-store
 // handshake. Needs internet, so it is a manual/pre-release path rather than a suite. See the file header.
 if (args is [SecureOriginHarness.Verb, ..])
@@ -175,7 +175,7 @@ if (args is [BrowserServerRouteTests.JoinFaultVerb, ..])
     Environment.Exit(await BrowserServerRouteTests.ServeJoinFaultAsync(args));
 }
 
-// WS6 follow-up live check: `-- secure-seat-harness` proves, across two REAL processes, that a seat-shaped
+// `-- secure-seat-harness` checks, across two real processes, that a seat-shaped
 // child (headless flag, isolated data home) brings up its own secure listener from the HOST's handed-down
 // certificate cache, and that the host can resolve its port. See the file header.
 if (args is [SecureSeatHarness.Verb, ..])
@@ -1318,7 +1318,7 @@ RunGroup(SceneOrderDiffTests.Run);
 RunGroup(InputCoalescerTests.Run);
 await RunGroupAsync(SeatLatProbeTests.RunAsync);
 await RunGroupAsync(NetworkHardeningTests.RunAsync);
-// WS4 macOS: the "listener is up, nothing has ever connected" observation — the only signal a host has when
+// On macOS, an active listener with no successful connections is the only signal a host has when
 // the macOS Local Network permission or the application firewall is silently eating inbound connections.
 RunGroup(HostReachabilityWatchTests.Run);
 RunGroup(WindowsFirewallProbeTests.Run);
@@ -1348,7 +1348,7 @@ RunGroup(TextEffectsEnvelopeTests.Run);
 RunGroup(SpineStillClipTests.Run);
 // The spine bake admission policy — instance count, degrade threshold, degraded-still key derivation.
 RunGroup(SpineBakeBudgetTests.Run);
-// Track T: tiny-PNG transcode threshold (pure filesystem, no IO beyond a temp dir).
+// Tiny-PNG transcode threshold (pure filesystem, no IO beyond a temp dir).
 RunGroup(AstcTranscodeCacheTests.Run);
 await RunGroupAsync(ManagedCacheQuotaTests.RunAsync);
 await RunGroupAsync(ManagedCacheProcessTests.RunAsync);
@@ -1391,7 +1391,7 @@ RunGroup(QrSelectionModelTests.Run);
 RunGroup(DirectIpSetupFlowTests.Run);
 RunGroup(DirectIpSetupLayoutTests.Run);
 RunGroup(DirectIpPlatformIconsTests.Run);
-// WS6 secure origin: the pure half — dashed-host derivation, the https scheme, the per-adapter secure ROW
+// Secure origin policy covers dashed-host derivation, the HTTPS scheme, the per-adapter secure row
 // (enabled or disabled-with-reason), and the persisted selection preference incl. its checkbox-era reads.
 RunGroup(SecureOriginTests.Run);
 RunGroup(LanRtcIdentityTests.Run);
@@ -1413,15 +1413,15 @@ RunGroup(WebOriginTests.Run);
 RunGroup(QrHoverTipCopyTests.Run);
 // Native catalogs, locale fallback, structured retained activity and BBCode-safe late resolution.
 RunGroup(CouchCoopLocalizationTests.Run);
-// WS6 secure origin: the TLS listener over a real loopback handshake with a self-signed certificate —
+// The TLS listener over a real loopback handshake with a self-signed certificate covers
 // port-walk, no-certificate refusal, bad-handshake isolation, and the PEM->server-certificate step.
 RunGroup(SecureBrowserListenerTests.RunAsync);
-// WS6 follow-up: a JOINED seat over the secure origin. The host cannot derive a headless instance's TLS
+// A joined seat over the secure origin. The host cannot derive a headless instance's TLS
 // port (separate process, own port-walk), so the instance publishes it on /secure-port and the host reads
 // it — driven here over real loopback sockets — plus the give-up deadline that lets a join fail closed and
 // the certificate-cache hand-down that keeps every seat off the WAN.
 RunGroup(SecureHeadlessRedirectTests.RunAsync);
-// WS8 mDNS responder: the pure DNS wire codec behind the `.local` name the QR dialog defaults to (query parse
+// The mDNS responder's pure DNS wire codec behind the `.local` name the QR dialog defaults to (query parse
 // incl. compression pointers, case-insensitive match, multicast/legacy/QU response bytes, TTL-0 goodbye) plus
 // the kill-switch. Opens no socket — live multicast behaviour is verified against avahi by hand.
 RunGroup(MdnsResponderTests.Run);
@@ -1460,7 +1460,7 @@ RunGroup(BrowserAssignmentClassifierTests.Run);
 RunGroup(HostBrowserAccessPolicyTests.Run);
 RunGroup(SessionFactsTests.Run);
 // …and that classifier over CouchCoop's own roster instead of the snapshot: identical on every fixture, by the retired
-// classifier kept as the oracle (delete both with the last WP3 read path).
+// classifier kept as the oracle. Delete both when the last read moves off full snapshots.
 // QR dialog: the four-way overlay layout contract (runtime default, hot-reload logic, shell copy,
 // validator) plus the constant-extent invariant. Runs BEFORE any hot-reload test so the shell still
 // reports its compiled-in default.

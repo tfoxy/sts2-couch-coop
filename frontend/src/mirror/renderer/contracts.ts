@@ -259,7 +259,7 @@ export interface MirrorRenderer {
   // shader pass's invalidateRects×2, which defeats gsw's rect TTL) after every rendered frame. Conservative: any
   // structural walk, element teardown/adoption and every occlusion suspend/resume set BOTH bits.
   consumeEffectsDirty(): { shader: boolean; particle: boolean };
-  // M2 (the canvas stage's in-stage effects) — OPTIONAL, and absent on this backend by design. A gsw runtime has just
+  // Optional hook for the canvas stage's effects. A gsw runtime has just
   // finished a REAL draw for `node`, into `surface`; `info` is what the runtime knows about that frame (its
   // `render_mode` blend, and whether it read SCREEN_TEXTURE / SCREEN_UV). MirrorView spreads it into BOTH runtimes'
   // options as `onBindingRendered` and calls it OPTIONALLY, so there is no backend detection anywhere: the DOM
@@ -295,7 +295,7 @@ export interface MirrorRenderer {
   // with an explicit node budget, and report how many hold roots are STILL held — so a spec can step the drain
   // (and assert the completeness contract: keep slicing and every node ends up shown).
   __drainRevealStaggerForTest(budgetNodes?: number): number;
-  // --- INPUT SEAMS (M0) -------------------------------------------------------------------------------------
+  // --- INPUT SEAMS ------------------------------------------------------------------------------------------
   // The four questions the input side used to answer by reading the DOM itself. They are RENDERER questions: each
   // one asks "what did you draw at this viewport point / where did you put this node", and only the backend that
   // drew it can say. The DOM backend answers them with the same `elementsFromPoint` walks the input modules used

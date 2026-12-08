@@ -174,7 +174,7 @@ public static class EffectMath
         return amp * System.Math.Sin(2.0 * System.Math.PI * frac);
     }
 
-    // WS-flameperf: the flame draw/fold matrix M = T(c)·L·T(−c) about the bottom-center paint-box pivot (cx,cy),
+    // The flame draw/fold matrix M = T(c)·L·T(−c) about the bottom-center paint-box pivot (cx,cy),
     // linear basis L: xAxis=(1,0), yAxis=(−sin(skew)·sy, cos(skew)·sy) — Godot's Transform2D(rot=0, scale=(1,sy),
     // skew). Returns the 6 components in Godot's column layout: (Xx,Xy)=xAxis, (Yx,Yy)=yAxis, (Ox,Oy)=origin=c−L·c.
     // This is the pure REFERENCE for the matrix the native fold (MirrorNodeView.FlameAboutPivot) and the legacy draw
@@ -193,7 +193,7 @@ public static class EffectMath
         return (xx, xy, yx, yy, ox, oy);
     }
 
-    // Reduced-rate flame ticker gate (WS-flameperf). The two sine tracks are computed from the WALL CLOCK
+    // The reduced-rate flame ticker computes the two sine tracks from the WALL CLOCK
     // (FlameScaleY/FlameSkew read `now`), so their phase is exact regardless of HOW OFTEN they are sampled — only
     // the visible cadence changes. This lets the flame ticker recompute at a fixed ~20-30Hz instead of every frame:
     // accumulate `deltaMs`; once it reaches `intervalMs` return true and RESET the accumulator (drop the backlog — at

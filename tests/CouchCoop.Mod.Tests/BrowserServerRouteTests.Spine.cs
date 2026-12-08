@@ -245,7 +245,7 @@ internal sealed partial class BrowserServerRouteTests
             CouchCoopSpineClipProvider.StillSelector.StartsWith("&still=1", StringComparison.Ordinal),
             "the still tail still opens with the producer's own &still=1 selector");
 
-        // WS-spine wire contract: absent skin/skel/v yield a BYTE-IDENTICAL key to the pre-contract form (zero
+        // Absent skin/skel/v yield a BYTE-IDENTICAL key to the original form (zero
         // clip-cache invalidation) — the default-arg overload and an explicit-nulls call must match the base key.
         Expect(
             CouchCoopSpineClipProvider.BuildSpineKey("res://scenes/a.tscn", "Visuals/Spine", "idle", still: false, skin: null, skel: null, retry: false)

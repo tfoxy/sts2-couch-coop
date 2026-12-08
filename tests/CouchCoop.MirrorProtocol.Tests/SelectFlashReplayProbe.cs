@@ -10,7 +10,7 @@ namespace CouchCoop.MirrorProtocol.Tests;
 //
 // Mechanism (confirmed by the real capture cap/A-select.ndjson): the SELECT reparents the hand card into a fresh
 // NSelectedHandCardHolder under the centre container (global ≈960,488, holder scale 0.8) WHILE the container lifts
-// on a real tween (a ~500ms suppression window opens). Round-3's reparent force-emit shipped the card's
+// on a real tween (a ~500ms suppression window opens). Forcing a transform on reparent shipped the card's
 // mid-reparent LOCAL (0, +677.5) → composed global ≈(960,1030), bottom-centre; the client pinned it for the whole
 // window and only snapped to centre at the settle re-emit — the "1-frame off-centre, holds, then snaps" flash.
 //
@@ -96,7 +96,7 @@ internal static class SelectFlashReplayProbe
         var atHand = Drain(state, index, Keyframe());
         Check.That(Near(atHand, 960, 888), $"card starts at the hand (960,888), got ({atHand[4]:0.#},{atHand[5]:0.#})");
 
-        // Round-3: the reparent ships the transition-start local (0,677.5) → composed global bottom-centre (960,1030).
+        // Emitting the transition-start local (0,677.5) on reparent composes to bottom-centre (960,1030).
         var atReparent = Drain(state, index, Reparent([1, 0, 0, 1, 0, 677.5]));
         Check.That(Near(atReparent, 960, 1030),
             $"round-3 reparent JUMPS the card to bottom-centre ~(960,1030), got ({atReparent[4]:0.#},{atReparent[5]:0.#})");
@@ -146,8 +146,8 @@ internal static class SelectFlashReplayProbe
         // Fresh delta graph per pass (pass 2 mutates the reparent upsert's transform, so it must not share objects).
 
         // The discriminator is the card's composed global AT THE REPARENT DELTA (the frame the client first pins for
-        // the suppression window). Round-3 shipped the transition-start local → the card sits at bottom-centre; the
-        // fix (transform-less) holds it at the holder (centre). The final settle lands centre in both.
+        // the suppression window). The transition-start local puts the card at bottom-centre. Omitting the
+        // transform holds it at the holder's centre. The final settle lands at centre in both cases.
         var (verbatimAtReparent, verbatimAtEnd, reparentIdx) = ReplayTrackY(ReadDeltas(path), cardId, nullCardTransformAtReparent: false);
         Console.Error.WriteLine(
             $"[selectflash] real capture round-3: card {cardId} Y at reparent={verbatimAtReparent:0.#}, at end={verbatimAtEnd:0.#} (reparent@delta#{reparentIdx})");

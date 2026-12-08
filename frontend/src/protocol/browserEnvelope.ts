@@ -209,15 +209,15 @@ export interface BrowserSessionEnvelope extends BrowserEnvelopeBase {
   // a client asking a repacked build for a page it no longer has. Absent on an older host and on any host that
   // could not enumerate — the prefetch then walks its own list unchanged, exactly as it always did.
   atlasManifest?: BrowserAtlasManifestDescriptor | null;
-  // "Use new renderer (Beta)": where THIS connection's instance streams its render-stream (MIR-3, the streaming
-  // seat). Present only on the streaming seat's own connection, and only for a page origin the hub allows; absent
+  // "Use new renderer (Beta)": the endpoint for THIS connection's streaming seat.
+  // Present only on the streaming seat's own connection, and only for a page origin the hub allows; absent
   // ⇒ the new renderer is unavailable here. Mirrors `@scenewire/render-stream-client`'s endpoint descriptor
   // and is validated by it before use (mirror/renderStreamAvailability.ts). The token is a credential: never log
   // it, never put it in a URL.
   renderStream?: BrowserRenderStreamDescriptor | null;
   // The seat's renderer request status. Unknown states and malformed values are treated as absent.
   rendererState?: BrowserRendererState;
-  // The new renderer on the LAN (CAR7b): on the HOST's connection only, while the host has a capture, what its
+  // The new renderer on the LAN: on the HOST's connection only, while the host has a capture, what its
   // streaming seat offers this page ({ webTransport, tls, ws }). Absent with no capture. Parsed where it is used
   // (renderStreamAvailability's parseLanOffer).
   renderStreamLan?: unknown;
@@ -281,7 +281,7 @@ export interface BrowserRenderStreamDescriptor {
   presentation?: [number, number];
   /** Independent audio capability, present only for opted-in streaming seats. */
   audio?: { token: string };
-  /** The hub's WebTransport carrier (CAR7; the client's `carrier: "auto"` prefers it on a secure-context page). */
+  /** The hub's WebTransport carrier. The client's `carrier: "auto"` prefers it on a secure-context page. */
   webTransport?: BrowserRenderStreamWebTransport;
 }
 

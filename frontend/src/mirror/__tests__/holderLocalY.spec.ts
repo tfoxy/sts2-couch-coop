@@ -3,9 +3,9 @@
 // `raise/holderLocalY` is the number the whole focus ramp is a function of, and until this round it existed twice
 // (once in `mirrorRenderer`, once in `canvas/handRaise`) with a comment on each saying it was leg-for-leg with the
 // other. Two copies of a pose read, in the two backends that must draw the same hand, is the shape of the
-// hand-landing report. The legs are shared now; what is still a port is WHICH endpoint counts as live (the H10
-// guard in that module), and the last case below pins that the port is genuinely a port — the same state answers
-// differently for two backends whose `liveEndpointY` disagree, which is exactly the divergence H10 is about.
+// hand-landing report. The legs are shared now, and each backend still decides WHICH endpoint counts as live.
+// The last case pins that distinction: the same state gives different results when the backends' `liveEndpointY`
+// answers differ.
 
 import { describe, expect, it } from "vitest";
 
@@ -86,7 +86,7 @@ describe("holderLocalY — the pose the focus ramp reads", () => {
   it("is the PORT that decides H10: one state, two `liveEndpointY` answers, two results", () => {
     // The DOM's predicate is wider than the canvas's (a pin in force OR a pending catch-up, vs a genuinely running
     // channel). This is that difference, in one assertion: the legs are identical, so anything the two backends
-    // disagree about now has to come through here — which is what makes H10 a one-line change when it is settled.
+    // disagree about comes through this port, so either backend can adjust its predicate here.
     const nodes = scene();
     const stale = holderLocalY(env(nodes, { liveEndpointY: () => 1080 - 209 }), "holder");
     const strict = holderLocalY(env(nodes, { liveEndpointY: () => null }), "holder");

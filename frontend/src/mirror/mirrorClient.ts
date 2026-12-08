@@ -342,8 +342,8 @@ export function connectMirrorClient(options: {
   onScrollAck?: (ack: MirrorScrollAck) => void;
   // When > 0, send a `ping` this often (ms) and track the round-trip in `client.latency` (the `?latency=1` path).
   pingIntervalMs?: number;
-  // Stream gate: whether this connection starts WATCHING the host's scene stream. Defaults to true (the
-  // pre-gate behavior). False appends `watch=0` to the derived URL, so the host sends no connect keyframe and no
+  // Whether this connection starts WATCHING the host's scene stream. Defaults to true.
+  // False appends `watch=0` to the derived URL, so the host sends no connect keyframe and no
   // deltas until `sendWatch(true)`. Ignored when an explicit `url` is supplied — that URL carries its own query.
   watch?: boolean;
   // Stage-B walk skip: whether this viewer shows the static combat background at connect time. The derived URL
@@ -656,7 +656,7 @@ export function connectMirrorClient(options: {
 
   function sendInput(message: MirrorInputMessage): string | null {
     // Gated on hostAccess.allowed (the viewer is authorized to control this seat), NOT on `watching`: the old
-    // mirror only controlled while it pulled the node-geometry scene, but the new renderer (INP2) controls the
+    // mirror only controlled while it pulled the node-geometry scene, but the new renderer controls the
     // same seat through the stream while `watch` is off, and a receive-only page has no `sendInput` wired.
     if (!client.hostAccess.allowed || socket.readyState !== WebSocketCtor.OPEN
       || (presentationEpoch !== null && (!presentationReady || message.presentationEpoch !== presentationEpoch))) {

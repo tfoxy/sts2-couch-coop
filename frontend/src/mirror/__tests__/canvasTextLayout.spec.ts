@@ -512,11 +512,8 @@ describe("rasterScaleFor", () => {
     // exactly the S/T peaks the floor produced. Post-fix the residual is the quantization and nothing else.
     expect(scaled(0.8)).toBeCloseTo(0.8125, 10);
     expect(scaled(0.87)).toBeCloseTo(0.875, 10);
-    // RETRACTED READING. Round 9 read the next two lines as "the resample is now invisible: under 2%, against
-    // the 25% it replaces", and shipped on it. They do not say that and cannot: the executor's sampler has a
-    // cliff at EXACTLY 1 and is flat either side of it, so 1.02 is not meaningfully better than 1.25 — measured,
-    // the bright share of ink is 0.115 at ratio 1.02 against 0.145 at 1.25, i.e. slightly WORSE. What these two
-    // lines actually pin is the quantization residual of the MOVING tier, which is all they ever pinned.
+    // These two assertions pin the moving tier's quantization residual. They cannot establish sharpness because
+    // the executor's sampler has a cliff at exactly 1 and is flat on either side.
     expect(scaled(0.8) / 0.8).toBeLessThan(1.02);
     expect(scaled(0.87) / 0.87).toBeLessThan(1.02);
   });

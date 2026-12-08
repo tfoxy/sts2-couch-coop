@@ -10,11 +10,11 @@
 //   host-unavailable the host refused capture configuration; settings maps its code to a player-facing hint
 //   needs-proxy    no carrier the seat offers can work on this page (`lanCarrierUsable` / `endpointCarrierUsable`):
 //                  an https page cannot use plain ws, and WebTransport needs a secure context and the API. A
-//                  plain-http LAN page runs the client (CAR9: godot-scene-web's loader hashes the core without
+//                  plain-http LAN page runs the client (the loader hashes the core without
 //                  `crypto.subtle` there) and streams over plain ws, which the seat always serves to LAN pages.
 //   not-streaming  no seat descriptor: before a join, or while a joined seat is not streaming
 //
-// The ENDPOINT comes from the `session` envelope of this viewer's own seat (MIR-3: the host's streaming seat sends
+// The ENDPOINT comes from the `session` envelope of this viewer's own seat (the host's streaming seat sends
 // it to a page origin its hub allows) or, for QA, from `?renderStream=` (source `qa-override`, info only).
 //
 // The saved choice is requested on this viewer's seat socket after its first session, and again when changed.
@@ -52,7 +52,7 @@ export type RenderStreamUnavailableReason = "core-build" | "no-webgl2" | "host-v
 
 export type RenderStreamEndpointSource = "qa-override" | "session";
 
-/** The host session's `renderStreamLan` (CAR7b): what its streaming seat offers a LAN page. Absent: the host has no
+/** The host session's `renderStreamLan` describes what its streaming seat offers a LAN page. Absent: the host has no
  * capture, so no seat of it streams. */
 export interface RenderStreamLanOffer {
   relay?: boolean;
@@ -65,8 +65,8 @@ export interface RenderStreamLanOffer {
 }
 
 /**
- * The `renderStreamLan` field of a host `session`, or null when absent or not understood. A host from before CAR9
- * sends no `ws`; its `tls: false` then meant plain ws.
+ * The `renderStreamLan` field of a host `session`, or null when absent or not understood. If the host omits
+ * `ws`, `tls: false` indicates plain ws.
  */
 export function parseLanOffer(raw: unknown): RenderStreamLanOffer | null {
   if (raw === null || typeof raw !== "object") return null;
@@ -90,7 +90,7 @@ export interface RenderStreamPageFacts {
  * Whether a LAN offer has a carrier this page can use: WebTransport on a secure-context page with WebTransport; wss
  * whenever the seat has a certificate naming this page's host (an http page may open wss; whether the device trusts
  * that certificate is not knowable here); plain ws only from an http page, and only when the seat has no certificate
- * (with one it refuses plaintext from the LAN). Any page runs the client, a plain-http one included (CAR9).
+ * (with one it refuses plaintext from the LAN). Plain HTTP pages can run the client.
  */
 export function lanCarrierUsable(offer: RenderStreamLanOffer, page: RenderStreamPageFacts): boolean {
   if (offer.relay) return !page.https || /^https:/i.test(hostBase());
@@ -114,11 +114,11 @@ export interface RenderStreamAvailabilityInputs {
   hostSelfStream?: boolean;
   /** The QA endpoint (`?renderStream=`), which outranks the session's. */
   qaEndpoint: RenderStreamEndpoint | null;
-  /** The descriptor in this viewer's own seat `session` envelope (MIR-3). */
+  /** The descriptor in this viewer's own seat `session` envelope. */
   sessionEndpoint: RenderStreamEndpoint | null;
   /** Whether this page is on a loopback http origin, which a streaming seat always serves. */
   pageLoopback: boolean;
-  /** The host's LAN offer (CAR7b), null when the host has no capture. Defaults to null. */
+  /** The host's LAN offer, null when the host has no capture. Defaults to null. */
   lanOffer?: RenderStreamLanOffer | null;
   /** What this page can open. Defaults to a loopback http page's facts. */
   page?: RenderStreamPageFacts;

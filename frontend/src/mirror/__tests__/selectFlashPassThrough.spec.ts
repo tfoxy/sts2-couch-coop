@@ -8,9 +8,8 @@ import {
   parseSceneDelta
 } from "@/mirror/sceneTree";
 
-// P2 (WS-select) discard-select flash — WEB twin proof. The producer fix ships the reparent upsert WITHOUT a
-// transform when a tween-suppression window covers the node. This proves the web client is already pass-through-
-// correct for that case (the design's claim — proven, not assumed):
+// For discard selection, the producer ships the reparent upsert WITHOUT a transform when a tween-suppression
+// window covers the node. These tests check that the web client passes that omission through.
 //   1. mergeNode wholesale-adopts a Name-bearing upsert (`if (upsert.name) return upsert`), so an omitted transform
 //      truly leaves node.transform === null.
 //   2. the renderer's gNode rule (mirrorRenderer.ts: `node.transform == null ? ctx.parentGlobal : ...`) then

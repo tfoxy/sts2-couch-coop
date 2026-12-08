@@ -4,7 +4,7 @@
 // The old mirror's cosmetic touch lift (`mirrorRenderer.setHeldCard` → `raise/heldLift.ts`): while a finger holds a
 // HAND card — dragging it, or long-pressing to peek — the card is drawn lifted above the fingertip so the hand does
 // not cover it. The lift is a client-side `translate` override composed with the card's own pose; the game is never
-// told, and INP1's `toGame` inverse already un-maps a pointer that lands on the lifted card back to the game's
+// told, and the `toGame` inverse maps a pointer that lands on the lifted card back to the game's
 // coordinate. Identity is the `couchcoop_rs_hand_holder` group: the module climbs `query.parent` from the hit item to
 // the hand holder (the card's direct parent) and lifts THAT holder's card, on a different item id than the
 // raised-hand module's holder lift — so the two lifts compose instead of fighting over one override. The hit is the

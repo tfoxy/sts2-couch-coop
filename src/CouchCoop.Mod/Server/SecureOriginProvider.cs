@@ -81,23 +81,14 @@ public sealed record SecureCertificateBundle(
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Verified live</b> before being wired in, because a provider in this family is dead
-/// as often as it is alive:
-/// DNS <c>192-168-1-5.my.local-ip.co</c> → <c>192.168.1.5</c>;
-/// leaf <c>CN=*.my.local-ip.co</c> (SAN <c>*.my.local-ip.co</c>, <c>my.local-ip.co</c>) issued by
-/// <c>GlobalSign GCC R6 AlphaSSL CA 2025</c>, valid 2026-06-06 → 2026-12-22;
-/// the published key's public half matches the leaf's;
-/// and OCSP at <c>ocsp.globalsign.com</c> answered <c>good</c> (i.e. NOT revoked).
-/// The sibling service <c>traefik.me</c> no longer publishes a certificate at all (its documented
-/// bundle URLs 404), which is exactly the failure mode this interface exists to absorb.
+/// The provider interface accommodates missing or unusable certificate bundles so the hosted
+/// browser service can handle a provider outage.
 /// </para>
 /// <para>
-/// <b>The chain file is deliberately distrusted.</b> <c>/cert/chain.pem</c> still serves the operator's
-/// PREVIOUS Sectigo chain while <c>/cert/server.pem</c> is now a GlobalSign leaf — serving that mismatch
-/// to a phone is worse than serving no intermediate at all. So the chain is accepted only for
-/// certificates that actually issue the leaf (subject == leaf issuer), and otherwise we follow the
-/// leaf's own Authority Information Access <c>caIssuers</c> pointer, which is authoritative and
-/// self-heals across the operator's next CA move.
+/// The operator can rotate the leaf before updating <c>/cert/chain.pem</c>. Serving a chain that did
+/// not issue the leaf is worse than serving no intermediate. We accept only a matching issuer
+/// (subject == leaf issuer). Otherwise we follow the leaf's own Authority Information Access
+/// <c>caIssuers</c> pointer, which is authoritative and self-heals across the operator's next CA move.
 /// </para>
 /// </remarks>
 public sealed class LocalIpCoCertificateProvider : ISecureOriginCertificateProvider

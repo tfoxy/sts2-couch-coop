@@ -4,8 +4,7 @@ using CouchCoop.Mod.Session;
 
 namespace CouchCoop.Mod.Runtime;
 
-// The session read of the CouchCoopGameFacts front (WP3 path 3): the roster and the lobby cap one `session` envelope is
-// built from, in ONE hop to the game's main thread. Kept in its own file beside the other reads.
+// A single hop to the game's main thread reads the roster and lobby cap for one `session` envelope.
 public static partial class CouchCoopGameFacts
 {
     /// <summary>

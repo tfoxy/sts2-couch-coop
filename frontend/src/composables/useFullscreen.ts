@@ -21,8 +21,8 @@ export interface FullscreenControls {
   /** Whether the Fullscreen API is available and allowed in this document. */
   isSupported: boolean;
   /**
-   * Whether a landscape orientation lock is actually HELD right now. This is WS3's suppression signal: a
-   * portrait nag would be nonsense on a device the browser has already pinned to landscape for us.
+   * Whether a landscape orientation lock is actually HELD right now. This suppresses the portrait
+   * prompt while the browser keeps the device in landscape.
    */
   isOrientationLocked: ShallowRef<boolean>;
   enter: () => Promise<void>;
@@ -111,7 +111,7 @@ function valveOff(name: string): boolean {
  * driven off `fullscreenchange` rather than off the seat tap), and only Chromium-family Android implements it —
  * where it also overrides the OS rotation lock, which is the entire reason it is worth asking for. A rejection
  * is a platform answering "no", not an error: iPhone Safari has no Fullscreen API to begin with, so this whole
- * path is inert there and WS3's portrait nag is the fallback.
+ * path is inert there and the portrait prompt is the fallback.
  */
 async function applyOrientationLock(): Promise<void> {
   if (valveOff("orientationLock")) return;

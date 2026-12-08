@@ -52,7 +52,7 @@ public partial interface IGameFacts
     /// </summary>
     GateFacts? ReadGates(object? currentScreen);
 
-    // ---- WP3 path 7: run presence for a browser disconnect and a seat launch -----------------------------------
+    // ---- Run presence for a browser disconnect and a seat launch -----------------------------------------------
 
     /// <summary>
     /// Whether the host's game is in a run right now: <see langword="true"/> from the moment a run exists (past
@@ -68,7 +68,7 @@ public partial interface IGameFacts
     /// </remarks>
     bool? ReadRunInProgress();
 
-    // ---- WP3 path 5: the lobby player cap -------------------------------------------------------------------
+    // ---- Lobby player cap ------------------------------------------------------------------------------------
 
     /// <summary>
     /// The player cap the lobby on the screen that is current RIGHT NOW reports, host seat included, exactly as the

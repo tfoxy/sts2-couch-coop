@@ -112,7 +112,7 @@ public sealed record CouchCoopGeoclipPoseOutcome(
 
 /// <param name="SampleTimeSource">
 /// Which arm of the pose rule fired — <c>requested</c> / <c>terminal-end</c> / <c>mid</c> / <c>degenerate</c>.
-/// Carried through because it is a live-gate assertion (G1), not decoration.
+/// Live QA checks this value to verify which pose was sampled.
 /// </param>
 /// <param name="Complete">
 /// The baker's own verdict that it acquired everything it set out to. NOT advisory — see

@@ -76,8 +76,8 @@ export function isGeoclipPlaybackEnabled(): boolean {
 // isn't a playable spine node. Byte-identical to @/protocol's spineClipRoute (the host mints the same
 // canonical spine:// key from either), but built here to keep the mirror self-contained.
 //
-// Optional WS-spine selectors (contract order node → anim → skin → mat → skel → v; the host appends the size policy
-// + still): `skin` (the node's runtime skin, #3) and `mat` (the node's shader-material signature, #8) are appended
+// Optional clip selectors follow the order node → anim → skin → mat → skel → v. The host appends the size policy
+// and still selector. `skin` (the node's runtime skin) and `mat` (the node's shader-material signature) are appended
 // whenever present; `skel` and `retry` are supplied by the caller only on a recovery retry. ABSENT selectors
 // (the common request) yield a
 // BYTE-IDENTICAL url to before — the browser HTTP + clip caches stay valid (zero invalidation).

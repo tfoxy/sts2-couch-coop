@@ -1237,7 +1237,7 @@ watch(
   (on) => { renderStreamContext.seatJoined = on; },
   { immediate: true }
 );
-// CAR7b: the host's LAN offer, on every host session while it has a capture (absent means none). Read before a join
+// The host's LAN offer appears on every host session while it has a capture (absent means none). Read before a join
 // too: it decides whether the checkbox can be switched on and whether the seat is asked for the stream.
 watch(
   hostSession,
@@ -1610,7 +1610,7 @@ watch(
   () => syncHostStaticBg()
 );
 
-// ---- the chromeless path (WS1/WS2/WS5) ----------------------------------------------------------------------
+// ---- The chromeless path -----------------------------------------------------------------------------------
 //
 // Everything below hangs off ONE event: the player tapping their seat. That tap is the only user activation this
 // app is guaranteed to get, and `requestFullscreen()` will not run without one — so it is where Android goes
@@ -2136,8 +2136,8 @@ onBeforeUnmount(() => {
         <MirrorHandRaiseButton />
       </MirrorView>
     </div>
-    <!-- "Use new renderer (Beta)": the game's own draw calls through the render-stream client. With the INP2 input
-         channel, pointer input maps through INP1 and rides the same seat socket as MirrorView's inputCapture, and so do
+    <!-- "Use new renderer (Beta)": the game's own draw calls through the render-stream client. The input
+         channel maps pointer coordinates and uses the same seat socket as MirrorView's inputCapture, as do
          the keyboard and gamepad (keyPadInput.ts, the same pair MirrorView creates). Landscape chrome follows the
          stream canvas once it replaces the mirror. A stop falls back to MirrorView above for the session. -->
     <div
@@ -2171,7 +2171,7 @@ onBeforeUnmount(() => {
     </div>
     <!-- Pre-join screen: mirror player picker (host badged [Host]) + a name field only in MP
          character-select. The stack (not the picker itself) is the centered grid item of `.game-surface`, so
-         the WS4 browser advisory can sit directly ABOVE the seat list without the two competing for the same
+         the browser advisory can sit directly ABOVE the seat list without the two competing for the same
          grid cell — and, being 100% wide, it leaves the panel's own `min(46rem, 76%)` resolving against exactly
          the same containing block as before. -->
     <div v-if="!showScene && !showStream" class="mirror-join-stack">
@@ -2245,7 +2245,7 @@ onBeforeUnmount(() => {
          (a sibling of the letterboxed stage), visible regardless of join state. -->
     <SettingsPanel :latency="latency" :direct-view="directView" :audio-unavailable="audioUnavailable"
       @audio-gesture="unlockAudioFromGesture" @stream-stills-change="onStreamStillsChange" />
-    <!-- WS1: armed by the seat tap, and self-gating on "iOS Safari, not already a home-screen app, not already
+    <!-- Armed by the seat tap, and self-gating on "iOS Safari, not already a home-screen app, not already
          dismissed" — so it renders nothing at all on Android, on desktop, and in the installed app.
          `openRequest` is the re-open pill's manual channel (@/components/IosInstallButton.vue), which lives in
          the fullscreen slot above. -->
@@ -2254,7 +2254,7 @@ onBeforeUnmount(() => {
       :open-request="iosInstallOpenTick"
       @close="iosInstallArmed = false"
     />
-    <!-- WS3: only over the LIVE GAME (a portrait picker reads fine), and never when WS2's landscape lock was
+    <!-- Shown over the LIVE GAME only (a portrait picker reads fine), and never when the landscape lock was
          granted — the browser is holding the phone for us then. -->
     <PortraitNagOverlay :active="showScene || showStream" :suppressed="isOrientationLocked" />
   </main>
@@ -2278,7 +2278,7 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-/* The pre-join column: the WS4 advisory stacked directly above the picker panel, the pair centered as ONE grid
+/* The pre-join column: the browser advisory stacked directly above the picker panel, the pair centered as ONE grid
    item of `.game-surface`. 100% wide on purpose — the panel inside sizes itself `min(46rem, 76%)` against its
    containing block, so anything narrower here would silently shrink the picker that shipped before this. */
 .mirror-join-stack {

@@ -2,7 +2,7 @@ namespace CouchCoop.MirrorProtocol.SceneModel;
 
 using System.Collections.Generic;
 
-// M3 fill-reduction (CULL): a GENERAL, conservative offscreen / invisible-content culling pass for the mirror stage.
+// Conservative offscreen and invisible-content culling for the mirror stage.
 // The phone is GPU fill-bound INSIDE the design-res raster (~2.6MP); today NOTHING is culled — nodes fully outside the
 // design viewport (map content beyond the view, off-screen piles/hand under overlays) and fully-transparent subtrees
 // still rasterize every frame. This index turns the retained MirrorState + the GlobalTransformIndex globals into a

@@ -237,7 +237,7 @@ function tierConfig(tier: RenderQualityTier): TierConfig {
       // Effects still ON, pushed as low as they go before disabling. Empirically (phone testing) the GPU lever
       // is RESOLUTION, not FPS: renderScale has a big GPU impact but is barely visible (blurrier glow), while
       // fps caps cost little GPU but choppiness is very visible — so drop renderScale hard (0.125 = ~64× less
-      // fill than high) and keep fps high (25, a smooth floor). Tuned to a Moto-G86-class phone.
+      // fill than high) and keep fps at a smooth floor of 25 on mid-range phones.
       return {
         shadersEnabled: true,
         shadersStatic: false,

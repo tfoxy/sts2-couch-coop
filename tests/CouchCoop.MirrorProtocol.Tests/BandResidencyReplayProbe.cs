@@ -30,12 +30,9 @@ internal static class BandResidencyReplayProbe
 {
     private const double DesignW = 1920.0;
 
-    // CALIBRATED + PINNED on the canonical recording (combat-2026-07-15T16-40-09-999Z.ndjson, 1190 parsed deltas,
-    // ALL_SHADERS sweep). MEASURED: the pure residency model arms a band bake once at drain 10 and holds it teardown-
-    // free for all 1179 subsequent drains — ZERO teardown-class decisions (the 181 OrderChanged drains are absorbed by
-    // the projected order guard as ProceedOrderSkipped; 135 screen-shake drains as carrier Follows; the rest Survive),
-    // 945 ordering-exact plans checked. So the empirical learning window is 0. Pinned at 8 (small headroom that still
-    // fails a regression which starts churning the band); override for A/B via COUCHCOOP_BGBAKE_RESIDENCY_MAXLEARN.
+    // In the reference combat replay with all shaders, the model arms the bake once and holds it through
+    // order changes and screen shake. The limit allows a short learning window while catching band churn.
+    // COUCHCOOP_BGBAKE_RESIDENCY_MAXLEARN overrides the limit for comparisons.
     private const int PinnedLearningWindowDrains = 8;
 
     public static void Run()

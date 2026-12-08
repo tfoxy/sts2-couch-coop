@@ -16,7 +16,7 @@ RecordingReplayTests.Run();
 SceneDeltaParseParityTests.Run(); // Zero-copy Parse(byte[]) == Parse(span) == Parse(string) on the wire fixtures
 JoinModelTests.Run();
 GlobalTransformIndexTests.Run();
-SelectFlashReplayProbe.Run(); // WS-select P2: transform-less reparent holds card at centre (self-contained) + env-gated real-capture replay (COUCHCOOP_MIRROR_SELECTFLASH_PROBE_NDJSON)
+SelectFlashReplayProbe.Run(); // Transform-less reparent holds the card at centre. Optional replay via COUCHCOOP_MIRROR_SELECTFLASH_PROBE_NDJSON.
 CullIndexTests.Run();
 StaticBakePlannerTests.Run();
 BandFlattenPlannerTests.Run(); // The K≤2 combat background band-flatten planner
@@ -24,18 +24,18 @@ BandOrderingExactTests.Run(); // Ordering-exactness enforcing suite (the "looks 
 StaticBakePlanProbe.Run(); // optional; env-gated (COUCHCOOP_STATICBAKE_PROBE_NDJSON), skips silently
 BandResidencyReplayProbe.Run(); // optional; env-gated (COUCHCOOP_BGBAKE_RESIDENCY_NDJSON), skips silently — band-flatten residency
 EnergyCounterRestOriginReplayProbe.Run(); // optional; env-gated (COUCHCOOP_ENERGY_ORB_NDJSON), skips silently — energy-orb rest origin
-ArtAlphaScanTests.Run(); // WS-crisp2: threshold-aware alpha used-rect + fade-hole scan (TextureStore.RecordArtInfo)
+ArtAlphaScanTests.Run(); // Threshold-aware alpha used-rect and fade-hole scan (TextureStore.RecordArtInfo).
 TextOverlayPlannerTests.Run();
-CardLayerPlannerTests.Run(); // Track-C: full-resolution card layer planner
-TextOverlayPlanProbe.Run(); // optional; env-gated (COUCHCOOP_TEXTOVL_PROBE_NDJSON), skips silently — Track-Z verify
+CardLayerPlannerTests.Run(); // Full-resolution card layer planner.
+TextOverlayPlanProbe.Run(); // Optional text overlay plan replay (COUCHCOOP_TEXTOVL_PROBE_NDJSON), skips silently.
 CrispTargetsProbe.Run(); // optional; env-gated (COUCHCOOP_CRISP_PROBE_NDJSON), skips silently — crisp-targets diagnosis
-Crisp2HoleReplayProbe.Run(); // optional; env-gated (COUCHCOOP_CRISP2_PROBE_NDJSON), skips silently — WS-crisp2 hole before/after
+Crisp2HoleReplayProbe.Run(); // Optional occluder replay with and without holes (COUCHCOOP_CRISP2_PROBE_NDJSON), skips silently.
 TextOverlayPlanBench.Run(); // optional; env-gated (COUCHCOOP_TEXTOVL_BENCH_NDJSON), skips silently
 SpineClipTests.Run();
-SpineWireFieldsTests.Run(); // WS-spine: SpineSkin (volatile) + spine.skelResPath (static) reader/merge/differ
+SpineWireFieldsTests.Run(); // Reader, merge and differ for SpineSkin (volatile) and spine.skelResPath (static).
 SpineClipEscalationTests.Run(); // A host-degraded single-frame clip must never trigger the &retry=1 re-request
-HoverTipScaleMathTests.Run(); // Feature A: HoverTip 1.2× anchor + clamp geometry
-HideLatchPolicyTests.Run(); // Feature B: tween hide-latch state machine
+HoverTipScaleMathTests.Run(); // HoverTip 1.2× anchor and clamp geometry.
+HideLatchPolicyTests.Run(); // Tween hide-latch state machine.
 RestFocusReplayProbe.Run(); // Rest-site refocus held-restore self-heal (synthetic) + env-gated real capture (COUCHCOOP_MIRROR_RESTFOCUS_PROBE_NDJSON)
 ShaderResourceParserTests.Run();
 MaterialSamplerParserTests.Run(); // Material `.tres` sampler sub-resource (Curve/Gradient) materialization
@@ -47,7 +47,7 @@ ShaderFallbackTests.Run(); // Screen-read classifier + scrim alpha + paint suppr
 RasterTextureUrlTests.Run(); // Raster-format policy for `.tres` particle/sampler textures
 BackgroundSceneFamiliesTests.Run(); // static-bg events: the shared combat/event background scene-path grammar
 IntentMathTests.Run();
-FlameMathTests.Run(); // Q1: Tezcatara candle-fire scaleY/skew sine tracks + per-flame FNV-1a phase (web twin)
+FlameMathTests.Run(); // Tezcatara candle-fire scaleY/skew sine tracks and per-flame FNV-1a phase (web twin).
 GestureMachineTests.Run();
 EndTurnScanTests.Run(); // The pure end-turn scene-file box lookup behind GestureCallbacks.EndTurnBoxAt
 HandChoiceScanTests.Run(); // #12: the pure from-hand card-choice signal behind GestureCallbacks.HandChoiceActive
@@ -55,9 +55,7 @@ TouchTargetScanTests.Run();
 PlayZoneTests.Run();
 HeldCardLiftModelTests.Run();
 
-// M2 wide-screen re-layout + widened input suites.
-// SpreadMathTests + InteractiveRectScanTests are FULL; the rest are placeholders (SpreadWalk,
-// PointerField, NearMiss, PointerResolver) are filled in by their own changes.
+// Widescreen re-layout and widened input suites.
 SpreadMathTests.Run();
 InteractiveRectScanTests.Run();
 SpreadWalkTests.Run();
@@ -66,7 +64,7 @@ GeometryDumpProbe.Run(); // optional; env-gated (COUCHCOOP_GEOMDUMP_NDJSON), ski
 PointerFieldTests.Run();
 NearMissTests.Run();
 PointerResolverTests.Run();
-NearMissRecordingProbe.Run(); // optional; env-gated (COUCHCOOP_MIRROR_NEARMISS_PROBE_NDJSON), skips silently — r3/nearmiss real-geometry verification
+NearMissRecordingProbe.Run(); // Optional replay of near-miss geometry (COUCHCOOP_MIRROR_NEARMISS_PROBE_NDJSON), skips silently.
 
 // Per-label text-scale port (SceneIdentity resolver + TextScale table; mirrorTextScale.css transliteration).
 TextScaleTests.Run();
@@ -113,7 +111,7 @@ HashingTests.Run(); // The shared lowercase SHA-256 hex spelling used for cache 
 PercentilesTests.Run();
 // Missing-textures fix: the asset stores' bounded transient-retry policy.
 AssetFetchPolicyTests.Run();
-// Track F2a: the CCTX host-precompressed-texture container header parse.
+// CCTX host-precompressed-texture container header parsing.
 CctxContainerTests.Run();
 // QA hide verbs (GPU-experiment tooling): the pure selector parse + wire-node match grammar.
 QaHideSelectorTests.Run();

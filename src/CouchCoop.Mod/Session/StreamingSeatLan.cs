@@ -8,7 +8,7 @@ using CouchCoop.Mod.Server;
 namespace CouchCoop.Mod.Session;
 
 /// <summary>
-/// Streaming the new renderer to the host's LAN pages (CAR7b): the streaming seat's render-stream hub serves the host's
+/// To stream the new renderer over LAN, the streaming seat's render-stream hub serves the host's
 /// own LAN pages, not only its loopback page. Always on, as the host's browser server and seat relays are.
 /// </summary>
 /// <remarks>

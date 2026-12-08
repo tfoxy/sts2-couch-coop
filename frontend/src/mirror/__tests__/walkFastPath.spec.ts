@@ -12,8 +12,8 @@ import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorState }
 // The ANCESTOR-AFFINE fast path.
 //
 // A map scroll is ONE wire upsert on the scroll container: every descendant's node object and inherited context are
-// unchanged EXCEPT the parent matrices, yet the pre-round walk re-ran each one's full restyle (nodeStyle + shader/
-// particle attrs + sub-layers + applyAttrs) and discarded an identical result. The fast path re-derives only what an
+// unchanged EXCEPT the parent matrices, so a full restyle (nodeStyle + shader/
+// particle attrs + sub-layers + applyAttrs) would produce identical results. The fast path re-derives only what an
 // ancestor's matrix can change (spread classification → placement transform → spread attrs → gDesign → the child
 // frame).
 //

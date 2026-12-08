@@ -818,7 +818,7 @@ describe("Rust scene viewport", () => {
   });
 });
 
-// rustFast WP3 — the executor-side half: a style-string WeakMap cache, a prefetch-skip for a repeated texture, the
+// Executor-side fast switches cover a style-string WeakMap cache, a prefetch-skip for a repeated texture, the
 // GSW serializer's `fast` options + cached command index (feature-detected), and the wasm dedupe toggle.
 describe("rustFast WP3 executor switches", () => {
   function mockInkContext(): void {

@@ -199,7 +199,7 @@ public static class ViewScale
     // Order = specificity (file-scoped entries first); first-match-wins. relPath "" matches a scene ROOT node.
     private static readonly Entry[] Entries =
     {
-        // ---- WS6 reward PANEL: rewards_screen.tscn :: Rewards — one 1.2× GROUP about its own CENTRE. Replaces the old
+        // ---- Reward PANEL: rewards_screen.tscn :: Rewards — one 1.2× GROUP about its own CENTRE. Replaces the old
         // per-ROW `new(Exact(RewardButton), [Exact("")], RewardListScale)` entry: the rows live inside this panel, so
         // they still render 1.2×, but the panel chrome rides the same stamp and the per-row on-screen clamp is gone.
         new(Exact(RewardsScreen), [Exact(RewardsPanelPath)], RewardListScale,
@@ -214,7 +214,7 @@ public static class ViewScale
 
         // ---- shop: SlotsContainer holds the shop rug texture AND every merchant item — scale as ONE unit.
         // Verified from audit-shop.ndjson (SlotsContainer.texture == shop_rug.png; items are its descendants).
-        // WS6 NoClamp: the container is 1747×978 (audit-shop-open.ndjson); even at the reduced 1.10 the scaled box is
+        // NoClamp applies because the open container is 1747×978. Even at 1.10 the scaled box is
         // 1922×1076, and a PARTIALLY parked panel (the closed shop mid-slide) still trips AxisClamp's "min < 0 ⇒ push
         // in" branch, which drags the whole panel back on-stage — the phantom lever. The scaled box is at most ~2px
         // wider than the stage, so dropping the clamp costs nothing and keeps the growth exactly symmetric about the
@@ -587,8 +587,7 @@ public static class ViewScale
     // open). NOTE inspect_card_screen.tscn's root node is streamed even while the popup is CLOSED, so this gate is
     // true on any screen that can open a card detail — the per-node pre-filter (MightMatchTable) is what keeps that
     // cheap.
-    // WS6 swaps reward_button.tscn (whose ROOT used to carry the reward-row entry) for rewards_screen.tscn — a
-    // MapScreen-style gate: the screen root carries NO entry of its own, it exists so the `Rewards` CHILD entry can
+    // The rewards_screen.tscn root lets the `Rewards` CHILD entry
     // resolve while the rewards screen is open.
     public static bool IsRootFile(string file) =>
         file == RewardsScreen || file == CardRewardSelectionScreen || file == MerchantInventory

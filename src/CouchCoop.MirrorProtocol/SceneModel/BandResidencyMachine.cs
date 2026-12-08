@@ -64,7 +64,7 @@ public sealed class BandResidencyMachine
     {
         if (keyframe)
         {
-            // C3 keyframe survival. A loop restart / resync re-sends the SAME scene: if (a) survival is supported
+            // Keyframe survival. A loop restart / resync re-sends the SAME scene: if (a) survival is supported
             // (KEYDIFF path — a FullRebuild resets the suppress bits and z overrides, so stale quads would
             // double-draw), (b) the PROJECTED band prefix is unchanged, and (c) the keyframe's value-classified
             // changes (planner ObserveDrain already ran for this drain) reach NO watched id — the bake simply

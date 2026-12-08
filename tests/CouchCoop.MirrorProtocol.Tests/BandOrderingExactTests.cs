@@ -6,11 +6,9 @@ using CouchCoop.MirrorProtocol.SceneModel;
 
 namespace CouchCoop.MirrorProtocol.Tests;
 
-// The ORDERING-EXACTNESS enforcing suite for PlanBandFlatten (the user's second requirement:
-// "the optimized bg looks exactly the same as the unoptimized one"). Round 2's one-quad collapse re-leveled ~40
-// mid-band interlopers ABOVE the whole baked background (trees floated over the dock, the ally HP bar was covered by
-// a stale orange bar). Round 3 makes the induced draw order of a band plan order-ISOMORPHIC to the raw band paint
-// order. This suite proves that property structurally on synthetic scenes with a single reusable checker,
+// PlanBandFlatten must preserve the raw band paint order. Collapsing the band into one quad could hoist
+// interleaved live nodes above baked content and cover parts of the original scene. This suite checks
+// the resulting order structurally on synthetic scenes with a single reusable checker,
 // `BandOrderingExact.AssertOrderingExact`, plus the segmentation / no-hoist / tiny-run / keyframe-signature / guard
 // cases the design calls out. It is pure C# (no Godot), always-on in the Exe runner.
 //

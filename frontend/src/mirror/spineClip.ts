@@ -189,7 +189,7 @@ export function frameIndexAt(
 // exact twin of the function above — same period and clamp — because a scheduler that slept
 // on a different clock from the one the painter reads would show a frame late (or wake for one that has not moved).
 //
-// M3: this is what turns a spine clip from a BOOLEAN demand source into a real deadline. The canvas stage used to
+// The next clip frame gives the canvas stage a deadline. The stage used to
 // ask only "is anything playing?" and then repaint at the display's rate, so a 15 fps bake was sampled at 60 Hz —
 // three wakeups in four painting the same pixels. Two cases answer Infinity, and both are the point:
 //

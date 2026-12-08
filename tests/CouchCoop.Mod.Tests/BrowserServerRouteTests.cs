@@ -1228,7 +1228,7 @@ internal sealed partial class BrowserServerRouteTests
         Expect(document.RootElement.GetProperty("reason").GetString() == "server-reload", "server reload signal carries reload reason");
     }
 
-    // THE OTHER HALF OF THE ROUND-8 LIVE DEFECT. The per-seat status and the join gate were completely INERT on a
+    // The per-seat status and the join gate were completely inert on a
     // real host: HotReloadableBrowserServerHost owns the TCP listener and hands each accepted socket straight to a
     // generation's HandleClientAsync, so StartAsync — where the seat directory used to be built — never ran. Every
     // connection therefore got the null "no opinion" directory, which reports EVERY seat ready and refuses no join,

@@ -12,7 +12,8 @@
 //
 // ONE THING REMAINS A BACKEND PORT: WHICH endpoint counts as live. The DOM keeps it while its CSS channel awaits
 // collection, through a pending catch-up, and for its one settle-time hand pass; canvas owns the corresponding
-// lifetime inside its tween loop. H10 was fixed in DOM CSS-channel/settle ordering, not by collapsing the ports.
+// lifetime inside its tween loop. The lift defect was fixed in the DOM's CSS-channel and settle ordering,
+// so the two backends can keep their own endpoint lifetimes.
 //
 // TWO QUESTIONS, SAME LEGS. `holderLocalY` answers where a holder is HEADED — the ramp's input, and the value the
 // lift channel eases TO. `holderPaintedLocalY` answers where it IS, which is the value that channel has to ease
@@ -38,7 +39,7 @@ export interface HolderPoseEnv {
    * ancestor's motion. Null when the walk has not composed one.
    */
   parentGlobalY(parentId: string, holderId: string): number | null;
-  /** The GLOBAL y this holder's transform channel is headed for, while that channel is live — see the H10 note. */
+  /** The GLOBAL y this holder's transform channel is headed for, while the backend considers the channel live. */
   liveEndpointY(holderId: string): number | null;
 }
 

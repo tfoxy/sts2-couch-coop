@@ -1,11 +1,10 @@
-// rustFast WP3 — the PURE half of semantic text preparation, plus two small caches around it.
+// The PURE half of semantic text preparation, plus two small caches around it.
 //
 // `createStageMirrorRenderer.ts`'s `semanticText` used to do five expensive things inline for every text node on
 // every producer build: walk the node's scene ancestry (`resolveSceneInfo`), resolve its text-scale declarations,
 // resolve its raster spec (`resolveTextSpec`, plus a second pass for a rich label), ask `document.fonts.check`
-// whether the face is ready, and `JSON.stringify` a layout key plus `node.font` per rich run. A DevTools profile of
-// busy combat (see the WP3 brief) found `FontFaceSet.check` alone costing 319 leaf samples across one capture
-// window, with the two `JSON.stringify` calls close behind.
+// whether the face is ready, and `JSON.stringify` a layout key plus `node.font` per rich run. The face checks
+// and repeated serializations are particularly costly in scenes with many text nodes.
 //
 // Everything in this module is DEPENDENCY-INJECTED rather than reaching for the DOM itself (same discipline as
 // `textLayout.ts`'s `measure: MeasureText`), so none of it needs a browser to test: `resolveSemanticTextSpec` and

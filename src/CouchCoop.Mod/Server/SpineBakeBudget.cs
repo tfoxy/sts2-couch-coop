@@ -4,7 +4,7 @@ using CouchCoop.Mod.Session;
 namespace CouchCoop.Mod.Server;
 
 /// <summary>
-/// Round-8 item 14 — the admission policy for the host's Spine bake, so game instances stay healthy while clips
+/// The admission policy for the host's Spine bake, so game instances stay healthy while clips
 /// bake and the machine never hangs. PURE (no Godot, no IO, no clock): every decision is a function of the live
 /// instance count, so it is unit-testable and cheap enough to sample per request.
 /// </summary>

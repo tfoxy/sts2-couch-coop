@@ -7,7 +7,7 @@ namespace CouchCoop.MirrorProtocol.Input;
 // card lift signals, peeks, taps, and two-finger cancels. The InputRouter builds a GestureOptions +
 // GestureCallbacks and feeds this engine; this file owns the state machine.
 //
-// COORDINATE SEAM (M2). Every x/y arrives in DESIGN space (the InputRouter has already inverted the letterbox). The
+// Every x/y arrives in DESIGN space (the InputRouter has already inverted the letterbox). The
 // single indirection where a WIDENED (>16:9) stage re-resolves (and freezes) the coordinate is the GestureCallbacks
 // resolver family — <see cref="GestureCallbacks.ResolveFresh"/> / ResolvePress / ResolveFrozen / ResolveHover /
 // ClearFreeze, each named after the inputCapture.ts function it ports (resolveSent / freezeAt / frozenCoord /
@@ -43,7 +43,7 @@ public sealed class GestureMachine
     // ---- coalesced hover ----
     private ResolvedCoord? _pending; // latest pointer position awaiting the once-per-frame flush
 
-    // ---- widened-stage freeze (M2) ----
+    // ---- Widened-stage freeze ----
     // True while a press has frozen the field affine (set by every Press resolve, cleared by ClearFreeze). Selects
     // the FROZEN vs plain-HOVER resolver in the coalesced hover flush (inputCapture flushHover L412). Identity on 16:9.
     private bool _frozen;
@@ -752,7 +752,7 @@ public sealed class GestureMachine
         SendHover(coord);
     }
 
-    // ===== coordinate seam (M2) =====
+    // ===== Coordinate resolution =====
 
     // Release the frozen press affine once a held gesture ends (inputCapture clearFreeze). Clears the machine's own
     // `_frozen` selector AND calls the host resolver's ClearFreeze (a no-op on 16:9). Safe to call when nothing froze.

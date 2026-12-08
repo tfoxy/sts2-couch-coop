@@ -23,8 +23,8 @@ internal static class NearMissTests
         PushesCrossFrameButNeverSameFrame();
         HandlesRotatedRect();
 
-        // Legit-hit guard (r3/nearmiss): a legit hit of a normal-width widget over a stage-band bar / full-band
-        // backdrop KEEPS the coord (pre-fix pushed it to the band edge). Stage-band + stretched rects never vouch.
+        // The legit-hit guard keeps a hit of a normal-width widget over a stage-band bar or full-band
+        // backdrop at its original coordinate. Stage-band and stretched rects never vouch for a hit.
         GearOverWideBarKeepsCoord();
         RestSiteButtonOverBackdropKeepsCoord();
         DeadSpaceBesideShiftedClusterStillPushes();
@@ -202,7 +202,7 @@ internal static class NearMissTests
         Check.Close(Push(1690, 410, 1900, floor, deck, legend), 1690, "same-frame Legend hit untouched");
     }
 
-    // ---- legit-hit guard (r3/nearmiss) — the widescreen TopBar/rest-site un-tappable fix ----
+    // ---- Preserve valid widescreen TopBar and rest-site hits ----
 
     // (a) The TopBar gear over the full-width TopBar bar: the pointer is visually ON the +dx-shifted gear, whose game
     // box also lands on the bar's game band. PRE-FIX: the gear is a legit hit but the scan continued to the bar (a

@@ -1,7 +1,7 @@
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 
-// Round-8 item 14 — the host-side Spine bake budget. Pure policy only (no Godot, no IO): the instance count, the
+// The host-side Spine bake budget. The pure policy tests cover the instance count, the
 // degrade decision it feeds, and the still-key derivation that makes a degraded answer land on (and populate) the
 // ordinary still cache entry instead of poisoning the full-clip one.
 internal static class SpineBakeBudgetTests

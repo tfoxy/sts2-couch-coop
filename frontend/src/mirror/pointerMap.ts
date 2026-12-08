@@ -10,7 +10,7 @@
 // anywhere), so the map short-circuits to the pure fraction with ZERO probes (the phone-CPU rule — a hit test costs
 // the DOM backend a forced layout, which we must never pay per hover frame on a phone, and phones are never widened).
 //
-// WHO ANSWERS "what is painted there" (M0): the RENDERER, through `spreadPainterAt` — this module holds the
+// The renderer answers "what is painted there" through `spreadPainterAt`. This module holds the
 // arithmetic and the demotion policy, and takes the painter as an input. That is what lets the same anchor map work
 // over a canvas stage, which has no elements to walk.
 //

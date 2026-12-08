@@ -7,15 +7,15 @@ using CouchCoop.MirrorProtocol.SceneModel;
 
 namespace CouchCoop.MirrorProtocol.Tests;
 
-// WS-crisp2 verification probe (env-gated; skips SILENTLY when COUCHCOOP_CRISP2_PROBE_NDJSON is unset/absent).
+// Transparent-hole verification probe. Skips silently when COUCHCOOP_CRISP2_PROBE_NDJSON is unset or absent.
 // Replays a deck-dialog mirror recording into the final MirrorState and reproduces, on the REAL wire geometry, what
 // the LIVE client's MeasureBlockerArt/TryGetBlockerArtRect would feed the planners for the `BorderGradient` scroll-edge
 // fade scrim: the decode-time alpha used-rect (0,0,2,256) + transparent HOLE (0,13,2,230) of the actual 2×256
 // GradientTexture2D (verified by decoding the cached PNG — a clean exact-0 middle band), stretch-mapped (mode 0) into
 // the node's layout rect and transformed by its real global.
 //
-// It then prints the card + text planner verdicts WITHOUT the art/hole maps (the pre-crisp2 state: the full 1920×1002
-// box occludes everything) versus WITH them (crisp2: cards/labels inside the see-through middle promote), under the
+// It then prints the card and text planner verdicts without the art/hole maps (the full 1920×1002 box occludes
+// everything) and with them (cards and labels inside the see-through middle promote), under the
 // current production policy. This is the deterministic offline stand-in for the live
 // before/after when a real game session isn't available.
 internal static class Crisp2HoleReplayProbe

@@ -1925,7 +1925,7 @@ public sealed partial class CouchCoopWebSocketConnection
         return new(state, reason, restored, p.Epoch, p.Ready, p.Width, p.Height);
     }
 
-    // On the HOST, every session carries the LAN streaming offer while a capture is configured (CAR7b): before a join
+    // On the HOST, every session carries the LAN streaming offer while a capture is configured. Before a join
     // it decides whether the page can choose the new renderer and whether its join asks for the stream.
     private BrowserEnvelope WithRenderStreamLan(BrowserEnvelope envelope)
     {

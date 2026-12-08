@@ -11,7 +11,7 @@ import {
 } from "@/join/joinModel";
 import { safeLocalStorage } from "@/safeStorage";
 
-// WS4 — a dismissible line of advice above the seat list, shown only on browsers we have a concrete report
+// Dismissible advice above the seat list, shown only on browsers we have a concrete report
 // against (today: Samsung Internet, which mis-renders some in-game text).
 //
 // ADVISORY, NEVER A GATE. It sits beside the picker rather than in front of it, has no "continue" step, and

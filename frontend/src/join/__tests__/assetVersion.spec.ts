@@ -128,7 +128,7 @@ describe("asset routes carry the build", () => {
     expect(mirrorResourceUrl("res://images/cards/strike.png")).toBe(`/res/images/cards/strike.png?b=${A}`);
     expect(resourceRoute("res://images/cards/strike.png")).toBe(`/res/images/cards/strike.png?b=${A}`);
     expect(modelAssetRoute("model://characters/ironclad/icon")).toBe(`/models/characters/ironclad/icon?b=${A}`);
-    // LAST, after every clip selector, so the WS-spine contract order reads unchanged.
+    // The build token comes last to preserve the clip selector order.
     expect(spineClipRoute("res://scenes/enemy.tscn", "Spine", "idle")).toBe(
       `/spines/scenes/enemy.tscn?node=Spine&anim=idle&b=${A}`
     );

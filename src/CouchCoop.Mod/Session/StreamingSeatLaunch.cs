@@ -378,7 +378,7 @@ internal static class StreamingSeatLaunch
             ["GRC_TEXTURE_WORKERS"] = "2",
             // Each arm may override this base presentation with the requesting page's aspect.
             ["GRC_ROOT_SIZE"] = RootSize(PresentationBaseWidth),
-            // The game has ~2,400 live items; C3's raised caps.
+            // Leave room above the game's typical live item count.
             ["GRC_MIRROR_MAX_ITEMS"] = "32768",
             ["GRC_MIRROR_MAX_COMMANDS"] = "16384",
             ["GRC_RESOURCE_MAX_PAYLOAD_BYTES"] = "268435456",

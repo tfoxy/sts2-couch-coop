@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// WS3 live probe: the join state in the page URL, driven against a REAL host.
+// Checks the join state in the page URL against a live host.
 //
 // Leg "host": pick the [Host] row → the URL must gain an EMPTY `?name=` as a NEW history entry, a reload must
 // land straight back on the host view (no picker), and Back must return to the picker.

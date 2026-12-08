@@ -1,4 +1,4 @@
-// WP4 (`rustRaiseIndexCache`): `canvasRaiseIndex` caches `scanRaiseIndex`/`createChildIndex` per `(state object,
+// With `rustRaiseIndexCache`, `canvasRaiseIndex` caches `scanRaiseIndex`/`createChildIndex` per `(state object,
 // revision)` instead of rebuilding them from scratch on every hand-raise pass (see the cache block in
 // `canvas/handRaise.ts`). These specs exercise the cache directly, at the unit the flag actually gates, rather than
 // through a full renderer — `handRaise.spec.ts` already covers the DOM-backed policy end to end.

@@ -2,8 +2,8 @@
 //
 // `handLanding.spec.ts` plays IDEALISED gestures: one hint batch, one duration, round endpoints. Everything in it
 // passed on both stages while the reported defect was live on a phone, which means the idealisation dropped
-// whatever the defect is made of. This file drops the idealisation instead: every beat below is transcribed from
-// `.sts2/repro/repro-2026-08-28T17-51-50-883Z.ndjson` — a 20:9 Android session on `?stage=canvas` at design width
+// whatever the defect is made of. The sequence below comes from
+// a recorded 20:9 Android session on `?stage=canvas` at design width
 // 2401 with the wide-screen stretch, tap-to-focus, confirm-tap and the readable-hand raise all on — and the
 // timings are the recording's own.
 //

@@ -11,11 +11,10 @@
 // and IGNORES an ancestor CSS transform scale (verified in `GraphicsLayerCA.cpp`: `contentsScale = pageScaleFactor *
 // deviceScaleFactor()`, and `m_rootRelativeScaleFactor` is only ever set by the SVG engine). The mirror lays the
 // stage out at 1920x1080 CSS and fits it with `transform: scale(~0.21)`, so on a dpr-3 phone every composited layer
-// under the stage rasterises at 3x its UNSCALED design size — one full-stage layer is 5760x3240x4 = 74.6 MB. An
-// iPhone 13 Pro measured WebContent at 2.93 GB against a 1536 MB jetsam limit and was killed, repeatedly. Sizing the
-// BOXES in display px and dropping the stage transform makes each layer's backing store match the screen area it
-// actually occupies. (Blink folds the ancestor transform into raster scale, so Android cannot reproduce the bug
-// and cannot prove the fix. See `.agents/memory/webkit-scaled-ancestor-layer-blowup.md`.)
+// under the stage rasterises at 3x its UNSCALED design size. The resulting memory use can cause iOS to kill the
+// page. Sizing boxes in display px and dropping the stage transform makes each layer's backing store match
+// the screen area it occupies. Blink already folds the ancestor transform into raster scale, so Android cannot
+// reproduce the bug or verify the fix.
 //
 // THE ALGEBRA, and why it is this small. Every mirror node's element is `left: 0; top: 0; width: W; height: H;
 // transform: matrix(a, b, c, d, e, f); transform-origin: 0 0` — position is carried ENTIRELY by the matrix, in px,

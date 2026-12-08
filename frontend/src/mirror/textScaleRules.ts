@@ -486,7 +486,7 @@ export function streamTextScaleOf(decls: TextScaleDecls): number {
 }
 
 /**
- * THE CASCADE RESULT for one node, as values instead of as CSS — what the canvas text path reads (M4).
+ * The canvas text path reads the computed cascade values for one node.
  *
  * The DOM backend gets these declarations applied by the browser: it stamps `mirror-ts-*` classes and the
  * generated sheet does the rest. A canvas rasterizer has no stylesheet and no element, so it has to resolve the

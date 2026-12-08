@@ -5,7 +5,7 @@ using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 
-// The roster read (WP3 path 2): who is in the lobby or the run, as CouchCoop's own facts.
+// The roster read reports who is in the lobby or the run using CouchCoop's own facts.
 //
 // What must hold, and where it is pinned:
 //   * the facts compare by value, element by element, so two reads of the same game are equal and a change is one

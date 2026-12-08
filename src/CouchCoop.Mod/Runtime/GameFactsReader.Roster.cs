@@ -18,8 +18,8 @@ using MegaCrit.Sts2.Core.Runs;
 
 namespace CouchCoop.Mod.Runtime;
 
-// The roster read of the production reader (WP3 path 2): who is in the lobby on the current screen, and who is in the
-// run. Every game type is touched only from methods behind the engine guard, on the game main thread.
+// The production reader reports who is in the lobby on the current screen and who is in the run.
+// Every game type is touched only from methods behind the engine guard, on the game main thread.
 internal sealed partial class GameFactsReader
 {
     public RosterFacts? ReadRoster()

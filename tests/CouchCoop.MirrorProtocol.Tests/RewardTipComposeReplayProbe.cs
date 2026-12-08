@@ -17,10 +17,10 @@ namespace CouchCoop.MirrorProtocol.Tests;
 //   COUCHCOOP_MIRROR_REWARDTIP_PROBE_NDJSON        — card-reward recording (audit-cardreward-open.ndjson): a SIDE card's
 //                                                    tip anchor follows the group displacement 0.10·(c−S) (the fix); a
 //                                                    single per-card map would leave it fixed (the bug).
-//   COUCHCOOP_MIRROR_REWARDTIP_LIST_PROBE_NDJSON   — post-combat reward LIST (r2smoke-reward-*.ndjson): a reward row's
+//   COUCHCOOP_MIRROR_REWARDTIP_LIST_PROBE_NDJSON   — post-combat reward list. A reward row's
 //                                                    tip anchor lands on the enlarged (×1.2) visual row (single stamp,
 //                                                    composed path still works — no group present).
-//   COUCHCOOP_MIRROR_REWARDTIP_NONREG_PROBE_NDJSON — a NON view-scale screen (wscrisp-hovertip / r4fix-trash-tip): NO
+//   COUCHCOOP_MIRROR_REWARDTIP_NONREG_PROBE_NDJSON — a screen without view scaling. No
 //                                                    stamp covers any tip owner → the map is a no-op (tips do NOT move).
 internal static class RewardTipComposeReplayProbe
 {

@@ -7,7 +7,7 @@ namespace CouchCoop.MirrorProtocol.Tests;
 // Widened-input suites. Two suites:
 //   (1) the stateful resolve family (Input/PointerResolver.cs) — a port of inputCapture.ts's resolveSent / designCoord
 //       / fieldAffineCoord / frozenCoord / memoizedHoverCoord / hoverCoord / freezeAt / clearFreeze — incl. the F=1
-//       strict-verbatim no-op (the gate-2 unit proof), press-freeze replay during a drag, fresh release, frozen
+//       strict-verbatim no-op, press-freeze replay during a drag, fresh release, frozen
 //       cancel, the hover memo bounds (24px / 120ms / design-width invalidation), and near-miss integration; and
 //   (2) machine-seam tests: fake recording resolvers wired to the frozen GestureCallbacks assert WHICH resolver kind
 //       each GestureMachine send site invokes (press→Press, drag hover→Frozen, release→Fresh+ClearFreeze,
@@ -31,7 +31,7 @@ internal static class PointerResolverTests
         FrozenSqueezedPressIsRenderedBoxGated();
         FrozenUnsqueezedPressIsNotGated();
 
-        // legit-hit guard integration (r3/nearmiss): a fresh probe and a memo replay both KEEP a legit hit over a
+        // Legit-hit guard integration: a fresh probe and a memo replay both keep a legit hit over a
         // stage-band bar, and the composed resolver→TouchTargetScan arm-first path now HITS an NRestSiteButton.
         FreshKeepsLegitHitOverWideBar();
         HoverMemoKeepsLegitHit();
@@ -89,7 +89,7 @@ internal static class PointerResolverTests
         string id, double tx, double ty, double w, double h, double spreadDx, double renderedWidth = 0) =>
         new(id, [1, 0, 0, 1, tx, ty], new MirrorRect(0, 0, w, h), spreadDx, renderedWidth);
 
-    // GATE 2 (F=1 no-op, unit level): at design width 1920 the REAL PointerField short-circuits to identity and the
+    // At design width 1920 the real PointerField short-circuits to identity and the
     // resolver's memo/near-miss branches are gated off, so ALL FIVE resolver kinds return the incoming design point
     // VERBATIM. Uses the real PointerField over an empty scene (proving the whole chain, not just a fake map).
     private static void FactorOneVerbatimAllFiveKinds()

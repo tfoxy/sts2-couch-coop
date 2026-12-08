@@ -47,7 +47,7 @@ assert.equal(classifySeatSocketUrl("ws://127.0.0.1:5312/?token=abc", 44199), "ho
   // call `submitJoin` and the replay sits on the picker forever.
   assert.equal(session.screen.mirrorMode, "mp-run");
   // Still a browserEnvelope.ts-valid envelope: hostName a string, scrollAction true, session/players/screen
-  // present — exactly what WP0 item 1 found a bare directive fails on.
+  // present. A bare directive fails validation.
   assert.equal(typeof session.hostName, "string");
   assert.equal(session.scrollAction, true);
   assert.ok(session.session);
@@ -75,7 +75,7 @@ assert.equal(classifySeatSocketUrl("ws://127.0.0.1:5312/?token=abc", 44199), "ho
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// partitionInboundBySock — WP0 review item 5: route a recording's inbound wire by reproRecorder.ts's `sock`
+// partitionInboundBySock routes a recording's inbound wire by reproRecorder.ts's `sock`
 // tag when present, falling back to "everything goes to the seat socket" for an older, untagged file.
 // ---------------------------------------------------------------------------------------------------------
 

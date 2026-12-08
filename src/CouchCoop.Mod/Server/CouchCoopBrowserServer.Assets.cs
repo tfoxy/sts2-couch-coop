@@ -268,17 +268,17 @@ public sealed partial class CouchCoopBrowserServer
             return null;
         }
 
-        // WS-spine wire contract: fold the optional clip-identity selectors into the key. `skin` (#3) rides the key
-        // whenever the client sends it (the runtime skin the game has set); `skel` (#8, one-shot fallback retry) is a
-        // res:// skeleton path — reject anything else defensively (the client only ever sends the streamed
-        // SpineSkelResPath); `retry=1` (#4, one-shot budget-collapse escalation) is the sole retry selector. The
-        // server maps it to the upstream key's version discriminator; it does not expose that discriminator on HTTP.
+        // Fold optional clip selectors into the key. `skin` carries the runtime skin whenever the client sends it.
+        // For the one-shot fallback retry, the server accepts only a safe res:// path in `skel`.
+        // The client only ever sends the streamed SpineSkelResPath.
+        // `retry=1` is the sole retry selector and requests a one-shot fresh bake after a budget collapse.
+        // The server maps it to the upstream key's version discriminator and keeps that discriminator off HTTP.
         var skin = query.TryGetValue("skin", out var skinValue) ? skinValue.Trim() : string.Empty;
         if (!BrowserResourcePath.IsSafeSelector(skin))
         {
             return null;
         }
-        // `mat` (#8) is the shader-material signature the producer streamed on the node (`spineMat`): an opaque
+        // `mat` is the shader-material signature the producer streamed on the node (`spineMat`): an opaque
         // discriminator that only ever widens the cache key, so the render is unaffected by its value. Constrained
         // to the hex signature shape Sts2SpineMaterialKey mints, so a garbled query can't fragment the cache.
         var mat = query.TryGetValue("mat", out var matValue) ? matValue.Trim() : string.Empty;

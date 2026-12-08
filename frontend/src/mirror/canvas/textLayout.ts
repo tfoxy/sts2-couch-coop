@@ -1,4 +1,4 @@
-// M4 — THE PURE HALF OF CANVAS TEXT: what to draw, where, and when to refuse.
+// The pure half of canvas text layout decides what to draw, where, and when to refuse.
 //
 // Nothing here touches a canvas, a font, or the DOM. `resolveTextSpec` turns a node plus its resolved text-scale
 // declarations into a RASTER DESCRIPTOR, and `layoutText` breaks that descriptor's string into placed lines

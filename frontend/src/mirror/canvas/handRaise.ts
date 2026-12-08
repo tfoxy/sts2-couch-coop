@@ -11,7 +11,7 @@
 //      `computeSceneInfo`'s walk and nothing else.
 //   2. THE POSE READ's two live facts. The read itself is shared (`raise/holderLocalY` — same five legs for both
 //      backends); what is bound here is the frame the endpoint is measured in and WHICH endpoint counts as live,
-//      the H10 port that module's guard explains. Both of that module's questions are bound here off the ONE env:
+//      the backend-specific choice described there. Both of that module's questions are bound here off the ONE env:
 //      where a holder is HEADED (the ramp's input, `canvasRaiseIndex`) and where it IS (`canvasPaintedLocalY`,
 //      the value the lift channel has to leave when a pose ease leaves its own start).
 //
@@ -126,7 +126,7 @@ export function canvasRaiseIndex(
   };
 }
 
-// --- WP4: the raise-index cache (`rustRaiseIndexCache`) ----------------------------------------------------------
+// --- The raise-index cache (`rustRaiseIndexCache`) ---------------------------------------------------------------
 //
 // `scanRaiseIndex` walks every node and `createChildIndex` walks `orderedIds`; both are pure functions of the
 // state's own `nodes`/`orderedIds`, which `applySceneDelta` mutates IN PLACE and marks with a bumped `revision` on
@@ -295,7 +295,7 @@ const endpointScratch: number[] = [0, 0, 0, 0, 0, 0];
  * The pose read, as `raise/holderLocalY` wants it: THE LEGS ARE SHARED, this binds the two facts that are this
  * backend's.
  *
- * `liveEndpointY` is the H10 port (see that module's guard). An endpoint may be preferred ONLY while the tween is
+ * `liveEndpointY` is supplied by the backend. An endpoint may be preferred ONLY while the tween is
  * GENUINELY LIVE, never merely because one was once armed — and that test is not restated here either: it is
  * folded into `tweenLoop.transformEndpointInto`, which answers false for anything but a running channel or an
  * uncollected settle (and false outright for a card flight), because a predicate spread across two modules is a

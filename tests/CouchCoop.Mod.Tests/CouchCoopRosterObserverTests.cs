@@ -4,7 +4,7 @@ using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 
-// The roster observer (WP3 path 2): what turns the game's signals into one roster read, and what the server does with it.
+// Tests how the roster observer turns the game's signals into one roster read and how the server uses it.
 //
 // What must hold, and where it is pinned:
 //   * NOTHING happens until a viewer needs it: constructing an observer attaches no signal and reads nothing, and a signal

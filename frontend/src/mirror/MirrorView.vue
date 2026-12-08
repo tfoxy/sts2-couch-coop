@@ -661,7 +661,7 @@ function attachInput(): void {
     eagerScroll = createEagerScroll({
       targets: () => renderer?.eagerScrollTargets() ?? [],
       send: (message) => sendInput(message),
-      // M0 — the local offset is WRITTEN by whatever backend painted the node, and "where is it painted" is
+      // The local offset is WRITTEN by whatever backend painted the node, and "where is it painted" is
       // asked of the same backend. The engine keeps the arithmetic and stops touching elements.
       applyLocalOffset: (nodeId, dy) => renderer?.applyLocalOffset(nodeId, dy),
       // A canvas backend takes the eager position as an ABSOLUTE target instead (see the contract): its
@@ -716,14 +716,14 @@ function attachInput(): void {
         ? createMapNodeTapRouter({
             sendAction: (message) => { if (live()) actionSender(message); },
             drawingToolActive: () => renderer?.mapDrawingToolActive() ?? false,
-            // M0 — WHICH map point is under the finger is the renderer's answer, not a DOM walk of this module's.
+            // The renderer identifies the map point under the finger.
             mapNodeAt: (x, y) => renderer?.mapNodeAt(x, y) ?? null
           })
         : undefined,
       // READABLE-HAND MODE: the hit surfaces the renderer draws away from where the game has them, so a tap on a
       // raised card reaches the card. Empty whenever the mode is off / the hand is down ⇒ input untouched.
       () => renderer?.raiseInputStamps() ?? [],
-      // M0 — the renderer's own input probes (touchStackAt / spreadPainterAt). The DOM backend answers them with
+      // The renderer's own input probes (touchStackAt / spreadPainterAt). The DOM backend answers them with
       // the same z-stack walks the input modules used to run inline, so this is byte-identical there; a canvas
       // stage answers from its draw list, where there are no elements to walk.
       renderer
@@ -993,7 +993,7 @@ function scaleForMode(mode: EffectMode, family: "shader" | "particle"): number {
   }
 }
 
-// M2 — "a gsw runtime just painted this binding's canvas", spread into BOTH runtimes' options below.
+// Both effect runtimes use this callback after painting a binding's canvas.
 //
 // OPTIONAL METHOD, NO BACKEND DETECTION. The DOM backend does not implement `noteEffectRendered` and does not need
 // to: it leaves gsw's canvas in the page, where the browser composites it, so a render notification tells it

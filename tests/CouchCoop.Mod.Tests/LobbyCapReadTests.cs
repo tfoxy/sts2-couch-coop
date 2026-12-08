@@ -9,7 +9,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Messages.Lobby;
 using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Saves.Runs;
 
-// The lobby's player cap, read without a full game-state snapshot (WP3 path 5).
+// The lobby's player cap, read without a full game-state snapshot.
 //
 // The cap sizes browser admission (a socket ceiling per WebSocket upgrade), the seat allocator's slot range, and,
 // at host start, the ENet listener. It used to be `CurrentState()?.CharacterSelect?.Lobby.MaxPlayers`, a whole

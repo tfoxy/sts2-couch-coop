@@ -2,7 +2,7 @@ using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Session;
 
-// The roster and the lobby cap one `session` envelope is built from, read together (WP3 path 3).
+// The roster and the lobby cap for one `session` envelope are read together.
 //
 // The point of the read is its cost: an envelope, and a fan-out of them to every connection, costs ONE hop to the game's
 // main thread, where the roster and the cap used to be a full state snapshot plus a second hop hidden behind the seat table.

@@ -530,9 +530,8 @@ export function createNodeWalker(ports: NodeWalkerPorts): NodeWalker {
     // THE ANCESTOR-AFFINE FAST PATH. This node's own object is unchanged and
     // every inherited field except the parent MATRICES is unchanged (ctxAffineOnlyChanged): it is riding an ancestor
     // that moved. A map scroll is exactly this — ONE wire upsert on the scroll container, ~4k descendants whose only
-    // difference is where they sit — and on the pre-round walk every one of them re-ran nodeStyle + the shader/
-    // particle attribute derivation + updateSubLayers + applyAttrs, then mostly discarded the identical result
-    // (measured: ~410ms of an 826ms scroll on a phone).
+    // difference is where they sit. A full walk would repeat nodeStyle, shader and particle attribute derivation,
+    // updateSubLayers and applyAttrs, mostly producing identical results.
     //
     // What an ancestor's matrix can actually change is enumerated and ALL of it is done here:
     //   • the SPREAD classification (already re-run above through the shared `computeSpread` — on a widened stage a

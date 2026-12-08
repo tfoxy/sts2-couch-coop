@@ -74,7 +74,7 @@ export interface MirrorWalkStats {
   occlusionBackstopCovers: number;
   occlusionFrozenCanvases: number;
   occlusionFrozenFallbacks: number;
-  // AUG-12 static-fleet stills: effect surfaces (gsw shader + particle canvases) currently swapped for a still
+  // Effect surfaces (gsw shader + particle canvases) currently swapped for a still
   // `<img>`. A LIVE GAUGE — read straight out of gsw's `staticImagesLive` counters at the moment it is read, not
   // a value some pass last published: the swap is driven by gsw's own quiet-window timer, so an idle frozen
   // screen changes this with nothing on our side running (a published field would read 0 on exactly the state

@@ -199,12 +199,9 @@ describe("emitTextQuad", () => {
 
   // --- THE EXACT 1:1 BLIT -------------------------------------------------------------------------
   //
-  // Round 9 shipped the snap above and called the sharpness fixed on the strength of a draw-list measurement,
-  // and the reporter could still see the blur. The size was never 1:1: `texW = ceil(ink.w * rasterScale)` is a
-  // whole number of texels and the quad it was stretched over was the ink's FRACTIONAL design width, so the
-  // sampler squeezed one or two extra texels into every label — zero of 39 visible labels at 1:1 on the live
-  // frame. Measured through gsw's own sampler (LINEAR min+mag, no mipmaps), the bright share of ink falls from
-  // 0.398 to 0.213 between ratio 1.000 and ratio 1.005: the cliff is AT 1, so "close" buys nothing.
+  // Snapping the origin leaves blur when the sizes differ. `texW = ceil(ink.w * rasterScale)` rounds up to
+  // whole texels. Drawing that texture over the ink's fractional design width makes the linear sampler
+  // squeeze the extra texels into the label. The drawn size has to match the texture size exactly.
 
   it("sizes a settled quad so the drawn DEVICE size EQUALS the texel count", () => {
     // 42 design px of ink at 2 device px per design px rastered to 43 texels — the `ceil` remainder. The quad

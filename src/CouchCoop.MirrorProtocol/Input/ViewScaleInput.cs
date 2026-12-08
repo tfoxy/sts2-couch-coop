@@ -5,7 +5,7 @@ namespace CouchCoop.MirrorProtocol.Input;
 
 // view-scale input REMAP GATE — the pure, Godot-free, Exe-testable core of ViewScaler.InverseRemap.
 //
-// Round-1 #19 displaced taps: EVERY point inside a scaled item's enlarged "halo" AABB was inverse-mapped toward the
+// Inverse-mapping EVERY point inside a scaled item's enlarged "halo" AABB shifts taps toward the
 // item's centre, including taps aimed at a NON-scaled neighbour (the Skip button, the banner, an adjacent reward row)
 // whose screen area happens to fall inside that halo. This gate keeps the remap ONLY for a point that genuinely
 // belongs to the scaled item, and leaves a point that belongs to an un-scaled neighbour untouched (identity), so it

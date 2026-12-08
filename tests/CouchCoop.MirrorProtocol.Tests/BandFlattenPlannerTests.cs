@@ -66,7 +66,7 @@ internal static class BandFlattenPlannerTests
 
     private static void TwoQuadSplitWithTrailingStatics()
     {
-        // Round 3: each contiguous static run between recorded interlopers is its OWN region — the induced order
+        // Each contiguous static run between recorded interlopers is its own region. The induced order
         // (quads at anchors + live ids at positions) is order-isomorphic to the band paint order, so mid-band
         // occlusion is exact (no member is ever hoisted across an interloper).
         var h = new Harness();
@@ -178,8 +178,8 @@ internal static class BandFlattenPlannerTests
 
     private static void BottomOnlyBakesInBottomPrefixOnly()
     {
-        // Round 3: a Sub/Mul member may bake wherever a PAINTING member of its OWN segment precedes it (its blend
-        // then composites onto in-quad pixels) — the earlier bottom-prefix-only rule is gone, so sub1 now BAKES.
+        // A Sub/Mul member may bake wherever a painting member of its own segment precedes it.
+        // The blend then composites onto in-quad pixels, so sub1 can bake.
         var h = new Harness();
         h.AddGroup("root", null);
         h.AddBandStatics("s", 3);
@@ -842,7 +842,7 @@ internal static class BandFlattenPlannerTests
             Check.That(!Contains(r.CarrierIds, "intents"), "the benched carrier no longer scaffolds anything");
         }
 
-        // Round 3: the benched subtree is a LIVE-SUBTREE ROOT — ONE LiveZ slot on the root re-levels the whole
+        // The benched subtree is a live-subtree root. One LiveZ slot on the root re-levels the whole
         // group coherently (children stay relative); descendants are projected out of the guard identity.
         Check.That(LiveZOf(after, "intents") is int, "the benched root gets the single re-level slot");
         Check.That(LiveZOf(after, "i0") is null && LiveZOf(after, "i1") is null,

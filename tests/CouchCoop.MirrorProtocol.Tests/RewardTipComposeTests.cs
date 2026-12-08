@@ -108,7 +108,7 @@ internal static class RewardTipComposeTests
     }
 
     // No stamps in scope (outside every view-scale screen — combat / trash tips) → the map is a no-op and the tip
-    // never moves. This is the non-regression invariant for wscrisp-hovertip / r4fix-trash-tip.
+    // never moves.
     private static void NoStampsIsNoOp()
     {
         var state = MirrorState.Create();

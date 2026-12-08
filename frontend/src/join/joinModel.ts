@@ -343,7 +343,7 @@ export function isStandaloneEnv(env: IosInstallHintEnv): boolean {
   );
 }
 
-// ---- WS1: the guided Add-to-Home-Screen overlay -------------------------------------------------------------
+// ---- The guided Add-to-Home-Screen overlay ------------------------------------------------------------------
 //
 // The one-line grey hint this replaces sat under the seat picker and was, by the user's own report, never read.
 // The overlay instead fires on the SEAT TAP: at that moment the payoff is concrete ("this is the screen you are
@@ -510,7 +510,7 @@ export function computeGenieTransform(card: GenieRect, target: GenieRect): Genie
   };
 }
 
-// ---- WS4: browser advisory ----------------------------------------------------------------------------------
+// ---- Browser advisory ---------------------------------------------------------------------------------------
 
 /**
  * Samsung Internet mis-renders some in-game text (2026-08 user report on a real device). UA-based and injectable

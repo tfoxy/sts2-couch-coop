@@ -2,7 +2,7 @@ using CouchCoop.MirrorProtocol.SceneModel;
 
 namespace CouchCoop.MirrorProtocol.Tests;
 
-// Unit tests for the Track-C card-layer planner (pure eligibility + paint-order occlusion math). Covers: single-card
+// Unit tests for the card-layer planner (pure eligibility + paint-order occlusion math). Covers: single-card
 // promotion (members / live-effect split / union AABB over a 0×0 root), fanned-group ordered promotion, occlusion
 // (later non-card painter / later in-stage card / later text demote; the leftward cascade; z-agnostic block;
 // unknown-bounds suffix bail), the eligibility rejects (ancestor clip/effect, member z-index, invisible chain, echo
@@ -27,7 +27,7 @@ internal static class CardLayerPlannerTests
         AgnosticPainterBlocks();
         UnknownBoundsSuffixBail();
 
-        // WS-crisp2 (hole-aware textured occluders — the deck-dialog BorderGradient scrim)
+        // Hole-aware textured occluders, including the deck-dialog BorderGradient scrim.
         BlockerHoleClearsContainedCard();
         BlockerOpaqueBandOccludesCard();
         BlockerArtExtentTightensBox();
@@ -483,7 +483,7 @@ internal static class CardLayerPlannerTests
         Check.That(!Promoted(plan, "card"), "an order-agnostic (z-index) painter blocks the card even though it paints earlier in DFS");
     }
 
-    // ---- WS-crisp2: hole-aware textured occluders ---------------------------------------------------------------
+    // ---- Hole-aware textured occluders --------------------------------------------------------------------------
 
     // The deck-dialog `BorderGradient` shape: a later textured scrim covering the WHOLE grid, but painting only its
     // extreme rows (a transparent HOLE across the middle). A card whose cluster box sits ENTIRELY inside the hole is
@@ -495,7 +495,7 @@ internal static class CardLayerPlannerTests
         h.Card("card", "stage", 100, 400, 200, 300, out _, out _); // cluster AABB ≈ [86,400 314,714]
         h.AddPortrait("scrim", "stage", 0, 0, 1920, 1080); // later full-grid textured occluder
 
-        // control: no maps → the scrim's full layout box covers the card → occluded (pre-crisp2 behaviour).
+        // Control: without maps, the scrim's full layout box covers and occludes the card.
         Check.That(!Promoted(h.PlanArt(null, null), "card"), "control: no hole ⇒ the full scrim box occludes the card");
         Check.Equal(h.Planner.LastRejectHistogram.GetValueOrDefault(CardLayerPlanner.CardReject.Occluded), 1, "control: one Occluded");
 
@@ -543,8 +543,7 @@ internal static class CardLayerPlannerTests
         Check.That(Promoted(h.PlanArt(art, null), "card"), "a card outside the tightened drawn-art box promotes");
     }
 
-    // Fail-closed: an occluder with NO art-info entry keeps its full layout-rect box AND no hole exemption, exactly the
-    // pre-crisp2 behaviour (a missing measurement is never LESS safe).
+    // Fail closed when art measurements are missing. The occluder keeps its full layout box with no hole exemption.
     private static void NoArtInfoLeavesFullBoxOccluding()
     {
         var h = new Harness();
@@ -868,8 +867,8 @@ internal static class CardLayerPlannerTests
                 useSpreadWidth ? WidthOf : null);
         }
 
-        // WS-crisp2: plan with the textured-occluder drawn-art extents + transparent HOLES the controller feeds the
-        // planner (null ⇒ the pre-crisp2 full-layout-rect blocker boxes with no hole exemption).
+        // Plan with the textured occluder's drawn-art extents and transparent holes from the controller.
+        // Null uses the full layout box with no hole exemption.
         public CardLayerPlan PlanArt(Dictionary<string, DesignAabb>? art, Dictionary<string, DesignAabb>? holes)
         {
             Transforms.Update(State);

@@ -26,7 +26,7 @@ internal static class FlameMathTests
         PhaseIsStableInRange();
         PhaseMatchesWebTwinValues();
         PhaseSharedByParentDesyncedAcrossFlames();
-        // WS-flameperf: the fold matrix (== the old draw matrix) + the reduced-rate ticker gate.
+        // Fold matrix parity with the old draw matrix and the reduced-rate ticker gate.
         FlameMatrixIsIdentityAtRest();
         FlameMatrixKeepsBottomCenterPivotFixed();
         FlameMatrixMatchesTheDrawBasisAndOrigin();
@@ -96,7 +96,7 @@ internal static class FlameMathTests
         Check.That(a != c, "different flame roots desync");
     }
 
-    // ---- WS-flameperf: the fold matrix (byte-identical to the removed draw-time DrawSetTransformMatrix) ------------
+    // ---- Fold matrix parity with the removed draw-time DrawSetTransformMatrix -----------------------------------
     // FlameMatrix is the pure reference for M = T(c)·L·T(−c); the native FoldCosmetic path (MirrorNodeView.
     // FlameAboutPivot) recomputes the SAME expression in float, so pinning the reference pins the fold ⇔ draw equality.
 
@@ -148,7 +148,7 @@ internal static class FlameMathTests
         Check.Close(k.Oy, PivotY * (1.0 - System.Math.Cos(sk)), "skew Oy = cy·(1−cos)", 1e-12);
     }
 
-    // ---- WS-flameperf: reduced-rate flame ticker accumulator -------------------------------------------------------
+    // ---- Reduced-rate flame ticker accumulator -------------------------------------------------------------------
 
     // Sub-interval frames don't fire; crossing the interval fires AND resets (drops the backlog — one tick per
     // interval, no catch-up burst after a big delta / frame hitch).

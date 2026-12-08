@@ -17,7 +17,7 @@
 //   * HOW THE SCENE FACTS ARE OBTAINED. The DOM backend maintains its sets incrementally during its element walk;
 //     a canvas build has no incremental walk, so it scans (`scanRaiseIndex` below is that scan, and it is the
 //     default index for any backend without a walk to hang the sets off).
-//   * WHERE A HOLDER IS HEADED (`holderLocalY`). ┌── H10 GUARD ──────────────────────────────────────────────────┐
+//   * WHERE A HOLDER IS HEADED (`holderLocalY`).
 //     The DOM's version prefers a tween ENDPOINT while a pin or a pending pin-catch-up is in force; the canvas's
 //     takes an endpoint only while the tween is genuinely live, and the two stay a port (see that module's own
 //     header) rather than being folded together here.
@@ -29,7 +29,7 @@
 //     pose" can both be true. The canvas had the same seam in its own channel — a lift ramped from the retained
 //     offset onto a pose that had already stepped — and it is closed the same way, at its own arm
 //     (`interactionRuntime.noteTransformArmPose`), NOT by changing what this ramp answers. Both arms are measured
-//     across a focus change in `handLiftPhase.spec.ts`. └──────────────────────────────────────────────────────┘
+//     across a focus change in `handLiftPhase.spec.ts`.
 //   * HOW THE ANSWER IS APPLIED. The DOM writes the individual CSS `translate` property, which composes with the
 //     baked matrix and moves the element's subtree for free; the canvas writes a COSMETIC OFFSET inherited by the
 //     subtree in its draw list. THE LAW BOTH IMPLEMENT: **a raise dy is expressed in the OWNER'S PARENT SPACE** —
@@ -109,7 +109,7 @@ export interface RaiseSceneIndex {
   choicePrompt: boolean;
   /**
    * The y this holder is currently HEADED FOR IN ITS CONTAINER, or null when it is not a raisable fan card at all.
-   * The ONE number the focus ramp is a function of — and a backend port, see the H10 guard in the header.
+   * The focus ramp uses this value. Each backend supplies it using its own definition of a live endpoint.
    */
   holderLocalY(id: string): number | null;
 }

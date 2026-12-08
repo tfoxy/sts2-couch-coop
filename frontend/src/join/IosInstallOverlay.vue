@@ -14,7 +14,7 @@ import {
 } from "@/join/joinModel";
 import { safeLocalStorage } from "@/safeStorage";
 
-// WS1 — the guided "Add to Home Screen" overlay, iPhone/iPad only.
+// The guided "Add to Home Screen" overlay, iPhone/iPad only.
 //
 // iOS Safari has NO element Fullscreen API, so the home-screen web app is the ONLY chromeless route there — and
 // it needs no HTTPS, which is why this works at all on the mod's plain-HTTP LAN origin. What it replaces was a
