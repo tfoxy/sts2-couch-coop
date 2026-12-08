@@ -520,18 +520,21 @@ describe("hidden-subtree memo", () => {
     expect(memo.stats.replayedNodes).toBe(0);
   });
 
-  it("sits out a widened stage without the spread switch, and the hidden-walk diagnostic, keeping its entries", () => {
+  it("sits out the hidden-walk diagnostic, which counts hidden hit candidates", () => {
     const { state, memo, builders, options } = setup();
     buildAll(builders, state, options);
-    buildAll(builders, state, { ...options, spreadFactor: 1.3125 });
-    buildAll(builders, state, { ...options, hiddenWalkDiagnostic: () => {} });
-    expect(memo.stats.bypassedBuilds).toBe(2);
+    const [diagnosed] = buildAll(builders, state, {
+      ...options,
+      hiddenWalkDiagnostic: (summary) => expect(summary.hitCandidates).toBe(9)
+    });
+    expect(diagnosed.build.hitEntries.map((entry) => entry.nodeId)).toEqual(["root", "panel", "tail"]);
+    expect(memo.stats.bypassedBuilds).toBe(1);
     buildAll(builders, state, options);
     expect(memo.stats.hits).toBe(2);
   });
 
   // The spread variant adds anchors, H/V boxes, owner floaters, remote followers and box-less groups to the nodes,
-  // and moves the stage between three factors (stretch off included) with the spread-aware memo on.
+  // and moves the stage between three factors (stretch off included).
   it.each([false, true])("stays exact through a randomized delta and option sequence (spread: %s)", (spread) => {
     let seed = 0x5eed1;
     const rand = (): number => {
@@ -612,7 +615,7 @@ describe("hidden-subtree memo", () => {
     const inPlace: number[] = [1, 0, 0, 1, 0, 0];
     let spreadFactor = WIDE;
     const spreadOptions = (): BuildDrawListOptions =>
-      spread ? { spreadFactor, spreadRegistry: OWN_REGISTRY, hiddenSubtreeMemoSpread: true } : {};
+      spread ? { spreadFactor, spreadRegistry: OWN_REGISTRY } : {};
     let options: BuildDrawListOptions = { viewScaleEnv, ...spreadOptions() };
 
     for (let step = 0; step < 400; step++) {
@@ -832,7 +835,7 @@ describe("hidden-subtree memo on a widened stage", () => {
     const builders = [mkBuilder(null), mkBuilder(memo), mkBuilder(createHiddenSubtreeMemo(), { reuse: true }),
       mkBuilder(verifyMemo, { verify: true })];
     const options: BuildDrawListOptions = { viewScaleEnv: viewScaleEnvFor(state), spreadFactor: WIDE,
-      spreadRegistry: OWN_REGISTRY, hiddenSubtreeMemoSpread: true };
+      spreadRegistry: OWN_REGISTRY };
     return { state, memo, verifyMemo, builders, options };
   };
 

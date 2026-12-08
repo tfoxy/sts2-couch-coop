@@ -265,7 +265,6 @@ export function createStageMirrorRenderer(
   let hiddenWalkOverflow = false;
   const rustExecutionPhaseMode = attributionQuery.get("rustExecutionPhases") === "1";
   requireSingleProfileMode(!!profile, rustExecutionPhaseMode);
-  const rustSkipHiddenHitCandidates = attributionQuery.get("rustSkipHiddenHitCandidates") === "1";
   const hiddenMemo = createHiddenSubtreeMemo({ captures: true });
   const rustStaticAdmissionPhaseMode = attributionQuery.get("rustStaticAdmissionPhase") === "1";
   // A view waiting for startup/resources still owns a completion, even before an async submission exists.
@@ -998,8 +997,7 @@ export function createStageMirrorRenderer(
       spreadAudit: visual.spreadAudit,
       profilePhase: profileIdentity ? (phase, run) => profile!.span(profileIdentity, `couch.draw-${phase}`, run) : undefined,
       structureReuse: true, hitMemo, skipRoots,
-      skipHiddenHitCandidates: rustSkipHiddenHitCandidates,
-      hiddenSubtreeMemo: hiddenMemo, hiddenSubtreeMemoVerify: fastVerify, hiddenSubtreeMemoSpread: true,
+      hiddenSubtreeMemo: hiddenMemo, hiddenSubtreeMemoVerify: fastVerify,
       // The wire-span refusal (`translatedSpan`) reads them in every configuration.
       trackViewScaleCandidates: true,
       hiddenWalkDiagnostic: hiddenWalkMode ? (summary) => {
@@ -2550,7 +2548,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     let shadowSpread: Map<string, number> | null = null;
     try {
       reference = buildDrawList(current, shadow, { scratch: createPaintScratch(), skipRoots,
-        skipHiddenHitCandidates: rustSkipHiddenHitCandidates, handRaiseChrome: handRaiseChrome ? handRaiseChromePainter : null,
+        handRaiseChrome: handRaiseChrome ? handRaiseChromePainter : null,
         textureSize: (url) => executor?.textureSize(url) ?? null, spreadFactor: visual.spreadFactor,
         spreadRegistry: visual.spreadRegistry, spreadDxOut: spreadDxByNode, spreadFieldModeOut: spreadFieldModeByNode,
         transformOverrides: inputs.overrides.size ? inputs.overrides : null, alphaOverrides: inputs.alphas.size ? inputs.alphas : null,
@@ -2945,7 +2943,6 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
       rustIdleScheduler: scheduler.idleStats(),
       ...(hiddenWalkMode ? { rustHiddenWalk: { rows: hiddenWalkRows.slice(), overflow: hiddenWalkOverflow } } : {}),
       ageMs: performance.now() - createdAt, buildEpoch, commands: list.count,
-      rustSkipHiddenHitCandidates,
       rustStaticAdmissionPhase: rustStaticAdmissionPhaseMode, rustFastVerify: fastVerify,
       rustTextPrepCache: { textPrep: textPrepCache?.stats() ?? null, fontCheck: fontCheckCache?.stats() ?? null },
       rustTextEvict: { evictions: executor?.rustTextEvictions ?? 0, resources: executor?.rustTextCacheResources ?? 0 },

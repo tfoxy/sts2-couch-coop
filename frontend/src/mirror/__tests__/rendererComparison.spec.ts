@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  applyRendererComparisonConfig, comparisonUrl, normalizedComparisonConfig, readRendererComparisonConfig,
+  comparisonUrl, normalizedComparisonConfig, readRendererComparisonConfig,
   rendererBackendForPageLoad, remountViewerRenderer, applyViewerTextMethod,
   rendererComparisonConfig, rendererComparisonViewRevision, rendererRuntimeStatus, setRendererRuntimeStatus
 } from "@/mirror/rendererComparison";
@@ -113,29 +113,4 @@ describe("renderer comparison URL", () => {
       setRendererRuntimeStatus(status);
     }
   });
-
-  it("applies a mode in this document while preserving the exact seat URL", () => {
-    const before = { ...rendererComparisonConfig };
-    const revision = rendererComparisonViewRevision.value;
-    const replaceState = vi.fn();
-    const location = { href: "http://192.168.1.5:5178/?name=Ann%20Lee&quality=low#game" };
-    const next = { backend: "canvas" as const };
-    try {
-      applyRendererComparisonConfig(next, { location, history: { state: { keep: true }, replaceState } });
-      const url = new URL(replaceState.mock.calls[0][2] as string);
-      expect(url.searchParams.get("name")).toBe("Ann Lee");
-      expect(url.searchParams.get("quality")).toBe("low");
-      expect(url.hash).toBe("#game");
-      expect(readRendererComparisonConfig(url.search)).toEqual(next);
-      expect(rendererComparisonConfig).toEqual(next);
-      expect(rendererComparisonViewRevision.value).toBe(revision + 1);
-      expect(rendererRuntimeStatus.phase).toBe("initializing");
-      expect(rendererRuntimeStatus.requested).toEqual(next);
-      expect(replaceState.mock.calls[0][0]).toEqual({ keep: true });
-    } finally {
-      Object.assign(rendererComparisonConfig, before);
-      rendererComparisonViewRevision.value = revision;
-    }
-  });
-
 });

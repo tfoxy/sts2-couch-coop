@@ -113,15 +113,3 @@ export function comparisonUrl(href: string, config: RendererComparisonConfig): s
   url.searchParams.set("stage", value.backend);
   return url.toString();
 }
-
-/** Apply a manual comparison mode within this document. A page navigation
- * closes the host socket and destroys a lobby seat, even when `name` survives. */
-export function applyRendererComparisonConfig(config: RendererComparisonConfig,
-  env: { location: Pick<Location, "href">; history: Pick<History, "replaceState" | "state"> } = window): void {
-  const next = normalizedComparisonConfig(config);
-  env.history.replaceState(env.history.state ?? null, "", comparisonUrl(env.location.href, next));
-  Object.assign(rendererComparisonConfig, next);
-  setRendererRuntimeStatus({ requested: { ...next }, actualBackend: null, actualConfig: null,
-    phase: "initializing", reason: null });
-  rendererComparisonViewRevision.value++;
-}

@@ -846,8 +846,6 @@ export interface BuildDrawListOptions {
   scratch?: PaintScratch;
   /** Build hit entries (default true). Off is for a pure paint benchmark. */
   hitTest?: boolean;
-  /** Default-off Rust experiment: avoid the candidate predicate when the composed node is hidden. */
-  skipHiddenHitCandidates?: boolean;
   /**
    * Default-off exact memo of what outermost invisible/orphan subtrees publish (`hiddenSubtreeMemo.ts`). The same
    * memo must live across builds; absent walks every hidden subtree, as before.
@@ -855,11 +853,6 @@ export interface BuildDrawListOptions {
   hiddenSubtreeMemo?: HiddenSubtreeMemo | null;
   /** Walk memoized subtrees anyway and count where a replay would have differed. Costs the full walk. */
   hiddenSubtreeMemoVerify?: boolean;
-  /**
-   * Let the memo take part in a WIDENED build (`spreadFactor !== 1`, `rustHiddenMemoSpread`): recordings then carry
-   * the spread writes and the inherited spread context. Off: a widened build walks every hidden subtree, as before.
-   */
-  hiddenSubtreeMemoSpread?: boolean;
   /** Dev/test invariant assertions (default: `paintOrderAssertsOn()`). */
   assert?: boolean;
   /** Texture page sizes; defaults to `textureCache.naturalSize`. See `paintSpec`'s `EmitOptions`. */
@@ -1069,7 +1062,6 @@ export function buildDrawList(
   const hitMemo = options.hitMemo ?? null;
   hitMemo?.reset();
   const wantHits = options.hitTest !== false;
-  const skipHiddenHitCandidates = options.skipHiddenHitCandidates === true;
   const transformOverrides = options.transformOverrides ?? null;
   const renderWidthOverrides = options.renderWidthOverrides ?? null;
   const alphaOverrides = options.alphaOverrides ?? null;
@@ -1387,12 +1379,10 @@ export function buildDrawList(
 
   const emitOptions = { textureSize: options.textureSize };
 
-  // HIDDEN-SUBTREE MEMO — see `hiddenSubtreeMemo.ts`. Null unless a memo is supplied AND this build is one it can
-  // be exact for: no hidden-walk timing and no spread audit (each publishes per node under a hidden root in ways a
-  // recording does not carry), and no stage spread unless the spread-aware memo is switched on.
+  // The hidden-walk diagnostic and spread audit need per-node data under hidden roots that the memo doesn't record.
   const hiddenMemo = options.hiddenSubtreeMemo
     ? beginHiddenMemoBuild(options.hiddenSubtreeMemo, {
-        eligible: hiddenWalk === null && spreadAudit === null && (!spreading || options.hiddenSubtreeMemoSpread === true),
+        eligible: hiddenWalk === null && spreadAudit === null,
         verify: options.hiddenSubtreeMemoVerify === true,
         order,
         nodes,
@@ -2131,7 +2121,7 @@ export function buildDrawList(
       ranges.set(id, { start: paintStart, paintEnd });
     }
 
-    if (wantHits && (!skipHiddenHitCandidates || !hidden) && isHitSurfaceCandidate(node)) {
+    if (wantHits && isHitSurfaceCandidate(node)) {
       if (diagnosticHidden) hiddenWalk!.hitCandidates++;
       const entry = buildHitEntry({
         node,
