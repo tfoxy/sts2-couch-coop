@@ -580,8 +580,8 @@ function boolValue(raw: unknown): boolean | undefined {
 }
 
 // A saved quality choice. "auto" is a real value here (not an absent one), so a viewer who deliberately hands the
-// device back to auto-detection keeps that across reloads. The legacy tier spellings are accepted through the
-// same parser the URL uses, so a choice saved before the ladder was renamed still selects the same rung.
+// device back to auto-detection keeps that across reloads. Tier names go through the same parser the URL uses, so
+// an unknown or retired name is dropped and the default applies.
 function qualityChoiceValue(raw: unknown): QualityChoice | undefined {
   if (typeof raw !== "string") {
     return undefined;

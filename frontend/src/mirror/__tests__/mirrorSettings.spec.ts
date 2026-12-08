@@ -267,9 +267,10 @@ describe("createMirrorSettings — the quality row", () => {
     expect(build(quality(), "", fakeStorage({ quality: "auto" })).quality).toBe("auto");
   });
 
-  it("accepts a rung saved under its PRE-RENAME name (min/static/off)", () => {
-    expect(build(quality(), "", fakeStorage({ quality: "static" })).quality).toBe("very-low");
-    expect(build(quality(), "", fakeStorage({ quality: "off" })).quality).toBe("minimum");
+  it("drops a rung saved under a retired name (min/static/off) to the default", () => {
+    for (const retired of ["min", "static", "off"]) {
+      expect(build(quality(), "", fakeStorage({ quality: retired })).quality).toBe("auto");
+    }
   });
 
   it("drops a value this panel could never have produced", () => {
@@ -280,9 +281,10 @@ describe("createMirrorSettings — the quality row", () => {
 
   it("is seeded by `?quality=` for the session, so the row tells the truth about the tier in force", () => {
     // quality.ts resolved the page's tier from this same param; the row would otherwise claim `auto` while the
-    // page ran something else. Legacy spellings land on their renamed rung here too.
+    // page ran something else. A retired name is unknown here too: the saved choice or the default applies.
     expect(build(quality(), "?quality=low").quality).toBe("low");
-    expect(build(quality(), "?quality=off").quality).toBe("minimum");
+    expect(build(quality(), "?quality=off").quality).toBe("auto");
+    expect(build(quality(), "?quality=static", fakeStorage({ quality: "medium" })).quality).toBe("medium");
     // URL beats a saved rung (for the session) and never writes back — see the storage spec.
     expect(build(quality(), "?quality=high", fakeStorage({ quality: "minimum" })).quality).toBe("high");
   });

@@ -28,9 +28,8 @@
 //          for WebGL-unavailable / software-WebGL-on-mobile / `?debug`. HSV feColorMatrix unaffected.
 //
 // RENAMED (the ladder above used to be high/low/min/static/off, which is not a ladder and puts the word "off" in
-// front of a player as a quality level). `parseOverride` still accepts the three old spellings that map cleanly —
-// `min`→low, `static`→very-low, `off`→minimum — so older links and bench invocations keep meaning what they meant.
-// The one that cannot be aliased is `low`, which now names the rung below the one it used to.
+// front of a player as a quality level). The old spellings are not accepted: in a URL or saved settings they are
+// unknown values and fall back like any other.
 //
 // Tier comes from (in priority order): the `?debug` QA flag (always `minimum` — a headless/automated browser runs
 // WebGL on the CPU), an explicit `?quality=high|medium|low|very-low|minimum` query override, THIS VIEWER'S SAVED
@@ -319,22 +318,10 @@ export function shadersSeedOff(quality: RenderQuality): boolean {
   return quality.ios;
 }
 
-// The pre-rename spellings of three rungs, still accepted so a bookmarked QA link, a recorded bench cell or an
-// older round note keeps selecting the SAME configuration it used to. There is deliberately no entry for the old
-// `low`: that word is now the rung below the one it named, and an alias cannot say both things at once.
-const LEGACY_TIER_NAMES: Record<string, RenderQualityTier> = {
-  min: "low",
-  static: "very-low",
-  off: "minimum"
-};
-
-/** A tier name (or one of the legacy spellings above), or null for anything else. */
+/** A tier name, or null for anything else (an unknown or retired name falls back like any other bad value). */
 export function parseRenderQualityTier(raw: string | null | undefined): RenderQualityTier | null {
   const value = raw?.toLowerCase() ?? "";
-  if ((RENDER_QUALITY_TIERS as readonly string[]).includes(value)) {
-    return value as RenderQualityTier;
-  }
-  return LEGACY_TIER_NAMES[value] ?? null;
+  return (RENDER_QUALITY_TIERS as readonly string[]).includes(value) ? (value as RenderQualityTier) : null;
 }
 
 // Parse an explicit tier override. `?quality=high|medium|low|very-low|minimum`.

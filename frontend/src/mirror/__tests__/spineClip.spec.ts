@@ -340,7 +340,7 @@ describe("quality — spine clip fetch-or-flat gate", () => {
     return { search: "", gpu: UNKNOWN_GPU, ...overrides };
   }
 
-  it("enables clips on high/low, disables on min/static/off (protect weak-device wifi)", () => {
+  it("enables clips on high/medium, disables on low/very-low/minimum (protect weak-device wifi)", () => {
     expect(resolveRenderQuality(signals({ search: "?quality=high" })).spineClipsEnabled).toBe(true);
     expect(resolveRenderQuality(signals({ search: "?quality=medium" })).spineClipsEnabled).toBe(true);
     expect(resolveRenderQuality(signals({ search: "?quality=low" })).spineClipsEnabled).toBe(false);

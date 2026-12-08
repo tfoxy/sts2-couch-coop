@@ -262,7 +262,7 @@ describe("resolveRenderQuality — static tier", () => {
   });
 
   it("animated tiers are NOT static (shadersStatic false)", () => {
-    for (const tier of ["high", "low", "min"] as const) {
+    for (const tier of ["high", "medium", "low"] as const) {
       const q = resolveRenderQuality(signals({ search: `?quality=${tier}` }));
       expect(q.shadersStatic).toBe(false);
     }
@@ -337,8 +337,8 @@ describe("shadersHardOff / particlesHardOff", () => {
     expect(particlesHardOff(q)).toBe(true);
   });
 
-  it("is FALSE on every live tier — including `static`, whose particles the panel may turn on", () => {
-    for (const tier of ["high", "low", "min", "static"] as const) {
+  it("is FALSE on every live tier — including `very-low`, whose particles the panel may turn on", () => {
+    for (const tier of ["high", "medium", "low", "very-low"] as const) {
       const q = resolveRenderQuality(signals({ search: `?quality=${tier}` }));
       expect(shadersHardOff(q)).toBe(false);
       expect(particlesHardOff(q)).toBe(false);
@@ -492,9 +492,8 @@ describe("isAdaptiveEligible", () => {
   });
 });
 
-// THE LADDER RENAME (high/low/min/static/off → high/medium/low/very-low/minimum). Three old spellings map
-// cleanly onto rungs and are still accepted; `low` is the one that cannot be, because it now names the rung
-// below the one it used to.
+// THE LADDER RENAME (high/low/min/static/off → high/medium/low/very-low/minimum). The retired spellings are no
+// longer aliases: they are unknown values like any other, and fall back to the default tier.
 describe("parseRenderQualityTier", () => {
   it("accepts every current rung, case-insensitively", () => {
     for (const tier of RENDER_QUALITY_TIERS) {
@@ -503,18 +502,21 @@ describe("parseRenderQualityTier", () => {
     }
   });
 
-  it("maps the three legacy spellings onto the SAME configuration they used to select", () => {
-    expect(parseRenderQualityTier("min")).toBe("low");
-    expect(parseRenderQualityTier("static")).toBe("very-low");
-    expect(parseRenderQualityTier("off")).toBe("minimum");
+  it("treats a retired tier name in the URL like any unknown value", () => {
+    const fallback = resolveRenderQuality(signals({ gpu: STRONG_GPU }));
+    for (const retired of ["min", "static", "off"]) {
+      expect(parseRenderQualityTier(retired)).toBeNull();
+      const q = resolveRenderQuality(signals({ search: `?quality=${retired}`, gpu: STRONG_GPU }));
+      expect(q.source).toBe("default");
+      expect(q).toEqual(fallback);
+    }
   });
 
-  it("keeps a legacy link's behaviour identical, field for field", () => {
-    const legacy = resolveRenderQuality(signals({ search: "?quality=static" }));
-    const renamed = resolveRenderQuality(signals({ search: "?quality=very-low" }));
-    expect(legacy).toEqual(renamed);
-    expect(resolveRenderQuality(signals({ search: "?quality=off" })).tier).toBe("minimum");
-    expect(shadersHardOff(resolveRenderQuality(signals({ search: "?quality=off" })))).toBe(true);
+  it("treats a retired tier name in saved settings like any unknown value", () => {
+    const fallback = resolveRenderQuality(signals({ gpu: STRONG_GPU }));
+    for (const retired of ["min", "static", "off"]) {
+      expect(resolveRenderQuality(signals({ gpu: STRONG_GPU, storedQuality: retired }))).toEqual(fallback);
+    }
   });
 
   it("rejects anything else, so a junk param falls through to detection", () => {
@@ -553,8 +555,8 @@ describe("resolveRenderQuality — the viewer's saved quality", () => {
     }
   });
 
-  it("accepts a rung saved under its pre-rename name", () => {
-    expect(resolveRenderQuality(signals({ storedQuality: "static" })).tier).toBe("very-low");
+  it("ignores a rung saved under a retired name", () => {
+    expect(resolveRenderQuality(signals({ storedQuality: "static" })).source).not.toBe("stored");
   });
 });
 
