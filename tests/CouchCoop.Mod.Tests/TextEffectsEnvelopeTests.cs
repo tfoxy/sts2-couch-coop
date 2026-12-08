@@ -11,7 +11,7 @@ using CouchCoop.Mod.Session;
 //
 // WHAT THIS RUNNER CAN PROVE, and what it deliberately does not touch. Reading the preference reaches the game's
 // save system, which resolves through Godot — a NATIVE call that segfaults rather than throwing in this process
-// (see the note at the top of BrowserServerRouteTests.cs, and the engine latch it describes). So the assertion
+// (see the COUCHCOOP_CACHE_ROOT note in Program.cs, and the engine latch it describes). So the assertion
 // here is the DEGRADED path, which is also the one that protects every C# suite in this repo: with no engine
 // behind the process the read is skipped on the latch, the field is null, and null must OMIT rather than travel
 // as `false` — a `false` on the wire would tell every viewer of a Godot-less host to stop animating.

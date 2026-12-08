@@ -299,7 +299,7 @@ internal static class HeadlessParticleFinishNudgeTests
 
             // METADATA ONLY, deliberately: reading a StringName VALUE here would call
             // godotsharp_string_name_new_from_string on a linked-but-not-running GodotSharp and hard-SIGSEGV the
-            // whole runner (see the note at the top of BrowserServerRouteTests.cs). Asserting the field exists and
+            // whole runner (see the COUCHCOOP_CACHE_ROOT note in Program.cs). Asserting the field exists and
             // is a StringName is the strongest rename guard available without a live engine.
             var finished = type.GetNestedType("SignalName")?.GetField(
                 "Finished", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy);

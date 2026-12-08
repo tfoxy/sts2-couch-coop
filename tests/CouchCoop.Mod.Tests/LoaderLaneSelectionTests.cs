@@ -15,7 +15,7 @@ using CouchCoop.Mod.Runtime;
 //
 // Reachable as `dotnet run --project tests/CouchCoop.Mod.Tests -- lanes`. Registered under its own verb and
 // NOT only in the full sequence, which dies partway through on some machines (see the note above
-// HeadlessAudioMuteTargetsTests in BrowserServerRouteTests.cs); a suite reachable only from there is a suite
+// HeadlessAudioMuteTargetsTests in Program.cs); a suite reachable only from there is a suite
 // that has never run.
 internal static class LoaderLaneSelectionTests
 {

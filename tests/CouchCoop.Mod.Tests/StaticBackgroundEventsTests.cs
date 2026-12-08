@@ -489,7 +489,7 @@ internal static class StaticBackgroundEventsTests
         }
         finally
         {
-            TryDelete(root);
+            TestTempDirs.TryDelete(root);
         }
     }
 
@@ -511,7 +511,7 @@ internal static class StaticBackgroundEventsTests
         }
         finally
         {
-            TryDelete(root);
+            TestTempDirs.TryDelete(root);
         }
     }
 
@@ -534,7 +534,7 @@ internal static class StaticBackgroundEventsTests
         }
         finally
         {
-            TryDelete(root);
+            TestTempDirs.TryDelete(root);
         }
     }
 
@@ -644,20 +644,7 @@ internal static class StaticBackgroundEventsTests
 
     private static TestNode N(string? scene, params TestNode[] children) => new(scene, children);
 
-    private static string TempRoot()
-        => Path.Combine(Path.GetTempPath(), "couchcoop-static-bg-events-" + Guid.NewGuid().ToString("N"));
-
-    private static void TryDelete(string root)
-    {
-        try
-        {
-            Directory.Delete(root, recursive: true);
-        }
-        catch (IOException)
-        {
-            // Best-effort temp cleanup.
-        }
-    }
+    private static string TempRoot() => TestTempDirs.NewRoot("couchcoop-static-bg-events-");
 
     private static void Assert(bool condition, string because)
     {

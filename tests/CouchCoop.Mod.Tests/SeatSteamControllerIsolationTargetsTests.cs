@@ -7,7 +7,7 @@ using HarmonyLib;
 // shape the prefix assumes. A miss is not a crash: the patch logs and the seat carries on, with a controller
 // plugged into the host driving the seat through Steam Input again and nothing on screen to say why. Pure
 // metadata reflection over the same names the patch uses — NEVER construct a game type in this runner (see the
-// note above HeadlessAudioMuteTargetsTests in BrowserServerRouteTests.cs: exit 139, no managed stack).
+// note above HeadlessAudioMuteTargetsTests in Program.cs: exit 139, no managed stack).
 internal static class SeatSteamControllerIsolationTargetsTests
 {
     public static void Run()

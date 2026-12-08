@@ -345,7 +345,7 @@ internal static class StaticBackgroundProviderTests
         }
         finally
         {
-            TryDelete(root);
+            TestTempDirs.TryDelete(root);
         }
     }
 
@@ -367,7 +367,7 @@ internal static class StaticBackgroundProviderTests
         }
         finally
         {
-            TryDelete(root);
+            TestTempDirs.TryDelete(root);
         }
 
         // BOTH composed attempts fail ⇒ the literal scene key renders — still at 2520x1080 (the literal
@@ -395,12 +395,12 @@ internal static class StaticBackgroundProviderTests
             }
             finally
             {
-                TryDelete(failRoot);
+                TestTempDirs.TryDelete(failRoot);
             }
         }
         finally
         {
-            TryDelete(literalRoot);
+            TestTempDirs.TryDelete(literalRoot);
         }
     }
 
@@ -429,7 +429,7 @@ internal static class StaticBackgroundProviderTests
         }
         finally
         {
-            TryDelete(root);
+            TestTempDirs.TryDelete(root);
         }
     }
 
@@ -455,7 +455,7 @@ internal static class StaticBackgroundProviderTests
         }
         finally
         {
-            TryDelete(root);
+            TestTempDirs.TryDelete(root);
         }
     }
 
@@ -480,7 +480,7 @@ internal static class StaticBackgroundProviderTests
         }
         finally
         {
-            TryDelete(root);
+            TestTempDirs.TryDelete(root);
         }
     }
 
@@ -538,20 +538,7 @@ internal static class StaticBackgroundProviderTests
         }
     }
 
-    private static string TempRoot()
-        => Path.Combine(Path.GetTempPath(), "couchcoop-static-bg-" + Guid.NewGuid().ToString("N"));
-
-    private static void TryDelete(string root)
-    {
-        try
-        {
-            Directory.Delete(root, recursive: true);
-        }
-        catch (IOException)
-        {
-            // Best-effort temp cleanup (DirectoryNotFoundException derives from IOException too).
-        }
-    }
+    private static string TempRoot() => TestTempDirs.NewRoot("couchcoop-static-bg-");
 
     private static void Assert(bool condition, string because)
     {

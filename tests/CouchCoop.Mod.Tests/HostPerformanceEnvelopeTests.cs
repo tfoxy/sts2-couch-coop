@@ -19,7 +19,7 @@ using CouchCoop.MirrorProtocol.Envelopes;
 //      now honoured on ANY instance rather than a headless one only).
 //
 // Deliberately NOT exercised here: SetFreeze*/Install. Both reach Godot (Engine.GetMainLoop / Callable) which is a
-// NATIVE call that segfaults in this runner (see the note at the top of BrowserServerRouteTests.cs) — the rule they
+// NATIVE call that segfaults in this runner (see the COUCHCOOP_CACHE_ROOT note in Program.cs) — the rule they
 // branch on is the pure ComputeEffectiveFreezes below, and the live behaviour is verified in a real game session.
 internal static class HostPerformanceEnvelopeTests
 {

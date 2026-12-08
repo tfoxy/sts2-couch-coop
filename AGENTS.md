@@ -49,8 +49,8 @@ them are counter-intuitive:
   frontend gate is `npx vue-tsc --noEmit && npx vitest run`.
 - **`dotnet test` is a silent no-op** on the C# suites: they are custom `Exe` runners.
   - `CouchCoop.MirrorProtocol.Tests` dispatches in `Program.cs`.
-  - `CouchCoop.Mod.Tests` has no `Program.cs`. Its top-level statements live in `BrowserServerRouteTests.cs` as
-    `if (args is ["<group>", ..])` branches.
+  - `CouchCoop.Mod.Tests` dispatches in its `Program.cs` too, as `if (args is ["<group>", ..])` branches. With no
+    group it runs every suite, carries on past a failing one, and exits 1 with the failed suites listed.
   - Run a group with `dotnet run --project tests/CouchCoop.Mod.Tests -- <group>` (and
     `dotnet run --project tests/CouchCoop.MirrorProtocol.Tests`).
 - **Heavy scripts may queue** through `scripts/heavy.sh`. Exit 75 is a queue timeout, not a failure: retry.

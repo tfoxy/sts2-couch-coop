@@ -11,7 +11,7 @@ using CouchCoop.Mod.HostUi;
 // WHAT THIS SUITE CAN AND CANNOT SEE. CouchCoopTextureButton derives from the game's NButton, and
 // constructing one needs a live Godot engine, which this suite deliberately does not have — GodotSharp is
 // linked for metadata reflection only, and a native call through it is an uncatchable SIGSEGV (see the
-// COUCHCOOP_CACHE_ROOT comment in BrowserServerRouteTests). So the button is split: a thin Godot-shaped
+// COUCHCOOP_CACHE_ROOT note in Program.cs). So the button is split: a thin Godot-shaped
 // half that classifies the InputEvent, and CouchCoopButtonActivation, which holds the gate and the
 // press/release choice in ordinary C#. THIS SUITE COVERS THE SECOND HALF ONLY. The classifier — that a
 // left mouse button maps to MousePress/MouseRelease and that `IsActionPressed(MegaInput.select)` maps to
