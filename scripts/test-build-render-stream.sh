@@ -3,6 +3,9 @@
 # render-capture/ by rename. Synthetic: a throwaway copy of the script beside stub build scripts that count their
 # runs, against a throwaway godot-scene-web git repo with the paths the stamps read. No cargo, no cmake, no game.
 set -euo pipefail
+# The copy under test inherits the caller's environment. An operator's capture output dir, calibration
+# source or skip switch would aim the stub builds at a real capture build or skip what is being tested.
+unset COUCHCOOP_RENDER_CAPTURE_OUT COUCHCOOP_RENDER_CAPTURE_CALIBRATION_SOURCE COUCHCOOP_SKIP_RENDER_STREAM
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/renderer-source-roots.sh

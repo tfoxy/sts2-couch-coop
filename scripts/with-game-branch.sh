@@ -91,17 +91,26 @@ yaml_value() { # yaml_value <file> <key>
 
 # `toolchain.dir` cannot go through yaml_value: a bare `dir` key is far too generic to match at any
 # indentation, and getting it wrong here points a decompile corpus somewhere expensive. This one
-# reads a key from inside ONE top-level block, and stops at the next top-level key.
+# reads a key that is a DIRECT child of ONE top-level block (the indentation of the block's first
+# child), so a same-named key nested deeper, such as game.launchEnv.userDir, is not read. A YAML null
+# (`null`, `Null`, `NULL`, `~`) or an empty value reads as unset.
 yaml_block_value() { # yaml_block_value <file> <block> <key>
   [ -f "$1" ] || return 0
   awk -v block="$2" -v key="$3" '
-    /^[^[:space:]#]/ { inblock = ($0 ~ "^" block "[[:space:]]*:") ; next }
-    inblock && $0 ~ "^[[:space:]]+" key "[[:space:]]*:" {
-      sub("^[[:space:]]+" key "[[:space:]]*:[[:space:]]*", "")
-      sub(/[[:space:]]*#.*$/, "")
-      gsub(/^["'"'"']|["'"'"']$/, "")
-      sub(/[[:space:]]+$/, "")
-      print; exit
+    /^[^[:space:]#]/ { inblock = ($0 ~ "^" block "[[:space:]]*:"); indent = ""; next }
+    !inblock || /^[[:space:]]*(#.*)?$/ { next }
+    {
+      match($0, /^[[:space:]]+/); lead = substr($0, 1, RLENGTH)
+      if (indent == "") indent = lead
+      if (lead != indent) next
+      rest = substr($0, RLENGTH + 1)
+      if (rest !~ "^" key "[[:space:]]*:") next
+      sub("^" key "[[:space:]]*:[[:space:]]*", "", rest)
+      sub(/[[:space:]]*#.*$/, "", rest)
+      sub(/[[:space:]]+$/, "", rest)
+      if (rest ~ /^(null|Null|NULL|~)$/) rest = ""
+      gsub(/^["'"'"']|["'"'"']$/, "", rest)
+      print rest; exit
     }
   ' "$1"
 }
@@ -606,10 +615,16 @@ cmd_run() {
   # A named instance gives the game its own bridge socket and its own Godot user dir (sts2 passes
   # --user-dir), so two branches never share save state or the asset cache. NOT XDG_DATA_HOME --
   # that redirects far more than the game's user dir. Stable keeps the unnamed default instance.
-  local instance_line="(default -- stable)"
+  # A branch whose config declares its own game.userDir already has a profile of its own, and a
+  # named instance would replace that userDir with the instance's, so it gets no instance either.
+  local instance_line="(default -- stable)" own_user_dir
+  own_user_dir="$(yaml_block_value "$local_config" game userDir)" \
+    || die "could not read game.userDir from $local_config (the block reader needs awk)."
   if ! is_stable "$branch"; then
     if [ -n "${SPIRECTL_INSTANCE:-}" ]; then
       instance_line="$SPIRECTL_INSTANCE  (kept from the environment)"
+    elif [ -n "$own_user_dir" ]; then
+      instance_line="(default -- the branch sets game.userDir $own_user_dir)"
     else
       export SPIRECTL_INSTANCE="$branch"
       instance_line="$branch"

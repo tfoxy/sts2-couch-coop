@@ -29,6 +29,9 @@ other's outputs. Use separate checkouts to get parallelism.
 
 The `-beta` suffix on a package version is NuGet prerelease, not a Steam branch.
 The public-beta lane now serves Steam stable.
+
+The spirectl checkout defaults to ../spirectl; set CouchCoopSpirectlRoot to use another one
+(a spirectl worktree, say). It must be at the commit release-dependencies.json pins.
 EOF
 }
 
@@ -84,11 +87,17 @@ command -v ilspycmd >/dev/null || {
   exit 1
 }
 
-spirectl_root="$(cd "$repo_root/../spirectl" && pwd)"
+# CouchCoopSpirectlRoot is the same knob Directory.Build.props and scripts/stamp-local-mod.sh read.
+# It is exported resolved, so the builds below compile against the checkout the pin check inspected.
+spirectl_root="$(cd -- "${CouchCoopSpirectlRoot:-$repo_root/../spirectl}" >/dev/null && pwd)" || {
+  echo "no spirectl checkout at ${CouchCoopSpirectlRoot:-$repo_root/../spirectl}" >&2
+  exit 1
+}
+export CouchCoopSpirectlRoot="$spirectl_root"
 expected_spirectl="$(jq -er '.dependencies.spirectl.commit' "$repo_root/release-dependencies.json")"
 actual_spirectl="$(git -C "$spirectl_root" rev-parse HEAD)"
 [[ "$actual_spirectl" == "$expected_spirectl" ]] || {
-  echo "../spirectl is not at the revision pinned by release-dependencies.json" >&2
+  echo "$spirectl_root is not at the revision pinned by release-dependencies.json" >&2
   exit 1
 }
 

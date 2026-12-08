@@ -18,6 +18,9 @@
 
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+# with-game-branch.sh exports COUCHCOOP_LOCAL_MOD_DIR, and the wrapper keeps an inherited value, so a
+# run under the wrapper would mask the scratch-mods assertion below. Each case that needs it sets it.
+unset COUCHCOOP_LOCAL_MOD_DIR
 REPO="$PWD"
 SCRIPT_SRC="$REPO/scripts/with-game-branch.sh"
 
@@ -37,6 +40,16 @@ no() { # no <desc> <cmd…>  -- the command must FAIL
   else pass=$((pass+1)); fi
 }
 die() { printf 'setup failed: %s\n' "$1" >&2; exit 1; }
+
+# The real registry entry this test must never touch, fingerprinted before anything runs.
+registry_state() { # registry_state <path>
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    find "$1" -printf '%p %y %s %T@ %l\n' | LC_ALL=C sort
+  else
+    echo absent
+  fi
+}
+REAL_BETA_BEFORE="$(registry_state "$REPO/.sts2/branches/beta")"
 
 TMP="$(mktemp -d)" || die "mktemp"
 trap 'rm -rf "$TMP"' EXIT
@@ -295,6 +308,42 @@ ok "an explicit COUCHCOOP_LOCAL_MOD_DIR is kept" \
   bash -c 'COUCHCOOP_LOCAL_MOD_DIR="$2/explicit" bash "$1" beta -- env 2>/dev/null | grep -qxF "COUCHCOOP_LOCAL_MOD_DIR=$2/explicit"' \
   _ "$WBR" "$SCRATCH"
 
+echo "== a branch with its own game.userDir keeps its profile =="
+# A named instance replaces game.userDir with the instance's own user dir, so a branch that
+# declares one must not get SPIRECTL_INSTANCE, or it silently loses that profile.
+OWNUD="$TREPO/.sts2/branches/ownud"
+mkdir -p "$OWNUD"
+printf 'game:\n  path: "%s"\n  assembliesDir: "%s/data_sts2_fake_x86_64"\n  userDir: "%s/ownud-profile"\ntoolchain:\n  dir: "%s/.sts2/toolchain-ownud"\n' \
+  "$BETA" "$BETA" "$TMP" "$TREPO" > "$OWNUD/sts2.local.yaml"
+run ownud -- env > "$TMP/ownud-env.txt" 2> "$TMP/ownud.err"
+eq "a branch with game.userDir runs" 0 "$?"
+ok "…and does NOT set SPIRECTL_INSTANCE" bash -c '! grep -q "^SPIRECTL_INSTANCE=" "$1"' _ "$TMP/ownud-env.txt"
+ok "…and the banner names its userDir" grep -qF "the branch sets game.userDir $TMP/ownud-profile" "$TMP/ownud.err"
+ok "…while an explicit SPIRECTL_INSTANCE is still kept" \
+  bash -c 'SPIRECTL_INSTANCE=mine bash "$1" ownud -- env 2>/dev/null | grep -qxF "SPIRECTL_INSTANCE=mine"' _ "$WBR"
+# A userDir key outside the game block is not the branch declaring a profile.
+DECOYUD="$TREPO/.sts2/branches/decoyud"
+mkdir -p "$DECOYUD"
+printf 'game:\n  path: "%s"\n  assembliesDir: "%s/data_sts2_fake_x86_64"\nproject:\n  userDir: /decoy\ntoolchain:\n  dir: "%s/.sts2/toolchain-decoyud"\n' \
+  "$BETA" "$BETA" "$TREPO" > "$DECOYUD/sts2.local.yaml"
+ok "a userDir outside the game block still gets the instance" \
+  bash -c 'run() { env -u SPIRECTL_INSTANCE bash "$1" "${@:2}"; }; run "$1" decoyud -- env 2>/dev/null | grep -qxF "SPIRECTL_INSTANCE=decoyud"' _ "$WBR"
+# A YAML null is no userDir at all, and neither is a userDir nested under another game.* key.
+for ud in null Null NULL '~'; do
+  NULLUD="$TREPO/.sts2/branches/nullud"
+  mkdir -p "$NULLUD"
+  printf 'game:\n  path: "%s"\n  assembliesDir: "%s/data_sts2_fake_x86_64"\n  userDir: %s\ntoolchain:\n  dir: "%s/.sts2/toolchain-nullud"\n' \
+    "$BETA" "$BETA" "$ud" "$TREPO" > "$NULLUD/sts2.local.yaml"
+  ok "game.userDir: $ud still gets the instance" \
+    bash -c 'run() { env -u SPIRECTL_INSTANCE bash "$1" "${@:2}"; }; run "$1" nullud -- env 2>/dev/null | grep -qxF "SPIRECTL_INSTANCE=nullud"' _ "$WBR"
+done
+NESTUD="$TREPO/.sts2/branches/nestud"
+mkdir -p "$NESTUD"
+printf 'game:\n  path: "%s"\n  assembliesDir: "%s/data_sts2_fake_x86_64"\n  launchEnv:\n    userDir: /decoy\ntoolchain:\n  dir: "%s/.sts2/toolchain-nestud"\n' \
+  "$BETA" "$BETA" "$TREPO" > "$NESTUD/sts2.local.yaml"
+ok "a userDir nested under game.launchEnv still gets the instance" \
+  bash -c 'run() { env -u SPIRECTL_INSTANCE bash "$1" "${@:2}"; }; run "$1" nestud -- env 2>/dev/null | grep -qxF "SPIRECTL_INSTANCE=nestud"' _ "$WBR"
+
 echo "== an unregistered branch fails with the setup command =="
 UNREG="$TMP/unreg.log"
 run nosuchbranch -- env > "$TMP/unreg.out" 2> "$UNREG"
@@ -416,7 +465,7 @@ echo "== no sts2 CLI: the sed fallback =="
 # The shipped mod must never require the CLI, and neither must this. PATH here has no sts2.
 BAREPATH="$TMP/bin"
 mkdir -p "$BAREPATH"
-for t in bash sh sed grep head env cmp cp mkdir ln printf basename dirname chmod rm true touch tr; do
+for t in bash sh sed awk grep head env cmp cp mkdir ln printf basename dirname chmod rm true touch tr; do
   p="$(command -v "$t" 2>/dev/null)" && ln -sf "$p" "$BAREPATH/$t"
 done
 NOCLI="$TMP/nocli.txt"
@@ -443,10 +492,12 @@ echo "== Directory.Build.props follows CouchCoopLocalConfigPath from the environ
 # That claim is load-bearing, so it is pinned here against the REAL Directory.Build.props.
 if command -v dotnet >/dev/null 2>&1; then
   PROJ="$REPO/src/CouchCoop.Mod.Contracts/CouchCoop.Mod.Contracts.csproj"
-  got="$(env COUCHCOOP_GAME_MODS_DIR="$SCRATCH" CouchCoopLocalConfigPath="$BETA_CFG/sts2.local.yaml" \
+  got="$(env -u STS2_ASSEMBLIES_DIR -u Sts2AssembliesDir \
+    COUCHCOOP_GAME_MODS_DIR="$SCRATCH" CouchCoopLocalConfigPath="$BETA_CFG/sts2.local.yaml" \
     dotnet msbuild "$PROJ" -getProperty:Sts2AssembliesDir 2>/dev/null | tr -d '\r' | tail -n 1)"
   eq "Sts2AssembliesDir follows the env var" "$BETA/data_sts2_fake_x86_64" "$got"
-  base="$(env COUCHCOOP_GAME_MODS_DIR="$SCRATCH" \
+  base="$(env -u STS2_ASSEMBLIES_DIR -u Sts2AssembliesDir -u CouchCoopLocalConfigPath \
+    COUCHCOOP_GAME_MODS_DIR="$SCRATCH" \
     dotnet msbuild "$PROJ" -getProperty:Sts2AssembliesDir 2>/dev/null | tr -d '\r' | tail -n 1)"
   ok "…and does not without it" bash -c '[ "$1" != "$2" ]' _ "$base" "$BETA/data_sts2_fake_x86_64"
 else
@@ -454,8 +505,8 @@ else
 fi
 
 echo "== the real registry was not touched =="
-ok "no branch was written into this checkout's .sts2/branches" \
-  bash -c '! test -e "$1/.sts2/branches/beta"' _ "$REPO"
+# Compared with the state before the run, so a checkout that has registered `beta` for real passes too.
+eq "this checkout's .sts2/branches/beta is unchanged" "$REAL_BETA_BEFORE" "$(registry_state "$REPO/.sts2/branches/beta")"
 
 echo
 if [ "$fail" -eq 0 ]; then

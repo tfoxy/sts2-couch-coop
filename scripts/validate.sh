@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[ -n "${RIG_EXEC_HELD:-}${STS2_HEAVY_REENTRY:-}" ] || STS2_HEAVY_REENTRY=1 exec "$(dirname "${BASH_SOURCE[0]}")/heavy.sh" validate -- bash "$0" "$@"
-unset STS2_HEAVY_REENTRY
+
+usage() {
+  echo "usage: scripts/validate.sh [--json] [LEG...] | --list" >&2
+  echo "  no LEG runs every leg; --list prints the leg names" >&2
+}
 
 json=false
-if [[ "${1:-}" == "--json" ]]; then
-  json=true
-elif [[ $# -gt 0 ]]; then
-  echo "usage: scripts/validate.sh [--json]" >&2
-  exit 2
-fi
+list=false
+selected=()
+for arg in "$@"; do
+  case "$arg" in
+    --json) json=true ;;
+    --list) list=true ;;
+    -h|--help) usage; exit 0 ;;
+    -*) usage; exit 2 ;;
+    *) selected+=("$arg") ;;
+  esac
+done
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-tmp_dir="$(mktemp -d)"
-trap 'rm -rf "$tmp_dir"' EXIT
 
 json_escape() {
   local value="$1"
@@ -48,7 +54,39 @@ checks=(
   "validate-forbidden-patterns|scripts/validate-forbidden-patterns.sh --json"
   "test-check-public-tree|scripts/test-check-public-tree.sh"
   "public-tree|python3 scripts/check-public-tree.py"
+  "script-selftests|bash scripts/run-script-selftests.sh"
 )
+
+if $list; then
+  for check in "${checks[@]}"; do
+    printf '%s\n' "${check%%|*}"
+  done
+  exit 0
+fi
+
+if [[ ${#selected[@]} -gt 0 ]]; then
+  picked=()
+  for want in "${selected[@]}"; do
+    found=false
+    for check in "${checks[@]}"; do
+      if [[ "${check%%|*}" == "$want" ]]; then
+        picked+=("$check")
+        found=true
+      fi
+    done
+    if ! $found; then
+      echo "unknown leg: $want (scripts/validate.sh --list prints them)" >&2
+      exit 2
+    fi
+  done
+  checks=("${picked[@]}")
+fi
+
+# Listing and argument errors exit above without queueing; running the legs queues.
+[ -n "${RIG_EXEC_HELD:-}${STS2_HEAVY_REENTRY:-}" ] || STS2_HEAVY_REENTRY=1 exec "$(dirname "${BASH_SOURCE[0]}")/heavy.sh" validate -- bash "$0" "$@"
+unset STS2_HEAVY_REENTRY
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
 
 names=()
 commands=()

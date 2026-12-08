@@ -101,7 +101,9 @@ unregistered name is an error naming the `setup` command to run — it never fal
 
 The wrapper exports `SPIRECTL_CONFIG_DIR`, `STS2_ASSEMBLIES_DIR`, `CouchCoopLocalConfigPath` (MSBuild
 surfaces an environment variable as a property, so no `-p:` flag is needed), `COUCHCOOP_LOCAL_MOD_DIR`
-and — for every branch except stable — `SPIRECTL_INSTANCE`. An already-set `SPIRECTL_INSTANCE` wins,
+and — for every branch except stable, and except a branch whose own `sts2.local.yaml` sets
+`game.userDir` (see [Per-branch runtime state](#per-branch-runtime-state)) — `SPIRECTL_INSTANCE`.
+An already-set `SPIRECTL_INSTANCE` wins,
 and so does a scratch `COUCHCOOP_GAME_MODS_DIR`: `COUCHCOOP_LOCAL_MOD_DIR` outranks it in
 `Directory.Build.props`, so deriving the mod output from the install would otherwise defeat the
 scratch-directory valve every worktree build depends on.
@@ -135,7 +137,10 @@ the run form warns when it has drifted — that means the branch updated since r
 
 `SPIRECTL_INSTANCE` is the narrow knob: `sts2 --instance <name>` gives the game its own bridge socket
 and passes its own `--user-dir`, so two branches never share save state. Do **not** reach for
-`XDG_DATA_HOME` instead — it redirects far more than the game's user dir.
+`XDG_DATA_HOME` instead — it redirects far more than the game's user dir. `with-game-branch.sh` sets
+`SPIRECTL_INSTANCE` to the branch name unless the environment already sets one, or the branch's own
+`sts2.local.yaml` sets `game.userDir` directly under `game:` to a non-null value: an instance would
+replace that profile with its own.
 
 `instances.symlinkUserDataDirs: [couch-coop]` in the repo-root `sts2.local.yaml` symlinks the shared
 `user://couch-coop` directory into each instance, and CouchCoop's caches live inside it. Sharing it
