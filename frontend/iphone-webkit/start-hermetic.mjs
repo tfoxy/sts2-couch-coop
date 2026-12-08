@@ -21,7 +21,7 @@ const sharedEnv = {
   COUCHCOOP_IPHONE_ARTIFACT_DIR: artifactDir,
   // The harness is a dotnet build-sensitive command. This is deliberately a per-run scratch location.
   COUCHCOOP_GAME_MODS_DIR: modsDir,
-  // Ignore any developer sts2.local.yaml: this suite compiles only against the pinned stable declaration SDK.
+  // Ignore any developer sts2.local.yaml: this suite compiles only against the pinned public-beta reference SDK.
   CouchCoopLocalConfigPath: join(root, "no-local-game-config.yaml"),
   DOTNET_ROLL_FORWARD: "Major"
 };
@@ -55,10 +55,13 @@ try {
   await run(
     "dotnet",
     [
-      "build", "../eng/Sts2.ReferenceSdk/stable/Sts2.ReferenceSdk.stable.csproj",
+      "build", "../eng/Sts2.ReferenceSdk/public-beta/Sts2.ReferenceSdk.public-beta.csproj",
       "-c", "Release",
       "-o", referenceSdkDir,
       "-p:RestoreLockedMode=true",
+      // Pin the lane for both builds: the reference SDK, not any installed game, is what the harness compiles against.
+      "-p:Sts2GameApi=v111",
+      "-p:Sts2GameApiAllowVersionMismatch=true",
       "-p:ContinuousIntegrationBuild=true"
     ],
     { cwd: new URL("..", import.meta.url), env: sharedEnv }
@@ -67,7 +70,7 @@ try {
     "dotnet",
     [
       "run", "--project", "../tests/CouchCoop.HostedServerHarness/CouchCoop.HostedServerHarness.csproj",
-      "-p:Sts2GameApi=v107", "-p:CouchCoopBuildToLocalMods=false", "-p:CouchCoopEnableHotReload=false", "--",
+      "-p:Sts2GameApi=v111", "-p:Sts2GameApiAllowVersionMismatch=true", "-p:CouchCoopBuildToLocalMods=false", "-p:CouchCoopEnableHotReload=false", "--",
       "--static-root", frontendOutput,
       "--port", "23339",
       "--mode", "iphone-burst",

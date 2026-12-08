@@ -16,20 +16,32 @@ socketUrl.searchParams.set("staticBg", "0");
 socketUrl.searchParams.set("cardFlight", "1");
 socketUrl.searchParams.set("handTween", "1");
 socketUrl.searchParams.set("trailDrive", "0");
+// The server writes the handshake, then builds and sends the viewer's first session (in the burst profiles that
+// readies every mirror seat) before it reads the client's close frame, so the close event waits on that cold session
+// setup too. Give this stage the same bounded warm-up as the HTTP request, and say which half of it stalled.
+const SocketWarmupMs = 30_000;
 await new Promise((resolve, reject) => {
   const socket = new WebSocket(socketUrl);
+  let opened = false;
   const timer = setTimeout(() => {
+    // Reject first: closing a socket that is still connecting fires `error` synchronously, which would otherwise
+    // settle the promise with the generic failure instead of this timeout.
+    reject(new Error(opened
+      ? `WebSocket preflight timed out after ${SocketWarmupMs} ms waiting for the server to finish the session and close`
+      : `WebSocket preflight timed out after ${SocketWarmupMs} ms waiting for the handshake`));
     socket.close();
-    reject(new Error("WebSocket preflight timed out"));
-  }, 5_000);
-  socket.addEventListener("open", () => socket.close(1000, "preflight"));
+  }, SocketWarmupMs);
+  socket.addEventListener("open", () => {
+    opened = true;
+    socket.close(1000, "preflight");
+  });
   socket.addEventListener("close", () => {
     clearTimeout(timer);
     resolve();
   });
   socket.addEventListener("error", () => {
     clearTimeout(timer);
-    reject(new Error("WebSocket preflight failed"));
+    reject(new Error(opened ? "WebSocket preflight failed after the handshake" : "WebSocket preflight failed before the handshake"));
   });
 });
 

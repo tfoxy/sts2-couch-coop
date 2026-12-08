@@ -16,6 +16,10 @@ grep -Fq 'AbortSignal.timeout(30_000)' "$repo_root/scripts/lib/iphone-harness-pr
   echo 'iPhone harness cold-start preflight must keep its bounded 30-second allowance' >&2
   exit 1
 }
+grep -Fq 'const SocketWarmupMs = 30_000;' "$repo_root/scripts/lib/iphone-harness-preflight.mjs" || {
+  echo 'iPhone harness WebSocket preflight must give cold session setup the same bounded allowance as HTTP' >&2
+  exit 1
+}
 grep -Fq 'const SessionCreateTimeoutMs = 120_000;' "$repo_root/scripts/run-iphone-safari-simulator.mjs" || {
   echo 'cold iPhone SafariDriver session creation must keep its bounded two-minute allowance' >&2
   exit 1

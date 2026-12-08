@@ -262,6 +262,13 @@ jobs:
         with:
           node-version: '22.x'
 
+      # The hermetic harness runs `npm run build`, whose prebuild compiles the Rust canvas renderer to wasm.
+      - name: Set up Rust WASM tooling
+        timeout-minutes: 15
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version 0.2.129 --locked
+
       - name: Install presentation and frontend dependencies
         timeout-minutes: 12
         run: |
@@ -276,6 +283,14 @@ jobs:
         timeout-minutes: 10
         working-directory: sources/sts2-couch-coop/frontend
         run: npx playwright install --with-deps webkit
+
+      # The frontend build imports the MSDF text generator's wasm, which its prebuild does not produce.
+      - name: Build the MSDF text generator
+        timeout-minutes: 15
+        working-directory: sources/sts2-couch-coop
+        env:
+          COUCHCOOP_SCENE_WEB_ROOT: ${{ github.workspace }}/sources/godot-scene-web
+        run: scripts/build-msdf-generator.sh
 
       - name: Run both hermetic iPhone 13 WebKit profiles
         timeout-minutes: 30
