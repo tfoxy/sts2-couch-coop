@@ -19,7 +19,13 @@ fi
 }
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-spirectl_root="$(cd "$repo_root/../spirectl" && pwd)"
+# CouchCoopSpirectlRoot is the same knob Directory.Build.props and scripts/compare-sts2-reference-builds.sh read.
+spirectl_root="$(cd -- "${CouchCoopSpirectlRoot:-$repo_root/../spirectl}" >/dev/null && pwd)" || {
+  echo "no spirectl checkout at ${CouchCoopSpirectlRoot:-$repo_root/../spirectl}" >&2
+  exit 1
+}
+# Exported resolved, so the mod build below compiles against the checkout this script inspects.
+export CouchCoopSpirectlRoot="$spirectl_root"
 shared_project="$spirectl_root/bridge-mod/src/Spirectl.Sts2/Spirectl.Sts2.csproj"
 mod_project="$repo_root/src/CouchCoop.Mod/CouchCoop.Mod.csproj"
 shared_output_dir="$spirectl_root/bridge-mod/src/Spirectl.Sts2/bin/Release/net9.0"

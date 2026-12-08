@@ -329,12 +329,12 @@ internal static class GodotHarmonyFixtureSupervisor
             if (Directory.Exists(outputDirectory)) Directory.Delete(outputDirectory, recursive: true);
         }
 
-        var start = CreateStartInfo("/opt/Godot", "/tmp/couchcoop fixture project", "/tmp/couchcoop fixture home");
+        var start = CreateStartInfo("/Applications/Godot.app/Contents/MacOS/Godot", "/tmp/couchcoop fixture project", "/tmp/couchcoop fixture home");
         Assert(start.ArgumentList.SequenceEqual(["--headless", "--path", "/tmp/couchcoop fixture project"]),
             "ArgumentList preserves the project path with spaces");
         Assert(start.Environment["HOME"] == "/tmp/couchcoop fixture home", "fixture receives its fake HOME");
         const string dotnetRoot = "/tmp/couchcoop private dotnet";
-        var rootedStart = CreateStartInfo("/opt/Godot", "/tmp/couchcoop fixture project", "/tmp/couchcoop fixture home", dotnetRoot);
+        var rootedStart = CreateStartInfo("/Applications/Godot.app/Contents/MacOS/Godot", "/tmp/couchcoop fixture project", "/tmp/couchcoop fixture home", dotnetRoot);
         foreach (var key in new[] { "DOTNET_ROOT", "DOTNET_ROOT_ARM64", "DOTNET_ROOT_X64" })
             Assert(rootedStart.Environment[key] == dotnetRoot, "CreateStartInfo sets the private runtime root: " + key);
         foreach (var key in new[] { "DOTNET_ROLL_FORWARD", "DOTNET_ROLL_FORWARD_TO_PRERELEASE", "DOTNET_MULTILEVEL_LOOKUP" })

@@ -19,6 +19,7 @@ if [[ ! -f "$build_script" ]]; then
 fi
 
 export GSW_RENDER_STREAM_CLIENT_OUT="$repo_root/.sts2/render-stream-client-web"
+couchcoop_localize_output_dir "$GSW_RENDER_STREAM_CLIENT_OUT"
 bash "$build_script"
 for name in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm build.json; do
   if [[ ! -s "$GSW_RENDER_STREAM_CLIENT_OUT/$name" ]]; then

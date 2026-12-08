@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
@@ -131,6 +132,40 @@ try {
     assert.equal(server.benchStats.servedCache, 2);
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+  // A file that grows after its first chunk (measured at N bytes, first read delivers N, then more arrives)
+  // must not crash the server, and is recorded exactly once. The wrapper's listener is attached before the
+  // server's, so it appends during the first chunk, deterministically before the next read.
+  const growing = join(recovered, "growing.bin");
+  writeFileSync(growing, Buffer.alloc(100, 7));
+  const growManifest = join(root, "grow.ndjson");
+  writeFileSync(growManifest, "");
+  const realCreateReadStream = fs.createReadStream;
+  fs.createReadStream = (path, ...rest) => {
+    const stream = realCreateReadStream(path, ...rest);
+    if (path === growing) stream.once("data", () => appendFileSync(growing, Buffer.from([8])));
+    return stream;
+  };
+  syncBuiltinESMExports();
+  const uncaught = [];
+  const onUncaught = (error) => uncaught.push(error);
+  process.on("uncaughtException", onUncaught);
+  const growServer = createResRootServer({ root: recovered, assetCacheRoot: cache, servedManifest: growManifest });
+  await new Promise((resolve) => growServer.listen(0, "127.0.0.1", resolve));
+  try {
+    const finished = new Promise((resolve) => growServer.once("request", (_req, res) => res.once("close", resolve)));
+    const grown = await fetch(`http://127.0.0.1:${growServer.address().port}/res/growing.bin`);
+    assert.equal(grown.status, 200);
+    await grown.arrayBuffer();
+    await finished;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(uncaught, [], "a file growing mid-read must not throw out of the server");
+    assert.equal(readFileSync(growManifest, "utf8").trim().split("\n").length, 1, "a grown file is recorded once");
+  } finally {
+    process.off("uncaughtException", onUncaught);
+    fs.createReadStream = realCreateReadStream;
+    syncBuiltinESMExports();
+    await new Promise((resolve, reject) => growServer.close((error) => error ? reject(error) : resolve()));
   }
   console.log("serve-res-root cache tests passed");
 } finally {

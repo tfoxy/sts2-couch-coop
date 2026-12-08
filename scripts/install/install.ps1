@@ -90,7 +90,11 @@ function Install-CouchCoop {
             } elseif ($IsMacOS) {
                 $roots += Join-Path $HOME 'Library/Application Support/Steam'
             } else {
-                foreach ($relative in @('.local/share/Steam', '.steam/steam', '.var/app/com.valvesoftware.Steam/.local/share/Steam')) {
+                # Steam keeps two links under ~/.steam/ to wherever it is installed, so both are searched.
+                $relatives = @('.local/share/Steam')
+                foreach ($alias in @('root', 'steam')) { $relatives += ".steam/$alias" }
+                $relatives += '.var/app/com.valvesoftware.Steam/.local/share/Steam'
+                foreach ($relative in $relatives) {
                     $roots += Join-Path $HOME $relative
                 }
             }

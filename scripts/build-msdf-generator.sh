@@ -17,6 +17,7 @@ if [[ ! -f "$build_script" ]]; then
 fi
 
 export GSW_MSDF_GENERATOR_OUT="$repo_root/.sts2/msdf-generator-web"
+couchcoop_localize_output_dir "$GSW_MSDF_GENERATOR_OUT"
 bash "$build_script"
 for name in msdf_generator.js msdf_generator_bg.wasm; do
   if [[ ! -s "$GSW_MSDF_GENERATOR_OUT/$name" ]]; then

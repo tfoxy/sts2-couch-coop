@@ -353,8 +353,9 @@ export default defineConfig({
       // Allow importing the sibling renderer source (outside the frontend project root).
       // Vite resolves the worktree's renderer symlink before enforcing this
       // allow-list; retain both identities so hb-gpu's `?url` wasm import is
-      // admitted in source-alias tests as well as the dev server.
-      allow: [fromHere("./"), fromHere("../.sts2/rust-prototype-web"), msdfGeneratorDir, ...siblingRoots]
+      // admitted in source-alias tests as well as the dev server. A new worktree links its generated
+      // wasm dirs to the main checkout's, so those are admitted under their real path too.
+      allow: [fromHere("./"), ...[fromHere("../.sts2/rust-prototype-web"), msdfGeneratorDir].flatMap((dir) => existsSync(dir) ? [dir, realpathSync(dir)] : [dir]), ...siblingRoots]
     },
     host: "127.0.0.1",
     proxy: {

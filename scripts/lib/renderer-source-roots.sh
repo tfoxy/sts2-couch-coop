@@ -12,3 +12,19 @@ couchcoop_scenewire_root() {
 couchcoop_scene_web_root() {
   printf '%s\n' "${COUCHCOOP_SCENE_WEB_ROOT:-$1/../godot-scene-web}"
 }
+
+# A new worktree links its generated wasm output dirs to the main checkout's so readers (vitest, Vite) work
+# at once. A build must never write through that link: it would replace the build every other checkout
+# loads. Turn a linked output dir into a real worktree-local copy of it before a producer writes there.
+couchcoop_localize_output_dir() {
+  local dir="$1" staging
+  [[ -L "$dir" ]] || return 0
+  staging="$dir.localize.$$"
+  rm -rf "$staging"
+  mkdir -p "$staging"
+  if [[ -d "$dir" ]]; then
+    cp -pR "$dir/." "$staging/"
+  fi
+  rm "$dir"
+  mv "$staging" "$dir"
+}

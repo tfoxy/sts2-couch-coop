@@ -88,7 +88,8 @@ require_file "src/CouchCoop.Mod.HotReload/CouchCoopHotLogic.cs" "hot_reload_logi
 
 require_pattern "frontend/package.json" '"dev": "vite --host 127\.0\.0\.1"' "frontend_dev_script" "dev script must bind Vite to loopback"
 require_pattern "frontend/package.json" '"build:watch": "vite build --watch"' "frontend_build_watch_script" "build:watch must rebuild static SPA output"
-require_pattern "frontend/package.json" '"test": "vitest run"' "frontend_vitest_script" "frontend test script must remain available"
+# The test script may queue through scripts/heavy.sh; what matters is that it still runs `vitest run`.
+require_pattern "frontend/package.json" '"test": "(\.\./scripts/heavy\.sh [^ "]+ -- )?vitest run"' "frontend_vitest_script" "frontend test script must run vitest run (optionally through scripts/heavy.sh)"
 require_pattern "frontend/package.json" '"test:e2e": "playwright test"' "frontend_playwright_script" "frontend e2e script must remain available"
 
 require_pattern "frontend/vite.config.ts" 'host: "127\.0\.0\.1"' "vite_loopback_host" "Vite server host must be loopback-only"

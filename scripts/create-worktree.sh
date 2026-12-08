@@ -164,12 +164,17 @@ if (( bundle )); then
 fi
 
 # Worktree-local CouchCoop state: copy machine config, share npm and local agent/tool notes,
-# and leave .sts2 empty and independent.
+# and keep .sts2 independent except for the generated wasm build outputs vitest and Vite load.
 cp "$repo_root/sts2.local.yaml" "$couch_path/sts2.local.yaml"
 mkdir -p "$couch_path/frontend" "$couch_path/.sts2"
 node_modules_link="$couch_path/frontend/node_modules"
 node_modules_rel="$(realpath --relative-to="$(dirname "$node_modules_link")" "$repo_root/frontend/node_modules")"
 ln -s "$node_modules_rel" "$node_modules_link"
+for wasm_dir in rust-prototype-web msdf-generator-web render-stream-client-web; do
+  [[ -d "$repo_root/.sts2/$wasm_dir" ]] || continue
+  wasm_rel="$(realpath --relative-to="$couch_path/.sts2" "$repo_root/.sts2/$wasm_dir")"
+  ln -s "$wasm_rel" "$couch_path/.sts2/$wasm_dir"
+done
 if [[ -d "$repo_root/.ai" ]]; then
   ai_rel="$(realpath --relative-to="$couch_path" "$repo_root/.ai")"
   ln -s "$ai_rel" "$couch_path/.ai"

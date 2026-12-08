@@ -65,11 +65,11 @@ if os.environ.get("CHECK_FAIL") == sys.argv[1]:
         self.assertEqual(build, [
             "build", "eng/Sts2.ReferenceSdk/public-beta/Sts2.ReferenceSdk.public-beta.csproj",
             "-c", "Release", "-o", str(output), "-p:RestoreLockedMode=true",
-            "-p:Sts2GameApi=v111", "-p:CouchCoopBuildToLocalMods=false",
+            "-p:Sts2GameApi=v111", "-p:Sts2GameApiAllowVersionMismatch=true", "-p:CouchCoopBuildToLocalMods=false",
         ])
         self.assertEqual(run, [
             "run", "--project", "tests/CouchCoop.HostedServerHarness", "-c", "Release",
-            f"-p:Sts2AssembliesDir={output}", "-p:Sts2GameApi=v111",
+            f"-p:Sts2AssembliesDir={output}", "-p:Sts2GameApi=v111", "-p:Sts2GameApiAllowVersionMismatch=true",
             "-p:CouchCoopBuildToLocalMods=false", "--", "--mode", "iphone-burst-self-test",
         ])
         self.assertEqual(calls[1][2], "Major")

@@ -17,6 +17,7 @@ if [[ ! -f "$build_script" ]]; then
 fi
 
 export GSW_RUST_PROTOTYPE_OUT="$repo_root/.sts2/rust-prototype-web"
+couchcoop_localize_output_dir "$GSW_RUST_PROTOTYPE_OUT"
 bash "$build_script"
 for name in rust_prototype.js rust_prototype_bg.wasm; do
   if [[ ! -s "$GSW_RUST_PROTOTYPE_OUT/$name" ]]; then

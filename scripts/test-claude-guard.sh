@@ -83,7 +83,7 @@ expect deny 'env -u WAYLAND_DISPLAY /usr/bin/Xvfb :68'
 expect deny 'xvfb-run -a sts2 --instance qa game launch'
 expect deny 'xvfb-run -a /tmp/gameroot/SlayTheSpire2'
 expect deny 'scripts/run-gpu.sh godot --path tests/CouchCoop.HostUi.GodotFixture --shot /tmp/shot.png'
-expect deny 'scripts/run-gpu.sh /opt/Godot_v4.5-mono --path tests/CouchCoop.HostUi.GodotFixture'
+expect deny 'scripts/run-gpu.sh /usr/local/bin/Godot_v4.5-mono --path tests/CouchCoop.HostUi.GodotFixture'
 if [ -n "$WORKTREE" ]; then
   expect deny 'dotnet build CouchCoop.sln' "$WORKTREE"
   # The rule has to fire from a SUBDIRECTORY of the worktree too — that is where a Codex hook runs.

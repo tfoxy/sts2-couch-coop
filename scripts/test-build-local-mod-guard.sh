@@ -23,9 +23,10 @@ stubbin="$tmp/bin"
 log="$tmp/log"
 stable="$tmp/game stable"
 beta="$tmp/game beta"
-mkdir -p "$fixture/scripts" "$stubbin" "$log" \
+mkdir -p "$fixture/scripts/lib" "$stubbin" "$log" \
   "$stable/assemblies" "$stable/mods" "$beta/assemblies" "$beta/mods"
 cp "$repo_root/scripts/build-local-mod.sh" "$repo_root/scripts/stamp-local-mod.sh" "$fixture/scripts/"
+cp "$repo_root/scripts/lib/renderer-source-roots.sh" "$fixture/scripts/lib/"
 for helper in build-msdf-generator build-render-stream; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture/scripts/$helper.sh"
   chmod +x "$fixture/scripts/$helper.sh"

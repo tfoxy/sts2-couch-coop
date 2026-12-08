@@ -59,8 +59,14 @@ main() {
         else
             case $(uname -s) in
                 Darwin) roots="$HOME/Library/Application Support/Steam" ;;
-                *) roots=$(printf '%s\n' "$HOME/.local/share/Steam" "$HOME/.steam/steam" \
-                    "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam") ;;
+                *)
+                    # Steam keeps two links under ~/.steam/ to wherever it is installed (distribution
+                    # packages may install outside ~/.local/share), so both are searched.
+                    roots=$HOME/.local/share/Steam
+                    for alias in root steam; do
+                        roots=$(printf '%s\n%s' "$roots" "$HOME/.steam/$alias")
+                    done
+                    roots=$(printf '%s\n%s' "$roots" "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam") ;;
             esac
         fi
         saved_ifs=$IFS

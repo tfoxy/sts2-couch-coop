@@ -16,6 +16,7 @@ tests=(
   test-agents-override-hooks.sh
   test-build-render-capture-fmod.sh
   test-build-render-stream.sh
+  test-wasm-output-localize.sh
   test-mp5-bringup.sh
   test-package-release-macos.sh
   test-render-capture-net-licenses.sh
@@ -38,6 +39,7 @@ tests=(
   test-release-body.sh
   test-render-workshop-localizations.sh
   test-workshop-discussions.sh
+  test-upload-workshop-release.sh
   test-stamp-local-mod.sh
   test-probe-five-player-run.mjs
   test-probe-steam-host-join.mjs
@@ -47,7 +49,9 @@ tests=(
   test-cut-release.sh
   test-run-session-soak.mjs
   lib/test-renderer-source-roots.sh
+  lib/test-game-free-hosted-server.py
   lib/h17-client-confirm-readiness.test.mjs
+  lib/gsw-source-resolver.test.mjs
   lib/presentation-source-resolver.test.mjs
   lib/repo-layout.test.mjs
 )

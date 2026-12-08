@@ -106,8 +106,8 @@ Five places a better copy may exist, best first:
 - **Quarantined files.** The game renames a save it refuses to `<name>.<numbers>.VAL.corrupt`. That is still
   your save; renaming it back to `current_run_mp.save` (or `current_run.save`) is worth trying.
 - **Steam's copy on disk**, at `userdata\<your account id>\2868840\remote\` inside your Steam folder —
-  typically `C:\Program Files (x86)\Steam` on Windows, `~/.steam/steam` on Linux (some distributions use a
-  different folder under `~/.steam`), `~/Library/Application Support/Steam` on macOS.
+  typically `C:\Program Files (x86)\Steam` on Windows, `~/Library/Application Support/Steam` on macOS, and on
+  Linux whatever `~/.steam/root` links to (often `~/.local/share/Steam` or `~/.steam/debian-installation`).
 
 #### 4. Put it back
 

@@ -218,6 +218,11 @@ def test_couch_creator(base: Path) -> None:
     (couch / "frontend/node_modules/package.fixture").write_text("shared\n", encoding="utf-8")
     (couch / ".ai").mkdir()
     (couch / ".ai/shared.fixture").write_text("shared notes\n", encoding="utf-8")
+    # Two of the three generated wasm dirs exist; the missing one must be skipped, not dangling.
+    for wasm_dir in ("rust-prototype-web", "render-stream-client-web"):
+        (couch / ".sts2" / wasm_dir).mkdir(parents=True)
+        (couch / ".sts2" / wasm_dir / "build.fixture").write_text("wasm\n", encoding="utf-8")
+    (couch / ".sts2/shared.fixture").write_text("local\n", encoding="utf-8")
     deps = {
         "spirectl": init_repo(
             base / "spirectl",
@@ -257,6 +262,11 @@ def test_couch_creator(base: Path) -> None:
     assert os.readlink(flat / "frontend/node_modules") == os.path.relpath(couch / "frontend/node_modules", flat / "frontend")
     assert os.readlink(flat / ".ai") == os.path.relpath(couch / ".ai", flat)
     assert (flat / ".sts2").is_dir() and not (flat / ".sts2").is_symlink()
+    assert not (flat / ".sts2/shared.fixture").exists()
+    for wasm_dir in ("rust-prototype-web", "render-stream-client-web"):
+        assert os.readlink(flat / ".sts2" / wasm_dir) == os.path.relpath(couch / ".sts2" / wasm_dir, flat / ".sts2")
+        assert (flat / ".sts2" / wasm_dir / "build.fixture").read_text(encoding="utf-8") == "wasm\n"
+    assert not (flat / ".sts2/msdf-generator-web").exists() and not (flat / ".sts2/msdf-generator-web").is_symlink()
     assert (flat / ".codex/fixture-installed").exists()
     for sibling, checkout in deps.items():
         assert os.readlink(worktrees_root / sibling) == os.path.relpath(checkout, worktrees_root)
@@ -276,6 +286,7 @@ def test_couch_creator(base: Path) -> None:
         assert (bundle / sibling).resolve() == deps[sibling]
     assert not (bundled_couch / "godot-client").exists()
     assert not (bundle / "sts2-couch-coop/.sts2/shared.fixture").exists()
+    assert (bundled_couch / ".sts2/rust-prototype-web").resolve() == (couch / ".sts2/rust-prototype-web").resolve()
 
     renderer_refs = {
         sibling: add_worktree(deps[sibling], base / f"{sibling}-topic", "renderer-topic")

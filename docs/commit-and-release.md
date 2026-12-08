@@ -379,7 +379,7 @@ than current game version v0.107.1*. Resubscribing fixed it for a while — meas
 once and 2 h 56 m another time — and then it came back.
 
 **The cause is that the client has two update paths and only one of them honours the link.** Both are
-visible by name in `~/.steam/steam/logs/workshop_log.txt`:
+visible by name in `logs/workshop_log.txt` inside the Steam folder:
 
 | log line | when it fires | which revision it takes |
 |---|---|---|

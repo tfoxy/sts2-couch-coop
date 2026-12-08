@@ -153,7 +153,7 @@ if has 'run-gpu\.sh' && has 'xvfb-run'; then
   deny "Nested xvfb: scripts/run-gpu.sh IS the xvfb-run wrapper (xvfb-run -a -s '-screen 0 2560x1440x24'). Wrapping another one around it deadlocks.
 
 Use one or the other:
-  scripts/run-gpu.sh node scripts/bench-mirror-replay.mjs --headed --gpu vulkan …"
+  scripts/run-gpu.sh node <browser bench script>.mjs --headed --gpu vulkan …"
 fi
 if has 'run-gpu\.sh' \
    && has '(test:(webgpu-composite|webgl-composite|canvas-pixel)|bench:canvas-upload|[A-Za-z-]*[Xx]vfb\.test\.ts)'; then

@@ -2,6 +2,9 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# An inherited workspace would receive the fixture uploads (content/ replaced, workshop.json rewritten).
+# Every leg names its uploader dir, and the legs that need a workspace pass one inline.
+unset COUCHCOOP_WORKSHOP_WORKSPACE_DIR COUCHCOOP_WORKSHOP_UPLOADER_DIR
 script="$repo_root/scripts/upload-workshop-release.sh"
 # shellcheck source=lib/release-lanes.sh
 source "$repo_root/scripts/lib/release-lanes.sh"
@@ -67,7 +70,7 @@ for file in \
   CouchCoop.Mod.Contracts.dll CouchCoop.MirrorProtocol.dll QRCoder.dll DeviceDetector.NET.dll LiteDB.dll Microsoft.Extensions.DependencyInjection.Abstractions.dll Microsoft.Extensions.Logging.Abstractions.dll System.Diagnostics.DiagnosticSource.dll YamlDotNet.dll \
   frontend/index.html frontend/app-boot frontend/manifest.webmanifest frontend/icons/icon.svg \
   licenses/FontAwesome-Free-6.7.2-LICENSE.txt licenses/FontAwesome-CC-BY-4.0.txt \
-  licenses/QRCoder-1.6.0-MIT.txt licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt licenses/LiteDB-5.0.21-MIT.txt licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt licenses/Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt licenses/System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt licenses/YamlDotNet-18.1.0-MIT.txt licenses/spirectl-LICENSE licenses/spirectl-NOTICE licenses/godot-scene-web-LICENSE \
+  licenses/QRCoder-1.6.0-MIT.txt licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt licenses/LiteDB-5.0.21-MIT.txt licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt licenses/Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt licenses/System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt licenses/YamlDotNet-18.1.0-MIT.txt licenses/spirectl-LICENSE licenses/spirectl-NOTICE licenses/godot-scene-web-LICENSE licenses/godot-scene-web-NOTICE \
   licenses/HarfBuzz-LICENSE licenses/Emscripten-LICENSE licenses/OpenSans-LICENSE licenses/npm-dependencies.tsv \
   licenses/npm/example.LICENSE licenses/msdf-generator/THIRD_PARTY_NOTICES.md \
   licenses/msdf-generator/manifest.tsv licenses/msdf-generator/example.LICENSE \
@@ -81,16 +84,16 @@ printf 'crate\tversion\tchosen_spdx\tlicense_filename\nexample\t1.0.0\tMIT\texam
 # Keep this synthetic payload valid under the release gate's renderer requirements.
 mkdir -p "$payload/frontend/app/render-stream" "$payload/render-capture/linux" \
   "$payload/render-capture/windows" "$payload/licenses/render-capture/windows" "$payload/licenses/render-capture/net"
-for file in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm core-build; do
+for file in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm core-build basis_transcoder.wasm basis-worker.js; do
   printf 'fixture\n' > "$payload/frontend/app/render-stream/$file"
 done
-for file in librender_stream_capture.so librender_stream_net.so; do
+for file in librender_stream_capture.so librender_stream_net.so libgrc_fmod.so; do
   printf '\177ELFfixture\n' > "$payload/render-capture/linux/$file"
 done
 for engine_id in megadot-4.5.1-m12-9a404dfe megadot-4.5.1-m14-d5fc2677; do
   printf 'fixture\n' > "$payload/render-capture/linux/calibration.$engine_id"
 done
-for file in render_stream_capture.dll render_stream_net.dll; do
+for file in render_stream_capture.dll render_stream_net.dll grc_fmod.dll; do
   printf 'MZfixture\n' > "$payload/render-capture/windows/$file"
 done
 printf '[libraries]\nlinux.x86_64 = "librender_stream_capture.so"\n' > "$payload/render-capture/linux/render_stream_capture.gdextension"
@@ -102,7 +105,7 @@ printf 'fixture notice\n' > "$payload/licenses/render-capture/net/THIRD_PARTY_NO
 printf 'crate\tversion\tchosen_spdx\tlicense_filename\nring\t0.17.14\tApache-2.0 AND ISC\tring-0.17.14.txt\n' \
   > "$payload/licenses/render-capture/net/manifest.tsv"
 printf 'fixture license\n' > "$payload/licenses/render-capture/net/ring-0.17.14.txt"
-for file in Godot-gdextension-LICENSE.txt zlib-LICENSE zstd-LICENSE basis_universal-LICENSE; do
+for file in Godot-gdextension-LICENSE.txt zlib-LICENSE zstd-LICENSE basis_universal-LICENSE grc_fmod-NOTICE.txt; do
   printf 'fixture\n' > "$payload/licenses/render-capture/$file"
 done
 

@@ -15,7 +15,7 @@ ENABLED but that is absent from the file is fatal, because that is exactly the f
 exists to avoid: with no `sts2unlimited` the lobby caps at four and a five-player run reads as a mod bug.
 
 The file is JSON (Godot `JSON.stringify` with two-space indent and no trailing newline). `json.dumps(...,
-indent=2, ensure_ascii=False)` reproduces it byte-for-byte, which `scripts/test-mp5-mod-loadout.sh` asserts,
+indent=2, ensure_ascii=False)` reproduces it byte-for-byte, which `scripts/test-mp5-bringup.sh` asserts,
 so a no-op run leaves the file untouched to the byte. The write is atomic (temp file in the same directory,
 then `os.replace`) because the game may be holding the path.
 

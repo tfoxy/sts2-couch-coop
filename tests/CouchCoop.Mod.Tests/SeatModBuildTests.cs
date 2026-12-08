@@ -65,7 +65,7 @@ internal static class SeatModBuildTests
     {
         // The path is the whole point of the report. "versions differ" is not a diagnosis; a path under
         // steamapps/workshop/content tells a player they have the published copy installed.
-        const string workshop = "/home/p/.steam/steamapps/workshop/content/2868840/3800644054/CouchCoop.Mod.dll";
+        const string workshop = "/home/p/.local/share/Steam/steamapps/workshop/content/2868840/3800644054/CouchCoop.Mod.dll";
         var detail = HeadlessSeatBuildGuard.Mismatch("1.0.0+abc", "0.1.1+snapshot.def", workshop);
         Assert(detail is not null, "a mismatch produces a detail");
         Assert(detail!.Contains(workshop, StringComparison.Ordinal), "the detail names the assembly the seat loaded");
@@ -87,7 +87,7 @@ internal static class SeatModBuildTests
     private static void ModSourceIsClassifiedByPathShape()
     {
         Assert(CouchCoopModBuildIdentity.ModSourceOf(
-                "/home/p/.steam/steamapps/workshop/content/2868840/3800644054/CouchCoop.Mod.dll")
+                "/home/p/.local/share/Steam/steamapps/workshop/content/2868840/3800644054/CouchCoop.Mod.dll")
             == CouchCoopModBuildIdentity.WorkshopModSource, "a Steam UGC install path is the Workshop copy");
         Assert(CouchCoopModBuildIdentity.ModSourceOf(
                 @"C:\Program Files\Steam\steamapps\workshop\content\2868840\3800644054\CouchCoop.Mod.dll")

@@ -263,10 +263,22 @@ export function createResRootServer({ root = DEFAULT_ROOT, assetCacheRoot = null
       if (answer.filePath) {
         const stream = createReadStream(answer.filePath);
         if (servedManifest) {
-          const digest = createHash("sha256"); let bytes = 0;
-          stream.on("data", chunk => { digest.update(chunk); bytes += chunk.length; });
-          stream.on("end", () => appendFileSync(servedManifest, JSON.stringify({url:req.url,source:answer.source,
-            path:answer.filePath,size:bytes,sha256:digest.digest("hex"),complete:bytes === answer.size})+"\n"));
+          // Record the delivery before the last chunk reaches the client: this listener is attached before
+          // pipe(), so it sees each chunk first, and a client holding the whole body (content-length) can
+          // rely on the manifest line being there. A short read is recorded at end, as incomplete.
+          const digest = createHash("sha256"); let bytes = 0; let recorded = false;
+          const record = () => {
+            recorded = true;
+            appendFileSync(servedManifest, JSON.stringify({url:req.url,source:answer.source,
+              path:answer.filePath,size:bytes,sha256:digest.digest("hex"),complete:bytes === answer.size})+"\n");
+          };
+          stream.on("data", chunk => {
+            // A file that grows while it is read keeps streaming after the line is recorded; the digest is final.
+            if (recorded) return;
+            digest.update(chunk); bytes += chunk.length;
+            if (bytes === answer.size) record();
+          });
+          stream.on("end", () => { if (!recorded) record(); });
         }
         stream.pipe(res);
       } else {

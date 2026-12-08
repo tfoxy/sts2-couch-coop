@@ -1,4 +1,4 @@
-// Dumps the live mirror's scene metadata so text-scale selectors (frontend/src/mirror/mirrorTextScale.css)
+// Dumps the live mirror's scene metadata so text-scale rules (TEXT_SCALE_RULES in frontend/src/mirror/textScaleRules.ts)
 // can be authored against REAL runtime data — many authored .tscn sub-widgets are not runtime scene
 // boundaries, so their `data-scene-file` / `data-scene-node-path` differ from the authored names.
 //
