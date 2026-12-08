@@ -1,6 +1,6 @@
-using System.Security.Cryptography;
 using System.Text;
 using Spirectl.Sts2;
+using CouchCoop.MirrorProtocol;
 
 namespace CouchCoop.Mod.Server;
 
@@ -121,21 +121,14 @@ public sealed class SpirectlAssetBinaryCache
         {
             return false;
         }
-        var suffix = "." + Guid.NewGuid().ToString("N") + ".tmp";
-        var tempBin = binPath + suffix;
-        var tempMeta = metaPath + suffix;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(binPath)!);
             // Atomic temp-then-move so a concurrent reader never sees a half-written file.
-            await File.WriteAllBytesAsync(tempBin, bytes, cancellationToken).ConfigureAwait(false);
-            File.Move(tempBin, binPath, overwrite: true);
-
-            await File.WriteAllTextAsync(
-                tempMeta,
+            await AtomicFile.WriteAllBytesAsync(binPath, bytes, cancellationToken).ConfigureAwait(false);
+            await AtomicFile.WriteAllTextAsync(
+                metaPath,
                 string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType,
                 cancellationToken).ConfigureAwait(false);
-            File.Move(tempMeta, metaPath, overwrite: true);
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -143,20 +136,12 @@ public sealed class SpirectlAssetBinaryCache
             // Best-effort cache; ignore write failures.
             return false;
         }
-        finally
-        {
-            foreach (var temporary in new[] { tempBin, tempMeta })
-            {
-                try { File.Delete(temporary); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            }
-        }
     }
 
     private (string BinPath, string MetaPath) PathsFor(string assetKey)
     {
         var scheme = SchemeOf(assetKey);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(assetKey))).ToLowerInvariant();
+        var hash = Hashing.Sha256Hex(assetKey);
         var dir = Path.Combine(_root!, scheme);
         return (Path.Combine(dir, hash + ".bin"), Path.Combine(dir, hash + ".meta"));
     }

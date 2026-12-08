@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using CouchCoop.MirrorProtocol;
+using CouchCoop.Mod.Server;
 
 namespace CouchCoop.Mod.Session;
 
@@ -23,7 +25,7 @@ internal sealed record CouchCoopPhoneTextureManifest(
             .Distinct()
             .OrderBy(row => row.Id, StringComparer.Ordinal)
             .ThenBy(row => row.Source, StringComparer.Ordinal);
-        return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(canonical)));
+        return Hashing.Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(canonical));
     }
 
     internal static string PathFor(string cacheDirectory, string versionName, string modsetHash)
@@ -76,19 +78,12 @@ internal sealed record CouchCoopPhoneTextureManifest(
         }
         catch (AbandonedMutexException) { }
 
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
             if (!Finished && Read(path) is { Finished: true }) return;
 
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(temporary, Encode());
-            File.Move(temporary, path, overwrite: true);
+            AtomicFile.WriteAllText(path, Encode());
         }
-        finally
-        {
-            try { File.Delete(temporary); }
-            finally { gate.ReleaseMutex(); }
-        }
+        finally { gate.ReleaseMutex(); }
     }
 }

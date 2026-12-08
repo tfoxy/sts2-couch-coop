@@ -1,13 +1,12 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Security.Cryptography;
-using System.Text;
 using CouchCoop.Mod.Diagnostics;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.MirrorProtocol.SceneModel;
 using CouchCoop.Mod.Session;
 using Spirectl.Sts2.Embedding;
 using Spirectl.Sts2.Live;
+using CouchCoop.MirrorProtocol;
 
 namespace CouchCoop.Mod.Server;
 
@@ -174,8 +173,7 @@ public sealed class CouchCoopStaticBackgroundProvider(
         }
 
         var joined = string.Join('\n', orderedLayerScenePaths);
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(joined));
-        return Convert.ToHexString(hash)[..LayersDigestLength].ToLowerInvariant();
+        return Hashing.Sha256Hex(joined)[..LayersDigestLength];
     }
 
     // Cache key doctrine (CouchCoopSpineClipProvider.SpineClipSizePolicy): the FULL render policy rides the key, so
@@ -750,18 +748,7 @@ public sealed class CouchCoopStaticBackgroundProvider(
             }
             else try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(dumpPath)!);
-                var temp = dumpPath + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
-                try
-                {
-                    await File.WriteAllBytesAsync(temp, payload.Contents, cancellationToken).ConfigureAwait(false);
-                    File.Move(temp, dumpPath, overwrite: true);
-                }
-                finally
-                {
-                    try { File.Delete(temp); }
-                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
-                }
+                await AtomicFile.WriteAllBytesAsync(dumpPath, payload.Contents, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception)
             {

@@ -109,6 +109,7 @@ HostDiscoveryCodecTests.Run();
 // Disk asset cache helpers (token composition, sha/prune path math) + shared percentile math.
 AssetCacheTokenTests.Run();
 AssetCachePathsTests.Run();
+HashingTests.Run(); // The shared lowercase SHA-256 hex spelling used for cache keys
 PercentilesTests.Run();
 // Missing-textures fix: the asset stores' bounded transient-retry policy.
 AssetFetchPolicyTests.Run();

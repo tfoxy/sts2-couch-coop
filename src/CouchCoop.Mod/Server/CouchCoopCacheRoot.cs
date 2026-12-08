@@ -490,13 +490,9 @@ public static class CouchCoopCacheRoot
     {
         try
         {
-            Directory.CreateDirectory(versionRoot);
-            var path = Path.Combine(versionRoot, IdentityFileName);
-            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(
-                temporary,
+            AtomicFile.WriteAllText(
+                Path.Combine(versionRoot, IdentityFileName),
                 JsonSerializer.Serialize(stamp with { StampedUtcTicks = DateTime.UtcNow.Ticks }, StampJson));
-            File.Move(temporary, path, overwrite: true);
         }
         catch (Exception exception) when (IsIoFailure(exception))
         {

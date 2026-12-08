@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Localization;
+using CouchCoop.MirrorProtocol;
 
 namespace CouchCoop.Mod.Server;
 
@@ -47,7 +48,7 @@ internal sealed record InternalServerErrorReport(
             .ToArray();
         var fault = exception.GetType().Name + (frames.Length > 0 ? " in " + frames[0] : string.Empty);
         var fingerprint = exception.GetType().FullName + "\n" + string.Join("\n", frames);
-        var faultId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprint)))[..8].ToLowerInvariant();
+        var faultId = Hashing.Sha256Hex(fingerprint)[..8];
         const string alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
         Span<byte> random = stackalloc byte[6];
         RandomNumberGenerator.Fill(random);

@@ -61,16 +61,9 @@ internal sealed class TakeCache
         if (path is null || quota is null) return;
         using var admission = quota.TryReserve(wav.Length);
         if (admission is null) return;
-        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllBytes(temp, wav);
-            File.Move(temp, path, overwrite: true);
-        }
+        try { AtomicFile.WriteAllBytes(path, wav); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        finally { try { File.Delete(temp); } catch (IOException) { } }
     }
 
     internal IReadOnlyList<string> ReadyIds(string bankset)

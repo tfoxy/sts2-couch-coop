@@ -1,8 +1,8 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Collections.Concurrent;
+using CouchCoop.MirrorProtocol;
 
 namespace CouchCoop.Mod.Server;
 
@@ -241,7 +241,7 @@ public sealed class CouchCoopGeoclipStore
     public static string DirectoryNameFor(string geoclipKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(geoclipKey);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(geoclipKey))).ToLowerInvariant();
+        return Hashing.Sha256Hex(geoclipKey);
     }
 
     /// <summary>The content-addressed file name for a page's bytes, in the container those bytes are.</summary>
@@ -252,7 +252,7 @@ public sealed class CouchCoopGeoclipStore
     /// the EXTENSION can still be refused, because it comes from a manifest another assembly wrote.
     /// </remarks>
     public static string PageFileNameFor(ReadOnlySpan<byte> bytes, string extension)
-        => PageFileNameForContentId(Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), extension)
+        => PageFileNameForContentId(Hashing.Sha256Hex(bytes), extension)
             ?? throw new InvalidOperationException(
                 $"A SHA-256 hex digest and '{extension}' do not name a usable page file.");
 

@@ -3,7 +3,6 @@
 // native Godot CLIENT keys its on-disk cache by the sha of each asset url + the token namespace (AssetDiskCache).
 // Kept 100% pure (no IO, no Godot) so they are Exe-testable in tests/CouchCoop.MirrorProtocol.Tests.
 
-using System.Security.Cryptography;
 using System.Text;
 
 namespace CouchCoop.MirrorProtocol.Assets;
@@ -22,14 +21,11 @@ public static class AssetCacheToken
         var m = Normalize(modVersion);
         var a = Normalize(assetSchema);
         var joined = $"g={g}\nm={m}\na={a}";
-        return "cc-" + Sha256Hex(joined)[..16];
+        return "cc-" + Hashing.Sha256Hex(joined)[..16];
     }
 
     private static string Normalize(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "unknown" : value;
-
-    private static string Sha256Hex(string value) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 }
 
 // Pure path/prune math for the client disk cache. The client turns these into real IO in AssetDiskCache; keeping the
@@ -38,8 +34,7 @@ public static class AssetCachePaths
 {
     // The full 64-char lowercase sha256 hex of an asset url — the stable `.bin` filename within a namespace. Distinct
     // urls never collide; the same url is byte-identical across runs (matches the server's per-key hashing).
-    public static string Sha256Hex(string relUrl) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(relUrl))).ToLowerInvariant();
+    public static string Sha256Hex(string relUrl) => Hashing.Sha256Hex(relUrl);
 
     // The absolute directory for a token's namespace: `<root>/<sanitized-token>`. The token is sanitized to a safe
     // directory name (only A-Za-z0-9_- survive; every other char → '_') so a hostile/odd token can never escape root

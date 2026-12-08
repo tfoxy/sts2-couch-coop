@@ -90,17 +90,7 @@ internal static class MultiplayerNameStore
         bool overwrite)
     {
         if (!Path.IsPathFullyQualified(path)) throw new ArgumentException("Player-name path must be absolute.", nameof(path));
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(entries));
-            File.Move(temporary, path, overwrite);
-        }
-        finally
-        {
-            try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
+        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(entries), overwrite);
     }
 
     private static bool TryRead(string path, out IReadOnlyDictionary<ulong, string> names)

@@ -913,7 +913,16 @@ if (args is ["cache", ..])
     AstcTranscodeCacheTests.Run();
     await ManagedCacheQuotaTests.RunAsync();
     await GeoclipStoreTests.RunAsync();
+    await AtomicFileTests.RunAsync();
     Console.WriteLine("cache: ok");
+    return;
+}
+
+// `dotnet run --project tests/CouchCoop.Mod.Tests -- atomic-file` runs the shared write-temp-then-move helper's
+// contract ALONE: round-trip, overwrite, publish-if-absent, and no staging file left after success or failure.
+if (args is ["atomic-file", ..])
+{
+    await AtomicFileTests.RunAsync();
     return;
 }
 
@@ -1345,6 +1354,8 @@ RunGroup(SpineBakeBudgetTests.Run);
 RunGroup(AstcTranscodeCacheTests.Run);
 await RunGroupAsync(ManagedCacheQuotaTests.RunAsync);
 await RunGroupAsync(ManagedCacheProcessTests.RunAsync);
+// The shared write-temp-then-move helper the caches and state files above write through.
+await RunGroupAsync(AtomicFileTests.RunAsync);
 // Spine geoclip (dev): the /geoclips/ artifact route — its filesystem policy, its two addressing forms, its two
 // ORDERED roots (operator override first, managed store second), and the load-bearing DISARMED case
 // (no COUCHCOOP_GEOCLIPS_DIR, no store ⇒ 404, nothing created, nothing else on the host changed).

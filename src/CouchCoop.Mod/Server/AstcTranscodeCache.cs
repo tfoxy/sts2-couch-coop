@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+using CouchCoop.MirrorProtocol;
 
 namespace CouchCoop.Mod.Server;
 
@@ -74,7 +74,7 @@ public sealed class AstcTranscodeCache
             return null;
         }
 
-        var path = Path.Combine(_astcDir, Sha256Hex(sourceBytes) + ".cctx");
+        var path = Path.Combine(_astcDir, Hashing.Sha256Hex(sourceBytes) + ".cctx");
         try
         {
             return File.Exists(path) ? File.ReadAllBytes(path) : null;
@@ -95,7 +95,7 @@ public sealed class AstcTranscodeCache
             return;
         }
 
-        var hash = Sha256Hex(sourceBytes);
+        var hash = Hashing.Sha256Hex(sourceBytes);
         if (File.Exists(Path.Combine(_astcDir, hash + ".cctx"))
             || File.Exists(Path.Combine(_pendingDir, hash + ".bin")))
         {
@@ -107,7 +107,6 @@ public sealed class AstcTranscodeCache
         }
         _ = Task.Run(() =>
         {
-            string? temporary = null;
             try
             {
                 if (File.Exists(Path.Combine(_astcDir, hash + ".cctx")))
@@ -123,18 +122,7 @@ public sealed class AstcTranscodeCache
 
                 using var reservation = _quota?.TryReserve(sourceBytes.LongLength);
                 if (reservation is null) return;
-                Directory.CreateDirectory(_pendingDir);
-                temporary = pending + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    File.WriteAllBytes(temporary, sourceBytes);
-                    File.Move(temporary, pending, overwrite: true);
-                }
-                finally
-                {
-                    try { File.Delete(temporary); }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                }
+                AtomicFile.WriteAllBytes(pending, sourceBytes);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -146,7 +134,4 @@ public sealed class AstcTranscodeCache
 
     private static ManagedCacheQuota CreateQuota(string astcRoot)
         => ManagedCacheQuota.ForCacheRoot(astcRoot);
-
-    public static string Sha256Hex(byte[] bytes) =>
-        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 }
