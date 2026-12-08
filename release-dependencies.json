@@ -3,15 +3,15 @@
   "dependencies": {
     "spirectl": {
       "repository": "https://github.com/tfoxy/spirectl.git",
-      "commit": "6c50b6a4ccff408ff7ae87a783d1ee2627b2c9d3"
+      "commit": "33f347eeab3deed2bcfc3cfb7cab4d70bbb63ea0"
     },
     "godot-scenewire": {
       "repository": "https://github.com/tfoxy/godot-scenewire.git",
-      "commit": "364bf2b0115135cdf33374223c07cf21e50108b8"
+      "commit": "05856675e9b6d1f3409291da5c8c7c9a0dd36208"
     },
     "godot-scene-web": {
       "repository": "https://github.com/tfoxy/godot-scene-web.git",
-      "commit": "64c7c7c556f4d6eb5aa930790d4160c104da277f"
+      "commit": "173b72289cd4d60fd04cd07593c613e497c1aa5c"
     }
   }
 }
