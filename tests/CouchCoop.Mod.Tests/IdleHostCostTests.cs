@@ -393,6 +393,8 @@ internal static class IdleHostCostTests
             "re-arming is idempotent — a 4 Hz tick must not open a second mDNS socket every 250ms");
 
         var port = snapshot.ListenerBaseUri!.Port;
+        // The responder binds asynchronously; probing before it is ready races it under machine load.
+        await services.DiscoveryServicesReady;
         Expect(await DiscoveryRepliesAsync(port), "hosting discovery answers a real loopback probe");
         for (var cycle = 0; cycle < 3; cycle++)
         {
