@@ -2,9 +2,8 @@
 //
 // A cosmetic touch-only lift of the card this client's finger is holding: a client-side translate composed with
 // the node's own pose, never sent to the game, so the targeting-arrow tip and the drop target stay exactly at the
-// finger. The decision below was RESTATED in the canvas backend when that stage was built, which is how the two
-// ended up with different `?cardLift=` behaviour — the DOM read the query override and the canvas hardcoded the
-// default. It is decided here now, and each backend only applies it.
+// finger. The decision below was once RESTATED in each stage backend, which is how the two ended up lifting
+// differently. It is decided here now, and each backend only applies it.
 
 import { playZoneThreshold } from "@spirectl/presentation/render/play-zone";
 

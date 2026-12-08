@@ -25,7 +25,7 @@ import { isStaticBackgroundSuppressibleRoot, spreadSceneIdentityEnv, staticBgTar
 import { createCanvasInteractionRuntime, type OffsetPatchFrame } from "@/mirror/renderer/canvas/interactionRuntime";
 import { translatedSpanRefusal } from "./translatedSpan";
 import { nodesRelated, planWireSpread, type AncestorFrame, type WireSpreadPlan } from "./wireSpreadPlan";
-import { type DrawnSceneSnapshot } from "@/mirror/renderer/canvas/frameRuntime";
+import type { DrawnSceneSnapshot } from "@/mirror/renderer/canvas/drawnSceneSnapshot";
 import { createCanvasVisualState, type LandingPresentation, type SampleMark } from "@/mirror/renderer/canvas/visualState";
 import { CANVAS_FRAME_PARK_SLOP_MS, createCanvasFrameScheduler, type CanvasPatchSubmission } from "@/mirror/renderer/canvas/frameScheduler";
 import { effectiveMirrorQuality, effectiveMirrorRenderSettings, mirrorSettings } from "@/mirror/mirrorSettings";

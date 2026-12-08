@@ -4,7 +4,9 @@
 import type { InteractiveRect } from "@/mirror/renderer/contracts";
 import {
   DECK_CARD_SELECT_SCREEN_TYPE,
+  ancestorsVisible as effectivelyVisible,
   hasEffectivelyVisibleDeckCardSelectScreen,
+  interactiveRectGameCenter as gameCenter,
 } from "@/mirror/renderer/interactionPolicy";
 import { nodeTypeLeaf, type MirrorNode } from "@/mirror/sceneTree";
 
@@ -16,27 +18,11 @@ export interface MirrorShopRemovalProbe {
   } | null;
 }
 
-function effectivelyVisible(nodes: ReadonlyMap<string, MirrorNode>, node: MirrorNode): boolean {
-  for (let current: MirrorNode | undefined = node; current; current = current.parentId === null ? undefined : nodes.get(current.parentId)) {
-    if (!current.visible) return false;
-  }
-  return true;
-}
-
 function isDescendantOf(nodes: ReadonlyMap<string, MirrorNode>, id: string, ancestorId: string): boolean {
   for (let current = nodes.get(id); current; current = current.parentId === null ? undefined : nodes.get(current.parentId)) {
     if (current.id === ancestorId) return true;
   }
   return false;
-}
-
-function gameCenter(rect: InteractiveRect): { x: number; y: number } {
-  const x = rect.localRect.x + rect.localRect.width / 2;
-  const y = rect.localRect.y + rect.localRect.height / 2;
-  return {
-    x: rect.transform[0] * x + rect.transform[2] * y + rect.transform[4],
-    y: rect.transform[1] * x + rect.transform[3] * y + rect.transform[5],
-  };
 }
 
 function rectFor(nodes: ReadonlyMap<string, MirrorNode>, rects: readonly InteractiveRect[], ownerId: string): InteractiveRect | null {

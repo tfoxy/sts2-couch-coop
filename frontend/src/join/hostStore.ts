@@ -12,6 +12,7 @@
 // recovery screen only has to appear when every candidate is genuinely dead.
 
 import { normalizeHostBase } from "@/join/hostBase";
+import { safeLocalStorage } from "@/safeStorage";
 
 /** `localStorage` (not session): surviving the tab closing is the entire point. */
 export const HOST_STORE_KEY = "couchCoop:hosts";
@@ -35,12 +36,7 @@ function validFingerprint(value: unknown): string | undefined {
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
 function defaultStorage(): StorageLike | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    // Private-mode Safari and a few embedded webviews throw on mere ACCESS, not just on write.
-    return null;
-  }
+  return safeLocalStorage();
 }
 
 /**

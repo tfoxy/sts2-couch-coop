@@ -684,8 +684,8 @@ describe("inputCapture × eagerScroll — the map drag through semantic scrollin
 
   it("MOUSE: sends no press or pointer stream — only the offset (the widescreen-stretch fix)", () => {
     // The defect: under "Widescreen stretch" the press of a right-zone drag resolves into stretched space with no
-    // painter under it, the game accepts the coordinate and starts no drag, and the client's own pan proof then
-    // disowns the gesture and glides the map back to where the drag started. An absolute gesture withholds that
+    // painter under it, the game accepts the coordinate and starts no drag, and the map returns to where the drag
+    // started. An absolute gesture withholds that
     // press entirely, so there is nothing left for the game to decline.
     stage.dispatchEvent(new MouseEvent("pointerdown", { button: 0, clientX: 480, clientY: 270, bubbles: true }));
     expect(engine.panMode()).toBe("absolute");

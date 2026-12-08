@@ -1,6 +1,7 @@
 import { shallowRef, type ShallowRef } from "vue";
 
 import { isIosPlatform } from "@/platform";
+import { safeLocalStorage } from "@/safeStorage";
 
 /**
  * Android install affordance.
@@ -209,15 +210,7 @@ export function browserInstallPromptEnv(): InstallPromptEnv {
     maxTouchPoints: nav.maxTouchPoints,
     navigatorStandalone: nav.standalone,
     matchMedia: typeof window.matchMedia === "function" ? (query) => window.matchMedia(query) : undefined,
-    storage: safeLocalStorage()
+    storage: safeLocalStorage() ?? undefined
   };
 }
 
-function safeLocalStorage(): Pick<Storage, "getItem" | "setItem"> | undefined {
-  try {
-    return window.localStorage;
-  } catch {
-    // Access itself throws under some privacy settings.
-    return undefined;
-  }
-}

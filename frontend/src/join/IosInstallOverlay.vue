@@ -12,6 +12,7 @@ import {
   writeDismissedFlag,
   type IosInstallOverlayEnv
 } from "@/join/joinModel";
+import { safeLocalStorage } from "@/safeStorage";
 
 // WS1 — the guided "Add to Home Screen" overlay, iPhone/iPad only.
 //
@@ -124,14 +125,6 @@ function requestEscape(): void {
 /** "Back to the steps" — the escape link stays visible; there is no reason to re-run its delay. */
 function backToSteps(): void {
   stage.value = "steps";
-}
-
-function safeLocalStorage(): Pick<Storage, "setItem"> | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
 }
 
 function findGenieTarget(): HTMLElement | null {

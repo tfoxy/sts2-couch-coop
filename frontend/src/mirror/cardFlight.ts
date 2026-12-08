@@ -301,7 +301,7 @@ export function advanceCardFlight(
 // `advanceCardFlight` above is a forward-Euler integrator stepped once per displayed frame: it is stateful, it is
 // stepped, and it therefore needs a JS callback on every displayed frame. But both phases are integrable in closed
 // form, which is what lets the renderer precompute the WHOLE flight once and hand it to the compositor as a WAAPI
-// keyframe animation (see `?flightCssAnim`). Writing the solution out:
+// keyframe animation. Writing the solution out:
 //
 //   phase 1   dtime/dτ = speed(τ),  speed(τ) = s0 + a·τ      ⇒ time(τ) = s0·τ + a·τ²/2
 //             the phase ends when time = duration            ⇒ τ1 = (√(s0² + 2aD) − s0)/a       (a = 0 ⇒ D/s0)
@@ -317,7 +317,7 @@ export function advanceCardFlight(
 // The Euler integrator lags this solution by a·τ·Δt/2 in `time` units — i.e. by half a frame's worth of progress at
 // any given instant, the same disagreement a 30Hz client already has with a 60Hz one today. The curve travelled and
 // the landing point are identical; only the parameterisation differs, and it differs in the direction of being MORE
-// correct. `?flightCssAnim=off` restores the stepped path exactly.
+// correct. A flight the compositor refuses falls back to the stepped path.
 export interface CardFlightTiming {
   // τ1 — how long phase 1 (the arc) lasts, in seconds.
   arcSeconds: number;

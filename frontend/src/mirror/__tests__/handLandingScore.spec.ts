@@ -353,7 +353,6 @@ describe("H11 phase 2 — the landing is the channel's endpoint, not a sample of
         [
           { t: 18372.9, drawn: [1206.3, 911], game: [988.3, 871], ep: null, sd: 241.3, rd: -119, live: false },
           { t: 18436.2, drawn: [1226.8, 871], game: [988.3, 871], ep: [981.5, 871], sd: 247.1, rd: 0, live: true },
-          // eslint-disable-next-line prettier/prettier
           { t: 18506.2, drawn: [1226.8, 871], game: [1975.4, 2039.5], ep: [1040, 871], sd: 247.1, rd: 0, live: true, fan: false },
           { t: 18572.8, drawn: [1269.3, 959.5], game: [1047.3, 923.9], ep: null, sd: 253.9, rd: 0, live: false, fan: false },
           { t: 18715.7, drawn: [1315.5, 912.4], game: [1053, 911], ep: null, sd: 263.1, rd: 0, live: false, fan: false },

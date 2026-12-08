@@ -1,1 +1,1 @@
-export function rendererSourceRoots(repoRoot: string): { scenewireRoot: string; sceneWebRoot: string };
+export function rendererSourceRoots(repoRoot: string): { spirectlRoot: string; scenewireRoot: string; sceneWebRoot: string };

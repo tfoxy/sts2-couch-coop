@@ -110,7 +110,7 @@ const DRAG_THRESHOLD_DESIGN = 8;
 // tap-side guard (confirm tap included). The TOUCH classifier therefore floors the threshold at this much REAL
 // on-screen travel (≈ Android's 8dp touch slop), converted through the stage scale per gesture; on a desktop-sized
 // stage the design constant still governs (10 CSS px ≈ 11 design px there). Mouse paths keep the design constant
-// (a cursor has no contact patch). `?tapSlopCss=0` restores the pure design-px threshold.
+// (a cursor has no contact patch).
 const TOUCH_TAP_SLOP_CSS_PX = 10;
 // Two-finger movement (DESIGN px) past which the gesture is a pinch/scroll, not a right-click tap → emit nothing.
 const TWO_FINGER_CANCEL_DESIGN = 24;
@@ -135,7 +135,7 @@ const WHEEL_STEP_DESIGN = 56;
 // for at most HOVER_REPROBE_MS / HOVER_REPROBE_PX of plain mouse travel, so a hover can't drift far from what a
 // fresh probe would say before the next flush (or any press/release/wheel/tap/peek, which all resolve fresh and
 // refresh the memo for free — see resolveSent) corrects it.
-// WIDENED (24/120 → 64/250, `?hoverReprobePx=`/`?hoverReprobeMs=` restore either). A phone trace
+// WIDENED (24/120 → 64/250). A phone trace
 // of a map scroll showed `elementsFromPoint` from plain hover flushes alone costing tens of ms. The memo only ever
 // covers a PLAIN MOVE: every press / release / wheel / tap / peek resolves FRESH (see resolveSent) and refreshes
 // the memo, so a widened bound can never carry a stale field into a gesture — the worst case is a hover that keeps
@@ -156,8 +156,6 @@ const HOVER_REPROBE_MS = 250;
 const DRAG_REPROBE_DESIGN = 24;
 const DRAG_REPROBE_MS = 90;
 
-// Read a numeric URL query override (empty string / NaN falls back to the default) — mirrors how `?cardLift=` is
-// parsed in mirrorRenderer.ts.
 // A single finger held STILL on a HAND card for this long (ms) becomes a "peek": focus + raise, no play on release.
 // Exported so tests can drive the fake-timer clock by the real threshold rather than a magic number.
 export const PEEK_MS = 100;
@@ -171,7 +169,7 @@ export const LONG_PRESS_MS = 300;
 // Once a card has been PRESSED (committed), a single tap (no drag/sustain) whose release lands at or below this
 // DESIGN-Y becomes a RIGHT-click at that point — the game's cancel — so the selected card de-selects, even if the
 // tap lands on a card. 846 is the top of the resting hand; a focused/selected card pops ABOVE it, so the two-step
-// focus-tap and press-tap (which land on the popped-up card, above the line) are unaffected. `?unselectY=`.
+// focus-tap and press-tap (which land on the popped-up card, above the line) are unaffected.
 const UNSELECT_ZONE_Y = 846;
 // Milliseconds after a widget ARMS within which a re-tap of the SAME widget is treated as an accidental
 // double-tap (finger bounce) and swallowed (no click; stays armed) rather than committing. Native twin:
@@ -953,8 +951,7 @@ export function createInputCapture(
   }
 
   // The squeeze rendered-box gate, applied to a resolved coordinate the near-miss pass DID NOT vet. It runs
-  // in exactly the complement of `nearMissApplies(squeezed)`: a squeezed coordinate under the default switches, and
-  // never twice (with `?nearmissSqueezeGate=off` the full pass runs there instead and this is inert). Same rect
+  // in exactly the complement of `nearMissApplies(squeezed)`: a squeezed coordinate, and never twice. Same rect
   // provider, same read-only cached array, no DOM probe — so a held drag can afford it per motion frame too.
   function squeezeGate(
     coordX: number,
@@ -1028,7 +1025,7 @@ export function createInputCapture(
     // DIFFERENT-frame rect — a big painter's box extending transparently over other-dx content (the map parchment's
     // torn-edge box covers the whole TopBar band: its exact inverse hovered Floor/Deck/Back from empty space).
     // It only matters on a widened stage (no shift ⇒ rendered rect === game rect), so 16:9 stays strictly zero-cost.
-    // SQUEEZE GATE (?nearmissSqueezeGate=off): a point the anchor map resolved through the UNIFORM SQUEEZE (no
+    // SQUEEZE GATE: a point the anchor map resolved through the UNIFORM SQUEEZE (no
     // specific painter, or the oversized parallax backdrop) carries no per-painter dx for the pass to undo — see
     // nearMissApplies. Skipping it is what makes a wide-stage hover sweep single-valued.
     if (dw > MIRROR_DESIGN_WIDTH) {
@@ -1126,8 +1123,7 @@ export function createInputCapture(
     // Same pipeline position as the fresh resolve: the raise is un-mapped BEFORE the rendered-box gate, so the gate
     // vets a genuine game-space point (see resolveSent). Through the gesture's frozen CONSTANT offset — a drag that
     // pressed on a raised card keeps translating by exactly what the press was translated by, for its whole length
-    // (see frozenRaiseOffset for why this must never be a containment re-test). With `?dragFreezeMapping=off` the
-    // LIVE registry is re-tested per frame instead, as before the freeze existed.
+    // (see frozenRaiseOffset for why this must never be a containment re-test).
     let raisedX: number;
     let coordY: number;
     if (frozenRaiseOffset === null) {
@@ -1499,9 +1495,8 @@ export function createInputCapture(
       onHeldCard?.(heldTouchCardId, pressCoord.coordX, pressCoord.coordY, "drag");
       // A one-finger drag that began on NO touch widget, inside a scrollable, is a PAN — the same gesture
       // the game reads as a scroll drag, since nothing above the container consumed the press. `p.ids` is the
-      // press-time hit stack, so this costs no extra probe. The engine also self-verifies: a pan whose streamed
-      // offset never moves is abandoned (see eagerScroll's pan proof), which covers the widgets this hit stack
-      // cannot see (a map POINT is neither a touch target nor a "…Button", so it lands here).
+      // press-time hit stack, so this costs no extra probe. A pan the game never performs (a map POINT is neither a
+      // touch target nor a "…Button", so it lands here) is given up by eagerScroll's settle deadline.
       p.scrollGesture = panClaimWithholdsPress(
         maybeBeginPan({ ids: p.ids, blocked: p.blocked, blockKind: p.blockKind, topStamp: p.topStamp }, pressCoord)
       );
@@ -1738,8 +1733,8 @@ export function createInputCapture(
       pointer.ids[0] &&
       !pointer.focusedAtDown &&
       // Two legs (the timer callback dispatches which): a HAND card → a PEEK (gated on raiseHeldCard + NOT the
-      // already-armed card); a NON-hand card (#13) → a right-click (gated only on the longpressRclick switch,
-      // decoupled from raiseHeldCard). Native twin: the GestureMachine OnTouchDown deadline-arm OR-condition.
+      // already-armed card); a NON-hand card (#13) → a right-click (not gated on raiseHeldCard).
+      // Native twin: the GestureMachine OnTouchDown deadline-arm OR-condition.
       ((pointer.handCard && pointer.ids[0] !== armedRootId && touch.raiseHeldCard?.() !== false) ||
         pointer.nonHandCard)
     ) {

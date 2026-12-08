@@ -20,8 +20,6 @@ export const PORTRAIT_NAG_DELAY_MS = 2500;
 /** …and how long AFTER that before we add the platform-specific rotation-lock line. */
 export const PORTRAIT_NAG_HINT_DELAY_MS = 4000;
 
-export const PORTRAIT_NAG_TITLE = "Turn your phone sideways";
-
 export const PORTRAIT_NAG_IOS_HINT =
   "Rotation locked? Swipe down from the top-right and tap the lock icon.";
 export const PORTRAIT_NAG_ANDROID_HINT =
@@ -214,21 +212,9 @@ export function usePortraitNag(
   };
 }
 
-// ---- kill switch ----------------------------------------------------------------------------------------------
+// ---- fullscreen offer ------------------------------------------------------------------------------------------
 
-// `?nagFullscreen=off` restores the previous overlay BYTE-IDENTICALLY: "Got it" alone, and the plain rotation-lock
-// hints. Read once per session and cached, like every other web valve here (see inputCapture.ts).
-function readNagFullscreen(): boolean {
-  return true;
-}
-
-let nagFullscreen = readNagFullscreen();
-
-/** Whether the nag may offer its own "Go fullscreen" button (default ON; `?nagFullscreen=off` disables it). */
+/** Whether the nag may offer its own "Go fullscreen" button. Always on; the overlay reads it through this seam. */
 export function isNagFullscreenEnabled(): boolean {
-  return nagFullscreen;
-}
-
-export function __setNagFullscreenForTest(enabled: boolean): void {
-  nagFullscreen = enabled;
+  return true;
 }

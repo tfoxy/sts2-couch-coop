@@ -50,7 +50,6 @@ function createHarness(options: { enabled?: boolean; rampFrames?: number; rampPa
   let revisionAtFrame = 1;
   const builds: Array<{ source: string; frame: number }> = [];
   let frame = 0;
-  // eslint-disable-next-line prefer-const
   let scheduler: ReturnType<typeof createCanvasFrameScheduler>;
   const build = (source: string) => {
     if (blocked) { log.push(`${source}:refused`); return false; }

@@ -23,7 +23,6 @@
 
 /** Set by the public-origin bootstrap before the app bundle loads. Absent in host-served mode. */
 declare global {
-  // eslint-disable-next-line no-var
   var __couchCoopHostBase: string | undefined;
 }
 

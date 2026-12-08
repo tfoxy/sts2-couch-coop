@@ -1,16 +1,9 @@
 import type { InteractiveRect, RewardFocusRow, RewardFocusSnapshot } from "@/mirror/renderer/contracts";
+import {
+  ancestorsVisible as effectivelyVisible,
+  interactiveRectGameCenter
+} from "@/mirror/renderer/interactionPolicy";
 import { nodeTypeLeaf, type MirrorNode } from "@/mirror/sceneTree";
-
-function effectivelyVisible(nodes: ReadonlyMap<string, MirrorNode>, node: MirrorNode): boolean {
-  for (
-    let current: MirrorNode | undefined = node;
-    current !== undefined;
-    current = current.parentId === null ? undefined : nodes.get(current.parentId)
-  ) {
-    if (!current.visible) return false;
-  }
-  return true;
-}
 
 function descendsFrom(nodes: ReadonlyMap<string, MirrorNode>, id: string, ancestorId: string): boolean {
   let current: string | null | undefined = id;
@@ -22,12 +15,9 @@ function descendsFrom(nodes: ReadonlyMap<string, MirrorNode>, id: string, ancest
   return false;
 }
 
+/** The rect's game-space centre, or null for an empty box or a non-finite transform. */
 function gameCenter(rect: InteractiveRect): { x: number; y: number } | null {
-  const localX = rect.localRect.x + rect.localRect.width / 2;
-  const localY = rect.localRect.y + rect.localRect.height / 2;
-  const [a, b, c, d, tx, ty] = rect.transform;
-  const x = a * localX + c * localY + tx;
-  const y = b * localX + d * localY + ty;
+  const { x, y } = interactiveRectGameCenter(rect);
   return Number.isFinite(x) && Number.isFinite(y) && rect.localRect.width > 0 && rect.localRect.height > 0
     ? { x, y }
     : null;

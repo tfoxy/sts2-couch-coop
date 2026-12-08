@@ -35,7 +35,7 @@
 //   * the client's grid limit (`viewH − contentH`) is a reconstruction of the game's formula, not the formula;
 //   * the client's clamp is hard where the game's is ELASTIC, so the two disagree at both ends of the window;
 //   * a map pan in stretched dead space sends a press that lands on no painter, so the game performs no drag at
-//     all and the client's own pan proof eventually disowns the gesture and glides the map back.
+//     all and the settle eventually gives the gesture up and the map returns.
 // The current session contract supports `set-scroll-offset`, so the client stops ASKING for travel and starts
 // STATING a position: it leads locally exactly as before, and the offset
 // it is leading AT goes upstream as an absolute action, coalesced to a bounded rate. The game clamps to its own
@@ -186,16 +186,6 @@ export const SETTLE_GLIDE_MS = 120;
 // No wheel/pan input for this long ⇒ ACTIVE becomes SETTLING. One frame would be too twitchy (wheel events arrive in
 // bursts with gaps); a couple of frames is enough to tell "the gesture paused" from "the gesture ended".
 export const ACTIVE_HOLD_MS = 90;
-
-// PAN PROOF. A pan is armed on the client's own reading of "nothing under the finger consumed this press", and that
-// reading is not complete: the touch-target stamps cover cards and `…Button` types, but a map POINT
-// (`NNormalMapPoint`) is neither, so a drag begun on one would arm a pan the game will never perform (the point
-// consumes the press first). Rather than encode an ever-growing table of what consumes a
-// press, the pan VERIFIES itself: once it has moved the content this far with the streamed offset still frozen for
-// this long, the claim was wrong — the pan is abandoned and the settle glides the content back. The window is
-// generous on purpose (a real pan on a slow link waits a full round trip for its first streamed motion).
-export const PAN_PROOF_MS = 400;
-export const PAN_PROOF_PX = 12;
 
 // How far the finger/cursor must travel before a claimed pan becomes a LIVE one (design px — about the width of a
 // hairline, well under the input layer's own 8px drag threshold, so it never delays a real drag).
@@ -418,10 +408,9 @@ interface ScrollEntry {
   // against and `paintedMovedAt` is when the paint last actually moved.
   lastPaintedY: number;
   paintedMovedAt: number;
-  // May the STALL window end this settle with a glide (see SETTLE_STALL_MS)? Armed by evidence about the HOST, of
-  // which there are exactly two kinds: the paint moved during this settle (it answered, then stopped short), or the
-  // pan proof disowned the gesture (it is provably not performing it at all). Un-armed, still paint just means the
-  // answer is in flight and only the deadline may give the eager offset up.
+  // May the STALL window end this settle with a glide (see SETTLE_STALL_MS)? Armed by evidence about the HOST: the
+  // paint moved during this settle (it answered, then stopped short). Un-armed, still paint just means the answer
+  // is in flight and only the deadline may give the eager offset up.
   stallGlideArmed: boolean;
   settleStartedAt: number;
   glideFrom: number;

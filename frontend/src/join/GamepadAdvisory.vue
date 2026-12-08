@@ -9,6 +9,7 @@ import {
   writeDismissedFlag,
   type GamepadAdvisoryEnv
 } from "@/join/joinModel";
+import { safeLocalStorage } from "@/safeStorage";
 
 // The GAMEPAD advisory: one dismissible line telling a player holding a controller why their pad does nothing on
 // this join, and what to do about it (rejoin from the host's secure / web-link QR row). The Gamepad API is
@@ -35,13 +36,6 @@ function dismiss(): void {
   writeDismissedFlag(storage, GAMEPAD_ADVISORY_DISMISSED_STORAGE_KEY);
 }
 
-function safeLocalStorage(): Pick<Storage, "setItem"> | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
 </script>
 
 <template>

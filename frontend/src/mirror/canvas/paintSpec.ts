@@ -16,7 +16,7 @@
 //                 pixels come from somewhere the flat list cannot reach: a glyph rasteriser, a gsw WebGL runtime,
 //                 a CPU particle simulation, a baked clip image, a synthesized ribbon.
 //                 A shader/particle record also gets a quad ({@link emitFxQuad}) drawn from the surface the gsw
-//                 runtime painted, uploaded as a texture by `fxSurfaces`. The node stays `overlay` — the union
+//                 runtime painted, uploaded as a texture by the stage. The node stays `overlay` — the union
 //                 oracle the offline gate asserts is untouched — it simply has pixels in the list as well as a host
 //                 in the DOM.
 //   * `skip`    — invisible or non-painting (a pure transform group, a faded-out node, a `clip_children = Only`
@@ -33,11 +33,10 @@
 // gsw's `createQuadView` / `createNinePatchView` / `createPolylineView` defaults; `canvasDrawList.spec.ts` pins the
 // two against each other field by field, so the restatement cannot drift. (`@godot-scene-web/html`'s
 // `SHADER_DORMANT_ATTR` IS a runtime import — one string constant, and one this module already pulls in
-// transitively through `shaderAttributes`; the gate's loader stub carries it by name.) `fxSurfaces` is imported
-// for TYPES ONLY, deliberately: it is the module that DOES depend on the canvas package at runtime.
+// transitively through `shaderAttributes`; the gate's loader stub carries it by name.)
 
 import { SHADER_DORMANT_ATTR } from "@godot-scene-web/html";
-import type { GlyphsView, NinePatchView, PolylineView, QuadView } from "@godot-scene-web/canvas";
+import type { BlendMode, GlyphsView, NinePatchView, PolylineView, QuadView } from "@godot-scene-web/canvas";
 
 import { affineMul, nodeMatrix, type Affine } from "@/mirror/affine";
 import { isCardTrailNode, isCardTrailRootNode, type TrailStrip } from "@/mirror/cardTrail";
@@ -62,17 +61,20 @@ import {
 } from "@/mirror/shaderAttributes";
 import type { MirrorColor, MirrorNode } from "@/mirror/sceneTree";
 import { fxAxisScale } from "@/mirror/canvas/fxPixelRatio";
-import { SPINE_KEY_PREFIX } from "@/mirror/canvas/spineSurfaces";
-import { TEXT_KEY_PREFIX } from "@/mirror/canvas/textSurfaces";
 import { naturalSize } from "@/mirror/textureCache";
 import { effectiveMirrorQuality } from "@/mirror/mirrorSettings";
 import { emitTrailStripQuads } from "@/mirror/canvas/trailQuads";
 
-import type { FxSurface } from "@/mirror/canvas/fxSurfaces";
 // TYPE ONLY, AND THAT IS LOAD-BEARING — see `PPEM_FIDELITY_FLOOR`. `import type` is erased entirely, so this
 // module still pulls in no glyph renderer and no wasm; only the compiler ever reads it.
 import type * as GswGlyphs from "@godot-scene-web/canvas/glyphs";
 import { clamp01 } from "@/mirror/pureHelpers";
+
+/** The texture-key prefix of a baked Spine still: the clip url follows it. */
+export const SPINE_KEY_PREFIX = "spine://";
+
+/** The texture-key prefix of a rastered label: the raster digest follows it. */
+export const TEXT_KEY_PREFIX = "text://";
 
 /** Which of the three buckets a node falls in. See the header. */
 export type NodeClass = "canvas" | "overlay" | "skip";
@@ -628,7 +630,38 @@ export function emitNodePaint(
 export const FX_QUAD_KINDS: ReadonlySet<OverlayKind> = new Set<OverlayKind>(["shader", "particles"]);
 
 /**
- * The half of `fxSurfaces.FxSurfaceRegistry` a draw-list build needs — NAME a node and get its surface.
+ * One effect surface, as the quad emitter needs it.
+ *
+ * SOURCE-OWNED AND UPDATED IN PLACE: `acquire` may return the same object for the same node every build. Read it,
+ * do not keep it.
+ *
+ * `offsetX`/`offsetY` are the canvas's origin RELATIVE TO THE NODE'S BOX ORIGIN, in design units — negative for a
+ * particle system's travel margin — so the quad's matrix is the record's placement transform composed with this
+ * translation. `cssW`/`cssH` are the canvas's CSS box, which is the quad's destination size.
+ */
+export interface FxSurface {
+  readonly key: string;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly cssW: number;
+  readonly cssH: number;
+  readonly blend: BlendMode;
+  /**
+   * The BACKING STORE of the texture behind {@link FxSurface.key} — the quad's source rect.
+   *
+   * On the view rather than fetched with a second call: a surface's texture is not always its own node's (twins
+   * share one frame), so `key` and these two have to come from the SAME place or a quad could sample a twin's
+   * texture through its own separately resolved size. It is the size of the pixels that are ON THE GPU, which is
+   * not always the live canvas's — a runtime that just resized its backing store has not re-uploaded yet.
+   */
+  readonly pageW: number;
+  readonly pageH: number;
+  /** Are these the pixels the runtime drew last, or an earlier upload still being caught up to? */
+  readonly stale: boolean;
+}
+
+/**
+ * The half of an effect-surface source a draw-list build needs — NAME a node and get its surface.
  *
  * ONE method: the surface record carries both halves a quad needs — where the canvas sits and how it blends, and
  * the uploaded texture's PAGE SIZE (`pageW`/`pageH`), which is the source rect. That rect cannot be left at zero:
@@ -638,8 +671,7 @@ export const FX_QUAD_KINDS: ReadonlySet<OverlayKind> = new Set<OverlayKind>(["sh
  * always its own node's, and resolving the two through separate lookups could pair one node's key with another's
  * size.
  *
- * Structurally satisfied by the registry itself; written out here so this module depends on one method rather
- * than on that whole module (which imports gsw's canvas package at RUNTIME, and this one must not).
+ * Written out here so this module depends on one method and imports gsw's canvas package for types only.
  */
 export interface FxQuadSource {
   acquire(nodeId: string, recW: number, recH: number, axisScale?: number): FxSurface | null;
@@ -817,8 +849,7 @@ export function emitSpineQuad(
 // --- text as quads ---------------------------------------------------------------------------------------------------
 
 /**
- * One label's rastered texture, as the draw list needs it — `textSurfaces.TextRasterBox` plus the key and the
- * block scale.
+ * One label's rastered texture, as the draw list needs it — the raster box plus the key and the block scale.
  *
  * Written out here rather than imported for the reason {@link SpineQuadBox} is: the box a quad needs is six
  * numbers and a string, and the 2D context that produced them is the registry's business.

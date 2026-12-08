@@ -19,7 +19,7 @@ import type { SplitExtension } from "@scenewire/render-stream-client/worker-entr
 
 import type { ConfirmTapKind } from "@/mirror/confirmTap";
 import { PROCEED_BUTTON_SCENE_FILE_SUFFIX } from "@/mirror/renderer/interactionPolicy";
-import { isCardSelection, isCopiedItem, itemTypes } from "@/stream-ext/pointerTargets";
+import { isCardSelection, isCopiedItem, itemTypes, pathLeaf } from "@/stream-ext/pointerTargets";
 import {
   CONFIRM_TAP_GROUPS,
   RS_GROUP_CARD_REWARD_CARD,
@@ -71,12 +71,6 @@ export interface ConfirmTapController {
 
 /** How deep the identity climb reads. */
 const MAX_CLIMB = 16;
-
-function pathLeaf(path: string | null | undefined): string {
-  if (!path) return "";
-  const i = path.lastIndexOf("/");
-  return i < 0 ? path : path.slice(i + 1);
-}
 
 /**
  * Which confirm-eligible kind an item is, from its granted groups (pure — the singleplayer relic is refused by name).

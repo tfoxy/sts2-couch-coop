@@ -36,8 +36,6 @@ import { resourceRoute } from "@/protocol/browserResources";
  */
 export type ConfirmTapKind = "reward" | "event" | "shop" | "relic" | "rest";
 
-export type ConfirmTapRect = AtlasSpriteRect;
-
 /** One resolved AtlasTexture: the atlas PAGE url plus the sub-rect (and Godot margin) to draw out of it. */
 export type ConfirmSprite = AtlasSprite;
 

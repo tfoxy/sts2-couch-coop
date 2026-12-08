@@ -4,11 +4,11 @@ import { SHADER_DORMANT_ATTR } from "@godot-scene-web/html";
 import { BLEND_ADD, BLEND_MIX, BLEND_MUL, createDrawList } from "@godot-scene-web/canvas";
 
 import { buildDrawList } from "@/mirror/canvas/buildDrawList";
-import type { FxSurface } from "@/mirror/canvas/fxSurfaces";
 import {
   createPaintScratch,
   emitFxQuad,
   type FxQuadSource,
+  type FxSurface,
   type OverlayRecord,
   type PaintSink
 } from "@/mirror/canvas/paintSpec";
@@ -17,8 +17,7 @@ import type { MirrorShaderBinding } from "@/mirror/shaderAttributes";
 
 // EFFECTS INTO THE CANVAS (M2) — the QUAD half.
 //
-// The pixels half is `fxSurfaces.spec` (the registry, its governor and its three park guards). This is what the
-// draw list does with them: where the quad goes, what colour and blend it carries, when there is deliberately no
+// This is what the draw list does with an effect surface's pixels: where the quad goes, what colour and blend it carries, when there is deliberately no
 // quad at all, and — the one that guards everything else in the repo — that WITHOUT an `fxSource` the builder's
 // output is unchanged, float for float.
 //
@@ -143,8 +142,8 @@ function surface(over: Partial<FxSurface> = {}): FxSurface {
     cssW: 100,
     cssH: 50,
     blend: BLEND_MIX,
-    // The uploaded texture's backing store — the quad's source rect, carried on the surface itself since the
-    // registry started sharing one texture between twins (see `fxSurfaces`' header).
+    // The uploaded texture's backing store — the quad's source rect, carried on the surface itself because twins
+    // can share one texture (see `FxSurface.pageW`).
     pageW: 256,
     pageH: 128,
     stale: false,

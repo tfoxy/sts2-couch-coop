@@ -1,6 +1,6 @@
 // Public renderer contracts shared by the DOM and canvas backends.
 
-import type { FxRenderInfo } from "@/mirror/canvas/fxSurfaces";
+import type { GodotEffectRenderInfo } from "@godot-scene-web/html/runtime";
 import type { ConfirmTapKind } from "@/mirror/confirmTap";
 import type { EagerScrollTarget } from "@/mirror/eagerScroll";
 import type { HandPoseReport } from "@/mirror/handPoseProbe";
@@ -9,6 +9,9 @@ import type { RaisedHandVisualClaim, RaiseInputStamp } from "@/mirror/raiseInver
 import type { Affine } from "@/mirror/affine";
 import type { MirrorRect, MirrorState } from "@/mirror/sceneTree";
 import type { ViewScaleInputStamp } from "@/mirror/viewScaleInverse";
+
+/** What a gsw effect runtime reports about a frame it drew, made optional at this consumer boundary. */
+export type FxRenderInfo = Partial<GodotEffectRenderInfo>;
 
 // One visible, MOUSE-VISIBLE (mouse_filter Stop or Pass — anything the game's hover system reacts to, buttons
 // AND tooltip-only elements like relics/gold) Control's box, for the input side's hit-consistency pass

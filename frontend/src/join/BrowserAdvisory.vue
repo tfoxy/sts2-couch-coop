@@ -9,6 +9,7 @@ import {
   writeDismissedFlag,
   type BrowserAdvisoryEnv
 } from "@/join/joinModel";
+import { safeLocalStorage } from "@/safeStorage";
 
 // WS4 — a dismissible line of advice above the seat list, shown only on browsers we have a concrete report
 // against (today: Samsung Internet, which mis-renders some in-game text).
@@ -33,13 +34,6 @@ function dismiss(): void {
   writeDismissedFlag(storage, BROWSER_ADVISORY_DISMISSED_STORAGE_KEY);
 }
 
-function safeLocalStorage(): Pick<Storage, "setItem"> | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
 </script>
 
 <template>

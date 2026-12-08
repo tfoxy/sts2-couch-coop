@@ -284,7 +284,7 @@ export function buildPaintOrder(
   if (internal && options.reuseCompleteOrder) {
     if (internal.completeNodes !== state.nodes || internal.validatedRevision !== state.revision) {
       // A build reached us before noteChanged, or with a different node map.
-      // The sibling sorts are also unvalidated: sameIdList checks membership,
+      // The sibling sorts are also unvalidated: sameIdMembers checks membership,
       // not z/behind values. Recompute them instead of banking a stale sort.
       internal.sorted.clear();
       internal.sig.clear();
@@ -335,7 +335,7 @@ export function buildPaintOrder(
       return EMPTY_SORTED; // a LEAF — the overwhelming majority. No cache traffic, no allocation, no counter.
     }
     const cached = internal?.sorted.get(parentId);
-    if (cached && sameIdList(cached.ids, raw)) {
+    if (cached && sameIdMembers(cached.ids, raw)) {
       // Same members ⇒ the recorded sort is still a permutation of this list. (A child list that changed SHAPE
       // gets a fresh `orderedIds` reference, which cleared the cache above; this compare is the belt.)
       if (internal) {
@@ -456,7 +456,7 @@ function sortSiblings(raw: readonly string[], nodes: Map<string, MirrorNode>): S
   return { ids, behind: behind.length };
 }
 
-function sameIdList(a: readonly string[], b: readonly string[]): boolean {
+function sameIdMembers(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) {
     return false;
   }

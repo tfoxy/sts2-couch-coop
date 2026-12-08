@@ -4,6 +4,7 @@ import { BLEND_ADD, createDrawList } from "@godot-scene-web/canvas";
 
 import { buildDrawList } from "@/mirror/canvas/buildDrawList";
 import {
+  TEXT_KEY_PREFIX,
   createPaintScratch,
   emitTextQuad,
   type OverlayRecord,
@@ -12,7 +13,6 @@ import {
   type TextQuadSource,
   type TextSnap
 } from "@/mirror/canvas/paintSpec";
-import { TEXT_KEY_PREFIX } from "@/mirror/canvas/textSurfaces";
 import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorState } from "@/mirror/sceneTree";
 
 // TEXT INTO THE CANVAS (M4).

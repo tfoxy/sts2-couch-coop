@@ -104,7 +104,7 @@ export async function applyServiceWorkerPolicy(env: ServiceWorkerApplyEnv): Prom
   try {
     const registrations = (await env.serviceWorker?.getRegistrations?.()) ?? [];
     for (const registration of registrations) {
-      // eslint-disable-next-line no-await-in-loop -- a handful at most, and order doesn't matter.
+      // Awaited in the loop: a handful at most, and order doesn't matter.
       const done = await registration.unregister();
       if (done) result.unregistered += 1;
     }
@@ -116,7 +116,7 @@ export async function applyServiceWorkerPolicy(env: ServiceWorkerApplyEnv): Prom
     const names = (await env.caches?.keys()) ?? [];
     const ours = names.filter((name) => name.startsWith(CACHE_PREFIX));
     for (const name of ours) {
-      // eslint-disable-next-line no-await-in-loop -- same.
+      // Awaited in the loop, as above.
       const done = await env.caches?.delete(name);
       if (done) result.deletedCaches += 1;
     }

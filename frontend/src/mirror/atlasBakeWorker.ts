@@ -59,8 +59,7 @@
 //     but never more than TWICE per page, because the pool PINS (`keepPage: true` forever) any page it has seen
 //     decoded a second time. A page that a demand gap has already cost one re-decode is a page whose demand comes
 //     in bursts, and this worker stops betting against that.
-// `?atlasPageDrop=off|<ms>` overrides the tier for a device sweep. Either way the cost stays measurable rather
-// than mysterious: a release shows up as `atlasReleased` and any re-decode it causes shows up as `atlasLoads`
+// Either way the cost stays measurable rather than mysterious: a release shows up as `atlasReleased` and any re-decode it causes shows up as `atlasLoads`
 // above `atlasPages`, both now on `window.__mirrorAtlasBakeStats` directly.
 //
 // THE HOLD SLOT: the LRU's ACCOUNTING was the defect, not the budget's size.
@@ -84,8 +83,7 @@
 // `atlasLoads - atlasPages`, NOT `atlasEvicted`: evicting a page whose regions are all baked costs nothing, and
 // the counter that says whether an eviction actually hurt is the one that counts decodes.
 //
-// The hold slot is armed by exactly the same lever as the tier above (`?atlasPageDrop`), so the two halves cannot
-// disagree: `bigPageBytes` is a number precisely when `dropIdleMs` is `"off"`, i.e. from 4GB up and on a device
+// The hold slot is armed by exactly the same tier decision as above, so the two halves cannot disagree: `bigPageBytes` is a number precisely when `dropIdleMs` is `"off"`, i.e. from 4GB up and on a device
 // that reports nothing. Under 4GB `bigPageBytes` is `"off"` too, and this module's sweep is the earlier one,
 // byte for byte — that tier gives oversized pages back on a timer instead, which is the trade it was measured to
 // want.

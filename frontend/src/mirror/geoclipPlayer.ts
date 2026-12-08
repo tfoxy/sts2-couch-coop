@@ -41,9 +41,6 @@ import {
   type RecoveringGeoclipFrame,
   type RecoveringGeoclipPage,
   type RecoveringGeoclipPart,
-  type RecoveringGeoclipPlacement,
-  type RecoveringGeoclipSlot,
-  type RecoveringGeoclipVertexBin,
 } from "@spirectl/presentation/spine";
 import { nowMs } from "@/mirror/pureHelpers";
 
@@ -56,21 +53,8 @@ export interface GeoclipFit {
   offsetY: number;
 }
 
-export type GeoclipPage = RecoveringGeoclipPage;
 export type GeoclipPart = RecoveringGeoclipPart;
-export type GeoclipSlot = RecoveringGeoclipSlot;
-export type GeoclipFrame = RecoveringGeoclipFrame;
-export type GeoclipVertsBin = RecoveringGeoclipVertexBin;
 
-/**
- * `meta.placement` — the bake's OWN skeleton-local -> canvas placement, stated rather than inferred (Phase 4, W1).
- *
- * The host computes it with the SAME `FrameFromBoundsFitted` the raster still renderer uses, on the skeleton
- * bounds read at the sampled pose, so these seven numbers are the raster path's `clipPlacement` for the same
- * identity — emitted directly instead of being recovered by inverting an image the client had to fetch first.
- * The current packed `geoclip/1` schema carries this placement directly.
- */
-export type GeoclipManifestPlacement = RecoveringGeoclipPlacement;
 export type GeoclipClip = Omit<RecoveringGeoclip, "pages" | "frames"> & {
   readonly pages: RecoveringGeoclipPage[];
   readonly frames: RecoveringGeoclipFrame[];

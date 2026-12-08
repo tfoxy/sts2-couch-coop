@@ -30,12 +30,15 @@
 // closed enums. The host re-renders the line from parsed values rather than echoing this one (a receipt is
 // client-controlled text), so adding a field here also means teaching the host to read it.
 
-import { FX_RESIDENT_BYTES_DEFAULT } from "@/mirror/canvas/fxSurfaces";
-import { TEXTURE_RESIDENT_BYTES_DEFAULT } from "@/mirror/canvas/textureBridge";
 import { atlasResidencyStats, atlasResidentCapBytes } from "@/mirror/atlasBaker";
 import { effectiveMirrorRenderSettings, mirrorSettings, type EffectMode } from "@/mirror/mirrorSettings";
 import { activeStageBackend, type StageBackend } from "@/mirror/rendererFactory";
 import { displaySpaceLayout, type StageFitMode } from "@/mirror/stageFit";
+
+/** The canvas stage's resident page-byte budget the census reports (192 MB). */
+const TEXTURE_RESIDENT_BYTES_DEFAULT = 192 * 1024 * 1024;
+/** The canvas stage's resident effect-surface byte budget the census reports (48 MB). */
+const FX_RESIDENT_BYTES_DEFAULT = 48 * 1024 * 1024;
 
 /** The census, as sent. Every value is a finite number or one of three closed enums. */
 export interface ClientVitals {

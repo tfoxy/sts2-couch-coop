@@ -49,8 +49,6 @@ export const MIXER_LANE_GAIN_TAU_S = 0.015;
 export const MIXER_KEEP_ALIVE_DC = 1e-5;
 export const MIXER_DIAG_FLUSH_S = 0.1;
 export const MIXER_DIAG_CAPACITY = 512;
-/** Lane numbers as audioWire.ts' `AudioLane` assigns them, and the `lane-gains` bus each one rides. */
-export const MIXER_LANE_BUS = { 1: "music", 2: "ambience", 3: "loops" } as const;
 
 const INV_S16 = 1 / 32768;
 const KIND_FREE = 0, KIND_VOICE = 1, KIND_TAKE = 2, KIND_LANE = 3;

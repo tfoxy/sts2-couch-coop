@@ -235,10 +235,7 @@ export function msToNextSpineFrame(
 // Sniff a frame's image MIME from its magic bytes so the Blob carries the correct type regardless of the
 // server-side codec policy (the wire is codec-agnostic — see SpineClipWire). webp = "RIFF"…"WEBP"; otherwise
 // PNG. Keeps the reader unchanged when the host flips PNG↔webp.
-//
-// Exported because the ENCODED bytes outlive the decode: `spineSurfaces` re-reads a still's `frames[0].png` to
-// mint owned pixels for a GL upload, and a Blob with the wrong type will not decode at all.
-export function imageMime(bytes: Uint8Array): string {
+function imageMime(bytes: Uint8Array): string {
   if (
     bytes.length >= 12 &&
     bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && // "RIFF"

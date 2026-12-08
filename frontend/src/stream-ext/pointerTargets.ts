@@ -59,6 +59,13 @@ function typeLeaf(value: string | null | undefined): string {
   return value?.replace(/\.cs$/, "").split(/[/.+]/).pop() ?? "";
 }
 
+/** The last `/`-separated segment of an item path ("" for none). */
+export function pathLeaf(path: string | null | undefined): string {
+  if (!path) return "";
+  const i = path.lastIndexOf("/");
+  return i < 0 ? path : path.slice(i + 1);
+}
+
 const EMPTY_ITEM_TYPES = Object.freeze(["", ""]);
 // The receiver replaces the meta object when new metadata arrives for an item.
 const itemTypesByMeta = new WeakMap<ItemMeta, readonly string[]>();

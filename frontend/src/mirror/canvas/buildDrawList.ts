@@ -72,11 +72,10 @@
 import type { DrawList } from "@godot-scene-web/canvas";
 
 import { IDENTITY_AFFINE, affineMul, type Affine } from "@/mirror/affine";
-import { CLIP_AXIS_CANDIDATE_NAMES, resolveClipAxisOutset } from "@/mirror/clipAxis";
 import { clipAxisOn } from "@/mirror/nodeStyles";
 import { isMapStrokeNode } from "@/mirror/renderer/sharedFlightPolicy";
 import { REMOTE_FOLLOWER_TYPES, isCombatPileContainer } from "@/mirror/renderer/interactionPolicy";
-import { spreadSceneIdentityEnv } from "@/mirror/renderer/staticBackgroundPolicy";
+import { clipAxisOutsetFor, spreadSceneIdentityEnv } from "@/mirror/renderer/staticBackgroundPolicy";
 import {
   MIRROR_DESIGN_HEIGHT,
   MIRROR_DESIGN_WIDTH,
@@ -193,7 +192,7 @@ export interface DrawListStats {
   silent: number;
   overlayByKind: Record<OverlayKind, number>;
   /**
-   * EFFECT QUADS pushed this build — shader/particle surfaces drawn from `fxSurfaces` at their own paint index.
+   * EFFECT QUADS pushed this build — shader/particle surfaces drawn from the fx source at their own paint index.
    *
    * Always 0 without a {@link BuildDrawListOptions.fxSource}. It is deliberately
    * NOT a subtraction from `overlayByKind`: an fx node is still an overlay node — it still has a host element
@@ -456,8 +455,8 @@ export interface SpreadRegistry {
  * build N's answer and this reads it on build N+1; `spreadDxByNode` has the same discipline for the same reason.
  * The worst case is one frame of today's hoist, and today's hoist is what a refusal falls back to at every step.
  *
- * `admit` NAMES the clip for the build in progress and says whether its pixels are on the GPU — `spineSurfaces`'
- * residency call, wrapped by the caller because the pixels are a DOM element and this module never sees one.
+ * `admit` NAMES the clip for the build in progress and says whether its pixels are on the GPU — the caller's
+ * residency call, wrapped because the pixels are a DOM element and this module never sees one.
  */
 export interface SpineQuadSource {
   boxFor(nodeId: string): SpineQuadBox | null;
@@ -719,7 +718,7 @@ export interface BuildDrawListOptions {
    */
   renderWidthOverrides?: ReadonlyMap<string, number> | null;
   /**
-   * THE EFFECT-SURFACE SOURCE — `fxSurfaces`' registry.
+   * THE EFFECT-SURFACE SOURCE (see {@link FxQuadSource}).
    *
    * ABSENT IS THE DEFAULT AND IT MUST STAY BYTE-IDENTICAL. Without one, the `overlay` branch pushes a record and
    * nothing else. That keeps the offline draw-list gate (which has no GL, no gsw runtime and therefore no surfaces)
@@ -1473,6 +1472,9 @@ export function buildDrawList(
     return designAabbOf(gSpread, node.localRect);
   };
 
+  // The scene-identity lookup the clip-axis resolve takes, made once per build rather than once per node.
+  const sceneInfoOf = (id: string) => resolveSceneInfo(id, nodes);
+
   const walk = (
     id: string,
     parentGame: Affine,
@@ -1896,7 +1898,9 @@ export function buildDrawList(
       hidden,
       order: order.orderOf(id),
       renderWidthOverride,
-      clipAxisOutsetX: clipAxisOutsetFor(node, nodes),
+      // The readability-scaling gate the DOM asks when it writes the style, asked here at the source because the
+      // outset is baked into the paint input.
+      clipAxisOutsetX: clipAxisOn() ? clipAxisOutsetFor(id, node, sceneInfoOf) : undefined,
       nodes
     };
     nodePaintInputs.set(id, input);
@@ -2340,22 +2344,4 @@ export function spreadEnvFor(
       return registry.followerShift(gx, gy);
     }
   };
-}
-
-/**
- * The one-axis clip outset for a node's SCENE IDENTITY, or undefined.
- *
- * `mirrorRenderer.clipAxisOutsetFor`'s shape: the cheap node-NAME pre-filter first, so the allocating scene walk
- * only runs for the handful of nodes that could match the table at all.
- *
- * The `clipAxisOn()` test is the DOM's own gate, asked ONE step earlier: that backend applies the outset when it
- * writes the style, while here the number is baked into the paint input, so a switched-off outset has to be
- * refused at the source. The readability-scaling switch controls the same exception in both backends.
- */
-function clipAxisOutsetFor(node: MirrorNode, nodes: Map<string, MirrorNode>): number | undefined {
-  if (!clipAxisOn() || !node.clipContents || !CLIP_AXIS_CANDIDATE_NAMES.has(node.name)) {
-    return undefined;
-  }
-  const scene = resolveSceneInfo(node.id, nodes);
-  return resolveClipAxisOutset(scene?.file ?? null, scene?.relPath ?? null) ?? undefined;
 }

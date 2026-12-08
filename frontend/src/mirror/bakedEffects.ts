@@ -226,7 +226,7 @@ export function bakedStillFor(node: MirrorNode): BakedStill | null {
   return entry !== null && stillsCover(entry.family) ? entry.still : null;
 }
 
-/** Rust's draw-list image, independent of the DOM effect-mode and legacy-canvas binding gates. */
+/** Rust's draw-list image, independent of the DOM effect-mode gate. */
 export function bakedStillForRust(node: MirrorNode): BakedStill | null {
   return bakedStillEntryFor(node)?.still ?? null;
 }

@@ -97,7 +97,7 @@ import { hitStack } from "@/mirror/canvas/hitTest";
 import type { CosmeticOffset } from "@/mirror/canvas/buildDrawList";
 import type { TweenLoop } from "@/mirror/canvas/tweenLoop";
 
-import type { DrawnSceneSnapshot } from "./frameRuntime";
+import type { DrawnSceneSnapshot } from "./drawnSceneSnapshot";
 
 const END_TURN_SCENE_FILE_SUFFIX = "end_turn_button.tscn";
 const BACKSTOP_COVER_MIN_ALPHA = 0.7;

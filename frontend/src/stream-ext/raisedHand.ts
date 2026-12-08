@@ -47,6 +47,7 @@ import {
   RS_GROUP_HAND_ROOT,
   RS_GROUP_TARGETING_ARROW
 } from "@/stream-ext/groups";
+import { pathLeaf } from "@/stream-ext/pointerTargets";
 
 /** The empty intent row's minimum height; drawn children can bob independently inside it. */
 const INTENT_ROW_HEIGHT = 40;
@@ -176,12 +177,6 @@ export function computeRaisePlan(input: RaiseFrameInput): RaisePlan {
 }
 
 // -------------------------------------------------------------------------------------------------------------
-
-function pathLeaf(path: string | null | undefined): string {
-  if (!path) return "";
-  const i = path.lastIndexOf("/");
-  return i < 0 ? path : path.slice(i + 1);
-}
 
 interface PoseFacts {
   parent: number | null;

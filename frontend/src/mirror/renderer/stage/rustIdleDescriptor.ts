@@ -14,8 +14,8 @@ import type { IdleAnimPlan } from "@/mirror/canvas/idleAnim";
 import type { LoopTiming } from "@/mirror/canvas/tweenLoop";
 import type { RetainedIdlePlan } from "./retainedComposition";
 
-/** `present_idle` result bits (GSW `renderer.rs`): 0 is a refusal. */
-export const RUST_IDLE_PRESENTED = 1, RUST_IDLE_SKIP = 2, RUST_IDLE_PARTIAL = 4, RUST_IDLE_FULL = 8, RUST_IDLE_UNCHANGED = 16;
+/** `present_idle` result bits (GSW `renderer.rs`): 0 is a refusal, bit 1 means presented. */
+export const RUST_IDLE_SKIP = 2, RUST_IDLE_PARTIAL = 4, RUST_IDLE_FULL = 8, RUST_IDLE_UNCHANGED = 16;
 /** The executor's `presentIdle` when its submission lane is busy: nothing was attempted. */
 export const RUST_IDLE_BUSY = -1;
 

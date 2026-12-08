@@ -1,4 +1,4 @@
-import type { Affine } from "@/mirror/affine";
+import { affineEqual, type Affine } from "@/mirror/affine";
 import { nodeStyle, type RenderItem } from "@/mirror/nodeStyles";
 import { isHitTestExcluded } from "@/mirror/renderer/interactionPolicy";
 import type { MirrorNode } from "@/mirror/sceneTree";
@@ -170,16 +170,6 @@ function applyCachedAttr(el: HTMLElement, name: string, value: string | null, ca
     el.setAttribute(name, value);
   }
   return value;
-}
-
-function affineEqual(a: Affine | null, b: Affine | null): boolean {
-  if (a === b) {
-    return true;
-  }
-  if (!a || !b) {
-    return false;
-  }
-  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3] && a[4] === b[4] && a[5] === b[5];
 }
 
 // Field-for-field equality of two child WalkCtx objects — ALL fields, including the ones ctxUnchanged ignores

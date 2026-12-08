@@ -1,6 +1,7 @@
 // Shared touch, confirmation, and hit-exclusion policy for both renderer backends.
 
 import type { ConfirmTapKind } from "@/mirror/confirmTap";
+import type { InteractiveRect } from "@/mirror/renderer/contracts";
 import { nodeTypeLeaf } from "@/mirror/sceneIdentity";
 import type { MirrorNode } from "@/mirror/sceneTree";
 
@@ -63,7 +64,8 @@ export const DECK_CARD_SELECT_SCREEN_TYPE = "NDeckCardSelectScreen";
 // (notably the HP label) should arm the whole remote-player state, while an explicit nested control still wins.
 export const MULTIPLAYER_PLAYER_STATE_SCENE_FILE = "res://scenes/ui/multiplayer_player_state.tscn";
 
-function ancestorsVisible(nodes: ReadonlyMap<string, MirrorNode>, node: MirrorNode): boolean {
+/** Whether `node` and every ancestor of it are visible — a hidden ancestor hides a retained subtree. */
+export function ancestorsVisible(nodes: ReadonlyMap<string, MirrorNode>, node: MirrorNode): boolean {
   for (
     let current: MirrorNode | undefined = node;
     current !== undefined;
@@ -72,6 +74,14 @@ function ancestorsVisible(nodes: ReadonlyMap<string, MirrorNode>, node: MirrorNo
     if (!current.visible) return false;
   }
   return true;
+}
+
+/** The game-space centre of an interactive rect: its local box's centre through its global transform. */
+export function interactiveRectGameCenter(rect: InteractiveRect): { x: number; y: number } {
+  const localX = rect.localRect.x + rect.localRect.width / 2;
+  const localY = rect.localRect.y + rect.localRect.height / 2;
+  const [a, b, c, d, tx, ty] = rect.transform;
+  return { x: a * localX + c * localY + tx, y: b * localX + d * localY + ty };
 }
 
 /** True only while a decision card grid is actually visible, never for a retained hidden screen. */
@@ -154,7 +164,6 @@ export function isMultiplayerPlayerStateSceneRoot(node: Pick<MirrorNode, "sceneF
 // list for a different reason: this set drives the non-hand long-press RIGHT-CLICK, whose whole job is to open an
 // item's DETAIL dialog — and the removal coin is a service, not an item, so it has no detail view for a right-click
 // to open. GestureMachineTests.LongPressNonCardTargetNoRightClick already pins that shape.
-// Kill switch: the existing `?longpressRclick=off` / native LONGPRESS_RCLICK, which gates the whole non-hand leg.
 // Native twin (keep in lockstep — the two clients run the same decision tree): TouchTargetScan.CardTouchTargetTypes.
 export const CARD_TOUCH_TARGET_TYPES = new Set(["NCard", "NMerchantCard", "NMerchantRelic", "NMerchantPotion"]);
 

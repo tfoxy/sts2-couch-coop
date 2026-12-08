@@ -10,6 +10,7 @@ import type {
   MirrorScreenKind
 } from "@/protocol/browserEnvelope";
 import { modelAssetRoute } from "@/protocol/browserResources";
+import { safeLocalStorage } from "@/safeStorage";
 
 // Persisted across reloads so the form prefills the last name (sessionStorage, per-tab).
 export const LAST_PLAYER_NAME_STORAGE_KEY = "couchCoop:lastPlayerName";
@@ -628,12 +629,7 @@ function liveWindow(seams: LiveEnvSeams): LiveEnvSeams["window"] {
 
 function liveStorage(seams: LiveEnvSeams): LiveEnvSeams["storage"] {
   if (seams.storage !== undefined) return seams.storage;
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    // Storage access can THROW (not just return null) in a partitioned/blocked context.
-    return null;
-  }
+  return safeLocalStorage();
 }
 
 function matchesDisplayMode(win: LiveEnvSeams["window"], mode: string): boolean {

@@ -503,41 +503,6 @@ export function parseSeatNotice(raw: unknown): BrowserSeatNotice | null {
   };
 }
 
-export interface BrowserActionRequestEnvelope {
-  type: "action";
-  requestId: string;
-  semanticActionId?: string;
-  actionRefId?: string;
-  snapshotId?: string;
-  viewerId?: string;
-  viewerPlayerId?: string;
-  screenType?: string;
-  // CEL-resolved action arguments (camelCase keys, e.g. { characterId }). The host maps these onto
-  // the EmbeddableActionRequest's named fields + Values dict so arg-bearing actions resolve.
-  args?: Record<string, unknown>;
-}
-
-export interface BrowserJoinRequestEnvelope {
-  type: "join";
-  requestId: string;
-  name: string;
-  // The SEAT the viewer picked, as that roster option's state player id ("p:1003"). Sent when a roster BUTTON was
-  // tapped; omitted for a free-text name submit. Seat-accurate where a name is not: a saved seat the host has no
-  // remembered name for is labelled with a synthesized "Player 1003", so matching that label back to a netId is
-  // ambiguous. The host binds the spawned headless to the netId parsed out of this.
-  playerId?: string;
-  // "Use new renderer (Beta)": ask for this viewer's seat to be launched as the host's streaming seat. Omitted
-  // otherwise (MIR-3).
-  renderer?: "stream";
-  rendererProtocol?: 2;
-}
-
-export interface BrowserValidationErrorEnvelope {
-  type: "error";
-  requestId: string;
-  code: "empty-player-name" | string;
-  message: string;
-}
 
 // The `staticBackground` descriptor: accepted only when BOTH fields are non-empty strings — a half-formed
 // descriptor must read as "unknown" (the client fails open to the live bg subtree), never as a fetchable URL.

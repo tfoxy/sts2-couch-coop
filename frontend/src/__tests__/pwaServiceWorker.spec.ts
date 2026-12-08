@@ -445,7 +445,7 @@ describe("service worker: caching behaviour", () => {
     await h.dispatch("message", { data: { type: "couchcoop-asset-identity", value: "cc-aaaa1111" } });
 
     for (const value of [undefined, null, "", 42, {}]) {
-      // eslint-disable-next-line no-await-in-loop -- ordering matters; each must leave the cache alone.
+      // Awaited in the loop: ordering matters; each must leave the cache alone.
       expect(await h.internals.reconcileAssetIdentity(value)).toBe(false);
     }
 
@@ -476,7 +476,7 @@ describe("service worker: caching behaviour", () => {
     const cache = await h.storage.open(h.internals.ASSET_CACHE);
     const big = 20 * 1024 * 1024;
     for (const name of ["a", "b", "c", "d"]) {
-      // eslint-disable-next-line no-await-in-loop -- insertion order is the thing under test.
+      // Awaited in the loop: insertion order is the thing under test.
       await cache.put(`${ORIGIN}/res/${name}.bin`, new Response(name, { headers: { "content-length": String(big) } }));
     }
     expect(await cache.keys()).toHaveLength(4);

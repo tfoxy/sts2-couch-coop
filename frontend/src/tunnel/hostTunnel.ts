@@ -5,7 +5,6 @@ export interface HostTunnel {
 }
 
 declare global {
-  // eslint-disable-next-line no-var
   var __couchCoopTunnel: HostTunnel | undefined;
 }
 

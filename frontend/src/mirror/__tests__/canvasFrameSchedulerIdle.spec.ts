@@ -72,7 +72,6 @@ function createIdleLoop(options: LoopOptions) {
     drainPosted();
   }
 
-  // eslint-disable-next-line prefer-const
   let scheduler: ReturnType<typeof createCanvasFrameScheduler>;
   const build = (source: string) => {
     scheduler.noteFrameWork("build");

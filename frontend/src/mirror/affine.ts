@@ -7,6 +7,17 @@ export type Affine = [number, number, number, number, number, number];
 
 export const IDENTITY_AFFINE: Affine = [1, 0, 0, 1, 0, 0];
 
+/** Exact element-wise equality; the same array is equal to itself, and a missing transform equals nothing else. */
+export function affineEqual(a: Affine | null | undefined, b: Affine | null | undefined): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b) {
+    return false;
+  }
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3] && a[4] === b[4] && a[5] === b[5];
+}
+
 // NOTE ON INDEXED READS (`m[0]` … `m[5]` rather than `const [a, b, …] = m`): array destructuring runs the ARRAY
 // ITERATOR protocol, which allocates an iterator plus one `{value, done}` result object per element whenever the
 // caller isn't optimized enough for V8 to escape-analyse them away. In the replay bench that showed up as the single

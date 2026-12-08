@@ -2,7 +2,7 @@
 //
 // Nothing here touches a canvas, a font, or the DOM. `resolveTextSpec` turns a node plus its resolved text-scale
 // declarations into a RASTER DESCRIPTOR, and `layoutText` breaks that descriptor's string into placed lines
-// against a `measure` callback the caller supplies. The rasterizer (`textSurfaces.ts`) owns the 2D context; this
+// against a `measure` callback the caller supplies. The caller's rasterizer owns the 2D context; this
 // module owns the rules, which is what makes them testable without one.
 //
 // THE PARITY TARGET IS THE DOM BACKEND'S OWN RENDERING, not Godot's. That is a deliberate choice and it is the
@@ -199,8 +199,7 @@ export type MeasureText = (text: string) => number;
  * A FACE'S OWN LINE BOX in px — the 2D context's `fontBoundingBoxAscent`/`fontBoundingBoxDescent`.
  *
  * Supplied by the caller for exactly the reason {@link MeasureText} is: this module owns the RULES and never opens
- * a context. It is measured once per font shorthand by `textSurfaces.lineMetricsFor`, which is the only place in
- * this client that owns a 2D context to ask.
+ * a context. The caller measures it once per font shorthand with a 2D context of its own.
  *
  * BOTH TERMS TRAVEL TOGETHER, always. The half-leading is `(pitch - (ascent + descent)) / 2`, so a real ascent
  * paired with a guessed descent moves the baseline by half the descent's error — a pair from one measurement of
@@ -219,7 +218,7 @@ export interface TextLineMetrics {
  * TIGHTER than the content — which the End-Turn rule's `calc(0.79em + 1px)` deliberately is — the half-leading goes
  * negative and the ink correctly extends above the line box, which is what the browser does with it too.
  *
- * IT LIVES HERE, in the module with no context and no GL, because the raster path (`textSurfaces`' `fillText`) and
+ * IT LIVES HERE, in the module with no context and no GL, because the raster path's `fillText` and
  * the glyph path's pen origins must agree to the pixel or a screen that mixes them — which is every
  * screen, since an outlined label can only raster — shows a row of labels sitting at two different heights. Two
  * copies of one arithmetic is exactly how that drifts, so there is one copy and both callers use it.
@@ -436,9 +435,9 @@ export function resolveTextSpec(node: MirrorNode, decls: TextScaleDecls): TextSp
     // `line-height`, which the card rules never set, so every card description fell through to the 1.1 ratio —
     // 23.1px against the game's 19.5px at the live font size of 21, on the most-read text in the game.
     //
-    // NOT GATED ON `richText`, and that is deliberate. The `?textRich=simple` path re-resolves a card description
-    // with `richText: false` (its markup already parsed out), and gating here would hand that re-resolve the
-    // fallback pitch — the same defect, reachable only on the arm that is on by default.
+    // NOT GATED ON `richText`, and that is deliberate. The plain-text re-resolve (rustTextPreparation) resolves a
+    // card description again with `richText: false` (its markup already parsed out), and gating here would hand
+    // that re-resolve the fallback pitch — the same defect.
     pitchPx:
       lengthFromFontRelative(textDecls["line-height"], fontPx) ??
       lengthFromFontRelative(self["--godot-rich-line-height"], fontPx) ??
@@ -966,7 +965,7 @@ export function rasterScaleFor(matrix: readonly number[], perDesignPx: number, a
  * FIELDS ARE NUL-SEPARATED, which makes a collision structurally impossible rather than merely unlikely. The
  * first field is the label's own TEXT and game text contains spaces, so a printable separator would let a
  * crafted string impersonate a field boundary, reading as a different (text, font) pair. NUL cannot appear in a
- * streamed label. `textSurfaces` counts collisions anyway; this is what makes that counter's zero a consequence.
+ * streamed label.
  */
 export function textDigest(spec: TextSpec, rasterScale: number, spans?: readonly TextSpan[]): string {
   const base = [
