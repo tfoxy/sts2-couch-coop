@@ -40,6 +40,7 @@
       "@scenewire/render-stream-client/audio": ["../../godot-scenewire/packages/render-stream-client/src/audio.ts"],
       "@scenewire/render-stream-client/worker": ["../../godot-scenewire/packages/render-stream-client/src/worker-client.ts"],
       "@scenewire/render-stream-client/worker-entry": ["../../godot-scenewire/packages/render-stream-client/src/worker-entry.ts"],
+      "@scenewire/render-stream-client/extensions": ["../../godot-scenewire/packages/render-stream-client/src/extensions-entry.ts"],
       "@scenewire/render-stream-client": ["../../godot-scenewire/packages/render-stream-client/src/index.ts"],
       "@scenewire/input": ["../../godot-scenewire/packages/input/src/index.ts"],
       "@scenewire/input/keyboard": ["../../godot-scenewire/packages/input/src/keyboard.ts"],

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery, OverrideTable, OverrideValues } from "@scenewire/render-stream-client";
-import { ExtensionHost } from "@render-stream-test/extensions";
+import { BATCH_QUERY, ExtensionHost, type BatchItemQuery } from "@render-stream-test/extensions";
 
 import { createMirrorSettings } from "@/mirror/mirrorSettings";
 import {
@@ -103,7 +103,7 @@ function composedOverrides() {
   return host.overrides;
 }
 
-function fixture() {
+function fakeOverrides() {
   const values = new Map<number, Required<OverrideValues>>();
   const overrides: OverrideTable = {
     set: vi.fn(), translate: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false), clearAll: vi.fn(),
@@ -115,12 +115,19 @@ function fixture() {
     effective: vi.fn((): Affine2D => [1, 0, 0, 1, 0, 0]),
     get size() { return values.size; }
   };
-  const query: ItemQuery = {
+  return { overrides, values };
+}
+
+function fixture(withEpoch = true) {
+  const { overrides, values } = fakeOverrides();
+  const epoch = vi.fn(() => 0);
+  const query: ItemQuery & BatchItemQuery = {
     parent: vi.fn(() => null), children: vi.fn(() => new Uint32Array()),
     rect: vi.fn(() => ({ x: 100, y: 200, w: 80, h: 20 })),
     controlRect: vi.fn(() => null),
     subtreeRect: vi.fn(() => null), transform: vi.fn((): Affine2D => [1, 0, 0, 1, 0, 0]),
-    visible: vi.fn(() => true), meta: vi.fn(() => null), hitTest: vi.fn(() => null)
+    visible: vi.fn(() => true), meta: vi.fn(() => null), hitTest: vi.fn(() => null),
+    ...(withEpoch ? { [BATCH_QUERY]: { epoch, visibleMany: vi.fn(), rows: vi.fn() } } : {})
   };
   const frame: ExtensionFrame = { seq: 1, now: 0, query, overrides, requestRedraw: vi.fn() };
   const session: ExtensionSession = {
@@ -131,7 +138,17 @@ function fixture() {
   extension.onSession!(session);
   disposals.push(() => extension.dispose!());
   extension.onItemMeta!({ form: "full", items: [meta()] });
-  return { frame, session, extension, query, overrides, values };
+  return { frame, session, extension, query, overrides, values, epoch };
+}
+
+function expectFresh(f: ReturnType<typeof fixture>, items: readonly ItemMeta[]) {
+  const fresh = createTextScaleExtension();
+  const { overrides, values } = fakeOverrides();
+  vi.mocked(overrides.effective).mockImplementation(f.overrides.effective);
+  fresh.onSession!(f.session);
+  fresh.onItemMeta!({ form: "full", items });
+  fresh.beforeDraw!({ ...f.frame, overrides });
+  expect(f.values).toEqual(values);
 }
 
 describe("stream text scale — table", () => {
@@ -363,15 +380,108 @@ describe("stream text scale — pivots and lifecycle", () => {
     expect(debugWindow.__renderStreamTextScale!()).toEqual([{ id: 1, key: "card-title", factor, pivot: "center" }]);
     f.extension.beforeDraw!(f.frame);
     f.extension.beforeDraw!({ ...f.frame, seq: null });
-    expect(f.query.rect).toHaveBeenCalledTimes(3);
-    f.extension.beforeDraw!({ ...f.frame, seq: 2 });
+    expect(f.query.rect).toHaveBeenCalledExactlyOnceWith(1);
     f.extension.onItemMeta!({ form: "delta", items: [meta()] });
     f.extension.beforeDraw!({ ...f.frame, seq: 2 });
+    expect(f.query.rect).toHaveBeenCalledTimes(2);
     expect(f.overrides.scaleAbout).toHaveBeenCalledTimes(1);
     vi.mocked(f.query.rect).mockReturnValue({ x: 120, y: 200, w: 80, h: 20 });
+    f.epoch.mockReturnValue(1);
     f.extension.beforeDraw!({ ...f.frame, seq: 3 });
     expect(f.overrides.scaleAbout).toHaveBeenCalledTimes(2);
     expect(f.overrides.scaleAbout).toHaveBeenLastCalledWith(1, factor, factor, 160, 210);
+  });
+
+  it("skips label queries and writes when only the sequence changes", () => {
+    const f = fixture();
+    vi.mocked(f.query.parent).mockImplementation((id) => id === 1 ? 3 : null);
+    f.extension.onItemMeta!({ form: "delta", items: [meta("topbar-hp", 2)] });
+    f.extension.beforeDraw!(f.frame);
+    const values = new Map(f.values);
+    vi.mocked(f.query.rect).mockClear();
+
+    f.extension.beforeDraw!({ ...f.frame, seq: 2 });
+    expect(f.query.rect).not.toHaveBeenCalled();
+    expect(f.overrides.scaleAbout).toHaveBeenCalledTimes(2);
+    expect(f.values).toEqual(values);
+  });
+
+  it("uses new label bounds when the epoch advances at the same sequence", () => {
+    const f = fixture();
+    f.extension.beforeDraw!(f.frame);
+    vi.mocked(f.query.rect).mockReturnValue({ x: 120, y: 200, w: 80, h: 20 });
+    f.epoch.mockReturnValue(1);
+
+    f.extension.beforeDraw!(f.frame);
+    expect(f.query.rect).toHaveBeenCalledTimes(2);
+    expectFresh(f, [meta()]);
+  });
+
+  it("uses new label metadata at a held epoch", () => {
+    const f = fixture();
+    f.extension.beforeDraw!(f.frame);
+    const item = meta("topbar-hp");
+    f.extension.onItemMeta!({ form: "delta", items: [item] });
+
+    f.extension.beforeDraw!(f.frame);
+    expect(f.query.rect).toHaveBeenCalledTimes(2);
+    expectFresh(f, [item]);
+  });
+
+  it("clears removed overrides and walks surviving labels at a held epoch", () => {
+    const f = fixture();
+    const survivor = meta("topbar-hp", 2);
+    f.extension.onItemMeta!({ form: "delta", items: [survivor] });
+    f.extension.beforeDraw!(f.frame);
+    vi.mocked(f.query.rect).mockClear();
+    f.extension.onItemsRemoved!(new Uint32Array([1]));
+
+    f.extension.beforeDraw!(f.frame);
+    expect(f.overrides.clear).toHaveBeenCalledExactlyOnceWith(1);
+    expect(f.query.rect).toHaveBeenCalledExactlyOnceWith(2);
+    expectFresh(f, [survivor]);
+  });
+
+  it("recomputes reused ids in a new session at the same epoch", () => {
+    const f = fixture();
+    f.extension.beforeDraw!(f.frame);
+    f.values.clear(); // The host resets the override table on a session change.
+    f.extension.onSession!({ ...f.session, sessionId: "next" });
+    f.extension.beforeDraw!(f.frame);
+    expect(f.query.rect).toHaveBeenCalledExactlyOnceWith(1);
+
+    f.extension.onItemMeta!({ form: "full", items: [meta()] });
+    f.extension.beforeDraw!(f.frame);
+    expect(f.query.rect).toHaveBeenCalledTimes(2);
+    expectFresh(f, [meta()]);
+  });
+
+  it("only recomputes labels whose ancestor transform changed on a redraw", () => {
+    const f = fixture();
+    const moving = [1, 0, 0, 1, 0, 0] satisfies Affine2D;
+    vi.mocked(f.query.parent).mockImplementation((id) => id + 2);
+    vi.mocked(f.overrides.effective).mockImplementation((id) => id === 3 ? moving : [1, 0, 0, 1, 0, 0]);
+    const items = [meta(), meta("topbar-hp", 2)];
+    f.extension.onItemMeta!({ form: "full", items });
+    f.extension.beforeDraw!(f.frame);
+    vi.mocked(f.query.rect).mockClear();
+    moving[4] = 40; // The cached transform must survive a reused array being mutated.
+
+    f.extension.beforeDraw!({ ...f.frame, seq: null });
+    expect(f.query.rect).toHaveBeenCalledExactlyOnceWith(1);
+    expectFresh(f, items);
+  });
+
+  it("queries each draw when there is no batch epoch", () => {
+    const f = fixture(false);
+    f.extension.beforeDraw!(f.frame);
+    f.extension.beforeDraw!(f.frame);
+    vi.mocked(f.query.rect).mockReturnValue({ x: 120, y: 200, w: 80, h: 20 });
+    f.extension.beforeDraw!({ ...f.frame, seq: null });
+
+    expect(f.query.rect).toHaveBeenCalledTimes(3);
+    expect(f.overrides.scaleAbout).toHaveBeenCalledTimes(2);
+    expectFresh(f, [meta()]);
   });
 
   it.each(["full", "delta", "removed"] as const)("clears retired label ids after %s exactly once", (form) => {
@@ -387,15 +497,23 @@ describe("stream text scale — pivots and lifecycle", () => {
 
   it("clears hidden/missing bounds and re-applies when visible again", () => {
     const f = fixture();
+    vi.mocked(f.query.parent).mockReturnValue(2);
     f.extension.beforeDraw!(f.frame);
     vi.mocked(f.query.visible).mockReturnValue(false);
+    f.epoch.mockReturnValue(1);
     f.extension.beforeDraw!({ ...f.frame, seq: 2 });
     expect(f.overrides.clear).toHaveBeenCalledExactlyOnceWith(1);
     vi.mocked(f.query.visible).mockReturnValue(true);
     vi.mocked(f.query.rect).mockReturnValue(null);
+    f.epoch.mockReturnValue(2);
     f.extension.beforeDraw!({ ...f.frame, seq: 3 });
     expect(f.overrides.clear).toHaveBeenCalledTimes(1);
+    vi.mocked(f.overrides.effective).mockReturnValue([1, 0, 0, 1, 40, 0]);
+    f.extension.beforeDraw!({ ...f.frame, seq: null });
+    expect(f.query.rect).toHaveBeenCalledTimes(3);
+    expect(f.values.size).toBe(0);
     vi.mocked(f.query.rect).mockReturnValue({ x: 100, y: 200, w: 80, h: 20 });
+    f.epoch.mockReturnValue(3);
     f.extension.beforeDraw!({ ...f.frame, seq: 4 });
     expect(f.overrides.scaleAbout).toHaveBeenCalledTimes(2);
   });

@@ -289,6 +289,7 @@ export default defineConfig({
       "@scenewire/render-stream-client/audio": scenewire("render-stream-client/src/audio.ts"),
       "@scenewire/render-stream-client/worker": scenewire("render-stream-client/src/worker-client.ts"),
       "@scenewire/render-stream-client/worker-entry": scenewire("render-stream-client/src/worker-entry.ts"),
+      "@scenewire/render-stream-client/extensions": scenewire("render-stream-client/src/extensions-entry.ts"),
       "@scenewire/render-stream-client": scenewire("render-stream-client/src/index.ts"),
       // The keyboard and gamepad captures behind couch's adapter (mirror/keyPadInput.ts). Subpaths above the bare
       // entry: Vite matches `find` or `find + "/"` prefixes, so the bare alias would otherwise swallow them.

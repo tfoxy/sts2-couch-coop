@@ -1,7 +1,8 @@
 // Rigid label enlargement from the mirror's readability table. Label leaves compose under
 // view-scale widgets and hover-tip roots, which own different item ids.
 
-import type { Affine2D, ItemMeta, ItemQuery, OverrideTable, Rect, RenderStreamExtension } from "@scenewire/render-stream-client";
+import type { Affine2D, ExtensionFrame, ItemMeta, ItemQuery, OverrideTable, Rect, RenderStreamExtension } from "@scenewire/render-stream-client";
+import { queryEpoch } from "@scenewire/render-stream-client/extensions";
 
 import {
   resolveTextScaleClasses,
@@ -93,13 +94,58 @@ function rewardTextArea(key: string, labelId: number, parent: number | null, que
   return { ...area, w: area.w * (1 - Number.parseFloat(padding) / 100) };
 }
 
+interface LabelInputs {
+  parent: number | null;
+  parentTransform: Float64Array;
+}
+
 export function createTextScaleExtension(installDebug?: (debug: TextScaleDebug) => () => void): RenderStreamExtension {
   const desired = new Map<number, StreamTextScale>();
   const applied = new Map<number, ScaledTextLabel>();
+  const inputs = new Map<number, LabelInputs>();
+  let dirty = true;
+  let lastEpoch: number | null = null;
   let overrides: OverrideTable | null = null;
   let removeDebug: (() => void) | undefined;
   const debug = (): readonly ScaledTextLabel[] => [...applied.values()]
     .filter((label) => overrides?.get(label.id) != null);
+
+  function updateLabel(
+    frame: ExtensionFrame, id: number, scale: StreamTextScale, last: LabelInputs, effectiveParent?: Affine2D
+  ): void {
+    const box = frame.query.rect(id);
+    if (!frame.query.visible(id) || !box || box.w <= 0 || box.h <= 0) {
+      if (applied.delete(id)) frame.overrides.clear(id);
+      last.parent = null;
+      return;
+    }
+    const pivot = streamTextPivot(box, scale.pivot, frame.query.transform(id));
+    const parent = frame.query.parent(id);
+    const area = rewardTextArea(scale.key, id, parent, frame.query);
+    // Cap reward enlargement uniformly; labels wider than the area at game size
+    // overflow to the right so their left edge stays clear of the icon.
+    const s = area ? Math.min(scale.factor, Math.max(1, area.w / box.w)) : scale.factor;
+    const offset = { x: area ? area.x + Math.max(area.w, s * box.w) / 2 - pivot.x : 0, y: 0 };
+    const xf = parent === null ? null : (effectiveParent ?? frame.overrides.effective(parent));
+    if (xf !== null) {
+      // Ancestor overrides act first. Keep the anchor fixed where they now display it.
+      const { x, y } = pivot;
+      pivot.x = xf[0] * x + xf[2] * y + xf[4];
+      pivot.y = xf[1] * x + xf[3] * y + xf[5];
+      // Translation is a vector: map it without the ancestor's origin.
+      offset.y = xf[1] * offset.x;
+      offset.x *= xf[0];
+    }
+    const transform: Affine2D = [s, 0, 0, s, pivot.x - s * pivot.x + offset.x, pivot.y - s * pivot.y + offset.y];
+    const current = frame.overrides.get(id)?.transform;
+    if (!current || transform.some((value, index) => value !== current[index])) {
+      if (area) frame.overrides.set(id, { transform });
+      else frame.overrides.scaleAbout(id, s, s, pivot.x, pivot.y);
+    }
+    applied.set(id, { id, ...scale });
+    last.parent = parent;
+    if (xf !== null) last.parentTransform.set(xf);
+  }
 
   return {
     id: "couchcoop.textScale",
@@ -107,6 +153,8 @@ export function createTextScaleExtension(installDebug?: (debug: TextScaleDebug) 
     onSession() {
       desired.clear();
       applied.clear();
+      inputs.clear();
+      dirty = true;
       overrides = null;
       removeDebug = installDebug?.(debug);
     },
@@ -117,52 +165,50 @@ export function createTextScaleExtension(installDebug?: (debug: TextScaleDebug) 
         if (scale === null || scale.factor === 1) desired.delete(item.id);
         else desired.set(item.id, scale);
       }
+      dirty = true;
     },
     onItemsRemoved(ids) {
       for (const id of ids) desired.delete(id);
+      dirty = true;
     },
     beforeDraw(frame) {
       overrides = frame.overrides;
+      const epoch = queryEpoch(frame.query);
+      if (!dirty && epoch !== null && epoch === lastEpoch) {
+        // An input-driven ancestor can move even when the host's item queries are unchanged.
+        for (const id of desired.keys()) {
+          const last = inputs.get(id)!;
+          if (last.parent === null) continue;
+          const xf = frame.overrides.effective(last.parent);
+          const prev = last.parentTransform;
+          if (xf[0] === prev[0] && xf[1] === prev[1] && xf[2] === prev[2] &&
+              xf[3] === prev[3] && xf[4] === prev[4] && xf[5] === prev[5]) continue;
+          updateLabel(frame, id, desired.get(id)!, last, xf);
+        }
+        return;
+      }
 
       for (const id of applied.keys()) {
         if (!desired.has(id)) { frame.overrides.clear(id); applied.delete(id); }
       }
-      for (const [id, scale] of desired) {
-        const box = frame.query.rect(id);
-        if (!frame.query.visible(id) || !box || box.w <= 0 || box.h <= 0) {
-          if (applied.delete(id)) frame.overrides.clear(id);
-          continue;
-        }
-        const pivot = streamTextPivot(box, scale.pivot, frame.query.transform(id));
-        // Ancestor overrides act first, including input-driven movement on redraws without
-        // a transaction. Keep the anchor fixed where those overrides now display it.
-        const parent = frame.query.parent(id);
-        const area = rewardTextArea(scale.key, id, parent, frame.query);
-        // Cap reward enlargement uniformly; labels wider than the area at game size
-        // overflow to the right so their left edge stays clear of the icon.
-        const s = area ? Math.min(scale.factor, Math.max(1, area.w / box.w)) : scale.factor;
-        const offset = { x: area ? area.x + Math.max(area.w, s * box.w) / 2 - pivot.x : 0, y: 0 };
-        if (parent !== null) {
-          const xf = frame.overrides.effective(parent);
-          const { x, y } = pivot;
-          pivot.x = xf[0] * x + xf[2] * y + xf[4];
-          pivot.y = xf[1] * x + xf[3] * y + xf[5];
-          // Translation is a vector: map it without the ancestor's origin.
-          offset.y = xf[1] * offset.x;
-          offset.x *= xf[0];
-        }
-        const transform: Affine2D = [s, 0, 0, s, pivot.x - s * pivot.x + offset.x, pivot.y - s * pivot.y + offset.y];
-        const current = frame.overrides.get(id)?.transform;
-        if (!current || transform.some((value, index) => value !== current[index])) {
-          if (area) frame.overrides.set(id, { transform });
-          else frame.overrides.scaleAbout(id, s, s, pivot.x, pivot.y);
-        }
-        applied.set(id, { id, ...scale });
+      for (const id of inputs.keys()) {
+        if (!desired.has(id)) inputs.delete(id);
       }
+      for (const [id, scale] of desired) {
+        let last = inputs.get(id);
+        if (last === undefined) {
+          last = { parent: null, parentTransform: new Float64Array(6) };
+          inputs.set(id, last);
+        }
+        updateLabel(frame, id, scale, last);
+      }
+      lastEpoch = epoch;
+      dirty = false;
     },
     dispose() {
       desired.clear();
       applied.clear();
+      inputs.clear();
       overrides = null;
       removeDebug?.();
       removeDebug = undefined;
