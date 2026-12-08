@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery, OverrideTable, OverrideValues } from "@scenewire/render-stream-client";
-import { BATCH_QUERY, ExtensionHost, type BatchItemQuery } from "@render-stream-test/extensions";
+import type { Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery, OverrideTable, OverrideValues, Rect } from "@scenewire/render-stream-client";
+import { BATCH_QUERY, ExtensionHost, queryItemRows, type BatchItemQuery } from "@render-stream-test/extensions";
 
 import { createMirrorSettings } from "@/mirror/mirrorSettings";
 import {
@@ -11,7 +11,7 @@ import {
 import { buildStreamExtensions } from "@/stream-ext/extensions";
 import { RS_GROUP_CARD_REWARD_CARD, RS_GROUP_HOVER_TIP } from "@/stream-ext/groups";
 import { installTextScaleDebug } from "@/stream-ext/extensions";
-import { createTextScaleExtension, resolveStreamTextScale, streamTextPivot, type ScaledTextLabel } from "@/stream-ext/textScale";
+import { createTextScaleExtension, resolveStreamTextScale, streamTextPivot, type ScaledTextLabel, type StreamTextScale } from "@/stream-ext/textScale";
 import { resolveStreamViewScale } from "@/stream-ext/viewScale";
 
 // Scene/path examples are independent of the matcher table: changing a matcher must break its case.
@@ -89,10 +89,10 @@ const debugWindow = window as unknown as DebugWindow;
 const disposals: (() => void)[] = [];
 afterEach(() => { disposals.splice(0).forEach((dispose) => dispose()); });
 
-function composedOverrides() {
+function composedOverrides(parent: ItemQuery["parent"] = (id) => id === 1 ? 2 : id === 2 ? 3 : null) {
   const host = new ExtensionHost([]);
   host.bind({
-    queryItem: (id) => id === 1 ? [2] : id === 2 ? [3] : [-1],
+    queryItem: (id) => [parent(id) ?? -1],
     itemMetaJson: () => "", setLogRemoved: vi.fn(), takeRemoved: () => new Uint32Array(),
     setOverrides: vi.fn(), refreshOverrides: () => 0, querySubtreeRect: () => [], queryControlRect: () => [],
     queryChildren: () => new Uint32Array(), hitTest: () => null,
@@ -106,7 +106,10 @@ function composedOverrides() {
 function fakeOverrides() {
   const values = new Map<number, Required<OverrideValues>>();
   const overrides: OverrideTable = {
-    set: vi.fn(), translate: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false), clearAll: vi.fn(),
+    set: vi.fn((id, value) => {
+      values.set(id, { transform: [1, 0, 0, 1, 0, 0], modulate: [1, 1, 1, 1], visible: true, frozen: false, raise: false, clipOutset: [0, 0, 0, 0], ...value });
+    }),
+    translate: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(), invalidateStatic: vi.fn(() => false), clearAll: vi.fn(),
     scaleAbout: vi.fn((id, sx, sy, x, y) => {
       values.set(id, { transform: [sx, 0, 0, sy, x - sx * x, y - sy * y], modulate: [1, 1, 1, 1], visible: true, frozen: false, raise: false, clipOutset: [0, 0, 0, 0] });
     }),
@@ -127,7 +130,10 @@ function fixture(withEpoch = true) {
     controlRect: vi.fn(() => null),
     subtreeRect: vi.fn(() => null), transform: vi.fn((): Affine2D => [1, 0, 0, 1, 0, 0]),
     visible: vi.fn(() => true), meta: vi.fn(() => null), hitTest: vi.fn(() => null),
-    ...(withEpoch ? { [BATCH_QUERY]: { epoch, visibleMany: vi.fn(), rows: vi.fn() } } : {})
+    ...(withEpoch ? { [BATCH_QUERY]: {
+      epoch, visibleMany: vi.fn(),
+      rows: vi.fn((ids, out) => { queryItemRows({ ...query, [BATCH_QUERY]: undefined } as ItemQuery, ids, out); })
+    } } : {})
   };
   const frame: ExtensionFrame = { seq: 1, now: 0, query, overrides, requestRedraw: vi.fn() };
   const session: ExtensionSession = {
@@ -139,6 +145,25 @@ function fixture(withEpoch = true) {
   disposals.push(() => extension.dispose!());
   extension.onItemMeta!({ form: "full", items: [meta()] });
   return { frame, session, extension, query, overrides, values, epoch };
+}
+
+function batchedFixture() {
+  const f = fixture();
+  const boxes = new Map([1, 2, 3].map((id) => [id, { x: 100, y: id * 100, w: 80, h: 20 }]));
+  const facts: ItemQuery = {
+    ...f.query,
+    parent: (id) => id === 3 ? 5 : 4,
+    visible: () => true,
+    transform: () => [1, 0, 0, 1, 0, 0],
+    rect: (id) => boxes.get(id) ?? null
+  };
+  const scalarQuery = { ...facts, [BATCH_QUERY]: undefined };
+  vi.mocked(f.query.parent).mockImplementation(facts.parent);
+  vi.mocked(f.query.rect).mockImplementation(facts.rect);
+  const rows = vi.mocked(f.query[BATCH_QUERY]!.rows);
+  rows.mockImplementation((ids, out) => { queryItemRows(scalarQuery, ids, out); });
+  f.extension.onItemMeta!({ form: "full", items: [meta(), meta("topbar-hp", 2), meta("relic-amount", 3)] });
+  return { ...f, boxes, rows };
 }
 
 function expectFresh(f: ReturnType<typeof fixture>, items: readonly ItemMeta[]) {
@@ -200,6 +225,155 @@ describe("stream text scale — table", () => {
     expect(resolveStreamTextScale({ ...meta(), groups: [RS_GROUP_CARD_REWARD_CARD] })).toBeNull();
     expect(resolveStreamTextScale({ ...meta(), scene: "res://scenes/combat/draw_pile.tscn", path: "." })).toBeNull();
   });
+});
+
+function previousRewardTextArea(key: string, id: number, parent: number | null, query: ItemQuery): Rect | null {
+  if (parent === null || (key !== "rewards-screen-label" && key !== "reward-button-label")) return null;
+  const xf = query.transform(parent);
+  if (!xf || xf[0] <= 0 || xf[3] <= 0 || Math.abs(xf[1]) > 1e-6 || Math.abs(xf[2]) > 1e-6) return null;
+  const control = query.controlRect(id);
+  let area = control && control.w > 0 && control.h > 0 ? control : query.rect(parent);
+  if (!area) {
+    const row = query.parent(parent);
+    const rowBox = row === null ? null : query.rect(row) ?? query.subtreeRect(row);
+    if (rowBox) {
+      const x = Math.max(rowBox.x, xf[4]);
+      area = { ...rowBox, x, w: rowBox.x + rowBox.w - x };
+    }
+  }
+  if (!area || area.w <= 0 || area.h <= 0) return null;
+  const padding = TEXT_SCALE_RULES.find((rule) => rule.key === key)!.self!["padding-right"];
+  return { ...area, w: area.w * (1 - Number.parseFloat(padding) / 100) };
+}
+
+// The previous per-label computation serves as the reference even when the epoch holds.
+function previousUpdateLabel(frame: ExtensionFrame, id: number, scale: StreamTextScale, applied: Set<number>): void {
+  const box = frame.query.rect(id);
+  if (!frame.query.visible(id) || !box || box.w <= 0 || box.h <= 0) {
+    if (applied.delete(id)) frame.overrides.clear(id);
+    return;
+  }
+  const labelXf = frame.query.transform(id);
+  const unrotated = labelXf !== null && labelXf[0] > 0 && labelXf[3] > 0 &&
+    Math.abs(labelXf[1]) < 1e-6 && Math.abs(labelXf[2]) < 1e-6;
+  const pivot = {
+    x: !unrotated || scale.pivot === "center" ? box.x + box.w / 2 : scale.pivot === "left" ? box.x : box.x + box.w,
+    y: box.y + box.h / 2
+  };
+  const parent = frame.query.parent(id);
+  const area = previousRewardTextArea(scale.key, id, parent, frame.query);
+  const s = area ? Math.min(scale.factor, Math.max(1, area.w / box.w)) : scale.factor;
+  const offset = { x: area ? area.x + Math.max(area.w, s * box.w) / 2 - pivot.x : 0, y: 0 };
+  const xf = parent === null ? null : frame.overrides.effective(parent);
+  if (xf !== null) {
+    const { x, y } = pivot;
+    pivot.x = xf[0] * x + xf[2] * y + xf[4];
+    pivot.y = xf[1] * x + xf[3] * y + xf[5];
+    offset.y = xf[1] * offset.x;
+    offset.x *= xf[0];
+  }
+  const transform: Affine2D = [s, 0, 0, s, pivot.x - s * pivot.x + offset.x, pivot.y - s * pivot.y + offset.y];
+  const current = frame.overrides.get(id)?.transform;
+  if (!current || transform.some((value, index) => value !== current[index])) {
+    if (area) frame.overrides.set(id, { transform });
+    else frame.overrides.scaleAbout(id, s, s, pivot.x, pivot.y);
+  }
+  applied.add(id);
+}
+
+it("matches the previous override table on every one of 200 seeded frames", () => {
+  let seed = 0xac1702b5;
+  const random = (limit: number): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 8) % limit;
+  };
+  const box = (width: number): Rect => ({ x: random(400) / 4, y: random(600) / 4, w: width, h: random(80) / 4 });
+  const poses: readonly (Affine2D | null)[] = [
+    [1, 0, 0, 1, 0, 0], [2, 0, 0, 0.5, 20, -40], [0, 1, -1, 0, 20, 0],
+    [1, 1e-6, 0, 1, 56, 0], [1, 0.2, 0.15, 1, 64, 0], [-1, 0, 0, 1, 40, 0], null
+  ];
+  const candidateItems = ["card-title", "topbar-hp", "relic-amount", "reward-button-label", "rewards-screen-label"]
+    .map((key, i) => meta(key, i + 1));
+  const ancestors = [10, 11, 12, 20, 21];
+  const allIds = [...candidateItems.map((m) => m.id), ...ancestors];
+  interface ItemFacts {
+    parent: number | null;
+    visible: boolean;
+    rect: Rect | null;
+    control: Rect | null;
+    transform: Affine2D | null;
+  }
+  const facts = new Map<number, ItemFacts>(allIds.map((id) => [id, {
+    parent: id < 10 ? 10 + id % 3 : id < 20 ? 20 + id % 2 : null,
+    visible: true,
+    rect: box(id < 10 ? 80 : 260),
+    control: null,
+    transform: poses[0]
+  }]));
+  const parent: ItemQuery["parent"] = (id) => facts.get(id)?.parent ?? null;
+  const previous = composedOverrides(parent);
+  const current = composedOverrides(parent);
+  const f = fixture();
+  vi.mocked(f.query.parent).mockImplementation(parent);
+  vi.mocked(f.query.visible).mockImplementation((id) => facts.get(id)?.visible ?? false);
+  vi.mocked(f.query.rect).mockImplementation((id) => facts.get(id)?.rect ?? null);
+  vi.mocked(f.query.controlRect).mockImplementation((id) => facts.get(id)?.control ?? null);
+  vi.mocked(f.query.transform).mockImplementation((id) => facts.get(id)?.transform ?? null);
+  vi.mocked(f.query.subtreeRect).mockReturnValue({ x: 20, y: 40, w: 380, h: 70 });
+
+  let epoch = 0;
+  let items = candidateItems;
+  const previousApplied = new Set<number>();
+  for (let n = 0; n < 200; n++) {
+    const advances = n === 0 || random(3) !== 0;
+    if (advances) {
+      f.epoch.mockReturnValue(++epoch);
+      for (const item of candidateItems) {
+        const label = facts.get(item.id)!;
+        if (random(5) === 0) label.parent = [10, 11, 12, null][random(4)];
+        if (random(6) === 0) label.visible = !label.visible;
+        if (random(4) === 0) label.rect = random(5) === 0 ? null : box(random(340));
+        if (random(4) === 0) label.control = random(3) === 0 ? null : box(random(500));
+        if (random(4) === 0) label.transform = poses[random(poses.length)];
+      }
+      for (const id of ancestors) {
+        const item = facts.get(id)!;
+        if (id < 20 && random(5) === 0) item.parent = [20, 21, null][random(3)];
+        if (random(4) === 0) item.rect = random(4) === 0 ? null : box(random(480));
+        if (random(4) === 0) item.transform = poses[random(poses.length)];
+      }
+    }
+    if (n % 13 === 0) {
+      items = candidateItems.filter(() => random(5) !== 0);
+      if (n % 2 === 0) items.reverse();
+      f.extension.onItemMeta!({ form: "full", items });
+    }
+    for (const id of ancestors) {
+      if (random(3) !== 0) continue;
+      const transform: Affine2D = [0.6 + random(9) / 10, random(5) / 10, random(5) / 10, 1, random(90), -random(60)];
+      if (random(4) === 0) {
+        previous.clear(id);
+        current.clear(id);
+      } else {
+        previous.set(id, { transform });
+        current.set(id, { transform });
+      }
+    }
+
+    const frame = { ...f.frame, seq: advances ? epoch : null, now: n * 16 };
+    for (const id of previousApplied) {
+      if (items.some((item) => item.id === id)) continue;
+      previous.clear(id);
+      previousApplied.delete(id);
+    }
+    for (const item of items) {
+      previousUpdateLabel({ ...frame, overrides: previous }, item.id, resolveStreamTextScale(item)!, previousApplied);
+    }
+    f.extension.beforeDraw!({ ...frame, overrides: current });
+
+    expect(current.size, `frame ${n}`).toBe(previous.size);
+    for (const id of allIds) expect(current.get(id), `frame ${n}, item ${id}`).toEqual(previous.get(id));
+  }
 });
 
 describe("stream text scale — pivots and lifecycle", () => {
@@ -415,6 +589,78 @@ describe("stream text scale — pivots and lifecycle", () => {
     f.extension.beforeDraw!(f.frame);
     expect(f.query.rect).toHaveBeenCalledTimes(2);
     expectFresh(f, [meta()]);
+  });
+
+  it("batches unchanged rows into the same buffers on a new epoch without per-id queries or writes", () => {
+    const f = batchedFixture();
+    f.extension.beforeDraw!(f.frame);
+    vi.mocked(f.overrides.scaleAbout).mockClear();
+    f.epoch.mockReturnValue(1);
+
+    f.extension.beforeDraw!(f.frame);
+
+    expect(f.rows).toHaveBeenCalledTimes(2);
+    const [ids, out] = f.rows.mock.calls[0];
+    expect(Array.from(ids)).toEqual([1, 2, 3]);
+    expect(f.rows.mock.calls[1][0]).toBe(ids);
+    expect(f.rows.mock.calls[1][1]).toBe(out);
+    for (const fn of Object.values(f.query)) expect(fn).not.toHaveBeenCalled();
+    expect(f.overrides.set).not.toHaveBeenCalled();
+    expect(f.overrides.scaleAbout).not.toHaveBeenCalled();
+    expect(f.overrides.clear).not.toHaveBeenCalled();
+  });
+
+  it("recomputes only the label whose batched rect changes", () => {
+    const f = batchedFixture();
+    f.extension.beforeDraw!(f.frame);
+    vi.mocked(f.overrides.get).mockClear();
+    vi.mocked(f.overrides.scaleAbout).mockClear();
+    f.boxes.get(2)!.x = 130;
+    f.epoch.mockReturnValue(1);
+
+    f.extension.beforeDraw!(f.frame);
+
+    expect(f.overrides.get).not.toHaveBeenCalledWith(1);
+    expect(f.overrides.get).not.toHaveBeenCalledWith(3);
+    const factor = resolveStreamTextScale(meta("topbar-hp"))!.factor;
+    expect(f.overrides.scaleAbout).toHaveBeenCalledExactlyOnceWith(2, factor, factor, 130, 210);
+  });
+
+  it.each(["moving", "held"])("checks effective once per parent and recomputes its labels at a %s epoch", (epoch) => {
+    const f = batchedFixture();
+    const moving = [1, 0, 0, 1, 0, 0] satisfies Affine2D;
+    vi.mocked(f.overrides.effective).mockImplementation((id) => id === 4 ? moving : [1, 0, 0, 1, 0, 0]);
+    f.extension.beforeDraw!(f.frame);
+    vi.mocked(f.overrides.get).mockClear();
+    vi.mocked(f.overrides.scaleAbout).mockClear();
+    vi.mocked(f.overrides.effective).mockClear();
+    moving[4] = 40;
+    if (epoch === "moving") f.epoch.mockReturnValue(1);
+
+    f.extension.beforeDraw!(f.frame);
+
+    expect(vi.mocked(f.overrides.effective).mock.calls).toEqual([[4], [5]]);
+    expect(f.overrides.get).not.toHaveBeenCalledWith(3);
+    expect(vi.mocked(f.overrides.scaleAbout).mock.calls.map(([id]) => id)).toEqual([1, 2]);
+  });
+
+  it.each(["rewards-screen-label", "reward-button-label"])("rechecks %s area on every epoch move", (key) => {
+    const f = batchedFixture();
+    f.extension.onItemMeta!({ form: "full", items: [meta(key)] });
+    const control = { x: 120, y: 90, w: 400, h: 50 };
+    vi.mocked(f.query.controlRect).mockReturnValue(control);
+    f.extension.beforeDraw!(f.frame);
+    control.x += 40;
+    f.epoch.mockReturnValue(1);
+    f.extension.beforeDraw!(f.frame);
+    f.epoch.mockReturnValue(2);
+    f.extension.beforeDraw!(f.frame);
+
+    expect(f.rows).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(f.query.controlRect).mock.calls).toEqual([[1], [1], [1]]);
+    expect(f.overrides.set).toHaveBeenCalledTimes(2);
+    const writes = vi.mocked(f.overrides.set).mock.calls;
+    expect(writes[1][1].transform![4] - writes[0][1].transform![4]).toBeCloseTo(40);
   });
 
   it("uses new label metadata at a held epoch", () => {
