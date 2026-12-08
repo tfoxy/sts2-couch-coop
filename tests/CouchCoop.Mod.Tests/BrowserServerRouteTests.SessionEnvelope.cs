@@ -176,7 +176,7 @@ internal sealed partial class BrowserServerRouteTests
                 new BrowserStateEnvelopeFactory(Host),
                 headlessManager: Manager,
                 isHeadlessClient: headlessClient,
-                preferredPort: ReserveEphemeralPort(),
+                preferredPort: TestPorts.ReserveEphemeralPort(),
                 subscribeRoster: Feed.Subscribe, hostBrowserAccess: new TestHostBrowserAccess());
         }
 
@@ -203,8 +203,17 @@ internal sealed partial class BrowserServerRouteTests
             RenderCaptureAvailability.UnavailableReason? streamingReason = null, bool captureConfigured = false)
         {
             var rig = new SessionReadRig(rootPath, headlessClient, streamingReason, captureConfigured);
-            rig.BaseUri = await rig.Server.StartAsync();
-            return rig;
+            try
+            {
+                rig.BaseUri = await rig.Server.StartAsync();
+                return rig;
+            }
+            catch
+            {
+                // The constructor already swapped the process-wide main thread and facts; put them back.
+                try { await rig.DisposeAsync(); } catch { /* the start failure is the one to report */ }
+                throw;
+            }
         }
 
         /// <summary>The counters an assertion measures a step by.</summary>

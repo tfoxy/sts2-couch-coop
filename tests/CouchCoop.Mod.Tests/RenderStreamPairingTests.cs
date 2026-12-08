@@ -36,6 +36,7 @@ internal static class RenderStreamPairingTests
         LaunchDefaultsToBasePresentation();
         TheAspectIsReadFromTheWire();
         NoSeatInheritsTheCapture();
+        ALaunchUsesTheSlotsBandPortByDefault();
         await EveryConfiguredSeatLoadsTheCaptureAsync();
         await AnUnconfiguredHostNeverStreamsAsync();
         await AnUnavailableHubSkipsOnlyItsCaptureAsync();
@@ -401,8 +402,10 @@ internal static class RenderStreamPairingTests
             var slot = h.Launches[i].Slot;
             var env = h.Environments[i];
             Assert(env["GRC_MODE"] == "standby", $"slot {slot} starts in standby");
-            Assert(env["GRC_LIVE_LISTEN"] == $"127.0.0.1:{StreamingSeatLaunch.HubPortForSlot(slot)}",
+            Assert(env["GRC_LIVE_LISTEN"] == $"127.0.0.1:{h.HubPort(slot)}",
                 $"slot {slot} gets its own hub port");
+            Assert(h.Environments.Count(other => other["GRC_LIVE_LISTEN"] == env["GRC_LIVE_LISTEN"]) == 1,
+                $"slot {slot}'s hub port is not shared with another seat");
             Assert(env["GRC_EVIDENCE_DIR"] == StreamingSeatLaunch.EvidenceDirectory(h.UserDir, slot),
                 $"slot {slot} gets its own evidence directory");
             Assert(env["GRC_TEXTURE_CACHE_DIR"] == CouchCoopCacheRoot.TextureRootFor(CouchCoopCacheRoot.DefaultBaseRoot()!),
@@ -410,6 +413,19 @@ internal static class RenderStreamPairingTests
             Assert(env["GRC_TEXTURE_ENCODE_WORKERS"] == (Environment.ProcessorCount > i + 2 ? "1" : "0"),
                 $"slot {slot} budgets threads against the host and all seats launched so far");
         }
+    }
+
+    // The launch tests below run on free ports through the manager's override; with no override a launch takes the
+    // slot's band port. Asked of the manager directly, so no fixed port is bound.
+    private static void ALaunchUsesTheSlotsBandPortByDefault()
+    {
+        using var manager = new HeadlessClientManager(_ => null, registerProcessExit: false,
+            streamingConfig: new StreamingSeatLaunch.Config(Extension, Calibration));
+        foreach (var slot in new[] { 1, 2, 3, 4 })
+            Assert(manager.HubPortForLaunch(slot) == StreamingSeatLaunch.HubPortForSlot(slot),
+                $"with no override, slot {slot} launches on its band port");
+        manager.StreamingHubPortForSlot = slot => 40000 + slot;
+        Assert(manager.HubPortForLaunch(2) == 40002, "the override replaces the band port");
     }
 
     private static async Task AnUnconfiguredHostNeverStreamsAsync()
@@ -424,7 +440,7 @@ internal static class RenderStreamPairingTests
     private static async Task AnUnavailableHubSkipsOnlyItsCaptureAsync()
     {
         using var h = new Harness(configured: true);
-        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Any, StreamingSeatLaunch.HubPortForSlot(2));
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Any, h.HubPort(2));
         listener.Start();
         await h.Manager.EnsureHeadlessAsync(Guid.NewGuid(), "Ann", default);
         await h.Manager.EnsureHeadlessAsync(Guid.NewGuid(), "Bob", default);
@@ -1113,6 +1129,27 @@ internal static class RenderStreamPairingTests
                 streamingConfig: configured ? new StreamingSeatLaunch.Config(Extension, Calibration, maxWidth) : null, registerProcessExit: false,
                 captureLoadProbe: RenderCaptureLoadProbeTests.NoNativeProbe());
             Manager.StreamingSeatLanContext = () => new StreamingSeatLan.Context([], null, null, null);
+            // Each slot's hub on a free ephemeral port, not its fixed band port (a running game may hold that one);
+            // the band mapping itself is checked against HeadlessClientManager.SlotToPort above.
+            Manager.StreamingHubPortForSlot = HubPort;
+        }
+
+        private readonly Dictionary<int, int> _hubPorts = [];
+
+        /// <summary>The hub port this harness's manager hands <paramref name="slot"/>, stable for the harness's life.</summary>
+        public int HubPort(int slot)
+        {
+            lock (_hubPorts)
+            {
+                if (!_hubPorts.TryGetValue(slot, out var port))
+                {
+                    // Each probe is released before the next, so the OS may hand out a port again: never two slots one.
+                    do port = TestPorts.ReserveEphemeralPort(IPAddress.Any);
+                    while (_hubPorts.ContainsValue(port));
+                    _hubPorts[slot] = port;
+                }
+                return port;
+            }
         }
 
         public void Dispose()

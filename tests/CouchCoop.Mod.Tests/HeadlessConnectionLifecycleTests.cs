@@ -434,6 +434,8 @@ internal static class HeadlessConnectionLifecycleTests
             return process;
         }, (_, _) => Task.FromResult(true), streamingConfig: new("/capture/render_stream_capture.gdextension", "/capture/calibration"),
             captureLoadProbe: probe, registerProcessExit: false);
+        // A free hub port, not the slot's fixed band port: a running game may hold that one.
+        manager.StreamingHubPortForSlot = _ => TestPorts.ReserveEphemeralPort(System.Net.IPAddress.Any);
         manager.ConfigureConnectionMonitoring(_ => member, () => 12345);
         try
         {

@@ -359,7 +359,7 @@ internal static class IdleHostCostTests
             new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-test"), new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-test"), new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-test"), new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-test"), new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-test"), new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-test"), new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-test"), new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-test"), new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-test")), logs.Add),
             rootPath,
             IPAddress.Loopback,
-            preferredPort: ReserveEphemeralPort(),
+            preferredPort: TestPorts.ReserveEphemeralPort(),
             logs.Add,
             deferDiscoveryServices: true,
             createCertificates: () =>
@@ -443,7 +443,7 @@ internal static class IdleHostCostTests
                 stub, stub, stub, stub, stub, stub, stub, stub, stub), _ => { });
             var attempts = 0;
             services = new CouchCoopHostUiServices(runtime, rootPath, IPAddress.Loopback,
-                ReserveEphemeralPort(), _ => { }, deferDiscoveryServices: true,
+                TestPorts.ReserveEphemeralPort(), _ => { }, deferDiscoveryServices: true,
                 createCertificates: () => new SecureOriginCertificates(
                     ++attempts == 1 ? oldProvider : newProvider,
                     Path.Combine(rootPath, "certificate-cache-" + Guid.NewGuid().ToString("N")), _ => { }));
@@ -497,7 +497,7 @@ internal static class IdleHostCostTests
                 stub, stub, stub, stub, stub, stub, stub, stub, stub), _ => { });
             var constructions = 0;
             services = new CouchCoopHostUiServices(runtime, rootPath, IPAddress.Loopback,
-                ReserveEphemeralPort(), _ => { },
+                TestPorts.ReserveEphemeralPort(), _ => { },
                 createCertificates: () =>
                 {
                     constructions++;
@@ -533,7 +533,7 @@ internal static class IdleHostCostTests
             var runtime = new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(
                 stub, stub, stub, stub, stub, stub, stub, stub, stub), _ => { });
             services = new CouchCoopHostUiServices(runtime, rootPath, IPAddress.Loopback,
-                ReserveEphemeralPort(), _ => { }, deferDiscoveryServices: true,
+                TestPorts.ReserveEphemeralPort(), _ => { }, deferDiscoveryServices: true,
                 createCertificates: () => new SecureOriginCertificates(
                     providers[Math.Min(attempts++, providers.Length - 1)],
                     Path.Combine(rootPath, "retry-certificate-cache-" + Guid.NewGuid().ToString("N")), _ => { }));
@@ -595,7 +595,7 @@ internal static class IdleHostCostTests
             var providerCalls = 0;
             var managerConstructions = 0;
             services = new CouchCoopHostUiServices(runtime, rootPath, IPAddress.Loopback,
-                ReserveEphemeralPort(), _ => { }, deferDiscoveryServices: true,
+                TestPorts.ReserveEphemeralPort(), _ => { }, deferDiscoveryServices: true,
                 createCertificates: () =>
                 {
                     managerConstructions++;
@@ -667,15 +667,6 @@ internal static class IdleHostCostTests
         catch (OperationCanceledException) { return false; }
         catch (System.Net.Sockets.SocketException exception)
             when (exception.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionReset) { return false; }
-    }
-
-    private static int ReserveEphemeralPort()
-    {
-        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
     }
 
     private static void Expect(bool condition, string label)

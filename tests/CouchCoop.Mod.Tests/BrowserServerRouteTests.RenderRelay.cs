@@ -380,6 +380,23 @@ internal sealed partial class BrowserServerRouteTests
         internal static async Task<RenderRelayFixture> StartAsync()
         {
             var f = new RenderRelayFixture();
+            try
+            {
+                await f.StartCoreAsync();
+                return f;
+            }
+            catch
+            {
+                // A start that fails part-way must not leave its servers, hub listener, pipe or seat control behind:
+                // the full run carries on into suites that assert nothing is still listening.
+                try { await f.DisposeAsync(); } catch { /* the start failure is the one to report */ }
+                throw;
+            }
+        }
+
+        private async Task StartCoreAsync()
+        {
+            var f = this;
             f._hub.Start();
             f.Host.Port = ((IPEndPoint)f._hub.LocalEndpoint).Port;
             f.SelfHost.Port = f.Host.Port;
@@ -410,7 +427,6 @@ internal sealed partial class BrowserServerRouteTests
                 hostBrowserAccess: f.Access, rendererSwapHost: f.SelfHost);
             await f._public.StartAsync();
             f._acceptHub = f.AcceptHubAsync();
-            return f;
         }
 
         private async Task AcceptHubAsync()
@@ -488,14 +504,23 @@ internal sealed partial class BrowserServerRouteTests
 
         public async ValueTask DisposeAsync()
         {
+            // Null-tolerant: a start that failed part-way disposes what it got to. A join that faulted (not just
+            // cancelled) still surfaces, but only after everything below is released.
             _stop.Cancel(); _hub.Stop();
-            try { await _joining; } catch (OperationCanceledException) { }
-            await _acceptHub;
-            await _public.DisposeAsync();
-            _manager.Dispose();
-            HeadlessConnectionLifecycleTests.CleanupControl(_sessionId);
-            await _pipe.DisposeAsync(); await Server.DisposeAsync();
-            _root.Dispose(); _stop.Dispose();
+            try
+            {
+                if (_joining is not null) try { await _joining; } catch (OperationCanceledException) { }
+            }
+            finally
+            {
+                await _acceptHub;
+                if (_public is not null) await _public.DisposeAsync();
+                _manager?.Dispose();
+                HeadlessConnectionLifecycleTests.CleanupControl(_sessionId);
+                if (_pipe is not null) await _pipe.DisposeAsync();
+                if (Server is not null) await Server.DisposeAsync();
+                _root.Dispose(); _stop.Dispose();
+            }
         }
     }
 }

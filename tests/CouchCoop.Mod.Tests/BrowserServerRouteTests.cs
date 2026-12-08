@@ -2739,7 +2739,7 @@ internal sealed partial class BrowserServerRouteTests
 
     private static async Task AssertPortFallbackAsync(string rootPath)
     {
-        var occupied = new TcpListener(IPAddress.Loopback, 0);
+        using var occupied = new TcpListener(IPAddress.Loopback, 0);
         occupied.Start();
         var preferred = ((IPEndPoint)occupied.LocalEndpoint).Port;
         await using var server = new CouchCoopBrowserServer(
@@ -2750,14 +2750,13 @@ internal sealed partial class BrowserServerRouteTests
         var baseUri = await server.StartAsync();
         Expect(baseUri.Port > preferred, "server advances when preferred port is unavailable");
         await server.StopAsync();
-        occupied.Stop();
     }
 
 
     private static async Task AssertHostUiServicesAsync(string rootPath)
     {
         var logs = new List<string>();
-        var preferred = ReserveEphemeralPort();
+        var preferred = TestPorts.ReserveEphemeralPort();
         // F1: the SERVER channel of the host connectivity log (B1/B3/B6). Asserted by CONTAINMENT rather
         // than as an exact sequence — the secure-origin leg is a detached task that may add its own B4/B5
         // line at an unpredictable moment, and pinning the order here would make this suite flaky on a
@@ -2826,7 +2825,7 @@ internal sealed partial class BrowserServerRouteTests
 
     private static async Task AssertHotReloadableServerHostSwapAsync(string rootPath)
     {
-        var preferred = ReserveEphemeralPort();
+        var preferred = TestPorts.ReserveEphemeralPort();
         await using (var host = new HotReloadableBrowserServerHost(
             new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime())),
             rootPath,
@@ -2865,7 +2864,7 @@ internal sealed partial class BrowserServerRouteTests
         try
         {
             using var host = new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(runtime, runtime, runtime, runtime, runtime, runtime, runtime, runtime, runtime));
-            var hotHost = new HotReloadableBrowserServerHost(host, rootPath, IPAddress.Loopback, ReserveEphemeralPort());
+            var hotHost = new HotReloadableBrowserServerHost(host, rootPath, IPAddress.Loopback, TestPorts.ReserveEphemeralPort());
             try
             {
                 var leases = new List<NetworkAdmissionLimiter.Lease>();
@@ -2889,15 +2888,6 @@ internal sealed partial class BrowserServerRouteTests
         {
             CouchCoopGameFacts.Source = previous;
         }
-    }
-
-    private static int ReserveEphemeralPort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
     }
 
     private static async Task AssertInboundWebSocketLimitsAsync(Uri baseUri, RecordingSpirectlRuntime runtime)
@@ -3587,7 +3577,7 @@ internal sealed partial class BrowserServerRouteTests
             new StaticSpaFileProvider(rootPath),
             new CapturingAssetAdapter(),
             runtime.NewEnvelopeFactory(),
-            preferredPort: ReserveEphemeralPort(),
+            preferredPort: TestPorts.ReserveEphemeralPort(),
             subscribeRoster: roster.Subscribe, hostBrowserAccess: new TestHostBrowserAccess());
         var baseUri = await server.StartAsync();
 
@@ -3682,7 +3672,7 @@ internal sealed partial class BrowserServerRouteTests
             envelopeFactory,
             headlessManager: manager,
             isHeadlessClient: false,
-            preferredPort: ReserveEphemeralPort(),
+            preferredPort: TestPorts.ReserveEphemeralPort(),
             subscribeRoster: rosterFeed.Subscribe, hostBrowserAccess: new TestHostBrowserAccess());
         var baseUri = await server.StartAsync();
 
@@ -3799,7 +3789,7 @@ internal sealed partial class BrowserServerRouteTests
             runtime.NewEnvelopeFactory(disconnectSeatPeer: _ => Interlocked.Increment(ref peerEvictions)),
             headlessManager: manager,
             isHeadlessClient: false,
-            preferredPort: ReserveEphemeralPort(),
+            preferredPort: TestPorts.ReserveEphemeralPort(),
             subscribeRoster: roster.Subscribe, hostBrowserAccess: new TestHostBrowserAccess());
         var baseUri = await server.StartAsync();
 

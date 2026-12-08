@@ -2366,7 +2366,7 @@ public sealed partial class HeadlessClientManager : IDisposable
     /// </summary>
     internal void ApplyStreamingSeatLocked(int slot, ProcessStartInfo psi, string? hostUserDir)
     {
-        var hubPort = StreamingSeatLaunch.HubPortForSlot(slot);
+        var hubPort = HubPortForLaunch(slot);
         string? refusal = null;
         string? evidence = null;
         var config = _streamingConfig;
@@ -2463,6 +2463,15 @@ public sealed partial class HeadlessClientManager : IDisposable
 
     /// <summary>The host's LAN context for a streaming launch (tests replace it); null means gather it from this machine.</summary>
     internal Func<StreamingSeatLan.Context>? StreamingSeatLanContext { get; set; }
+
+    /// <summary>
+    /// The hub port a streaming launch uses for a slot (tests replace it, so they never need the fixed band port that
+    /// a running game may hold); null means <see cref="StreamingSeatLaunch.HubPortForSlot"/>.
+    /// </summary>
+    internal Func<int, int>? StreamingHubPortForSlot { get; set; }
+
+    /// <summary>The hub port a streaming launch of <paramref name="slot"/> uses: the test override, else the slot's band port.</summary>
+    internal int HubPortForLaunch(int slot) => StreamingHubPortForSlot?.Invoke(slot) ?? StreamingSeatLaunch.HubPortForSlot(slot);
 
     /// <summary>
     /// Stream the new renderer to the host's LAN pages (<see cref="StreamingSeatLan"/>): remove any pair a previous

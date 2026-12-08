@@ -104,8 +104,12 @@ internal static class RenderCaptureLoadProbeTests
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
+    // Hubs on free ports, not the slots' fixed band ports: a running game may hold those.
     private static HeadlessClientManager Manager(StreamingSeatLaunch.Config config, RenderCaptureLoadProbe probe)
-        => new(_ => null, streamingConfig: config, captureLoadProbe: probe, registerProcessExit: false);
+        => new(_ => null, streamingConfig: config, captureLoadProbe: probe, registerProcessExit: false)
+        {
+            StreamingHubPortForSlot = _ => TestPorts.ReserveEphemeralPort(System.Net.IPAddress.Any),
+        };
 
     private static void Check(bool condition, string message)
     {

@@ -683,7 +683,7 @@ internal static class ZeroClientContractTests
                     Lifetime: null, MultiplayerConnection: runtime),
                 _ => { });
             var services = new CouchCoopHostUiServices(
-                host, root, IPAddress.Loopback, ReserveEphemeralPort(), _ => { }, deferDiscoveryServices: true);
+                host, root, IPAddress.Loopback, TestPorts.ReserveEphemeralPort(), _ => { }, deferDiscoveryServices: true);
 
             var rig = new Rig(runtime, screens, mainThread, clock, host, services)
             {
@@ -720,15 +720,24 @@ internal static class ZeroClientContractTests
                 },
                 ReadMode: () => CouchPlayMode.Off);
 
-            if (compose is not null)
+            try
             {
-                rig._rogue = compose(rig);
-            }
+                if (compose is not null)
+                {
+                    rig._rogue = compose(rig);
+                }
 
-            var snapshot = await services.StartAsync();
-            rig.BaseUri = snapshot.ListenerBaseUri
-                ?? throw new InvalidOperationException("The composed host did not bind a listener.");
-            return rig;
+                var snapshot = await services.StartAsync();
+                rig.BaseUri = snapshot.ListenerBaseUri
+                    ?? throw new InvalidOperationException("The composed host did not bind a listener.");
+                return rig;
+            }
+            catch
+            {
+                // The process-wide seams are already swapped; a failed start puts them back and stops the services.
+                try { await rig.DisposeAsync(); } catch { /* the start failure is the one to report */ }
+                throw;
+            }
         }
 
         public async ValueTask DisposeAsync()
@@ -867,15 +876,6 @@ internal static class ZeroClientContractTests
             Expect(viewer.FirstMessage.Contains("\"session\"", StringComparison.Ordinal),
                 "a viewer's first frame is its session envelope");
             return viewer;
-        }
-
-        private static int ReserveEphemeralPort()
-        {
-            var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-            return port;
         }
     }
 

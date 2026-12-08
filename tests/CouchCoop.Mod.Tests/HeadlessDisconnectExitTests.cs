@@ -512,19 +512,44 @@ internal static class HeadlessDisconnectExitTests
     private static async Task ForceExitDoesNotWaitOnABlockedLog()
     {
         using var unblockLog = new ManualResetEventSlim();
-        var forced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var forced = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Action? backstop = null;
         var sequence = new HeadlessDisconnectExitSequence(
             notifyViewers: (_, _) => Task.CompletedTask,
-            quit: _ => { }, forceExit: () => forced.TrySetResult(),
+            quit: _ => { },
+            // Records whether the force-exiting log line was still blocked when the exit fired.
+            forceExit: () => forced.TrySetResult(!unblockLog.IsSet),
             schedule: (_, callback) => backstop = callback,
             log: line => { if (line.Contains("force-exiting")) unblockLog.Wait(); });
         await sequence.StartAsync("host-gone");
-        var run = Task.Run(backstop!);
+        // A dedicated thread, not the thread pool, so pool queueing under load is not counted against the bound.
+        var clock = Stopwatch.StartNew();
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                backstop!();
+                finished.TrySetResult();
+            }
+            catch (Exception exception)
+            {
+                finished.TrySetException(exception);
+            }
+        }) { IsBackground = true, Name = "force-exit-backstop-test" };
+        thread.Start();
         try
         {
-            await forced.Task.WaitAsync(TimeSpan.FromMilliseconds(500));
-            await run;
+            // The contract is the ordering: the log line is released only in the finally below, so an exit that
+            // waited on it would never fire here and the wait times out instead.
+            var whileLogBlocked = await forced.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert(whileLogBlocked, "force-exit fires while the force-exiting log line is still blocked");
+            // The log gets a short allowance before the exit; this bound sits far above it, so machine load cannot
+            // trip it, yet well below the seat backstop, so an exit that waits out a long allowance still fails.
+            var elapsed = clock.Elapsed;
+            Assert(elapsed < TimeSpan.FromSeconds(3),
+                $"force-exit does not wait out the blocked log ({elapsed.TotalMilliseconds:F0} ms)");
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(30));
         }
         finally
         {

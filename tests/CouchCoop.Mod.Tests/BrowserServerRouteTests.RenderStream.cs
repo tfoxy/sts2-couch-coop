@@ -533,41 +533,89 @@ internal sealed partial class BrowserServerRouteTests
             var previous = GameMainThread.Source;
             var mainThread = new HopCountingMainThread();
             GameMainThread.Source = mainThread;
-            var runtime = new RecordingSpirectlRuntime { Mode = RuntimeStateMode.MultiplayerRun };
-            var pendingRestore = new Queue<Action>();
             HotReloadableBrowserServerHost? host = null;
-            RenderStreamSwapTests.FakeCapture? capture = null;
-            if (withCapture)
-            {
-                capture = new([]);
-                capture.BeforeArm = () => Expect(Thread.CurrentThread.Name == "test-game-main", "Arm runs on the game main thread");
-                capture.BeforeDisarm = () => Expect(Thread.CurrentThread.Name == "test-game-main", "Disarm runs on the game main thread");
-                var injectedCapture = capture;
-                host = new(runtime.NewEnvelopeFactory().RuntimeHost, root.Path);
-                host.CreateRendererSwap = changed => new RenderStreamSwap(injectedCapture,
-                    (_, _) => new NoopCancellation(), _ => { }, () => { }, changed, _ => { },
-                    deferSignal: deferRestore ? pendingRestore.Enqueue : null);
-            }
-            var demandHost = host is null ? null : new TrackingRendererHost(host);
+            CouchCoopBrowserServer? server = null;
+            SeatBrowserPipe? pipe = null;
+            TcpListener? listener = null;
             RelayedSeat? seat = null;
-            var envelopeFactory = runtime.NewEnvelopeFactory();
-            if (readSessionFacts is not null)
-                envelopeFactory = new BrowserStateEnvelopeFactory(envelopeFactory.RuntimeHost, readSessionFacts: readSessionFacts);
-            var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path), new CapturingAssetAdapter(),
-                envelopeFactory, preferredPort: 0, isHeadlessClient: true,
-                hostBrowserAccess: new TestHostBrowserAccess(), rendererSwapHost: demandHost,
-                onSceneStreamingDemandChanged: (count, _) => { if (seat is not null) seat.StreamingDemand = count; });
-            await server.StartAsync();
-            var pipeName = SeatBrowserPipe.EndpointFor("CouchRsTest" + Guid.NewGuid().ToString("N"));
-            var pipeToken = new string('c', 64);
-            var pipe = SeatBrowserPipe.Start(pipeName, pipeToken,
-                (stream, secure, address, cancellation) => seat!.ServeSeatAsync(stream, secure, address, cancellation));
-            var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            seat = new RelayedSeat(root, mainThread, previous, server, pipe, listener, pipeName, pipeToken)
-            { Host = host, Capture = capture, DemandHost = demandHost, Runtime = runtime, PendingRestore = pendingRestore };
-            if (hotGeneration) seat._hotGeneration = seat.CreateHotGeneration();
-            return seat;
+            try
+            {
+                var runtime = new RecordingSpirectlRuntime { Mode = RuntimeStateMode.MultiplayerRun };
+                var pendingRestore = new Queue<Action>();
+                RenderStreamSwapTests.FakeCapture? capture = null;
+                if (withCapture)
+                {
+                    capture = new([]);
+                    capture.BeforeArm = () => Expect(Thread.CurrentThread.Name == "test-game-main", "Arm runs on the game main thread");
+                    capture.BeforeDisarm = () => Expect(Thread.CurrentThread.Name == "test-game-main", "Disarm runs on the game main thread");
+                    var injectedCapture = capture;
+                    host = new(runtime.NewEnvelopeFactory().RuntimeHost, root.Path);
+                    host.CreateRendererSwap = changed => new RenderStreamSwap(injectedCapture,
+                        (_, _) => new NoopCancellation(), _ => { }, () => { }, changed, _ => { },
+                        deferSignal: deferRestore ? pendingRestore.Enqueue : null);
+                }
+                var demandHost = host is null ? null : new TrackingRendererHost(host);
+                var envelopeFactory = runtime.NewEnvelopeFactory();
+                if (readSessionFacts is not null)
+                    envelopeFactory = new BrowserStateEnvelopeFactory(envelopeFactory.RuntimeHost, readSessionFacts: readSessionFacts);
+                server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path), new CapturingAssetAdapter(),
+                    envelopeFactory, preferredPort: 0, isHeadlessClient: true,
+                    hostBrowserAccess: new TestHostBrowserAccess(), rendererSwapHost: demandHost,
+                    onSceneStreamingDemandChanged: (count, _) => { if (seat is not null) seat.StreamingDemand = count; });
+                await server.StartAsync();
+                var pipeName = SeatBrowserPipe.EndpointFor("CouchRsTest" + Guid.NewGuid().ToString("N"));
+                var pipeToken = new string('c', 64);
+                pipe = SeatBrowserPipe.Start(pipeName, pipeToken,
+                    (stream, secure, address, cancellation) => seat!.ServeSeatAsync(stream, secure, address, cancellation));
+                listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                seat = new RelayedSeat(root, mainThread, previous, server, pipe, listener, pipeName, pipeToken)
+                { Host = host, Capture = capture, DemandHost = demandHost, Runtime = runtime, PendingRestore = pendingRestore };
+                if (hotGeneration) seat._hotGeneration = seat.CreateHotGeneration();
+                return seat;
+            }
+            catch
+            {
+                // A start that fails part-way must not leave its server, pipe or swapped main thread behind: the
+                // full run carries on into suites that assert nothing is still listening. A built seat owns the
+                // root and main thread (its DisposeAsync releases them), so they are released here only otherwise.
+                var ownedBySeat = seat is not null;
+                try
+                {
+                    if (seat is not null)
+                    {
+                        await seat.DisposeAsync();
+                    }
+                    else
+                    {
+                        listener?.Stop();
+                        if (pipe is not null) await pipe.DisposeAsync();
+                        if (server is not null) await server.DisposeAsync();
+                        if (host is not null) await host.DisposeAsync();
+                    }
+                }
+                catch
+                {
+                    // The start failure is the one to report.
+                }
+                finally
+                {
+                    GameMainThread.Source = previous;
+                    if (!ownedBySeat)
+                    {
+                        try
+                        {
+                            mainThread.Dispose();
+                            root.Dispose();
+                        }
+                        catch
+                        {
+                            // Never replace the start failure.
+                        }
+                    }
+                }
+                throw;
+            }
         }
 
         public async Task<ClientWebSocket> ConnectAsync(string? origin, string? rendererPage = null)
