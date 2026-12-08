@@ -238,9 +238,8 @@ if (args is ["headless-input", ..])
 // when something else in the full run is unhappy. They also run in the normal sequence below.
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- fmod-stub` runs the FMOD singleton stub's source generator
 // ALONE: the rules that decide whether the no-op GDScript a headless seat swaps in before tearing FMOD down
-// actually compiles. Pure strings, no Godot types, no IO. Its own verb for the same reason every verb here
-// exists — the full sequence dies partway through on some machines — and because this is the seam that stands
-// between a third-party mod's FMOD call and a native SIGSEGV on the seat.
+// actually compiles. Pure strings, no Godot types, no IO. Its own verb so it runs in isolation, and because this
+// is the seam that stands between a third-party mod's FMOD call and a native SIGSEGV on the seat.
 if (args is ["audio", ..])
 {
     AudioNativeLayerTests.Run();
@@ -691,9 +690,8 @@ if (args is ["seat-mods", ..])
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- lanes` runs the LOADER's lane selection ALONE: which
 // `lanes/<floor version>/` directory one Workshop payload picks for the running game, and when it refuses to
 // pick at all. Pure — temp directories, fabricated release_info.json files, no game and no Steam — because the
-// decision is made before any lane assembly is loaded. Registered as its own verb for the reason the verbs
-// above exist: the full sequence below dies partway through on some machines, and a suite reachable only from
-// there is a suite that never runs. See LoaderLaneSelectionTests.
+// decision is made before any lane assembly is loaded. Registered as its own verb so it runs without the full
+// sequence below. See LoaderLaneSelectionTests.
 // The `[couchcoop]` log prefix has one owner (CouchCoopLog.Format) and one file allowed to spell it out.
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- log-prefix` runs that check ALONE: pure string work and a
 // source walk, no Godot types, no IO beyond reading src/. It also runs at the top of the normal sequence below
@@ -975,8 +973,8 @@ if (args is ["static-bg", ..])
     StaticBackgroundRenderMetricsTests.Run();
     WalkSkipUnanimityTests.Run();
     // …and the ROUTE half over a real listener (grammar, digest/frame currency, X-Cache, the codec headers).
-    // It lives inside BrowserServerRouteTests' big sequence, which is doubly unreachable — the crash above, and
-    // then only after ~40 other route assertions — so it is hoisted out to here as well.
+    // It lives inside BrowserServerRouteTests' big sequence, which reaches it only after ~40 other route
+    // assertions, so it is hoisted out to here as well.
     await BrowserServerRouteTests.RunStaticBackgroundRoutesAsync();
     Console.WriteLine("static bg: ok");
     return;
