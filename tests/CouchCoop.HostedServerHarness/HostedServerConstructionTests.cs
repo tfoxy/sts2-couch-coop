@@ -1,4 +1,8 @@
+using System.Net.WebSockets;
 using System.Reflection;
+using System.Text.Json;
+using CouchCoop.Mod.Protocol;
+using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 
@@ -46,6 +50,75 @@ internal static class HostedServerConstructionTests
         }
         AssertGameFree();
         Console.WriteLine($"hosted server construction: 1 test, {assertions} assertions passed");
+
+        await AssertGameFreeSessionsAsync();
+        Console.WriteLine("hosted server WebSocket sessions: 1 test, 3 assertions passed");
+    }
+
+    private static async Task AssertGameFreeSessionsAsync()
+    {
+        var hostRuntime = new FakeSpirectlRuntime(HarnessMode.IphoneBurstControl);
+        var seatRuntime = new FakeSpirectlRuntime(HarnessMode.IphoneBurst);
+        var previousFacts = CouchCoopGameFacts.Source;
+        CouchCoopGameFacts.Source = new HarnessGameFacts(hostRuntime);
+        try
+        {
+            await using var host = NewSessionServer(hostRuntime, isSeat: false);
+            await using var seat = NewSessionServer(seatRuntime, isSeat: true);
+            var hostUri = await host.StartAsync();
+            var seatUri = await seat.StartAsync();
+            using var hostSocket = new ClientWebSocket();
+            using var seatSocket = new ClientWebSocket();
+            await AssertInitialSessionAsync(hostSocket, hostUri, "host", watch: false);
+            await AssertInitialSessionAsync(seatSocket, seatUri, "seat", watch: true);
+            AssertGodotNotLoaded();
+        }
+        finally
+        {
+            CouchCoopGameFacts.Source = previousFacts;
+        }
+    }
+
+    private static CouchCoopBrowserServer NewSessionServer(FakeSpirectlRuntime runtime, bool isSeat)
+        => new(new StaticSpaFileProvider(AppContext.BaseDirectory), new FakeAssetAdapter(),
+            new BrowserStateEnvelopeFactory(
+                new CouchCoopRuntimeHost(new(runtime, runtime, runtime, runtime, runtime, runtime, runtime, runtime, runtime)),
+                readSessionFacts: runtime.ReadSessionFacts),
+            preferredPort: 0, isHeadlessClient: isSeat, hostBrowserAccess: new HarnessHostBrowserAccess(runtime));
+
+    private static async Task AssertInitialSessionAsync(ClientWebSocket socket, Uri baseUri, string role, bool watch)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var uri = new UriBuilder(baseUri)
+        {
+            Scheme = "ws",
+            Path = "/ws",
+            Query = $"watch={(watch ? 1 : 0)}&staticBg=1&cardFlight=1&handTween=1&trailDrive=1",
+        };
+        await socket.ConnectAsync(uri.Uri, timeout.Token);
+
+        using var message = new MemoryStream();
+        var buffer = new byte[4096];
+        try
+        {
+            ValueWebSocketReceiveResult frame;
+            do
+            {
+                frame = await socket.ReceiveAsync(buffer.AsMemory(), timeout.Token);
+                if (frame.MessageType != WebSocketMessageType.Text)
+                    throw new InvalidOperationException($"Expected a text session on the {role} socket, got {frame.MessageType}.");
+                message.Write(buffer, 0, frame.Count);
+            } while (!frame.EndOfMessage);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            throw new InvalidOperationException($"The {role} socket upgraded but never sent its initial session.");
+        }
+
+        message.Position = 0;
+        using var document = JsonDocument.Parse(message);
+        if (document.RootElement.GetProperty("type").GetString() != "session")
+            throw new InvalidOperationException($"Expected the {role} socket's initial session.");
     }
 
     private static void SetCapturePreferences(bool enabled)

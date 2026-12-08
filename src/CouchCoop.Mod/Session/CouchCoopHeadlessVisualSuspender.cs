@@ -95,6 +95,20 @@ namespace CouchCoop.Mod.Session;
 /// </summary>
 public static class CouchCoopHeadlessVisualSuspender
 {
+    // Session envelopes and viewer-demand changes also use this type in the game-free server. Keep
+    // Godot-typed static initialization on the engine side of that boundary.
+    private static class EngineState
+    {
+        // Main-thread-only. Demand from before attachment is picked up when the timer joins the tree.
+        internal static Godot.Timer? TickTimer;
+
+        // Preserve the first pre-freeze state across rescans, separately for the two decor mechanisms.
+        internal static readonly FrozenNodeStates<Node.ProcessModeEnum> DecorativeFrozenIds = new();
+        internal static readonly FrozenNodeStates<ProcessFlags> DecorativeProcessFrozenIds = new();
+        internal static readonly FrozenNodeStates<Node.ProcessModeEnum> ParticleFrozenIds = new();
+        internal static readonly FrozenNodeStates<Node.ProcessModeEnum> SpineFrozenIds = new();
+    }
+
     public const string NodeName = "CouchCoopHeadlessVisualSuspender";
 
     // Check often enough that resume latency on activity is small. The periodic root walks are viewer-gated and
@@ -125,8 +139,6 @@ public static class CouchCoopHeadlessVisualSuspender
     // when a viewer turns a freeze on from the browser Settings panel; the windowless startup path installs the
     // full suspender (rescan + idle throttle) as before.
     private static volatile bool _rescanOnly;
-    // Main-thread-only. A demand change before attachment is picked up when the Timer joins the tree.
-    private static Godot.Timer? _tickTimer;
     private static int _idleFps; // resolved in Install: 0 = throttle disabled; >0 = idle Engine.MaxFps cap
 
     // Main-thread-only state (all mutated inside Tick, which runs on the game main thread via the Timer signal).
@@ -225,9 +237,6 @@ public static class CouchCoopHeadlessVisualSuspender
         ["NRestSiteFireVfx"] = DecorFreeze.WholeNode,
     };
 
-    // Preserve the first pre-freeze state across rescans, separately for the two freeze mechanisms.
-    private static readonly FrozenNodeStates<Node.ProcessModeEnum> _decorativeFrozenIds = new();
-    private static readonly FrozenNodeStates<ProcessFlags> _decorativeProcessFrozenIds = new();
     internal readonly record struct ProcessFlags(bool Process, bool PhysicsProcess);
     private static long _lastDecorativeScanMs;
     // Mutable + volatile: the browser Settings panel can flip it at runtime (SetFreezeDecor), read here on the
@@ -242,7 +251,6 @@ public static class CouchCoopHeadlessVisualSuspender
     // their own particles' `finished` signal to fire in order to disappear (the particle twin of the spine
     // exemption above). What a frozen node can no longer do FOR ITSELF — end a one-shot cycle: emit `finished`,
     // clear `Emitting` — is synthesized at the burst's natural end (see the end-of-burst nudge section below).
-    private static readonly FrozenNodeStates<Node.ProcessModeEnum> _particleFrozenIds = new();
     // Mutable + volatile so the browser Settings panel can toggle it at runtime (SetFreezeParticles).
     private static volatile bool _freezeParticles = true;
 
@@ -296,7 +304,6 @@ public static class CouchCoopHeadlessVisualSuspender
     // The original process mode is retained for runtime thaw. Anim-TYPE changes still reach the mirror because
     // the producer captures them where the animation is requested (spirectl Sts2SpineAnimationHooks), not from
     // the node's now-frozen per-frame process.
-    private static readonly FrozenNodeStates<Node.ProcessModeEnum> _spineFrozenIds = new();
     // Mutable + volatile so the browser Settings panel can toggle it at runtime (SetFreezeSpines).
     private static volatile bool _freezeSpine = true;
 
@@ -408,10 +415,10 @@ public static class CouchCoopHeadlessVisualSuspender
             RestoreFps();
             _suspended = false;
             _fpsThrottled = false;
-            Unfreeze(_particleFrozenIds);
-            Unfreeze(_spineFrozenIds);
-            Unfreeze(_decorativeFrozenIds);
-            UnfreezeProcess(_decorativeProcessFrozenIds);
+            Unfreeze(EngineState.ParticleFrozenIds);
+            Unfreeze(EngineState.SpineFrozenIds);
+            Unfreeze(EngineState.DecorativeFrozenIds);
+            UnfreezeProcess(EngineState.DecorativeProcessFrozenIds);
             ClearPendingFinishNudges();
         }
         else if (actions.FreezeNow != default && RootOrNull() is { } root)
@@ -477,7 +484,7 @@ public static class CouchCoopHeadlessVisualSuspender
         };
         timer.Timeout += () => Tick(root);
         root.AddChild(timer);
-        _tickTimer = timer;
+        EngineState.TickTimer = timer;
         ReconcileEnabledStateOnMainThread();
         CouchCoopLog.Info(
             $"[suspend] headless idle visual suspend ready (idle>={IdleThresholdMs}ms, check={CheckIntervalSeconds:0.##}s, "
@@ -499,7 +506,7 @@ public static class CouchCoopHeadlessVisualSuspender
 
     private static void ReconcileTimerDemandOnMainThread()
     {
-        if (_tickTimer is not { } timer || !GodotObject.IsInstanceValid(timer)
+        if (EngineState.TickTimer is not { } timer || !GodotObject.IsInstanceValid(timer)
             || !timer.IsInsideTree())
         {
             return;
@@ -624,7 +631,7 @@ public static class CouchCoopHeadlessVisualSuspender
             {
                 if (how == DecorFreeze.WholeNode)
                 {
-                    if (_decorativeFrozenIds.Remember(node.GetInstanceId(), node.ProcessMode))
+                    if (EngineState.DecorativeFrozenIds.Remember(node.GetInstanceId(), node.ProcessMode))
                     {
                         node.ProcessMode = Node.ProcessModeEnum.Disabled;
                         froze++;
@@ -632,7 +639,7 @@ public static class CouchCoopHeadlessVisualSuspender
                 }
                 else if (node.IsProcessing() || node.IsPhysicsProcessing())
                 {
-                    if (_decorativeProcessFrozenIds.Remember(node.GetInstanceId(),
+                    if (EngineState.DecorativeProcessFrozenIds.Remember(node.GetInstanceId(),
                             new ProcessFlags(node.IsProcessing(), node.IsPhysicsProcessing())))
                     {
                         froze++;
@@ -653,7 +660,7 @@ public static class CouchCoopHeadlessVisualSuspender
         {
             CouchCoopLog.Info(
                 $"[suspend] froze {froze} decorative animator node(s) "
-                + $"(total held: process-only {_decorativeProcessFrozenIds.Count}, whole-node {_decorativeFrozenIds.Count})");
+                + $"(total held: process-only {EngineState.DecorativeProcessFrozenIds.Count}, whole-node {EngineState.DecorativeFrozenIds.Count})");
         }
     }
 
@@ -686,7 +693,7 @@ public static class CouchCoopHeadlessVisualSuspender
 
             if (node.ProcessMode != Node.ProcessModeEnum.Disabled
                 && node is GpuParticles2D or CpuParticles2D
-                && _particleFrozenIds.Remember(node.GetInstanceId(), node.ProcessMode))
+                && EngineState.ParticleFrozenIds.Remember(node.GetInstanceId(), node.ProcessMode))
             {
                 node.ProcessMode = Node.ProcessModeEnum.Disabled;
                 froze++;
@@ -712,7 +719,7 @@ public static class CouchCoopHeadlessVisualSuspender
         if (froze > 0)
         {
             CouchCoopLog.Info(
-                $"[suspend] froze {froze} particle node(s) (total held {_particleFrozenIds.Count}"
+                $"[suspend] froze {froze} particle node(s) (total held {EngineState.ParticleFrozenIds.Count}"
                 + (nudged > 0 ? $", {nudged} mid-burst one-shot(s) scheduled for an end-of-burst nudge)" : ")"));
         }
 
@@ -856,7 +863,7 @@ public static class CouchCoopHeadlessVisualSuspender
     /// </summary>
     public static void NotifyParticleRestarted(GodotObject node)
     {
-        if (!ShouldObserveParticleRestart(_enabled, _particleFrozenIds.Count > 0)) return;
+        if (!ShouldObserveParticleRestart(_enabled, EngineState.ParticleFrozenIds.Count > 0)) return;
 
         try
         {
@@ -865,7 +872,7 @@ public static class CouchCoopHeadlessVisualSuspender
                 return;
             }
 
-            var alreadyFrozen = _particleFrozenIds.Contains(node.GetInstanceId());
+            var alreadyFrozen = EngineState.ParticleFrozenIds.Contains(node.GetInstanceId());
             switch (node)
             {
                 case GpuParticles2D gpu when ShouldNudgeOnRestart(alreadyFrozen, gpu.OneShot):
@@ -992,7 +999,7 @@ public static class CouchCoopHeadlessVisualSuspender
     // one creature's skeleton for the rest of the run while the log still counted it as held. Re-asserting is free
     // in the steady state: an already-Disabled node short-circuits on the ProcessMode read and never reaches either
     // the GetClass probe or the write.
-    private static int FreezeAllSpine(Node root) => FreezeAllSpine(root, _spineFrozenIds);
+    private static int FreezeAllSpine(Node root) => FreezeAllSpine(root, EngineState.SpineFrozenIds);
 
     internal static int FreezeAllSpine(Node root, FrozenNodeStates<Node.ProcessModeEnum> frozenIds,
         Action<Node>? onFrozen = null)
@@ -1324,7 +1331,7 @@ public static class CouchCoopHeadlessVisualSuspender
             }
             else
             {
-                Unfreeze(_particleFrozenIds);
+                Unfreeze(EngineState.ParticleFrozenIds);
                 ClearPendingFinishNudges();
             }
         });
@@ -1365,7 +1372,7 @@ public static class CouchCoopHeadlessVisualSuspender
             {
                 if (RootOrNull() is { } root) FreezeAllSpine(root);
             }
-            else Unfreeze(_spineFrozenIds);
+            else Unfreeze(EngineState.SpineFrozenIds);
         });
     }
 
@@ -1386,8 +1393,8 @@ public static class CouchCoopHeadlessVisualSuspender
             }
             else
             {
-                Unfreeze(_decorativeFrozenIds);
-                UnfreezeProcess(_decorativeProcessFrozenIds);
+                Unfreeze(EngineState.DecorativeFrozenIds);
+                UnfreezeProcess(EngineState.DecorativeProcessFrozenIds);
             }
         });
     }
