@@ -16,6 +16,12 @@ if (real) {
   for (const profile of ["baseline", "field-repro"]) {
     const env = { ...process.env, COUCHCOOP_IPHONE_PROFILE: profile };
     if (parent) env.COUCHCOOP_IPHONE_ARTIFACT_DIR = join(parent, profile);
-    await run(env);
+    try {
+      await run(env);
+    } catch (error) {
+      console.error(`[iphone-webkit] ${profile}: ${error.message}`);
+      // Collect both profiles' artifacts even if the first profile fails.
+      process.exitCode = 1;
+    }
   }
 }

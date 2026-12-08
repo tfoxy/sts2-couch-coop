@@ -48,6 +48,29 @@ export interface SurvivalObservation {
   scriptUnresponsive?: boolean;
 }
 
+export interface BrowserFailureMessage {
+  category: "console:error" | "console:warning" | "pageerror";
+  text: string;
+}
+
+/** Capture only bounded message text from the hermetic browser, without URLs or visit nonces. */
+export function recordBrowserFailureMessage(
+  messages: BrowserFailureMessage[],
+  category: BrowserFailureMessage["category"],
+  rawText: string
+): void {
+  const isPageError = category === "pageerror";
+  if (messages.filter(message => (message.category === "pageerror") === isPageError).length >= 5) return;
+  const text = rawText.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]*/gi, "<redacted-url>")
+    .replace(/\b[0-9a-f]{32}\b/gi, "<redacted-nonce>")
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+    .trim()
+    .slice(0, 300);
+  if (text && !messages.some(message => message.category === category && message.text === text)) {
+    messages.push({ category, text });
+  }
+}
+
 export interface IphoneFailureClassification {
   category: "renderer-page-crash" | "unexpected-reload-navigation" | "seat-socket-close" |
     "host-socket-close" | "client-view-error" | "missing-acknowledgement" | "render-stall" |

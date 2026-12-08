@@ -7,14 +7,17 @@ import {
   boundedQueryKeyNames,
   classifySharedIphoneFailure,
   INTERNAL_ARTIFACT_ENV,
+  recordBrowserFailureMessage,
   resolveIphoneRunPlan,
   socketLifecycle,
+  type BrowserFailureMessage,
   type SocketLifecycle,
   type SurvivalObservation,
   validateSharedIphoneSurvival
 } from "./support";
 
 const plan = resolveIphoneRunPlan(process.env);
+type BurstObservation = SurvivalObservation & { failureMessages: BrowserFailureMessage[] };
 
 test.afterEach(async ({ page }, testInfo) => {
   const artifactDir = testInfo.project.metadata[INTERNAL_ARTIFACT_ENV];
@@ -85,17 +88,24 @@ test("iPhone WebKit survives the selected hosted burst after its final delta", a
     await saveExplicitLocalEvidence(page, testInfo);
   }
   } catch (error) {
-    if (plan.kind === "hermetic") await writeSanitizedHermeticFailure(observation, testInfo);
-    throw error;
+    if (plan.kind !== "hermetic") throw error;
+    const messages = observation.failureMessages.map(({ category, text }) => `[${category}] ${text}`);
+    await writeSanitizedHermeticFailure(observation, testInfo).catch(() => {
+      messages.push("Could not write the staged iPhone WebKit failure diagnostics.");
+    });
+    if (!messages.length) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error([reason, ...messages].join("\n"), { cause: error });
   }
 });
 
-function observeSurvival(page: Page): SurvivalObservation {
-  const observation: SurvivalObservation = {
+function observeSurvival(page: Page): BurstObservation {
+  const observation: BurstObservation = {
     presented: false,
     responsiveSeconds: 0,
     pageCrashed: false,
     pageErrorCategories: [],
+    failureMessages: [],
     sockets: []
   };
   page.on("crash", () => { observation.pageCrashed = true; });
@@ -103,9 +113,16 @@ function observeSurvival(page: Page): SurvivalObservation {
   page.on("framenavigated", (frame) => {
     if (frame === page.mainFrame() && observation.presented) observation.unexpectedNavigation = true;
   });
-  page.on("pageerror", () => addCategory(observation, "pageerror"));
+  page.on("pageerror", (error) => {
+    addCategory(observation, "pageerror");
+    if (plan.kind === "hermetic") recordBrowserFailureMessage(observation.failureMessages, "pageerror", error.message);
+  });
   page.on("console", (message) => {
-    if (message.type() === "error" || message.type() === "warning") addCategory(observation, `console:${message.type()}`);
+    const type = message.type();
+    if (type !== "error" && type !== "warning") return;
+    const category = `console:${type}` as const;
+    addCategory(observation, category);
+    if (plan.kind === "hermetic") recordBrowserFailureMessage(observation.failureMessages, category, message.text());
   });
   page.on("websocket", (socket) => {
     const lifecycle = socketLifecycle(socket.url(), plan.baseURL);
@@ -319,7 +336,7 @@ async function writeSanitizedHermeticArtifacts(
   });
 }
 
-async function writeSanitizedHermeticFailure(observation: SurvivalObservation, testInfo: TestInfo): Promise<void> {
+async function writeSanitizedHermeticFailure(observation: BurstObservation, testInfo: TestInfo): Promise<void> {
   const presentations = observation.presentations ?? 0;
   const acks = observation.acknowledgements ?? 0;
   const classification = await classifySharedIphoneFailure({
@@ -348,7 +365,8 @@ async function writeSanitizedHermeticFailure(observation: SurvivalObservation, t
     viewError: observation.viewError ?? false,
     hostSocketOpen: observation.hostSocketOpen ?? socketIsOpen(observation, "host"),
     seatSocketOpen: observation.seatSocketOpen ?? socketIsOpen(observation, "seat"),
-    journeyValid: observation.journeyValid ?? false
+    journeyValid: observation.journeyValid ?? false,
+    failureMessages: observation.failureMessages
   });
 }
 

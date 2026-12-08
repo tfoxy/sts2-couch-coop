@@ -16,7 +16,7 @@ const allowedByKind = {
   ]),
 };
 const requiredByKind = {
-  webkit: new Set(["browser-lifecycle.jsonl", "iphone-webkit-result.json", "iphone-webkit-timeline.json"]),
+  webkit: new Set(["iphone-webkit-result.json", "iphone-webkit-timeline.json"]),
   safari: new Set(["iphone-safari-result.json", "iphone-safari-timeline.json"]),
 };
 if (!(kind in allowedByKind) || !candidate) {
@@ -105,7 +105,7 @@ function validateJson(name, value) {
     return;
   }
   if (name.includes("webkit-result")) {
-    exact(value, ["category", "phase", "failureClass", "ok", "presentations", "acks", "animationFrames", "responsive", "crash", "viewError", "hostSocketOpen", "seatSocketOpen", "journeyValid", "profile", "pageErrorCategories"]);
+    exact(value, ["category", "phase", "failureClass", "ok", "presentations", "acks", "animationFrames", "responsive", "crash", "viewError", "hostSocketOpen", "seatSocketOpen", "journeyValid", "profile", "pageErrorCategories", "failureMessages"]);
     if (!["renderer-page-crash", "unexpected-reload-navigation", "seat-socket-close", "host-socket-close", "client-view-error", "missing-acknowledgement", "render-stall", "script-unresponsive", "simulator-safaridriver-failure", "success"].includes(value.category)
       || !["pre-first-frame", "post-first-frame", "post-final-delta"].includes(value.phase)
       || (value.failureClass !== null && value.failureClass !== "post-first-frame-browser-disappearance")
@@ -116,6 +116,7 @@ function validateJson(name, value) {
       || value.profile !== stageProfile
       || !Array.isArray(value.pageErrorCategories) || value.pageErrorCategories.length > 16
       || value.pageErrorCategories.some(item => !["pageerror", "console:error", "console:warning"].includes(item))
+      || (value.failureMessages !== undefined && (value.ok || !validWebKitFailureMessages(value.failureMessages, value.pageErrorCategories)))
       || value.ok !== (value.category === "success")
       || (value.ok && (value.phase !== "post-final-delta" || value.failureClass !== null
         || value.presentations < (value.profile === "field-repro" ? 6 : 2)
@@ -124,6 +125,7 @@ function validateJson(name, value) {
         || !value.hostSocketOpen || !value.seatSocketOpen || !value.journeyValid))) {
       throw new Error("invalid WebKit result schema");
     }
+    if (value.ok && !names.has("browser-lifecycle.jsonl")) throw new Error("required iPhone artifact is missing: browser-lifecycle.jsonl");
     return;
   }
   if (name.includes("safari-result")) {
@@ -159,6 +161,18 @@ function validateJson(name, value) {
     return;
   }
   if (name.includes("crash-metadata")) { if (!Array.isArray(value) || value.length > 10 || value.some(row => { exact(row, ["relativeTimeMs", "processCategory", "bugType"]); return !boundedInt(row.relativeTimeMs, 30 * 60 * 1000) || !["mobile-safari", "safari", "webkit", "simulator-jetsam"].includes(row.processCategory) || !/^(?:\d{1,4}|unknown)$/.test(row.bugType); })) throw new Error("invalid crash metadata schema"); }
+}
+function validWebKitFailureMessages(messages, categories) {
+  if (!Array.isArray(messages) || messages.length > 10) return false;
+  let pageErrors = 0;
+  for (const message of messages) {
+    exactKeys(message, ["category", "text"]);
+    if (!categories.includes(message.category) || typeof message.text !== "string"
+      || !message.text.trim() || message.text.length > 300
+      || /\b[a-z][a-z0-9+.-]*:\/\/|\b[0-9a-f]{32}\b|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/iu.test(message.text)) return false;
+    if (message.category === "pageerror") pageErrors++;
+  }
+  return pageErrors <= 5 && messages.length - pageErrors <= 5;
 }
 function validateLifecycle(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)

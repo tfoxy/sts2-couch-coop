@@ -7,9 +7,11 @@ import {
   assertInternalArtifactPath,
   assertSurvival,
   boundedQueryKeyNames,
+  recordBrowserFailureMessage,
   resolveHermeticArtifactExport,
   resolveIphoneRunPlan,
-  socketLifecycle
+  socketLifecycle,
+  type BrowserFailureMessage
 } from "./support";
 
 describe("iPhone WebKit run policy", () => {
@@ -52,6 +54,27 @@ describe("iPhone WebKit run policy", () => {
   it("classifies HTTP-hosted ws sockets by authority rather than scheme", () => {
     expect(socketLifecycle("ws://127.0.0.1:23339/ws?watch=1", "http://127.0.0.1:23339").role).toBe("host");
     expect(socketLifecycle("ws://127.0.0.1:24440/ws?watch=1", "http://127.0.0.1:23339").role).toBe("seat");
+  });
+
+  it("keeps the first five distinct console messages and preserves a separate page error allowance", () => {
+    const messages: BrowserFailureMessage[] = [];
+    for (const index of [0, 0, 1, 2, 3, 4, 5]) {
+      recordBrowserFailureMessage(messages, index % 2 ? "console:error" : "console:warning", `console ${index}`);
+    }
+    for (let index = 0; index < 6; index++) {
+      recordBrowserFailureMessage(messages, "pageerror", `page error ${index}`);
+    }
+    expect(messages.map(message => message.text)).toEqual([
+      "console 0", "console 1", "console 2", "console 3", "console 4",
+      "page error 0", "page error 1", "page error 2", "page error 3", "page error 4"
+    ]);
+  });
+
+  it("redacts URLs and visit nonces, flattens lines and truncates the message", () => {
+    const messages: BrowserFailureMessage[] = [];
+    recordBrowserFailureMessage(messages, "console:error", `  Could not load 'http://localhost/file?secret=value'\nvisit=${"a".repeat(32)}\t${"x".repeat(400)}`);
+    const prefix = "Could not load '<redacted-url>' visit=<redacted-nonce> ";
+    expect(messages).toEqual([{ category: "console:error", text: prefix + "x".repeat(300 - prefix.length) }]);
   });
 
   it("fails survival on a crash or a host WebSocket close", () => {

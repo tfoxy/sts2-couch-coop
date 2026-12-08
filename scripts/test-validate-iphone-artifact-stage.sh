@@ -114,6 +114,47 @@ printf '{"category":"success","phase":"post-final-delta","failureClass":null,"ok
 if node "$repo_root/scripts/validate-iphone-artifact-stage.mjs" webkit "$webkit_base" >/dev/null 2>&1; then echo "artifact validator accepted a result from the wrong profile" >&2; exit 1; fi
 printf '{"category":"success","phase":"post-final-delta","failureClass":null,"ok":true,"presentations":2,"acks":2,"animationFrames":30,"responsive":true,"crash":false,"viewError":false,"hostSocketOpen":true,"seatSocketOpen":true,"journeyValid":true,"profile":"wrong","pageErrorCategories":[],"secret":"x"}\n' >"$webkit_base/iphone-webkit-result.json"
 if node "$repo_root/scripts/validate-iphone-artifact-stage.mjs" webkit "$webkit_base" >/dev/null 2>&1; then echo "artifact validator accepted wrong schema" >&2; exit 1; fi
+node --input-type=module - "$repo_root" "$webkit_base" <<'NODE'
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [, , repo, stage] = process.argv;
+const message = { category: "console:error", text: "Could not load <redacted-url>" };
+const result = {
+  category: "render-stall", phase: "pre-first-frame", failureClass: null, ok: false,
+  presentations: 0, acks: 0, animationFrames: 0, responsive: false, crash: false, viewError: false,
+  hostSocketOpen: true, seatSocketOpen: true, journeyValid: true, profile: "baseline",
+  pageErrorCategories: ["console:error", "pageerror"],
+  failureMessages: [message, { category: "pageerror", text: "ReferenceError: renderer is undefined" }]
+};
+function validate(value) {
+  writeFileSync(join(stage, "iphone-webkit-result.json"), JSON.stringify(value));
+  return spawnSync(process.execPath, [join(repo, "scripts/validate-iphone-artifact-stage.mjs"), "webkit", stage], { encoding: "utf8" });
+}
+assert.equal(validate(result).status, 0);
+rmSync(join(stage, "browser-lifecycle.jsonl"));
+assert.equal(validate(result).status, 0);
+const success = {
+  ...result, category: "success", phase: "post-final-delta", ok: true,
+  presentations: 2, acks: 2, animationFrames: 30, responsive: true, failureMessages: undefined
+};
+assert.match(validate(success).stderr, /required iPhone artifact is missing: browser-lifecycle.jsonl/);
+const invalidMessages = [
+  Array(6).fill(message),
+  Array(6).fill({ ...message, category: "pageerror" }),
+  [{ ...message, text: "x".repeat(301) }],
+  [{ ...message, text: "http://localhost/test?secret=value" }],
+  [{ ...message, text: "a".repeat(32) }],
+  [{ ...message, text: "line one\nline two" }],
+  [{ ...message, category: "console:warning" }],
+  [{ ...message, stack: "unreviewed" }]
+];
+for (const failureMessages of invalidMessages) {
+  assert.match(validate({ ...result, failureMessages }).stderr, /invalid (WebKit result|iPhone artifact) schema/);
+}
+console.log(`WebKit diagnostic artifact tests: 2 accepted, ${invalidMessages.length + 1} rejected`);
+NODE
 printf 'forbidden\n' >"$stage/game-binary.dll"
 if node "$repo_root/scripts/validate-iphone-artifact-stage.mjs" safari "$stage" >/dev/null 2>&1; then
   echo "artifact allowlist accepted an unreviewed file" >&2
