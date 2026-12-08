@@ -588,14 +588,32 @@ function noteLocalInput(): void {
 // QA-only URL switches for low-latency drawing measurements, never saved and absent from the panel:
 // `?lowLatencyGate=1|0` turns the client's GPU-fence draw gate on or off (the client's default is off);
 // `?measureGpuLag=1` reports per-draw GPU lag on a normal canvas too, so both modes can be compared on the same
-// frames.
-function lowLatencyQaOptions(): Pick<RenderStreamClientOptions, "lowLatencyGate" | "measureGpuLag"> {
+// frames. `?damageRegionsMax=`, `?damageAreaMax=` and `?damageCallsMax=` (`off` = no limit) override the damage
+// planner's partial-plan limits, and `?orphanBuffers=1` re-specifies the vertex, index and slot buffers once per frame
+// on a granted low-latency canvas; both are for A/B measurements and leave the pixels unchanged.
+function lowLatencyQaOptions(): Pick<RenderStreamClientOptions,
+  "lowLatencyGate" | "measureGpuLag" | "damageLimits" | "orphanBuffers"> {
   try {
     const params = new URLSearchParams(window.location.search);
     const gate = params.get("lowLatencyGate");
+    const limit = (key: string): number | undefined => {
+      const raw = params.get(key);
+      const value = raw === null ? Number.NaN : Number(raw);
+      return Number.isFinite(value) && value > 0 ? value : undefined;
+    };
+    const regions = limit("damageRegionsMax");
+    const area = limit("damageAreaMax");
+    const calls = params.get("damageCallsMax") === "off" ? null : limit("damageCallsMax");
+    const damageLimits: NonNullable<RenderStreamClientOptions["damageLimits"]> = {
+      ...(regions !== undefined ? { regionsMax: Math.round(regions) } : {}),
+      ...(area !== undefined ? { areaMax: area } : {}),
+      ...(calls !== undefined ? { callsMax: calls } : {})
+    };
     return {
       ...(gate === "0" || gate === "1" ? { lowLatencyGate: gate === "1" } : {}),
-      ...(params.get("measureGpuLag") === "1" ? { measureGpuLag: true } : {})
+      ...(params.get("measureGpuLag") === "1" ? { measureGpuLag: true } : {}),
+      ...(Object.keys(damageLimits).length > 0 ? { damageLimits } : {}),
+      ...(params.get("orphanBuffers") === "1" ? { orphanBuffers: true } : {})
     };
   } catch {
     return {};
