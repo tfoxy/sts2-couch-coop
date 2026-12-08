@@ -2,16 +2,14 @@ import type { GpuInfo } from "@godot-scene-web/html";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CREATURE_PLACEHOLDER_CLASS } from "@/mirror/creaturePlaceholder";
-import { createMirrorOverlay, type MirrorOverlay } from "@/mirror/canvas/overlay";
 import { createMirrorRenderer, type MirrorRenderer } from "@/mirror/mirrorRenderer";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
-import { overlayRecordFor, type OverlayRecord } from "@/mirror/canvas/paintSpec";
-import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorNode, type MirrorState } from "@/mirror/sceneTree";
+import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorState } from "@/mirror/sceneTree";
 import { __setStillDecoderForTest } from "@/mirror/stillDecode";
 import type { LoadedSpineClip } from "@/mirror/spineClip";
 import { resolveRenderQuality, __setRenderQualityForTest } from "@/render/quality";
 
-// THE CREATURE STAND-IN, END TO END, ON BOTH BACKENDS.
+// THE CREATURE STAND-IN, END TO END, ON THE DOM STAGE.
 //
 // `creaturePlaceholder.spec.ts` pins the policy — which nodes are claimed, and the box algebra that puts a 200x200
 // image exactly inside a 242x278 creature. This file pins the three things only a renderer can answer:
@@ -213,7 +211,6 @@ const flush = (): Promise<void> => Promise.resolve().then(() => undefined).then(
 // --- DOM backend ------------------------------------------------------------------------------------------------
 
 let renderer: MirrorRenderer | null = null;
-let overlay: MirrorOverlay | null = null;
 
 function domHarness(): HTMLElement {
   const stage = document.createElement("div");
@@ -238,8 +235,6 @@ beforeEach(() => {
 afterEach(() => {
   renderer?.dispose();
   renderer = null;
-  overlay?.dispose();
-  overlay = null;
   __setStillDecoderForTest(null);
   __setRenderQualityForTest(undefined);
   mirrorSettings.spineMode = "static"; // the store is an app-wide singleton
@@ -402,104 +397,5 @@ describe("creature stand-in — DOM backend", () => {
     renderer!.reconcile(state);
     expect(stage.querySelector(PLACEHOLDER_SELECTOR)).toBeNull();
     expect(() => vi.advanceTimersByTime(60_000)).not.toThrow();
-  });
-});
-
-// --- canvas backend ---------------------------------------------------------------------------------------------
-//
-// The canvas stage paints a spine still as an `<img>` in the node's own overlay element, so the stand-in is the
-// same element and the same class there — which is why one CSS rule serves both. These cases assert the SEQUENCE
-// agrees; the geometry is the shared module's, already pinned above and in creaturePlaceholder.spec.ts.
-
-function canvasHarness(): HTMLElement {
-  const stage = document.createElement("div");
-  const canvas = document.createElement("canvas");
-  stage.appendChild(canvas);
-  document.body.appendChild(stage);
-  overlay = createMirrorOverlay(stage, canvas);
-  return overlay.container;
-}
-
-/** The overlay record the draw-list builder would emit for the spine node, through the real `paintSpec` classifier. */
-function spineRecordFor(state: MirrorState): OverlayRecord {
-  const node = state.nodes.get("spine")!;
-  return overlayRecordFor({
-    node,
-    nodes: state.nodes,
-    global: [1, 0, 0, 1, 0, 0],
-    ownOpacity: 1,
-    tintR: 1,
-    tintG: 1,
-    tintB: 1,
-    order: 0,
-    hidden: false
-  })!;
-}
-
-describe("creature stand-in — canvas backend", () => {
-  it("shows NOTHING for the first second, then the stand-in in the spine node's overlay element", () => {
-    const container = canvasHarness();
-    const state = build(CREATURE_TREE);
-    overlay!.reconcile([spineRecordFor(state)], state.nodes);
-
-    expect(container.querySelector(PLACEHOLDER_SELECTOR)).toBeNull();
-    vi.advanceTimersByTime(999);
-    overlay!.reconcile([spineRecordFor(state)], state.nodes);
-    expect(container.querySelector(PLACEHOLDER_SELECTOR)).toBeNull();
-
-    vi.advanceTimersByTime(1);
-    const img = container.querySelector<HTMLImageElement>(PLACEHOLDER_SELECTOR)!;
-    expect(img).not.toBeNull();
-    expect(img.getAttribute("src")).toBe("/res/images/monsters/the_adversary_placeholder.png");
-    expect(boxOf(img).x).toBeCloseTo(-450, 3);
-    expect(boxOf(img).y).toBeCloseTo(-925, 3);
-    expect(img.closest("[data-node-id]")?.getAttribute("data-node-id")).toBe("spine");
-  });
-
-  it("retires it the moment the still commits", async () => {
-    let settle: (clip: LoadedSpineClip) => void = () => {};
-    loadSpineClipMock.mockReturnValue(new Promise<LoadedSpineClip>((resolve) => { settle = resolve; }));
-    const container = canvasHarness();
-    const state = build(CREATURE_TREE);
-    overlay!.reconcile([spineRecordFor(state)], state.nodes);
-    vi.advanceTimersByTime(1000);
-    expect(container.querySelector(PLACEHOLDER_SELECTOR)).not.toBeNull();
-
-    settle(still());
-    await flush();
-    expect(container.querySelector(PLACEHOLDER_SELECTOR)).toBeNull();
-    expect(container.querySelector("img.mirror-spine-img")).not.toBeNull();
-  });
-
-  it("is permanent on the hard-off tier, WITHOUT requesting a clip", () => {
-    __setRenderQualityForTest(resolveRenderQuality({ search: "?quality=minimum", gpu: UNKNOWN_GPU }));
-    const container = canvasHarness();
-    const state = build(CREATURE_TREE);
-    overlay!.reconcile([spineRecordFor(state)], state.nodes);
-
-    expect(container.querySelector(PLACEHOLDER_SELECTOR)).not.toBeNull();
-    expect(loadSpineClipMock).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(60_000);
-    expect(container.querySelector(PLACEHOLDER_SELECTOR)).not.toBeNull();
-  });
-
-  it("is PERMANENT when the fetch is refused outright", async () => {
-    loadSpineClipMock.mockRejectedValue(new Error("spine clip fetch failed: 404"));
-    const container = canvasHarness();
-    const state = build(CREATURE_TREE);
-    overlay!.reconcile([spineRecordFor(state)], state.nodes);
-    await flush();
-
-    expect(container.querySelector(PLACEHOLDER_SELECTOR)).not.toBeNull();
-    vi.advanceTimersByTime(60_000);
-    expect(container.querySelector(PLACEHOLDER_SELECTOR)).not.toBeNull();
-  });
-
-  it("leaves the shop's ROOM BACKGROUND spine alone", () => {
-    const container = canvasHarness();
-    const state = build(SHOP_BACKGROUND_TREE);
-    overlay!.reconcile([spineRecordFor(state)], state.nodes);
-    vi.advanceTimersByTime(60_000);
-    expect(container.querySelector(PLACEHOLDER_SELECTOR)).toBeNull();
   });
 });

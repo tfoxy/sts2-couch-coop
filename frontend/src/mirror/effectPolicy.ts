@@ -69,22 +69,21 @@ export function rippleShownWidth(node: MirrorNode): number | null {
 
 // ---- DOES THE STAGE OWN THE EFFECT PIXELS? --------------------------------------------------------------------
 //
-// Latched by `renderer/canvas/createCanvasMirrorRenderer.ts` when it builds an fx registry, i.e. when the active
-// canvas stage owns effect pixels, and un-latched on its dispose. A DOM-stage page never calls the setter, so it
-// stays exactly as it was.
+// Latched by the canvas stage (`renderer/stage/createStageMirrorRenderer.ts`) for its lifetime and un-latched on
+// its dispose. A DOM-stage page never calls the setter, so it stays exactly as it was.
 //
-// Two decisions read it, both for the same underlying fact — on that stage an effect's host is
-// `visibility: hidden` and its pixels are a quad in the stage's own draw list:
+// Two decisions read it, both for the same underlying fact — on that stage the picture is the stage's own draw
+// list, not a tree of DOM effect surfaces:
 //   * the frozen-surface `<img>` swap is vetoed (`shaderResources.staticSurfacePolicy`) — there is no compositor
 //     layer to remove, so every readback it takes buys nothing;
-//   * the baked effect stills are vetoed (`bakedEffects`) — there the gsw binding IS what the draw list blits, so
-//     suppressing one would delete the effect outright instead of substituting a still for it.
+//   * the DOM binding gate of the baked effect stills stands aside (`bakedEffects`) — the stage paints its own
+//     stills from the mode-independent descriptor.
 //
-// A LATCH RATHER THAN AN IMPORT: `rendererFactory` -> `canvasRenderer` -> `shaderAttributes` -> the effect modules
-// is an existing edge, so reading the factory from here would close it into a cycle. The canvas renderer pushes.
+// A LATCH RATHER THAN AN IMPORT: `rendererFactory` -> the stage renderers -> `shaderAttributes` -> the effect
+// modules is an existing edge, so reading the factory from here would close it into a cycle. The stage pushes.
 let stageOwnsEffectPixels = false;
 
-/** Does the STAGE own effect pixels this page? Set by the canvas renderer when its fx registry exists. */
+/** Does the STAGE own effect pixels this page? Set by the canvas stage for its lifetime. */
 export function setStageOwnsEffectPixels(owns: boolean): void {
   stageOwnsEffectPixels = owns;
 }

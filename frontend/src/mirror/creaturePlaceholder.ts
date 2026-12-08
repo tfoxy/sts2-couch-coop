@@ -46,9 +46,9 @@
 // NODE, re-expressed in the spine node's local space — never from the spine node's origin with an assumed extent.
 //
 // ---------------------------------------------------------------------------------------------------------------
-// ONE POLICY, TWO BACKENDS — the `raise/creatureHud.ts` rule. The DOM backend (`renderer/dom/spineLayerController`)
-// and the canvas backend (`canvas/overlay`) both mount an `<img>` for a spine still already, and they mount this
-// one the same way. The decision of WHETHER and WHERE lives here so the two cannot disagree about it.
+// ONE POLICY, ONE PLACE — the `raise/creatureHud.ts` rule. The DOM backend (`renderer/dom/spineLayerController`)
+// mounts an `<img>` for a spine still already, and it mounts this one the same way. The decision of WHETHER and
+// WHERE lives here, apart from the renderer that mounts it.
 //
 // Self-contained per the mirror decoupling rule: `@/mirror/*` + `@/render/quality` only.
 

@@ -115,8 +115,7 @@ export interface OverlayRecord {
    *
    * Filled by `buildDrawList`'s cover pass, not by `overlayRecordFor` (the answer needs the whole walk). It is the
    * single fact the overlay needs to decide whether hoisting this surface above the entire canvas — the only place
-   * a DOM overlay above one canvas element CAN put it — would hide game content that belongs on top of it. See
-   * `overlay.ts`'s HOIST RULE.
+   * a DOM overlay above one canvas element CAN put it — would hide game content that belongs on top of it.
    */
   coveredAbove: boolean;
   /**
@@ -652,7 +651,7 @@ export interface FxQuadSource {
  * Draw an effect surface as a QUAD at the node's own paint index — the whole point of the fx path.
  *
  * Until this existed, a shader or particle surface rode a DOM overlay ABOVE the entire stage canvas, so anything
- * the game painted over it would have been painted UNDER it instead; `overlay.ts`'s HOIST RULE therefore withheld
+ * the game painted over it would have been painted UNDER it instead; the retired TS canvas renderer's HOIST RULE therefore withheld
  * every covered surface, which on a combat screen is most of them. A quad has no such problem: "above" and "below" are
  * command indices, and this one is pushed from the walk's `overlay` branch, so it lands inside whatever clip scopes
  * are open and inside the node's own command range for free.
@@ -1040,8 +1039,8 @@ export function emitTextQuad(
  * ONE LABEL'S SHAPED RUNS, in flat buffers the SHAPER owns — the glyph twin of {@link TextQuadBox}.
  *
  * Written out here rather than imported for the same reason that one is: what a command needs is numbers, and the
- * wasm that produced them is the registry's business. Structurally identical to `glyphPass.GlyphBlock`, which is
- * what lets this module keep having no runtime dependency on a shaper, a font or a GL context.
+ * wasm that produced them is the registry's business. Keeping it structural is what lets this module have no
+ * runtime dependency on a shaper, a font or a GL context.
  *
  * VALID FOR THE DURATION OF THE CALL ONLY — the registry pools it and refills it for the next label.
  */
@@ -1117,8 +1116,8 @@ void PPEM_FLOOR_MATCHES_GSW;
 /**
  * THE HONESTY PROBE for the fidelity floor: asked about every run this module actually emits.
  *
- * WHY IT IS HERE AND NOT IN THE GLYPH PASS. `glyphPass.blockFor` already computes a `devicePpem`, but the current
- * renderer deliberately keeps a label on one path through its animation. This census makes the resulting
+ * WHY IT IS HERE AND NOT IN THE GLYPH PASS. A glyph source may already compute a `devicePpem`, but a renderer
+ * deliberately keeps a label on one path through its animation. This census makes the resulting
  * low-ppem coverage visible: it answers how much of the screen uses a blurrier approximation than the raster
  * path would.
  *
@@ -1191,7 +1190,7 @@ export function createGlyphFloorCensus(options: GlyphFloorCensusOptions): GlyphF
         `[mirror] glyph run under the ppem-${PPEM_FIDELITY_FLOOR} fidelity floor: ${options.describe(nodeId)} ` +
           `(id ${nodeId}) at ppem ${devicePpem.toFixed(2)} — hb-gpu's coverage shader approximates below the ` +
           `floor, so this label uses the lower-fidelity glyph approximation. Counted in ` +
-          `__mirrorCanvasStats().textGlyphs.belowFloorTrue; printed once per session.`
+          `the census's belowFloorTrue; printed once per session.`
       );
     }
   };
@@ -1326,7 +1325,7 @@ export function emitTextGlyphs(
 // --- card trails as quad strips --------------------------------------------------------------------------------------
 
 /**
- * The half of `cardTrailState.CardTrailState` a draw-list build needs: the strip for one stroke, and the blend it
+ * The half of a card-trail integrator a draw-list build needs: the strip for one stroke, and the blend it
  * is drawn with.
  *
  * Written out here rather than imported for the reason `FxQuadSource` is: this module must stay free of anything
@@ -1411,7 +1410,7 @@ export function emitTrailQuads(
 /**
  * Is there still a LIVE gsw binding behind this node — i.e. will a runtime keep repainting the surface?
  *
- * The same two builders `overlay.ts` stamps its host from, asked the same way. Both are memoized per node/spec, so
+ * The same two builders a DOM host is stamped from, asked the same way. Both are memoized per node/spec, so
  * this second call inside a build is a map hit rather than a rebuild.
  *
  * `SHADER_DORMANT_ATTR` is gsw's OWN park contract (a resting low-HP flash, a ripple below its epsilon, a settled

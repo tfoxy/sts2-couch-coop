@@ -75,13 +75,14 @@ function readStageFit(): StageFitMode {
 }
 
 // `?stage=canvas` is read HERE, directly, rather than imported from rendererFactory — for two reasons, both hard:
-//   * CYCLE. rendererFactory pulls in the canvas backend, which pulls in nodeStyles, which pulls in this module.
+//   * CYCLE. rendererFactory pulls in the renderers, which pull in nodeStyles, which pulls in this module.
 //   * ORDERING. The grant has to be settled at MODULE LOAD, not at MirrorView's setup: `shaderResources.ts`
 //     evaluates its gsw mount options (and with them `staticShaderPinRatio()`, which reads `displaySpaceLayout()`)
 //     at import time, i.e. strictly before any component mounts. A grant that arrived later would seed every
 //     shader/particle binding at the wrong backing density and rely on a re-push to correct it.
 // MirrorView still calls `activateDisplayLayout` at setup, which can only REVOKE — that is what keeps a spec's
-// `__setStageBackendForTest("canvas")` honest, since a test seam cannot move the URL this read saw.
+// `__setStageBackendForTest("canvas")` (which builds the Rust stage) honest, since a test seam cannot move the URL
+// this read saw.
 function canvasBackendRequested(): boolean {
   if (typeof window === "undefined") {
     return false;
@@ -93,10 +94,10 @@ function canvasBackendRequested(): boolean {
 let mode: StageFitMode = readStageFit();
 
 // REQUESTED vs IN FORCE — the same shape `rendererFactory` uses for `?stage=`. `?stageFit=display` is a REQUEST, and
-// MirrorView grants it only on the DOM backend: the canvas backend has no scaled DOM subtree (its single <canvas>
-// already lays out untransformed in `.mirror-canvas-host`), so it has none of the layer blow-up to fix — and its
-// runtime reads the stage's DESIGN box straight off `stage.clientWidth` (`renderer/canvas/stageRuntime.ts`), which
-// display-px boxes would silently turn into the identity. Ungranted, this module stays at its shipped defaults and
+// MirrorView grants it only on the DOM backend: the canvas stage has no scaled DOM subtree (its single <canvas>
+// already lays out untransformed in `.mirror-canvas-host`), so it has none of the layer blow-up to fix — and it
+// reads the stage's DESIGN box straight off `stage.clientWidth` (`renderer/stage/createStageMirrorRenderer.ts`),
+// which display-px boxes would silently turn into the identity. Ungranted, this module stays at its shipped defaults and
 // the canvas arm is untouched by construction.
 let active = mode === "display" && !canvasBackendRequested();
 

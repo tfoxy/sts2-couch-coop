@@ -11,8 +11,7 @@ import {
 } from "@/mirror/canvas/fxPixelRatio";
 
 // The number the mirror hands gsw so an fx surface's backing store can be sized for the device pixels it
-// really covers (`data-godot-shader-pixel-ratio`). Pure arithmetic — the DOM half is in overlay.ts and the
-// stage-level effect is in canvasStage.spec.ts.
+// really covers (`data-godot-shader-pixel-ratio`). Pure arithmetic.
 //
 // Every test here is one of the four rules in the module header: AXIS not AABB, fit excluded, magnification
 // only, quantised up to 1/8 and written only at rest.

@@ -15,10 +15,10 @@
 // When a validated streamed wrap is present, replay it. Otherwise `white-space: pre-wrap` over the streamed box
 // is the specification, and the breaker below approximates the browser's layout.
 //
-// THE REMAINING REFUSALS prevent drawing wrong words. The legacy canvas path can leave a refused label in its DOM
-// overlay; Rust omits that one label and continues to draw the rest of the scene:
+// THE REMAINING REFUSALS prevent drawing wrong words. The Rust stage omits a refused label and continues to draw
+// the rest of the scene:
 //   * RICH — the Rust path parses streamed font roles and inline images. Unsupported markup still refuses the
-//     individual label; the legacy canvas path keeps its DOM fallback for that label.
+//     individual label.
 //   * UNBREAKABLE SCRIPTS — CJK/Thai/kana have no spaces and break on character or dictionary rules. A greedy
 //     space-breaker does not wrap them at all; it overflows the box silently. Zero across the recorded set, which
 //     is why this is a guard rather than a feature.
@@ -220,7 +220,7 @@ export interface TextLineMetrics {
  * negative and the ink correctly extends above the line box, which is what the browser does with it too.
  *
  * IT LIVES HERE, in the module with no context and no GL, because the raster path (`textSurfaces`' `fillText`) and
- * the glyph path (`glyphPass`' pen origins) must agree to the pixel or a screen that mixes them — which is every
+ * the glyph path's pen origins must agree to the pixel or a screen that mixes them — which is every
  * screen, since an outlined label can only raster — shows a row of labels sitting at two different heights. Two
  * copies of one arithmetic is exactly how that drifts, so there is one copy and both callers use it.
  */
@@ -935,7 +935,7 @@ export const RASTER_SCALE_MAX = 3;
  * `perDesignPx` IS THE WHOLE DESIGN-TO-DEVICE FACTOR, not just `devicePixelRatio`. The caller owes the product of
  * every scale between this matrix and a screen pixel — the stage's own fit-to-screen transform, the device pixel
  * ratio, and the label's `blockScale`. Passing only the DPR is what left the phone case wrong in both directions
- * at once (see the sizing law at the top of `canvasRenderer`).
+ * at once (see the sizing law in `stageBacking.ts`).
  *
  * The matrix's MEAN axis length, not its larger one: a non-uniform scale cannot be satisfied on both axes by a
  * single raster, and the mean splits the error instead of over-allocating for the larger axis.

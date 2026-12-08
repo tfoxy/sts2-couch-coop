@@ -5,7 +5,7 @@
 // — the energy/star orb spin, the enemy-intent bob, the candle flicker) and the WIRE-PINNED loops
 // (`pinnedLoopAnim` — the map-point pulse, the top-bar rocks, the proceed and end-turn glows). On the DOM backend
 // both arrive as `@spirectl/presentation` CSS keyframes, which is why the canvas backend had none of them: a draw
-// list has no stylesheet, and `canvasRenderer` deliberately did not arm the loops it could already SCHEDULE
+// list has no stylesheet, and the canvas stage deliberately did not arm the loops it could already SCHEDULE
 // (`tweenLoop`'s `PinnedLoopSpec`) because there was nothing to turn a phase into pixels with.
 //
 // This module is that missing piece and nothing else: phase in, transform/alpha out. It is PURE — no DOM, no

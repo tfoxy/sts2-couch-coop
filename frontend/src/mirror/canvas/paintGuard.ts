@@ -1,6 +1,6 @@
 // DON'T REPAINT A PICTURE THAT DID NOT CHANGE.
 //
-// THE PROBLEM. `canvasRenderer.paint()` is unconditional and total: `executor.execute(list, projection,
+// THE PROBLEM. the retired TS canvas renderer's `paint()` was unconditional and total: `executor.execute(list, projection,
 // { clear: true })` clears the whole framebuffer and re-issues every command, on every wire delta and on every
 // animation frame — including the tier-3 patch frames, which deliberately skip only `runBuild`.
 //
@@ -36,7 +36,7 @@
 //                   repainting, so this is not covered by anything upstream.
 //   THE EPOCH     — an opaque, caller-supplied number standing for everything that can change the PIXELS BEHIND
 //                   AN UNCHANGED HANDLE: an upload into an existing texture, an atlas page region write, a
-//                   re-spec, an eviction. See `canvasRenderer.paintPixelEpoch`.
+//                   re-spec, an eviction.
 //
 // …and anything that cannot be expressed as one of those three is the caller's job to name, by calling
 // {@link PaintGuard.invalidate}. There are five such paths and each is listed at its call site.

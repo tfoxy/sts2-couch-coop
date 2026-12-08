@@ -2,12 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const backendMocks = vi.hoisted(() => ({
   dom: vi.fn(),
-  canvas: vi.fn(),
   rust: vi.fn()
 }));
 
 vi.mock("@/mirror/mirrorRenderer", () => ({ createMirrorRenderer: backendMocks.dom }));
-vi.mock("@/mirror/renderer/canvas/createCanvasMirrorRenderer", () => ({ createCanvasMirrorRenderer: backendMocks.canvas }));
 vi.mock("@/mirror/renderer/stage/createRustMirrorRenderer", () => ({ createRustMirrorRenderer: backendMocks.rust }));
 
 import { mirrorSettings } from "@/mirror/mirrorSettings";
@@ -15,7 +13,8 @@ import {
   activeStageBackend,
   createMirrorRendererFor,
   requestedStageBackend,
-  setComparisonStageBackend
+  setComparisonStageBackend,
+  __setStageBackendForTest
 } from "@/mirror/rendererFactory";
 import {
   rendererComparisonViewRevision,
@@ -34,7 +33,6 @@ function hosts(): { stage: HTMLElement; defs: SVGElement } {
 
 beforeEach(() => {
   backendMocks.dom.mockReset().mockReturnValue(fakeRenderer);
-  backendMocks.canvas.mockReset();
   backendMocks.rust.mockReset().mockReturnValue(fakeRenderer);
   fakeRenderer.dispose.mockReset();
   mirrorSettings.stage = "dom";
@@ -74,6 +72,18 @@ describe("GPU stage failure without DOM fallback", () => {
       else localStorage.setItem(storageKey, priorStorage);
       vi.resetModules();
     }
+  });
+
+  it("builds the Rust stage for a canvas request through the test seam too, without touching the settings", () => {
+    __setStageBackendForTest("canvas");
+    const { stage, defs } = hosts();
+
+    expect(createMirrorRendererFor(stage, defs)).not.toBeNull();
+    expect(backendMocks.rust).toHaveBeenCalledOnce();
+    expect(backendMocks.dom).not.toHaveBeenCalled();
+    expect(requestedStageBackend()).toBe("canvas");
+    expect(activeStageBackend()).toBe("rust");
+    expect(mirrorSettings.runtimeStage).toBe("dom");
   });
 
   it.each(["canvas", "rust"] as const)("keeps %s selected after a construction failure", (backend) => {

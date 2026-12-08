@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { createDrawList, createGlyphsView, createQuadView } from "@godot-scene-web/canvas";
+import { createDrawList, createGlyphsView } from "@godot-scene-web/canvas";
 
 import { buildDrawList } from "@/mirror/canvas/buildDrawList";
-import { parseHtmlColor } from "@/mirror/canvas/glyphPass";
-import { dumpCommandLines, glyphDumpLine } from "@/mirror/canvas/paintDump";
 import {
   createGlyphFloorCensus,
   createPaintScratch,
@@ -278,25 +276,6 @@ describe("emitTextGlyphs", () => {
   });
 });
 
-// --- the colour parser ------------------------------------------------------------------------------------------
-
-describe("parseHtmlColor", () => {
-  it("reads Godot's two `Color.ToHtml` shapes and nothing else", () => {
-    expect(parseHtmlColor("#ff8000")).toEqual([1, 128 / 255, 0, 1]);
-    expect(parseHtmlColor("ff8000")).toEqual([1, 128 / 255, 0, 1]);
-    expect(parseHtmlColor("#ff800080")).toEqual([1, 128 / 255, 0, 128 / 255]);
-  });
-
-  it("REFUSES anything else rather than falling back to a colour nobody asked for", () => {
-    // The raster path hands `spec.color` straight to `fillStyle`, so every CSS notation works there. This path
-    // needs numbers, and a default (white, say) for a notation it cannot read would draw the label in
-    // confidently the wrong colour — which is worse than the label simply rastering as it does today.
-    for (const bad of ["rgb(1,2,3)", "red", "#fff", "", null, undefined, "#gggggg"]) {
-      expect(parseHtmlColor(bad)).toBeNull();
-    }
-  });
-});
-
 // --- the off contract and the exclusivity -----------------------------------------------------------------------
 
 function stateWithLabel(): MirrorState {
@@ -476,131 +455,6 @@ describe("rich glyph fragment placement", () => {
   });
 });
 
-// --- the paint dump's `G` line ---------------------------------------------------------------------------------
-//
-// THE BUG THIS BLOCK PINS, and it shipped on the arm that external text tooling actually runs (the canvas stage
-// with `paintDump=1`).
-// `drawListDump` dispatched on THREE kinds — nine-patch, polyline, everything else — and "everything else" called
-// `readQuad`. gsw's `requireKind` refuses to read a `glyphs` command as a quad, correctly: its payload is not a
-// quad payload. So the first glyph run in the list threw, `window.__mirrorDrawListDump()` returned nothing at
-// all, and the paint dump is therefore a parity
-// gate could only ever see a text path the game does not use.
-//
-// Two claims, and the first is the one a regression would break silently:
-//
-//   * READING THE COMMAND DOES NOT THROW. Asserted against the same list, both ways: `readQuad` on that index
-//     still throws (that IS the shipped fallthrough, so the spec would pass vacuously if it stopped throwing for
-//     some other reason), and `dumpCommandLines` over the same list does not.
-//   * THE LINE IS PARSEABLE BY THE PAINT-DUMP COMPARER'S RULE — split on spaces, read `k=v`. A field with a
-//     space in it truncates silently for every reader, which is how the `text://` key had to become an ordinal.
-
-describe("the paint dump's G line", () => {
-  /** A list with a real DRAW_GLYPHS command in it, plus the build's ranges — what the dump is handed. */
-  function dumpOf(over: Parameters<typeof block>[1] = {}, runs?: Parameters<typeof block>[0]) {
-    const glyphSource: TextGlyphSource = {
-      blockFor: () => block(runs ?? [[5, 7, 0, 3, 1, 0.5, 0.25, 1, 1.5]], over)
-    };
-    const state = stateWithLabel();
-    const list = createDrawList<string>();
-    const built = buildDrawList(state, list, { glyphSource, hitTest: false });
-    return { state, list, built };
-  }
-
-  function lines(d: ReturnType<typeof dumpOf>): string[] {
-    return dumpCommandLines({
-      list: d.list,
-      nodes: d.state.nodes,
-      ranges: d.built.ranges,
-      clipPushes: new Map([...d.built.clipRanges].map(([id, r]) => [id, r.push])),
-      // A glyph run never asks for a role (it is `glyph` by construction), so a roleOf that throws proves it.
-      roleOf: () => {
-        throw new Error("a glyph run must not be asked for a quad role");
-      }
-    });
-  }
-
-  it("dumps a G line for a DRAW_GLYPHS command instead of throwing", () => {
-    const d = dumpOf();
-    const at = d.list.count - 1;
-    expect(d.list.kindNameAt(at)).toBe("glyphs");
-    // THE SHIPPED FALLTHROUGH, still throwing — so the assertion below is about the DUMP and not about gsw
-    // having quietly started to tolerate the read.
-    expect(() => d.list.readQuad(at, createQuadView())).toThrow();
-    const out = lines(d);
-    const g = out.filter((l) => l.startsWith("G "));
-    expect(g).toHaveLength(1);
-  });
-
-  it("carries the run's matrix, size, glyph count, pens, premultiplied colour and spread", () => {
-    // transform (20, 30) from `stateWithLabel`, pen origin (5, 7), blockScale 1 -> the run's own origin is the
-    // sum, which is the composition `emitTextGlyphs` documents.
-    const g = lines(dumpOf()).find((l) => l.startsWith("G "))!;
-    expect(g).toContain("G 0 label glyphs role=glyph type=Label");
-    expect(g).toContain("m=1.000,0.000,0.000,1.000,25.000,37.000");
-    expect(g).toContain("ppem=14.000");
-    expect(g).toContain("count=3");
-    // The FIRST and LAST pen, in the run's own space and BEFORE `m` — never `p0`/`p1`, which a polyline prints
-    // in DESIGN space. Two meanings under one key name is the mistake the `tscale` row exists to undo.
-    expect(g).toContain("pen0=0.000,0.000");
-    expect(g).toContain("pen1=16.000,0.000");
-    // PREMULTIPLIED, as every `C` line's rgba is: the block's straight (1, 0.5, 0.25, 1) with alpha 1.
-    expect(g).toContain("rgba=1.000,0.500,0.250,1.000");
-    expect(g).toContain("spread=1.500");
-    expect(g).toContain("clip=-");
-  });
-
-  it("is parseable by the comparer's rule — split on spaces, every field a `k=v` with no spaces in it", () => {
-    const g = lines(dumpOf()).find((l) => l.startsWith("G "))!;
-    const parts = g.split(" ");
-    expect(parts[0]).toBe("G");
-    expect(Number.isInteger(Number(parts[1]))).toBe(true);
-    expect(parts[2]).toBe("label");
-    expect(parts[3]).toBe("glyphs");
-    const fields = new Map(parts.slice(4).map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]));
-    expect([...fields.keys()]).toEqual([
-      "role",
-      "type",
-      "m",
-      "ppem",
-      "count",
-      "pen0",
-      "pen1",
-      "rgba",
-      "spread",
-      "clip"
-    ]);
-    for (const [key, value] of fields) {
-      expect(value, `${key} must not be empty`).not.toBe("");
-      expect(value, `${key} must carry no space`).not.toContain(" ");
-    }
-  });
-
-  it("shares the paint counter with the C lines, so a run's index is its true paint rank", () => {
-    // Two runs (an outline and its fill) after nothing else: paint ranks 0 and 1.
-    const d = dumpOf({}, [
-      [5, 7, 0, 3, 0, 0, 0, 1, 1.5],
-      [5, 7, 0, 3, 1, 1, 1, 1]
-    ]);
-    const g = lines(d).filter((l) => l.startsWith("G "));
-    expect(g).toHaveLength(2);
-    expect(g[0].startsWith("G 0 label ")).toBe(true);
-    expect(g[1].startsWith("G 1 label ")).toBe(true);
-    // The outline is the one with the spread, and it is FIRST — outline under fill. A dump that lost the order
-    // would read identically field for field and describe a label drawn the wrong way round.
-    expect(g[0]).toContain("spread=1.500");
-    expect(g[1]).toContain("spread=0.000");
-  });
-
-  it("prints `-` pens for an empty run rather than reading past the buffer", () => {
-    // `emitTextGlyphs` skips a zero-count run, so this is reached only through a hand-built view — which is
-    // exactly what a partially-patched list could hand a dump.
-    const view = createGlyphsView(4);
-    view.glyphCount = 0;
-    expect(glyphDumpLine(3, "n", "Label", view, "Dialog")).toContain("count=0 pen0=- pen1=-");
-    expect(glyphDumpLine(3, "n", "Label", view, "Dialog")).toContain("clip=Dialog");
-  });
-});
-
 // --- the fidelity-floor census, `textGlyphs.belowFloorTrue` (R-A4) -----------------------------------------------
 //
 // PUBLISH, THEN GATE. Nothing here refuses a run or moves a pixel; it counts the runs this build emitted at a
@@ -608,7 +462,7 @@ describe("the paint dump's G line", () => {
 // drawing this screen's text blurrier than `off` would" becomes a number instead of an argument.
 //
 // THE ARITHMETIC IS THE CLAIM. It must be `pixelsPerEm x meanAxis(the COMPOSED matrix) x perDesignPx`, which is
-// the same product `glyphPass`'s own `auto` gate reaches from the other end as
+// the same product a glyph source's `auto` gate reaches from the other end as
 // `spec.fontPx * spec.blockScale * deviceScale`. Drop the parent scale, or the block scale, or the stage's
 // design-to-device factor and the counter still counts something — it just counts it at a size nothing draws the
 // label at, which is a counter that reads 0 on exactly the screens worth reporting.

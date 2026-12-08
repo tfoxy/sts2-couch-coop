@@ -172,7 +172,7 @@ function drawnAt(state: MirrorState, ids: readonly string[], options: BuildOpts 
 }
 
 /**
- * The env `canvasRenderer` builds, with the owner placed from the state exactly as the
+ * The env the canvas stage builds, with the owner placed from the state exactly as the
  * renderer places it (rendered global + that node's retained spread shift, which is 0 in a spec).
  */
 function tipEnv(state: MirrorState, over: Partial<CanvasTipScaleEnv> = {}): CanvasTipScaleEnv {

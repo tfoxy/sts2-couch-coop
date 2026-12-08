@@ -17,13 +17,13 @@ import {
   type MirrorRenderer
 } from "@/mirror/mirrorRenderer";
 import { createStaticBackgroundRuntime } from "@/mirror/renderer/dom/staticBackgroundRuntime";
-import { createCanvasStaticBackgroundResources } from "@/mirror/renderer/canvas/pixelResources";
-import type { TextureBridge } from "@/mirror/canvas/textureBridge";
+import { createStageMirrorRenderer } from "@/mirror/renderer/stage/createStageMirrorRenderer";
 import { MIRROR_RENDERER_KEY } from "@/mirror/rendererKey";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
 import StaticBackground from "@/mirror/StaticBackground.vue";
 import { __setStillDecoderForTest } from "@/mirror/stillDecode";
 import { __setStageBackendForTest, requestedStageBackend, type StageBackend } from "@/mirror/rendererFactory";
+import { createDrawnQuadReader, createSyncStageExecutor, measure2dStub } from "./syncStageExecutor";
 import {
   applySceneDelta,
   createMirrorState,
@@ -235,23 +235,41 @@ describe("static-background BUILD HOLD", () => {
     expect(mirrorWalkStats.staticBgHoldExpiries).toBe(0);
   });
 
-  it.each(COVERED_FAMILIES)("canvas matches DOM hold/release for $name", (family) => {
-    const resources = createCanvasStaticBackgroundResources({
-      bridge: {} as TextureBridge,
-      designWidth: () => 1920,
-      onPixelsChanged: () => {}
-    });
-    const state = createMirrorState();
-    full(state, family.nodes(), family.order);
-    resources.refresh(state, 0);
-    expect(resources.skipRoots.has(family.root)).toBe(true);
-    resources.setShown(staticBgTargetPathOf(state.nodes.get(family.root)!, state.nodes)!);
-    resources.refresh(state, Number.MAX_SAFE_INTEGER);
-    expect(resources.skipRoots.has(family.root)).toBe(true);
+  it.each(COVERED_FAMILIES)("the canvas stage withholds the $name root while its static background is set", (family) => {
+    // The public canvas stage (the Rust stage), its GPU executor swapped for one that records what it admits. The
+    // family's child gets its own fill, so its quad is findable: present without the picture, gone under it.
+    const runtimeStageAtStart = mirrorSettings.runtimeStage;
+    mirrorSettings.runtimeStage = "canvas";
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (kind: string) {
+      return kind === "2d" ? (measure2dStub as unknown as RenderingContext) : null;
+    } as typeof HTMLCanvasElement.prototype.getContext);
+    const drawn = createDrawnQuadReader();
+    const stage = document.createElement("div");
+    Object.defineProperties(stage, { clientWidth: { value: 1920 }, clientHeight: { value: 1080 } });
+    document.body.append(stage);
+    const renderer = createStageMirrorRenderer(stage, document.createElementNS("http://www.w3.org/2000/svg", "defs"),
+      null, undefined, { createExecutor: createSyncStageExecutor(drawn.observer) });
+    try {
+      const state = createMirrorState();
+      full(state, family.nodes().map((node) => node.id === family.child
+        ? { ...node, fillColor: { r: 0, g: 1, b: 0, a: 1, html: "#00ff00" } } : node), family.order);
+      renderer.reconcile(state);
+      expect(() => drawn.quadMatrix(0, 1, 0)).not.toThrow();
 
-    mirrorSettings.staticBgEnabled = false;
-    resources.refresh(state, Number.MAX_SAFE_INTEGER);
-    expect(resources.skipRoots.size).toBe(0);
+      renderer.setStaticBackgroundSource!({ scenePath: staticBgTargetPathOf(state.nodes.get(family.root)!, state.nodes)!,
+        url: "/bg/still.png" }, () => {});
+      renderer.reconcile(state, { forceTextures: true });
+      expect(() => drawn.quadMatrix(0, 1, 0)).toThrow(/no quad/);
+
+      // Clearing the picture releases the root, as the setting going off does on the DOM stage.
+      renderer.setStaticBackgroundSource!(null);
+      renderer.reconcile(state, { forceTextures: true });
+      expect(() => drawn.quadMatrix(0, 1, 0)).not.toThrow();
+    } finally {
+      renderer.dispose();
+      mirrorSettings.runtimeStage = runtimeStageAtStart;
+      vi.restoreAllMocks();
+    }
   });
 
   it("PENDING ⇒ the bg root and its whole subtree are never built (no shown signal at all)", () => {

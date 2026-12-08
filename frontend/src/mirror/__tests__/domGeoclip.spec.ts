@@ -14,7 +14,7 @@ import {
 } from "@/mirror/geoclipPlayer";
 import type { LoadedSpineClip } from "@/mirror/spineClip";
 
-// GEOCLIP PLAYBACK ON THE **DOM** BACKEND — the twin of `canvasGeoclip.spec`, and the arm where two of this
+// GEOCLIP PLAYBACK ON THE **DOM** BACKEND — the only stage that plays geoclips, and the arm where two of this
 // round's three deliverables are actually OBSERVABLE.
 //
 // WHY A SEPARATE FILE, AND WHY THE rAF SPY. "A static pose must not wake the rAF" has a different symptom on each

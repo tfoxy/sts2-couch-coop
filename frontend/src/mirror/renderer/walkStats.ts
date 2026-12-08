@@ -294,8 +294,8 @@ export interface MirrorWalkStats {
   // wrong origin and played the node out at the design corner.
   //
   // It is an INSTRUMENT, not an alarm. Zero across a replay set says only that the set does not contain the race;
-  // a non-zero value on a recording makes that recording an offline repro for it. The canvas backend publishes the
-  // same number as `hintTransformRebased` in `__mirrorCanvasStats`, so the two arms are comparable on one stream.
+  // a non-zero value on a recording makes that recording an offline repro for it. The canvas stage's shared visual
+  // state counts the same refusal as `hintTransformRebased` (`renderer/canvas/visualState.ts`).
   hintTransformRebased: number;
   // …and the same refusal a frame LATER: transform channels RELEASED because the node moved house while the
   // channel was still running (the always-on reparent rule). Same instrument, same twin on the canvas arm.

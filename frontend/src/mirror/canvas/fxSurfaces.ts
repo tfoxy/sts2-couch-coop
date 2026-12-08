@@ -7,7 +7,7 @@
 // pixels, keep the refcount) rather than `cache.acquire`, and the budget is spent repeatedly instead of once.
 //
 // WHY IT EXISTS. A surface on a DOM overlay above the stage canvas would paint over anything the game draws on top
-// of it, which is why `overlay.ts` has a HOIST RULE that withholds covered surfaces. A surface uploaded as a
+// of it, which is why the retired TS canvas renderer's overlay needed a HOIST RULE that withheld covered surfaces. A surface uploaded as a
 // texture is drawn as a quad at the node's own paint index, so "above" and "below" are just command indices and
 // nothing is withheld. This module is the pixel half; the quad half is `paintSpec.emitFxQuad`.
 //
@@ -357,9 +357,9 @@ export interface FxSurfaceRegistry extends FxTextureSource {
    * Has this node been permanently REFUSED (SCREEN_TEXTURE policy, over `maxTextureDim`, a source the driver would
    * not take)? False for a node this registry has never heard of.
    *
-   * Exists for the OVERLAY, which owns the host element: a refused surface will never become a quad, so its host
-   * should stop existing too — otherwise the DOM overlay keeps compositing a gsw canvas above the whole stage,
-   * which is the exact layering the fx path exists to end. See `overlay.ts`'s refusal branch.
+   * Exists for whatever owns the host element: a refused surface will never become a quad, so its host should stop
+   * existing too — otherwise a DOM layer keeps compositing a gsw canvas above the whole stage, which is the exact
+   * layering the fx path exists to end.
    */
   declined(nodeId: string): boolean;
   /** Close the build: bank the budget stats, drop unnamed dirty bits (park guard 1), evict what left the scene. */

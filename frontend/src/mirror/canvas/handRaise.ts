@@ -15,7 +15,7 @@
 //      where a holder is HEADED (the ramp's input, `canvasRaiseIndex`) and where it IS (`canvasPaintedLocalY`,
 //      the value the lift channel has to leave when a pose ease leaves its own start).
 //
-// The offsets the plan returns are applied by `canvasRenderer` as COSMETIC OFFSETS (`buildDrawList`'s
+// The offsets the plan returns are applied by the canvas stage as COSMETIC OFFSETS (`buildDrawList`'s
 // `cosmeticOffsets`): a translate applied to a node and INHERITED by everything under it, drawn-only, invisible to
 // `mGame` — the canvas's expression of what the DOM says with a CSS `translate`.
 

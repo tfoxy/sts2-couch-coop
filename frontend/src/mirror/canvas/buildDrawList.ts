@@ -336,7 +336,7 @@ export interface DrawListBuild {
    * The view-scale stamps this build applied, in paint order — a PURE PER-BUILD index (native's rule: no
    * cross-build stamp memory, which is what caused the event-option snap-back).
    *
-   * Empty whenever the walk ran with no `viewScaleEnv` or with readability scaling disabled. `canvasRenderer` folds it into
+   * Empty whenever the walk ran with no `viewScaleEnv` or with readability scaling disabled. The canvas stage folds it into
    * the GAME-space input registry the pointer inverse consumes.
    */
   viewScaleStamps: ViewScaleStampIndex;
@@ -354,8 +354,8 @@ export interface DrawListBuild {
    * `COVER_EDGE_EPS`. Deliberately the LAST such fill rather than the first: a screen stacked over a screen
    * (a shop sheet over the map) is two backstops, and only the topmost one decides.
    *
-   * It is a NUMBER on the build and changes nothing in the list — `overlay.ts` is what decides whether to act on
-   * it, behind its own lever. Always computed, so the census can report it on either setting.
+   * It is a NUMBER on the build and changes nothing in the list — acting on it is a consumer's decision. Always
+   * computed, so a census can report it on either setting.
    */
   backstopOrder: number;
   /**
@@ -516,10 +516,10 @@ export interface LocalAnim {
 /**
  * ONE NODE'S RENDERED GLOBAL under a local anim — the composition law of {@link LocalAnim}, as a function.
  *
- * Exported and shared rather than restated, because the tier-3 TRANSFORM patcher has to compute the pose this
+ * Exported and shared rather than restated, because the retained TRANSFORM patch has to compute the pose this
  * walk WOULD have produced at a new phase, and two spellings of this law that drift are a wrong picture nobody
  * can see (the patched list is self-consistent; it is just not the list a rebuild would have written). The walk
- * below calls this, `listPatch.planTransform` calls this, and there is no third copy.
+ * below calls this, `renderer/stage/retainedComposition.ts` calls this, and there is no third copy.
  *
  * `override` wins over the pre/local composition and `post` decorates whatever survives — see the call site for
  * why that order is the DOM's.
@@ -560,8 +560,8 @@ export function composeLocalAnimGlobal(
  *
  * Which is why these matrices are enough: `base` and `wire` recompute `gRaw` at the new phase, `outer` and
  * `spreadDx` build the root's own `C`, and `drawn` is the pose currently IN the list — so the root's `D` is one
- * multiply and one inverse, and the per-node correction (zero for a translating anim, see `listPatch`'s
- * `THE SPREAD TERM`) is two multiply-adds off a `dx` the build already banks.
+ * multiply and one inverse, and the per-node correction (zero for a translating anim) is two multiply-adds off
+ * a `dx` the build already banks.
  */
 export interface LocalAnimFrame {
   /** `gFinal` as this build wrote it — the pose the list currently holds for the node's own paint. */
@@ -572,8 +572,8 @@ export interface LocalAnimFrame {
    *
    * NOT the whole of `C` on a widened stage. There `gFinal` picks up a per-node `T(dx, 0)` between this and
    * `gRaw`, and `dx` is each node's own field claim — so the patcher composes `outer · T(dxᵢ, 0)` per node
-   * instead of assuming one `C`. See `listPatch`'s `THE SPREAD TERM` for why that is still O(1) per command, and
-   * {@link LocalAnimFrame.spreadRebased} for the one case where it is refused instead.
+   * instead of assuming one `C` — still O(1) per command. See {@link LocalAnimFrame.spreadRebased} for the one
+   * case where it is refused instead.
    */
   outer: Affine;
   /** The parent's rendered global — what this node composes against. */
@@ -745,8 +745,7 @@ export interface BuildDrawListOptions {
    */
   spineSource?: SpineQuadSource | null;
   /**
-   * THE CARD-TRAIL SOURCE —
-   * `cardTrailState`'s integrator.
+   * THE CARD-TRAIL SOURCE — the retired TS canvas renderer's trail integrator supplied one; no current caller does.
    *
    * ABSENT IS BYTE-IDENTICAL, exactly like `fxSource` and `spineSource` above: without one the `overlay` branch
    * pushes a record and nothing else, which is what the offline draw-list gate builds (it has no renderer, so no
@@ -776,7 +775,7 @@ export interface BuildDrawListOptions {
    *
    * ASKED BEFORE `textSource`, AND THE TWO ARE EXCLUSIVE PER LABEL. A label whose outline the glyph path drew
    * must not also be rastered and blitted on top of itself — that is double ink at a half-pixel offset, which
-   * reads as a bolder, blurrier label rather than as an obvious bug. Every one of `glyphPass`'s six refusals
+   * reads as a bolder, blurrier label rather than as an obvious bug. Every one of the glyph source's refusals
    * falls straight through to the raster path below it, so "glyphs first" costs nothing when it declines — which
    * it now does rarely, since the outline stopped being one of them.
    */
@@ -919,7 +918,7 @@ const NO_COMMAND_INDICES: ReadonlySet<number> = new Set<number>();
 //
 // Module-level and grow-only, for the same reason `PaintScratch` is: the cover pass runs on every build and the
 // two arrays it fills are the only per-node state it keeps, so allocating them per build would put a ~1000-entry
-// Float64Array on the wire's cadence. A single builder drives a stage (see `canvasRenderer`), and the pass is a
+// Float64Array on the wire's cadence. A single builder drives a stage, and the pass is a
 // synchronous post-step of one build, so a shared scratch cannot be observed half-filled.
 let coverOrders = new Int32Array(512);
 let coverBoxes = new Float64Array(512 * 4);
@@ -947,8 +946,8 @@ function coverGrow(): void {
  * THE QUESTION. A DOM overlay above ONE canvas element can only paint above the whole canvas. So the fact the
  * overlay needs about each surface is "does the game paint anything over you?" — because if it does, hoisting the
  * surface reproduces the effect at the cost of hiding the content that belongs on top of it, which for a
- * full-screen background VFX layer means hiding the game. `overlay.ts` owns what to DO about that; this owns the
- * measurement.
+ * full-screen background VFX layer means hiding the game. What to DO about that is the overlay's decision; this
+ * owns the measurement.
  *
  * THE MEASUREMENT. `coverOrders` / `coverBoxes` hold, in ascending paint order, the placed-box AABB of every node
  * the draw list actually painted. One backward pass turns them into SUFFIX UNIONS — `suffix[i]` is the union AABB
@@ -1574,7 +1573,7 @@ export function buildDrawList(
     // …and whether that rendered global is somewhere the WIRE does not say it is. An override says so for this node
     // and, by composition, for its whole subtree. A local anim deliberately does NOT set it: the idle loop is a
     // cosmetic decoration the game believes is pinned at rest, and a field claim must not become a function of one
-    // (`listPatch`'s tier-3 transform arm reasons about exactly that, and refuses a widened stage outright).
+    // (the retained patch's spread rebase reasons about exactly that).
     const drawnMoved = parentDrawnMoved || override != null;
     const animMoved = parentAnimMoved || anim !== null;
 
@@ -2033,7 +2032,7 @@ export function buildDrawList(
         if (options.diagnosticCommandRoles && record.kind === "spine") for (let command = spineStart; command < list.count; command++) spineCommands.add(command);
         // …and the CARD TRAIL (A4). Unlike the two above, this surface has no other way to reach the screen on
         // this backend at all: the overlay has never had an element for a trail, so before this the comet simply
-        // was not drawn. The strip is the client's own integration of the card's motion (`cardTrailState`), and
+        // was not drawn. The strip is the client's own integration of the card's motion (`trailSource`), and
         // emitting it HERE is what puts it under everything the game paints over a flying card.
         if (trailSource !== null && record.kind === "trail") {
           const pushed = emitTrailQuads(input, record, scratch, sink, trailSource);

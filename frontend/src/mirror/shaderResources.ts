@@ -177,21 +177,12 @@ const effectsRenderer = "auto";
 // the pair with gsw's `invalidateStaticSurfaces()`, called from its "change" reconcile pass (a mode change, a
 // stage resize, a spread re-layout): the direct replacement for the old `thawStaticStills()`.
 //
-// THE CANVAS-STAGE VETO (M2, Aug 27). Latched by `renderer/canvas/createCanvasMirrorRenderer.ts` when it builds
-// an fx registry, i.e. when the active canvas stage owns effect pixels — the latch itself is
-// `effectPolicy.stageOwnsEffectPixelsNow`, which the baked stills read for the same fact.
+// THE CANVAS-STAGE VETO. While the canvas stage is mounted it latches `effectPolicy.stageOwnsEffectPixelsNow`
+// (`renderer/stage/createStageMirrorRenderer.ts`), which the baked stills read for the same fact.
 //
 // The swap exists to REMOVE A COMPOSITOR LAYER: a quiet effect canvas becomes an `<img>` so the browser stops
-// giving it its own layer. On the canvas stage under M2 there is no layer to remove — the effect's host is
-// `visibility: hidden` and its pixels are a quad in the stage's own draw list — so every readback the swap takes
-// buys nothing, and it is not free. Measured on the live combat room in STATIC mode, which is the mode that
-// freezes everything and therefore the worst case: 2 shader captures, 134.7 ms of capture time, and BOTH of them
-// blank (`staticImageBlankCaptures: 2`, `staticImageCaptureFailures: 2`) because the surface they read is one the
-// stage has already taken ownership of. With the flag off, the same run takes ZERO shader captures — the hoist
-// rule withholds those hosts, so gsw never has a surface to freeze.
-//
-// PARTICLES ARE VETOED TOO, for the same reason and with no exception for the flight-stills arm: an armed flight
-// emitter on this stage is also a hidden host whose pixels are a quad.
+// giving it its own layer. On the canvas stage the picture is the stage's own draw list, so there is no layer to
+// remove and every readback the swap would take buys nothing. Particles are vetoed for the same reason.
 
 // The quiet window a surface's own draws must hold still before it is swapped (see the policy notes above).
 const STATIC_SURFACE_QUIET_MS = 1000;

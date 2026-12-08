@@ -6,7 +6,7 @@
 // whose dpr is not 1. So on the canvas arm the canvas gets its OWN host, laid out at the fitted box with no
 // transform, and the design box stays on `.mirror-stage` for the DOM overlays (whose supersampling is benign).
 // Mechanism, compositor trace and byte-crisp identity arm: `.sts2/canvas-blur-sep03/FINDINGS.md`, per checkout;
-// the backing-store arithmetic is canvasRenderer's, and is pinned in canvasStage.spec.
+// the backing-store arithmetic is pinned in stageBacking.spec.
 //
 // What only THIS component can get wrong is the layout, which is what this spec is about: the host is the fitted
 // box (following the widened design width, not a hardcoded 1920), it carries no transform, the stage keeps its
@@ -91,7 +91,8 @@ beforeEach(() => {
   frameResizeCallbacks.clear();
   frameBox = { width: 0, height: 0 };
   mirrorSettings.stretchEnabled = true;
-  // The canvas backend cannot be built in jsdom (no WebGL2), so this view stays blank.
+  // The canvas stage is the Rust stage, which cannot start in jsdom (no 2D text context, no WASM engine), so this
+  // view stays blank.
   vi.spyOn(console, "info").mockImplementation(() => {});
 });
 

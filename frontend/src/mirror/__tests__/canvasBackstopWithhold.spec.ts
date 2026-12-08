@@ -1,29 +1,14 @@
-// WHAT AN OVERLAY DOES WHEN THE GAME PAINTS SOMETHING OPAQUE OVER IT.
+// THE STAGE BACKSTOP: the last stage-spanning opaque fill the walk paints.
 //
-// Every overlay element paints above the WHOLE canvas, so with a full-screen dialog open the combat screen's own
-// labels keep painting over it — the second half of a user report, and NOT a clip problem: nothing is out
-// of bounds, something opaque was simply painted in front. The only answer available to a DOM layer above one
-// canvas element is to stop drawing what the game has covered.
-//
-// So there are two halves, and they are tested apart because they land apart: the WALK measures the backstop (a
-// number on the build, on either setting, changing nothing in the list), and the OVERLAY decides what to do about
-// it (the current backstop policy is enabled; its dimmed treatment is
-// the answer to the first of that flip's two named residuals; the evidence lives at the lever in canvasRenderer).
+// With a full-screen dialog open, everything painted before its opaque sheet is covered. The WALK measures that
+// sheet's paint order as a number on the build, changing nothing in the list; these specs pin the measurement.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { createDrawList } from "@godot-scene-web/canvas";
 
 import { buildDrawList } from "@/mirror/canvas/buildDrawList";
-import { createMirrorOverlay, type MirrorOverlay } from "@/mirror/canvas/overlay";
-import type { OverlayRecord } from "@/mirror/canvas/paintSpec";
-import {
-  applySceneDelta,
-  createMirrorState,
-  parseSceneDelta,
-  type MirrorNode,
-  type MirrorState
-} from "@/mirror/sceneTree";
+import { createMirrorState, type MirrorNode, type MirrorState } from "@/mirror/sceneTree";
 
 function mkNode(id: string, parentId: string | null, over: Partial<MirrorNode> = {}): MirrorNode {
   return {
@@ -219,141 +204,5 @@ describe("the walk measures the backstop", () => {
     // The measurement is a number ON the build; the commands and the record union are what they always were.
     expect(build.stats.commands).toBe(list.count);
     expect(build.overlayRecords.map((r) => r.id)).toEqual(["Label"]);
-  });
-});
-
-// --- the overlay's half -----------------------------------------------------------------------------------------
-
-let overlay: MirrorOverlay | null = null;
-
-afterEach(() => {
-  overlay?.dispose();
-  overlay = null;
-  document.body.innerHTML = "";
-});
-
-function mountOverlay(): HTMLElement {
-  const stage = document.createElement("div");
-  const canvas = document.createElement("canvas");
-  stage.appendChild(canvas);
-  document.body.appendChild(stage);
-  overlay = createMirrorOverlay(stage, canvas);
-  return overlay.container;
-}
-
-function nodesOf(): Map<string, MirrorNode> {
-  const state = createMirrorState();
-  applySceneDelta(
-    state,
-    parseSceneDelta({
-      type: "scene-delta",
-      full: true,
-      screenType: "run",
-      orderedIds: ["label", "creature"],
-      upserts: [
-        {
-          id: "label",
-          parentId: null,
-          name: "label",
-          nodeType: "Godot.Label",
-          transform: { xAxis: { x: 1, y: 0 }, yAxis: { x: 0, y: 1 }, origin: { x: 0, y: 0 } },
-          localRect: { position: { x: 0, y: 0 }, size: { x: 100, y: 50 } },
-          visible: true,
-          text: { text: "combat" }
-        },
-        {
-          id: "creature",
-          parentId: null,
-          name: "creature",
-          nodeType: "Godot.Sprite2D",
-          transform: { xAxis: { x: 1, y: 0 }, yAxis: { x: 0, y: 1 }, origin: { x: 0, y: 0 } },
-          localRect: { position: { x: 0, y: 0 }, size: { x: 100, y: 50 } },
-          visible: true
-        }
-      ]
-    })!
-  );
-  return state.nodes;
-}
-
-function record(over: Partial<OverlayRecord> = {}): OverlayRecord {
-  return {
-    id: "label",
-    kind: "text",
-    transform: [1, 0, 0, 1, 0, 0],
-    w: 100,
-    h: 50,
-    order: 10,
-    opacity: 1,
-    tintR: 1,
-    tintG: 1,
-    tintB: 1,
-    coveredAbove: false,
-    clip: null,
-    ...over
-  };
-}
-
-describe("the overlay acts on it", () => {
-  it("does nothing at all without an order — which is the default", () => {
-    const container = mountOverlay();
-    const counts = overlay!.reconcile([record()], nodesOf()).counts;
-    expect(container.querySelector('[data-node-id="label"]')).not.toBeNull();
-    expect(counts.backstopWithheld).toBe(0);
-  });
-
-  it("drops a label the game covered", () => {
-    const container = mountOverlay();
-    overlay!.setBackstop(50);
-    const counts = overlay!.reconcile([record({ order: 10 })], nodesOf()).counts;
-    expect(container.querySelector('[data-node-id="label"]')).toBeNull();
-    expect(counts.backstopWithheld).toBe(1);
-  });
-
-  it("leaves the DIALOG'S OWN text alone — it paints after the backstop", () => {
-    const container = mountOverlay();
-    overlay!.setBackstop(50);
-    const counts = overlay!.reconcile([record({ order: 90 })], nodesOf()).counts;
-    expect(container.querySelector('[data-node-id="label"]')).not.toBeNull();
-    expect(counts.backstopWithheld).toBe(0);
-  });
-
-  it("HIDES a covered spine rather than dropping it — that element IS the pixels", () => {
-    const container = mountOverlay();
-    overlay!.setBackstop(50);
-    overlay!.reconcile([record({ id: "creature", kind: "spine", order: 10 })], nodesOf());
-    const el = container.querySelector<HTMLElement>('[data-node-id="creature"]');
-    expect(el).not.toBeNull();
-    expect(el!.style.visibility).toBe("hidden");
-  });
-
-  it("never folds its count into the HOIST RULE's", () => {
-    // `withheld` is the acceptance number and a before/after comparison; a second meaning inside it would make
-    // that comparison a redefinition.
-    mountOverlay();
-    overlay!.setBackstop(50);
-    const counts = overlay!.reconcile([record({ order: 10 })], nodesOf()).counts;
-    expect(counts.withheld).toBe(0);
-    expect(counts.backstopWithheld).toBe(1);
-  });
-
-  it("goes back to leaving everything alone when the order is cleared", () => {
-    const container = mountOverlay();
-    overlay!.setBackstop(50);
-    overlay!.reconcile([record({ order: 10 })], nodesOf());
-    overlay!.setBackstop(null);
-    overlay!.reconcile([record({ order: 10 })], nodesOf());
-    expect(container.querySelector('[data-node-id="label"]')).not.toBeNull();
-  });
-
-  it("counts the backstop's hides on their OWN row, not on the draw-list quad's", () => {
-    // `fxHidden` means "a draw-list quad paints this surface instead". Folding the backstop's hides into it made
-    // it a sum of two unrelated facts, so a dialog screen read as the wiring hiding surfaces it had never
-    // drawn. The backstop's population is `backstopWithheld`.
-    mountOverlay();
-    overlay!.setBackstop(50);
-    const counts = overlay!.reconcile([record({ id: "creature", kind: "spine", order: 10 })], nodesOf()).counts;
-    expect(counts.backstopWithheld).toBe(1);
-    expect(counts.fxHidden).toBe(0);
   });
 });

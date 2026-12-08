@@ -14,12 +14,15 @@ import type { HandPoseReport } from "@/mirror/handPoseProbe";
 import type { LandingLogReport } from "@/mirror/landingLog";
 import type { MirrorRenderer } from "@/mirror/mirrorRenderer";
 import { HAND_RAISE_RAMP_START_Y } from "@/mirror/mirrorRenderer";
+import { mirrorSettings } from "@/mirror/mirrorSettings";
 import {
   createMirrorRendererFor,
   requestedStageBackend,
   __setStageBackendForTest,
   type StageBackend
 } from "@/mirror/rendererFactory";
+import { createStageMirrorRenderer } from "@/mirror/renderer/stage/createStageMirrorRenderer";
+import { measure2dStub, syncStageExecutor } from "./syncStageExecutor";
 import {
   applySceneDelta,
   createMirrorState,
@@ -351,52 +354,10 @@ export interface Arm {
   landings(): LandingLogReport;
 }
 
-/** A no-op WebGL2 context — enough to drive the real canvas stage in jsdom. `canvasStage.spec.ts`'s stub. */
-function stubWebgl2(): void {
-  let canvasEl: HTMLCanvasElement | null = null;
-  const constants = new Map<string, number>();
-  let seed = 0x1000;
-  const explicit: Record<string, unknown> = {
-    get drawingBufferWidth() {
-      return canvasEl?.width ?? 0;
-    },
-    get drawingBufferHeight() {
-      return canvasEl?.height ?? 0;
-    },
-    viewport: () => {},
-    clear: () => {},
-    clearColor: () => {},
-    drawArraysInstanced: () => {},
-    getParameter: (pname: number) => (pname === (gl as unknown as Record<string, number>).MAX_TEXTURE_SIZE ? 8192 : 8),
-    getShaderParameter: () => true,
-    getProgramParameter: () => true,
-    getShaderInfoLog: () => "",
-    getProgramInfoLog: () => "",
-    getExtension: () => null
-  };
-  const gl = new Proxy(explicit, {
-    get(target, prop) {
-      if (typeof prop !== "string") return undefined;
-      if (prop in target) return (target as Record<string, unknown>)[prop];
-      if (/^[A-Z0-9_]+$/.test(prop)) {
-        let v = constants.get(prop);
-        if (v === undefined) {
-          v = seed++;
-          constants.set(prop, v);
-        }
-        return v;
-      }
-      if (/^create[A-Z]/.test(prop) || /Location$/.test(prop)) return () => ({});
-      return () => undefined;
-    }
-  }) as unknown as WebGL2RenderingContext;
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
-    this: HTMLCanvasElement,
-    kind: string
-  ) {
-    if (kind !== "webgl2") return null;
-    canvasEl = this;
-    return gl as unknown as RenderingContext;
+/** The canvas stage measures native text through a 2D context, which jsdom does not implement. */
+function stubCanvasContext(): void {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (kind: string) {
+    return kind === "2d" ? (measure2dStub as unknown as RenderingContext) : null;
   } as typeof HTMLCanvasElement.prototype.getContext);
 }
 
@@ -415,8 +376,9 @@ export interface HandStage {
 /**
  * Install the rig. Call from `beforeEach`; the caller still owns `vi.unstubAllGlobals()` / `restoreAllMocks()`.
  *
- * BOTH BACKENDS ARE REAL. Nothing here fakes a renderer: the DOM arm composes real elements and the canvas arm
- * builds a real draw list against a stubbed GL context. What is faked is only the environment they schedule on —
+ * BOTH BACKENDS ARE REAL. Nothing here fakes a renderer: the DOM arm composes real elements and the canvas arm is
+ * the production stage over an executor that presents at once (`syncStageExecutor`). What is faked is only the
+ * environment they schedule on —
  * because the whole question is what they draw ON A GIVEN FRAME, and a real clock cannot be asked that.
  */
 export function installHandStage(): HandStage {
@@ -425,6 +387,7 @@ export function installHandStage(): HandStage {
   let timers: { id: number; at: number; cb: () => void }[] = [];
   let nextTimerId = 1;
   const backendAtStart = requestedStageBackend();
+  const runtimeStageAtStart = mirrorSettings.runtimeStage;
   const built: MirrorRenderer[] = [];
 
   document.body.innerHTML = "";
@@ -449,7 +412,7 @@ export function installHandStage(): HandStage {
       unobserve(): void {}
     }
   );
-  stubWebgl2();
+  stubCanvasContext();
 
   function pumpTo(atMs: number): void {
     clock = atMs;
@@ -472,6 +435,7 @@ export function installHandStage(): HandStage {
     now: () => clock,
     makeArm(backend: StageBackend, spreadFactor: number, raise: boolean): Arm {
       __setStageBackendForTest(backend);
+      if (backend !== "dom") mirrorSettings.runtimeStage = "canvas";
       const stage = document.createElement("div");
       Object.defineProperty(stage, "clientWidth", { configurable: true, value: DESIGN_W * spreadFactor });
       Object.defineProperty(stage, "clientHeight", { configurable: true, value: 1080 });
@@ -482,7 +446,9 @@ export function installHandStage(): HandStage {
       const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
       svg.appendChild(defs);
       document.body.appendChild(svg);
-      const renderer = createMirrorRendererFor(stage, defs)!;
+      const renderer = backend === "dom"
+        ? createMirrorRendererFor(stage, defs)!
+        : createStageMirrorRenderer(stage, defs, null, undefined, { createExecutor: syncStageExecutor });
       built.push(renderer);
       renderer.setStretch(spreadFactor);
       // READABLE-HAND MODE IS AN AXIS, not a setting a spec picks. It defaults ON for a touch-first device — the
@@ -503,6 +469,7 @@ export function installHandStage(): HandStage {
       }
       built.length = 0;
       __setStageBackendForTest(backendAtStart);
+      mirrorSettings.runtimeStage = runtimeStageAtStart;
     }
   };
 }

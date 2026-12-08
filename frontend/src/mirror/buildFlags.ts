@@ -24,8 +24,8 @@
 // exported function rather than an inline expression.
 //
 // (`import.meta.env` is not new to this repo — see `frontend/src/mirror/canvas/paintOrder.ts`'s
-// `paintOrderAssertsOn` and `renderer/canvas/diagnostics.ts`'s `paintDumpEnabled` — but it IS new as a product flag rather
-// than a dev assertion, so it is centralised here instead of read at each use site.)
+// `paintOrderAssertsOn` — but it IS new as a product flag rather than a dev assertion, so it is centralised here
+// instead of read at each use site.)
 
 /** The shape of the env bag both Vite and a bare-Node import may (or may not) present. */
 export type BuildEnvBag = Record<string, unknown> | undefined;

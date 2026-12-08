@@ -11,11 +11,10 @@
 //   * the KIND — a `clipPop` at the end of a list writes no payload at all, so a list that ends in one and a list
 //     that does not can have byte-identical arenas.
 //   * the PROJECTION — a design-size change that rounds to the same backing store moves `toClip` and nothing else,
-//     and `canvasRenderer.resize` returns early without repainting on exactly that case.
+//     and a resize returns early without repainting on exactly that case.
 //   * the EPOCH — an upload into a texture the list already names.
 //
-// `canvasPaintSkip.spec` owns the other half: that the renderer really hands this module those four things, and
-// that a skipped paint still acks.
+// That a renderer's frame still acks the scene is `stageComposition.spec`'s, on the canvas stage.
 
 import { describe, expect, it } from "vitest";
 import {

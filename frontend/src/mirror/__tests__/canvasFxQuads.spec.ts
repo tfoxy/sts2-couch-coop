@@ -22,9 +22,9 @@ import type { MirrorShaderBinding } from "@/mirror/shaderAttributes";
 // quad at all, and — the one that guards everything else in the repo — that WITHOUT an `fxSource` the builder's
 // output is unchanged, float for float.
 //
-// `nodeShaderAttributes` / `nodeParticleAttributes` are mocked for the same reason `canvasOverlayPaint.spec` mocks
-// the first: the contract under test is what the BUILDER does with a binding, and a spec that had to synthesize a
-// resolvable material document would be testing gsw's resolver instead.
+// `nodeShaderAttributes` / `nodeParticleAttributes` are mocked because the contract under test is what the BUILDER
+// does with a binding, and a spec that had to synthesize a resolvable material document would be testing gsw's
+// resolver instead.
 
 const { shaderBindingMock, particleBindingMock } = vi.hoisted(() => ({
   shaderBindingMock: vi.fn(),

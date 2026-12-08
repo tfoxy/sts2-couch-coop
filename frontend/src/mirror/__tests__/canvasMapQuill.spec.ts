@@ -120,7 +120,7 @@ function mkState(nodes: MirrorNode[]): MirrorState {
   return state;
 }
 
-/** A latch owned by the test, exactly as `canvasRenderer` owns one per stream. */
+/** A latch owned by the test, exactly as the canvas stage owns one per stream. */
 function latch(): PinnedLocalSource & { size: () => number } {
   const locals = new Map<string, Affine>();
   return {

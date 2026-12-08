@@ -8,7 +8,6 @@ const FRONTEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..
 const MIRROR_ROOT = join(FRONTEND_ROOT, "src/mirror");
 const CANVAS_ROOT = join(MIRROR_ROOT, "canvas");
 const CANVAS_RENDERER_ROOT = join(MIRROR_ROOT, "renderer/canvas");
-const COMPOSER_PATH = join(CANVAS_RENDERER_ROOT, "createCanvasMirrorRenderer.ts");
 
 function sourceFile(path: string): ts.SourceFile {
   return ts.createSourceFile(
@@ -18,40 +17,6 @@ function sourceFile(path: string): ts.SourceFile {
     true,
     ts.ScriptKind.TS,
   );
-}
-
-function exportedTopLevelNames(source: ts.SourceFile): string[] {
-  const names: string[] = [];
-  for (const statement of source.statements) {
-    if (ts.isExportDeclaration(statement)) {
-      if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
-        names.push(...statement.exportClause.elements.map((specifier) => specifier.name.text));
-      } else {
-        names.push("*");
-      }
-      continue;
-    }
-    if (ts.isExportAssignment(statement)) {
-      names.push("default");
-      continue;
-    }
-    const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) : undefined;
-    if (!modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue;
-    if (ts.isVariableStatement(statement)) {
-      names.push(...statement.declarationList.declarations.map((declaration) => declaration.name.getText(source)));
-    } else if (
-      ts.isClassDeclaration(statement) ||
-      ts.isEnumDeclaration(statement) ||
-      ts.isFunctionDeclaration(statement) ||
-      ts.isInterfaceDeclaration(statement) ||
-      ts.isModuleDeclaration(statement) ||
-      ts.isTypeAliasDeclaration(statement)
-    ) {
-      const name = statement.name;
-      if (name && ts.isIdentifier(name)) names.push(name.text);
-    }
-  }
-  return names.sort();
 }
 
 function moduleSpecifiers(source: ts.SourceFile): string[] {
@@ -171,18 +136,10 @@ function cyclesIn(graph: Map<string, string[]>): string[][] {
   return cycles;
 }
 
-describe("canvas renderer module architecture", () => {
-  it("keeps the composer to its one export and within its size budget", () => {
-    const composer = sourceFile(COMPOSER_PATH);
-    const text = readFileSync(COMPOSER_PATH, "utf8");
-    expect(exportedTopLevelNames(composer)).toEqual(["createCanvasMirrorRenderer"]);
-    expect(text.split(/\r?\n/).filter((line) => line.trim()).length).toBeLessThanOrEqual(800);
-    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(96 * 1024);
-  });
-
-  it("has no cycles across canvas primitives and orchestration", () => {
+describe("canvas module architecture", () => {
+  it("has no cycles across the canvas primitives and the runtimes the stages share", () => {
     const files = canvasModuleFiles();
-    expect(files).toContain(COMPOSER_PATH);
+    expect(files.length).toBeGreaterThan(0);
     expect(cyclesIn(dependencyGraph(files))).toEqual([]);
   });
 });

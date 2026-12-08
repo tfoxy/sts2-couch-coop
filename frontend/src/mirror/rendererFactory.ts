@@ -1,9 +1,7 @@
 // Public stage selection: WebKit starts on canvas, other fresh viewers on DOM; canvas means Rust WebGL.
 // GPU failures leave the selected stage in place. The viewer may retry or select DOM explicitly.
-// The legacy canvas constructor is reachable only through the unit-test override.
 
 import { createMirrorRenderer } from "@/mirror/mirrorRenderer";
-import { createCanvasMirrorRenderer } from "@/mirror/renderer/canvas/createCanvasMirrorRenderer";
 import { createRustMirrorRenderer } from "@/mirror/renderer/stage/createRustMirrorRenderer";
 import type { MirrorRenderer } from "@/mirror/renderer/contracts";
 import { isGeoclipPlaybackEnabled } from "@/mirror/spineAttributes";
@@ -19,7 +17,6 @@ function readStageBackend(): StageBackend {
 
 let stageBackend: StageBackend = readStageBackend();
 let activeBackend: StageBackend = stageBackend;
-let legacyCanvasTestOverride = false;
 
 /** The backend requested by this page. A failed GPU backend remains selected. */
 export function requestedStageBackend(): StageBackend { return stageBackend; }
@@ -30,25 +27,23 @@ export function activeStageBackend(): StageBackend { return activeBackend; }
 export function setComparisonStageBackend(backend: StageBackend): void {
   stageBackend = backend;
   activeBackend = backend;
-  legacyCanvasTestOverride = false;
   if (backend === "dom" || backend === "canvas") mirrorSettings.runtimeStage = backend;
 }
 
-/** TEST ONLY: override the requested backend (never called in production). */
+/**
+ * TEST ONLY: override the requested backend without touching the viewer's settings (never called in production).
+ * A "canvas" request builds the Rust stage, exactly as the public setting does.
+ */
 export function __setStageBackendForTest(backend: StageBackend): void {
   stageBackend = backend;
-  legacyCanvasTestOverride = backend === "canvas";
   activeBackend = backend;
 }
 
-function noteGeoclipBackend(backend: StageBackend): void {
+/** Geoclips play only on the DOM stage. */
+function noteDomGeoclips(): void {
   if (typeof console === "undefined") return;
   if (!isGeoclipPlaybackEnabled()) { console.info("[mirror] geoclips: disabled"); return; }
-  console.info(
-    backend === "canvas"
-      ? "[mirror] geoclips: active — the canvas overlay path (mirror/canvas/overlay.ts); each geoclip mounts in its node's overlay div, above the stage canvas"
-      : "[mirror] geoclips: active — the DOM renderer path (mirror/mirrorRenderer.ts)"
-  );
+  console.info("[mirror] geoclips: active — the DOM renderer path (mirror/mirrorRenderer.ts)");
 }
 
 /** A null result means construction failed; MirrorView must leave the scene blank and input disabled. */
@@ -58,12 +53,12 @@ export function createMirrorRendererFor(
   canvasHost?: HTMLElement | null
 ): MirrorRenderer | null {
   const backend = stageBackend;
-  activeBackend = backend === "canvas" && !legacyCanvasTestOverride ? "rust" : backend;
+  activeBackend = backend === "canvas" ? "rust" : backend;
   setRendererRuntimeStatus({ requested: { ...rendererComparisonConfig, backend },
     actualBackend: null, actualConfig: null, phase: "initializing", reason: null });
 
   if (backend === "dom") {
-    noteGeoclipBackend("dom");
+    noteDomGeoclips();
     setRendererRuntimeStatus({ actualBackend: "dom", phase: "active",
       actualConfig: normalizedComparisonConfig({ ...rendererComparisonConfig, backend: "dom" }) });
     return createMirrorRenderer(stage, defs);
@@ -86,10 +81,7 @@ export function createMirrorRendererFor(
       reason: reason ?? null });
   };
   try {
-    const renderer = import.meta.env.MODE === "test" && legacyCanvasTestOverride && backend === "canvas"
-      ? createCanvasMirrorRenderer(stage, defs, canvasHost)
-      : createRustMirrorRenderer(stage, defs, canvasHost, status);
-    if (legacyCanvasTestOverride && backend === "canvas") noteGeoclipBackend("canvas");
+    const renderer = createRustMirrorRenderer(stage, defs, canvasHost, status);
     const canvas = (canvasHost ?? stage).querySelector<HTMLCanvasElement>(`canvas.mirror-${actual}-stage`);
     const contextLost = (event: Event): void => {
       event.preventDefault();

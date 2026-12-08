@@ -242,7 +242,7 @@ describe("bakedStillNeedsOwnLayer", () => {
 });
 
 describe("canvas stage scope", () => {
-  it("keeps the legacy canvas paint spec independent of the stills", () => {
+  it("keeps the canvas paint spec independent of the stills", () => {
     const source = readFileSync(
       resolve(dirname(fileURLToPath(import.meta.url)), "../canvas/paintSpec.ts"),
       "utf8"

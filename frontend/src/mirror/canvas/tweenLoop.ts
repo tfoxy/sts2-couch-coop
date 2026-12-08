@@ -126,8 +126,8 @@ export const SAMPLE_SELF_OPACITY = 4;
  * A node's PAINT SOURCE changed — its texture url, its atlas region or its margins — with its pose untouched.
  *
  * NOT written by `sampleInto`, and deliberately declared here anyway: the mask is the renderer's shared vocabulary
- * for "what did this frame move", and the one writer (`canvasRenderer.tickIntents`, whose intent glyph swaps a
- * source rect) needs a bit that says what it actually did. It had been folding into {@link SAMPLE_TRANSFORM},
+ * for "what did this frame move", and its writer (an intent glyph cycle, which swaps a source rect) needs a bit
+ * that says what it actually did. It had been folding into {@link SAMPLE_TRANSFORM},
  * which made every glyph frame call itself a moved transform and put a source swap in the tier that patches poses.
  * Splitting it costs one bit and buys two true counters — the transform tier can now refuse a source change BY
  * NAME rather than by borrowing a word that means something else.

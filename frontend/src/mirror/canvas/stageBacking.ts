@@ -1,5 +1,5 @@
 /**
- * THE STAGE'S BACKING-STORE SIZING LAW — extracted from `canvasRenderer.resize()` so it can be pinned by
+ * THE STAGE'S BACKING-STORE SIZING LAW — the canvas stage's resize reads it from here, so it can be pinned by
  * arithmetic instead of by a live browser, which is the only place the numbers below can be checked at all.
  *
  * WHAT THIS DECIDES, AND WHY IT IS WORTH A FILE. The stage is ONE <canvas> whose backing store is uploaded and

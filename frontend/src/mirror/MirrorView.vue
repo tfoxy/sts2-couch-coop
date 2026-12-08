@@ -153,8 +153,7 @@ watch(() => props.connected, (connected) => {
  * has a composited descendant, at layer space (CSS × devicePixelRatio); the canvas texture is then bilinearly
  * magnified into that surface and minified back out of it — net geometry 1.0, two resamples, a blurred stage on
  * every desktop whose dpr is not 1. DOM content in that subtree only gets supersampled, so the overlays keep the
- * scaled design box and the canvas alone leaves it. Mechanism and byte-crisp identity arm: see
- * canvasRenderer's SIZING LAW.
+ * scaled design box and the canvas alone leaves it. The backing-store law is `canvas/stageBacking.ts`.
  *
  * DECIDED AT SETUP, from the REQUESTED backend — the template is built before `createMirrorRendererFor` runs, so
  * this cannot wait for the factory's answer. A failed canvas construction leaves this host empty,
@@ -190,7 +189,8 @@ watch(() => props.contextSuspended, (suspended) => renderer?.setContextSuspended
 // same onMounted/onBeforeUnmount sites, so the two can never disagree.
 const rendererRef = shallowRef<MirrorRenderer | null>(null);
 provide(MIRROR_RENDERER_KEY, rendererRef);
-// The legacy canvas renderer may need a separate DOM underlay. A failed GPU construction keeps
+// A canvas-host renderer with no static-background texture bridge needs a separate DOM underlay for the picture.
+// The Rust stage has the bridge, so only a renderer without one takes this path. A failed GPU construction keeps
 // rendererRef null, so its stage and underlay stay blank.
 const canvasUnderlayRequired = computed(
   () =>

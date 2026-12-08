@@ -12,15 +12,15 @@
 //
 // gsw renders an unrecognised tag LITERALLY. So a tokenizer here that disagrees with gsw's does not produce a
 // slightly-wrong label — it produces the WRONG WORDS on screen, either by swallowing markup gsw would have shown
-// or by showing markup gsw would have consumed. The legacy canvas path can keep its DOM element on a refusal;
-// Rust instead consumes known tags, retains unknown ones literally, and records each lost visual feature.
+// or by showing markup gsw would have consumed. The Rust stage consumes known tags, retains unknown ones literally,
+// and records each lost visual feature.
 //
 // Each refusal is named, so a census can say WHICH construct is holding a screen back rather than how many labels
 // failed:
 //   font-swap   `[u]` `[s]` `[code]` still need decoration or a mono face. `[b]` and `[i]` are accepted when the
 //               caller enables role fonts and supplies the streamed faces during layout.
 //   img         Rust accepts plain `[img]path[/img]` with top/middle/bottom alignment; unsupported image options
-//               and missing paths still refuse. The legacy canvas path keeps its original refusal.
+//               and missing paths still refuse.
 //   style       `font_size` (a second measurement pass), `bgcolor` (a box behind the run), `outline_color` (a
 //               second stroke colour mid-line), `url` (an underline), and the structural `font`/`outline_size`/
 //               `indent`. Each is a real feature; none is a colour.

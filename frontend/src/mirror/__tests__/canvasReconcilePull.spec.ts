@@ -1,25 +1,26 @@
 // THE RECONCILE PULL: collapsing the mirror's two rAF loops when they land in the same display frame.
 //
 // The defect this closes is a DOUBLE BUILD, not a wrong pixel. A delta arrives, `state.revision` moves, and
-// MirrorView books its coalesced walk; meanwhile a tween/comet/effect has the canvas backend's own animation
-// frame booked ahead of it. The animation frame runs first, builds and paints a whole draw list from the state
-// the reconcile is about to replace — and the tier-3 patcher cannot save it either, because `framePatchBail`
-// refuses a stale state outright (that bail is the largest bucket on an animated screen). Moments later the
-// reconcile builds and paints again. One display frame, two builds, two paints, one of each wasted.
+// MirrorView books its coalesced walk; meanwhile a tween has the canvas stage's own animation frame booked ahead of
+// it. The animation frame runs first and draws the state the reconcile is about to replace; moments later the
+// reconcile draws again. One display frame, two builds, one of them wasted.
 //
 // So the two halves are tested separately, because they are two separate contracts:
 //   * MirrorView owns the PULL ITSELF — `pending` really tracks the booked frame, `now` runs the identical body
 //     ONCE (one ack, not two), it drops the frame it pre-empted, and it refuses re-entry without losing that
 //     frame.
-//   * the canvas backend owns WHEN TO USE IT — only when the revision has genuinely moved past its last build
-//     AND a reconcile is really pending; every other frame is byte-identical to the code before this existed,
-//     including the case where nothing wired a pull at all.
+//   * the canvas stage owns WHEN TO USE IT — only when the revision has genuinely moved past its last build
+//     AND a reconcile is really pending; every other frame is the stage's own. The scheduler's side of that rule is
+//     `canvasFrameScheduler.spec`'s; this is the stage wiring it end to end.
+//
+// Part 3 pins the other thing MirrorView reports from that same render path: the first-frame receipt.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 
 import MirrorView from "@/mirror/MirrorView.vue";
-import { createMirrorRendererFor, __setStageBackendForTest, requestedStageBackend } from "@/mirror/rendererFactory";
+import { mirrorSettings } from "@/mirror/mirrorSettings";
+import { createMirrorRendererFor, setComparisonStageBackend } from "@/mirror/rendererFactory";
 import {
   applySceneDelta,
   createMirrorState,
@@ -27,6 +28,7 @@ import {
   type MirrorState
 } from "@/mirror/sceneTree";
 import type { MirrorRenderer, ReconcilePull } from "@/mirror/mirrorRenderer";
+import { measure2dStub, setStageSubmissionObserver } from "./syncStageExecutor";
 
 // --- a hand-driven rAF that models CANCELLATION DURING A FLUSH ------------------------------------------------
 //
@@ -136,18 +138,25 @@ function fakeRenderer(log: FakePull): MirrorRenderer {
 }
 
 const factoryLog: FakePull = { captured: null, reconciles: 0, onReconcile: null };
+// Part 2's canvas stage: its GPU executor is the Rust/WASM engine, which jsdom cannot load.
+vi.mock("@/mirror/renderer/stage/createRustDrawListExecutor", async () => ({
+  createRustDrawListExecutor: (await import("./syncStageExecutor")).syncStageExecutor
+}));
 vi.mock("@/mirror/rendererFactory", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/mirror/rendererFactory")>();
   return {
     ...actual,
-    createMirrorRendererFor: (...args: unknown[]) =>
-      viewUsesRealRenderer
-        ? (actual.createMirrorRendererFor as (...a: unknown[]) => MirrorRenderer)(...args)
-        : fakeRenderer(factoryLog)
+    createMirrorRendererFor: (...args: unknown[]) => {
+      if (!viewUsesRealRenderer) return fakeRenderer(factoryLog);
+      const real = (actual.createMirrorRendererFor as (...a: unknown[]) => MirrorRenderer)(...args);
+      return realRendererWrap ? realRendererWrap(real) : real;
+    }
   };
 });
-// Part 2 constructs the renderer itself, so the mock above must stand aside for the real factory there.
+// Parts 2 and 3 use the real factory, so the mock above must stand aside for it there.
 let viewUsesRealRenderer = false;
+/** Part 3: lets a test wrap the real renderer MirrorView builds (e.g. to defer its reconcile). */
+let realRendererWrap: ((renderer: MirrorRenderer) => MirrorRenderer) | null = null;
 
 // --- shared scene fixtures ------------------------------------------------------------------------------------
 
@@ -315,28 +324,17 @@ describe("MirrorView's reconcile pull", () => {
     expect(() => raf.flush()).toThrow("walk blew up");
 
     // …and the NEXT pull still works. Without the `finally` this would be silently dead for the session, which
-    // on the canvas backend means every animated frame from here on rebuilds against a stale state again.
+    // on the canvas stage means every animated frame from here on rebuilds against a stale state again.
     pull.now();
     expect(factoryLog.reconciles).toBe(2);
     wrapper.unmount();
   });
 });
 
-// --- part 2: the canvas backend's half ------------------------------------------------------------------------
-
-interface CanvasStats {
-  animFrames: number;
-  builds: number;
-  schedule: { rafs: number; parks: number; parkWakeups: number; pulled: number };
-}
-
-function stats(): CanvasStats {
-  const read = (window as unknown as { __mirrorCanvasStats?: () => CanvasStats }).__mirrorCanvasStats;
-  if (!read) {
-    throw new Error("__mirrorCanvasStats is not installed");
-  }
-  return read();
-}
+// --- part 2: the canvas stage's half --------------------------------------------------------------------------
+//
+// The public canvas stage (the Rust stage) with its GPU executor swapped for `syncStageExecutor`. A "build" is one
+// scene submission to the executor — an admission or a retained patch — which is what a wasted frame costs.
 
 function stageAt(designW: number, designH: number): HTMLElement {
   const stage = document.createElement("div");
@@ -355,54 +353,10 @@ function defsEl(): SVGElement {
   return defs;
 }
 
-/** jsdom has no WebGL: a Proxy complete enough to drive gsw's real stage + executor (canvasStage.spec's stub). */
-function stubWebgl2(): void {
-  let constantSeed = 0x1000;
-  const constants = new Map<string, number>();
-  let canvasEl: HTMLCanvasElement | null = null;
-  const explicit: Record<string, unknown> = {
-    get drawingBufferWidth() {
-      return canvasEl?.width ?? 0;
-    },
-    get drawingBufferHeight() {
-      return canvasEl?.height ?? 0;
-    },
-    viewport: () => {},
-    clear: () => {},
-    clearColor: () => {},
-    drawArraysInstanced: () => {},
-    getParameter: (pname: number) =>
-      pname === (gl as unknown as Record<string, number>).MAX_TEXTURE_SIZE ? 8192 : 8,
-    getShaderParameter: () => true,
-    getProgramParameter: () => true,
-    getShaderInfoLog: () => "",
-    getProgramInfoLog: () => "",
-    getExtension: () => null
-  };
-  const gl = new Proxy(explicit, {
-    get(target, prop) {
-      if (typeof prop !== "string") return undefined;
-      if (prop in target) return (target as Record<string, unknown>)[prop];
-      if (/^[A-Z0-9_]+$/.test(prop)) {
-        let value = constants.get(prop);
-        if (value === undefined) {
-          value = constantSeed++;
-          constants.set(prop, value);
-        }
-        return value;
-      }
-      if (/^create[A-Z]/.test(prop) || /Location$/.test(prop)) return () => ({});
-      return () => undefined;
-    }
-  }) as unknown as WebGL2RenderingContext;
-
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
-    this: HTMLCanvasElement,
-    kind: string
-  ) {
-    if (kind !== "webgl2") return null;
-    canvasEl = this;
-    return gl as unknown as RenderingContext;
+/** The stage measures native text through a 2D context, which jsdom does not implement. */
+function stubCanvasContext(): void {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (kind: string) {
+    return kind === "2d" ? (measure2dStub as unknown as RenderingContext) : null;
   } as typeof HTMLCanvasElement.prototype.getContext);
 }
 
@@ -422,27 +376,30 @@ function tweenHint(targetId: string, durationMs: number): MirrorState["pendingHi
   } as unknown as MirrorState["pendingHints"][number];
 }
 
-describe("the canvas backend's animation frame, against a pending reconcile", () => {
+describe("the canvas stage's animation frame, against a pending reconcile", () => {
   let renderer: MirrorRenderer | null = null;
-  let backendAtStart: ReturnType<typeof requestedStageBackend>;
+  let runtimeStageAtStart: typeof mirrorSettings.runtimeStage;
   let raf: ReturnType<typeof stubRaf>;
+  let builds = 0;
 
   beforeEach(() => {
     document.body.innerHTML = "";
     viewUsesRealRenderer = true;
-    backendAtStart = requestedStageBackend();
-    stubWebgl2();
+    runtimeStageAtStart = mirrorSettings.runtimeStage;
+    stubCanvasContext();
     raf = stubRaf();
     vi.stubGlobal("devicePixelRatio", 1);
-    window.history.replaceState(null, "", "/?stage=canvas");
-    __setStageBackendForTest("canvas");
+    builds = 0;
+    setStageSubmissionObserver({ admit: () => { builds++; }, patch: () => { builds++; } });
+    setComparisonStageBackend("canvas");
   });
 
   afterEach(() => {
     renderer?.dispose();
     renderer = null;
-    __setStageBackendForTest(backendAtStart);
-    window.history.replaceState(null, "", "/");
+    setComparisonStageBackend("dom");
+    mirrorSettings.runtimeStage = runtimeStageAtStart;
+    setStageSubmissionObserver(null);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -477,26 +434,23 @@ describe("the canvas backend's animation frame, against a pending reconcile", ()
         r.reconcile(state);
       }
     });
-    const before = stats().builds;
+    const before = builds;
 
     raf.flush();
 
     expect(nows).toBe(1);
-    expect(stats().schedule.pulled).toBe(1);
     // The reconcile's build and nothing else: the animation frame contributed none of its own.
-    expect(stats().builds).toBe(before + 1);
+    expect(builds).toBe(before + 1);
   });
 
-  it("…and the arm it replaced is what the old code paid: two builds for one display frame", () => {
-    // The SAME sequence with no pull wired — the pre-P6-A behaviour, and the number the case above improves on.
+  it("…and the arm it replaced is what no pull pays: two builds for one display frame", () => {
     const { state, r } = midTweenWithPendingDelta();
-    const before = stats().builds;
+    const before = builds;
 
-    raf.flush(); // the animation frame: a full rebuild, because `framePatchBail` refuses the stale state
-    r.reconcile(state); // …and MirrorView's coalesced walk, moments later, rebuilding the same tree
+    raf.flush(); // the animation frame draws the state the reconcile is about to replace
+    r.reconcile(state); // …and MirrorView's coalesced walk, moments later, draws the same tree again
 
-    expect(stats().schedule.pulled).toBe(0);
-    expect(stats().builds).toBe(before + 2);
+    expect(builds).toBe(before + 2);
   });
 
   it("does not pull when no reconcile is pending — the frame is the renderer's own, as before", () => {
@@ -509,16 +463,14 @@ describe("the canvas backend's animation frame, against a pending reconcile", ()
         r.reconcile(state);
       }
     });
-    const before = stats().builds;
+    const before = builds;
 
     raf.flush();
 
     expect(nows).toBe(0);
-    expect(stats().schedule.pulled).toBe(0);
-    // It still had to rebuild (the state moved under it), which is exactly the frame the pull cannot save: nobody
-    // is going to re-render this tree, so painting the newest state here is the RIGHT answer, not a wasted one.
-    expect(stats().builds).toBe(before + 1);
-    expect(stats().animFrames).toBeGreaterThan(0);
+    // It still draws the moved state, which is exactly the frame the pull cannot save: nobody is going to
+    // re-render this tree, so painting the newest state here is the RIGHT answer, not a wasted one.
+    expect(builds).toBe(before + 1);
   });
 
   it("does not pull on a frame whose state has NOT moved since the last build", () => {
@@ -535,28 +487,102 @@ describe("the canvas backend's animation frame, against a pending reconcile", ()
         nows++;
       }
     });
+    const before = builds;
 
     raf.flush();
 
     expect(nows).toBe(0);
-    expect(stats().schedule.pulled).toBe(0);
-    expect(stats().animFrames).toBeGreaterThan(0);
+    expect(builds).toBeGreaterThan(before); // the tween frame itself still drew
+  });
+});
+
+// --- part 3: the first-frame receipt, through a mounted MirrorView ------------------------------------------------
+//
+// MirrorView tells the host, once per connection attempt, that the browser really displays the game
+// (`onFirstSceneFramePresented`). It reports from the reconcile that presented, after the frames that put it on
+// screen. Two call sites feed it: the mount's own first reconcile, and a later scheduled reconcile when the mount's
+// returned `false` (the stage deferred its sources). Both stages: the DOM stage, and the canvas stage over
+// `syncStageExecutor`.
+
+describe.each(["dom", "canvas"] as const)("MirrorView's first-frame receipt on the %s stage", (backend) => {
+  let raf: ReturnType<typeof stubRaf>;
+  let runtimeStageAtStart: typeof mirrorSettings.runtimeStage;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    viewUsesRealRenderer = true;
+    realRendererWrap = null;
+    runtimeStageAtStart = mirrorSettings.runtimeStage;
+    stubCanvasContext();
+    raf = stubRaf();
+    vi.stubGlobal("devicePixelRatio", 1);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      }
+    );
+    window.history.replaceState(null, "", "/");
+    setComparisonStageBackend(backend);
   });
 
-  it("counts pulled frames separately from parks and rAFs, so a census can see the collapse", () => {
-    const { state, r } = midTweenWithPendingDelta();
-    let pending = true;
-    r.setReconcilePull!({
-      pending: () => pending,
-      now: () => {
-        pending = false;
-        r.reconcile(state);
-      }
-    });
+  afterEach(() => {
+    viewUsesRealRenderer = false;
+    realRendererWrap = null;
+    setComparisonStageBackend("dom");
+    mirrorSettings.runtimeStage = runtimeStageAtStart;
+    window.history.replaceState(null, "", "/");
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("reports the first view after its paint opportunity", () => {
+    const presented = vi.fn();
+    const acks = vi.fn();
+    const wrapper = mount(MirrorView, { props: {
+      state: paintableScene(), revision: 1, connected: true, connectionAttemptId: "view-1",
+      onFirstSceneFramePresented: presented, onSceneRendered: acks
+    } });
+    expect(acks).toHaveBeenCalledTimes(1);
+    expect(presented).not.toHaveBeenCalled();
     raf.flush();
-    const s = stats();
-    expect(s.schedule.pulled).toBe(1);
-    expect(s.schedule.parks).toBe(0);
-    expect(s.schedule.rafs).toBeGreaterThan(0);
+    expect(presented).not.toHaveBeenCalled();
+    raf.flush();
+    expect(presented).toHaveBeenCalledExactlyOnceWith("view-1");
+    raf.flush();
+    expect(presented).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it("waits while the mount's reconcile is deferred, then reports after a later successful one", async () => {
+    let deferred = true;
+    realRendererWrap = (real) => {
+      const reconcile = real.reconcile.bind(real);
+      real.reconcile = (...values) => (deferred ? false : reconcile(...values));
+      return real;
+    };
+    const presented = vi.fn();
+    const acks = vi.fn();
+    const wrapper = mount(MirrorView, { props: {
+      state: paintableScene(), revision: 1, connected: true, connectionAttemptId: "view-1",
+      onFirstSceneFramePresented: presented, onSceneRendered: acks
+    } });
+    raf.flush();
+    raf.flush();
+    expect(presented).not.toHaveBeenCalled();
+    expect(acks).not.toHaveBeenCalled();
+
+    deferred = false;
+    await wrapper.setProps({ revision: 2 });
+    expect(acks).not.toHaveBeenCalled();
+    raf.flush(); // the coalesced render frame: the reconcile succeeds and acks
+    expect(acks).toHaveBeenCalledTimes(1);
+    expect(presented).not.toHaveBeenCalled();
+    raf.flush();
+    raf.flush();
+    expect(presented).toHaveBeenCalledExactlyOnceWith("view-1");
+    wrapper.unmount();
   });
 });

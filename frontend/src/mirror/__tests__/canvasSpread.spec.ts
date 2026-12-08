@@ -355,7 +355,7 @@ describe("canvas spread — the DRAWN-pose field claim", () => {
   });
 
   it("banks the CORRECTED shift for the next build's registry (and the comet's head)", () => {
-    // `spreadDxOut` is what `ownerDx` and `cardTrailState`'s head sampler read on the NEXT build, so the comet
+    // `spreadDxOut` is what `ownerDx` and a trail head sampler read on the NEXT build, so the comet
     // stays glued to the card as corrected rather than to the pose the walk froze.
     expect(holderDx(FLOWN)).toBeCloseTo(fieldDxAtOriginX(1400, F), 6);
   });

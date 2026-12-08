@@ -19,8 +19,8 @@
 //     `deltaPx` is exactly how far off the screen its pixels are. Expect zero of these.
 //   * `reason: "local-anim"` — EXPECTED, and not gated. The idle vocabulary (`idleAnim.ts`) is a cosmetic
 //     decoration the game believes is pinned at rest; the walk deliberately keeps it out of the claim, because a
-//     claim that moved with a bob would make the shift a function of the browser's own clock (and `listPatch`'s
-//     tier-3 arm reasons about exactly that). The delta is then the bob's own amplitude times `F − 1`, single px.
+//     claim that moved with a bob would make the shift a function of the browser's own clock (and the retained
+//     patch's spread rebase reasons about exactly that). The delta is then the bob's own amplitude times `F − 1`, single px.
 //
 // Mode-0 nodes never produce a row and that is correct rather than a blind spot: a rigid rider, an anchor-algebra
 // Control, an owner-anchored floater and a remote follower all take their shift from something that is NOT their

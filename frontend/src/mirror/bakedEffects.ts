@@ -58,9 +58,9 @@
 // gets a still and WHERE it goes. The DOM renderer owns how it is mounted, and the two effect-binding builders
 // (`shaderAttributes` / `particleAttributes`) ask {@link bakedStillCoversNode} whether to build a binding at all.
 //
-// The DOM binding gate remains stage-aware: the legacy canvas path owns live effect pixels and must never have
-// them suppressed by a still. The Rust draw-list renderer asks for the mode-independent descriptor separately
-// and paints the image itself at the node's paint position.
+// The DOM binding gate remains stage-aware: while a canvas stage owns the effect pixels
+// (`effectPolicy.stageOwnsEffectPixelsNow`) no binding is suppressed by a still. The Rust stage asks for the
+// mode-independent descriptor separately and paints the image itself at the node's paint position.
 //
 // Self-contained per the mirror decoupling rule: `@/mirror/*` only.
 

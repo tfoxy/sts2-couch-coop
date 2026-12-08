@@ -639,7 +639,7 @@ export function createStageMirrorRenderer(
       noteIdleStageMissingPassive: visual.noteIdleStageMissingPassive,
       noteIdleStageAdmission: visual.noteIdleStageAdmission,
       // This backend's passiveDeadline is idle-only (no spine/FX combination here), so the idle-level check
-      // is already the whole answer; frameAssembly.ts's canvas backend additionally folds in spine/FX.
+      // is already the whole answer.
       // `pinned` MUST be false on the real clock: `deterministicClock` is only ever non-null while a
       // diagnostic/bench caller has it pinned (`__mirrorSetDiagnosticClock`); normal play never sets it, so
       // this stays permanently non-stale there, even if the browser coarsens `performance.now()`.

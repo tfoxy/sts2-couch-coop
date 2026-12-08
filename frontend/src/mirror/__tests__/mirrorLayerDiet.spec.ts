@@ -142,7 +142,7 @@ let unwireSizes: (() => void) | null = null;
 
 // SPINE SOURCE. These cases are about the RASTER lane — the `/spines/` request, its still/canvas paint
 // mechanism and its clock. These cases pin the raster lane so their synchronous-fetch assertions stay isolated;
-// the explicit delta experiment's fallback ordering is covered by domGeoclip.spec.ts / canvasGeoclip.spec.ts.
+// the explicit delta experiment's fallback ordering is covered by domGeoclip.spec.ts.
 beforeEach(() => {
   __resetAtlasCacheForTest();
   __resetAtlasDecodeGateForTest();
