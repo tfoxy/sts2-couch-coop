@@ -589,10 +589,8 @@ function noteLocalInput(): void {
 // `?lowLatencyGate=1|0` turns the client's GPU-fence draw gate on or off (the client's default is off);
 // `?measureGpuLag=1` reports per-draw GPU lag on a normal canvas too, so both modes can be compared on the same
 // frames. `?damageRegionsMax=`, `?damageAreaMax=` and `?damageCallsMax=` (`off` = no limit) override the damage
-// planner's partial-plan limits, and `?orphanBuffers=1` re-specifies the vertex, index and slot buffers once per frame
-// on a granted low-latency canvas; both are for A/B measurements and leave the pixels unchanged.
-function lowLatencyQaOptions(): Pick<RenderStreamClientOptions,
-  "lowLatencyGate" | "measureGpuLag" | "damageLimits" | "orphanBuffers"> {
+// planner's partial-plan limits for A/B measurements; the pixels stay the same.
+function lowLatencyQaOptions(): Pick<RenderStreamClientOptions, "lowLatencyGate" | "measureGpuLag" | "damageLimits"> {
   try {
     const params = new URLSearchParams(window.location.search);
     const gate = params.get("lowLatencyGate");
@@ -612,8 +610,7 @@ function lowLatencyQaOptions(): Pick<RenderStreamClientOptions,
     return {
       ...(gate === "0" || gate === "1" ? { lowLatencyGate: gate === "1" } : {}),
       ...(params.get("measureGpuLag") === "1" ? { measureGpuLag: true } : {}),
-      ...(Object.keys(damageLimits).length > 0 ? { damageLimits } : {}),
-      ...(params.get("orphanBuffers") === "1" ? { orphanBuffers: true } : {})
+      ...(Object.keys(damageLimits).length > 0 ? { damageLimits } : {})
     };
   } catch {
     return {};
