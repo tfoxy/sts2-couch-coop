@@ -1747,8 +1747,7 @@ public sealed partial class HeadlessClientManager : IDisposable
 
     /// <summary>
     /// Read the shared <c>mp_names.json</c> roster (host-written before spawning each headless) into a
-    /// netId→display-name map. Empty on a missing/unreadable/malformed file. Existing legacy files migrate to
-    /// the host's user directory only when its canonical map is absent. A running
+    /// netId→display-name map. Empty on a missing/unreadable/malformed file. A running
     /// headless instance (which has no <see cref="HeadlessClientManager"/> of its own) calls this to re-apply a
     /// LATER joiner's name as a local <c>SetClientName</c> override — the game itself only reads the file once at
     /// startup, so an already-running headless would otherwise render a newcomer as their raw netId.

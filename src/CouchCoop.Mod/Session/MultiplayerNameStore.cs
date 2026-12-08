@@ -38,10 +38,8 @@ internal static class MultiplayerNameStore
     {
         try
         {
-            var canonical = ResolveWritePath();
-            if (canonical is not null && File.Exists(canonical)) return canonical;
-            var legacy = Path.Combine(Directory.GetCurrentDirectory(), FileName);
-            return File.Exists(legacy) ? legacy : null;
+            var path = ResolveWritePath();
+            return path is not null && File.Exists(path) ? path : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -50,47 +48,12 @@ internal static class MultiplayerNameStore
     }
 
     internal static IReadOnlyDictionary<ulong, string> Read()
-    {
-        var canonical = ResolveWritePath();
-        var source = ResolveReadPath();
-        if (source is null || !TryRead(source, out var names)) return EmptyNames;
-
-        // An existing canonical file is authoritative, including an empty or malformed one. Only a real,
-        // readable legacy file is migrated; no file is ever created in the launch directory.
-        if (canonical is not null && !string.Equals(source, canonical, StringComparison.Ordinal))
-        {
-            try
-            {
-                WriteAtomic(canonical, names.Select(entry => new HeadlessClientManager.MultiplayerNameEntry
-                {
-                    net_id = entry.Key,
-                    name = entry.Value,
-                }).ToList(), overwrite: false);
-            }
-            catch (IOException) when (File.Exists(canonical))
-            {
-                // Another reader or the host published the canonical map while migration was in flight.
-                return TryRead(canonical, out var published) ? published : EmptyNames;
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                CouchCoopLog.Warn($"could not migrate player names: {exception.Message}");
-            }
-        }
-
-        return names;
-    }
+        => ResolveReadPath() is { } path && TryRead(path, out var names) ? names : EmptyNames;
 
     internal static void Write(string path, IReadOnlyList<HeadlessClientManager.MultiplayerNameEntry> entries)
-        => WriteAtomic(path, entries, overwrite: true);
-
-    private static void WriteAtomic(
-        string path,
-        IReadOnlyList<HeadlessClientManager.MultiplayerNameEntry> entries,
-        bool overwrite)
     {
         if (!Path.IsPathFullyQualified(path)) throw new ArgumentException("Player-name path must be absolute.", nameof(path));
-        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(entries), overwrite);
+        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(entries), overwrite: true);
     }
 
     private static bool TryRead(string path, out IReadOnlyDictionary<ulong, string> names)

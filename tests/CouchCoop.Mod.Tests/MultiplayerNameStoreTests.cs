@@ -10,12 +10,11 @@ internal static class MultiplayerNameStoreTests
     public static void Run()
     {
         NamesSurviveAReadOnlyWorkingDirectoryAndProcessRestart();
-        LegacyNamesMigrateOnlyWhileTheCanonicalFileIsAbsent();
-        EmptyCanonicalRosterOutranksLegacyNames();
-        CorruptCanonicalRosterDoesNotResurrectLegacyNames();
-        MalformedLegacyRosterIsNotMigrated();
+        LaunchDirectoryNamesAreIgnored();
+        EmptyCanonicalRosterReadsEmpty();
+        CorruptCanonicalRosterReadsEmpty();
         RelativeEnvironmentPathIsRejected();
-        RootDirectoryOverrideStillReadsLegacySafely();
+        RootDirectoryOverrideReadsNothing();
         IsolatedSeatsReadTheHostsSharedRoster();
         WrapperWorkingDirectoryIsPreserved();
     }
@@ -48,56 +47,37 @@ internal static class MultiplayerNameStoreTests
         RunFreshReader(NewReadProcess(fixture.WorkingDirectory));
     }
 
-    private static void LegacyNamesMigrateOnlyWhileTheCanonicalFileIsAbsent()
+    private static void LaunchDirectoryNamesAreIgnored()
     {
         using var fixture = new Fixture();
         File.WriteAllText(fixture.LegacyPath, JsonSerializer.Serialize(FamilyNames()));
-        Assert(MultiplayerNameStore.ResolveReadPath() == fixture.LegacyPath,
-            "an existing legacy roster is readable before the canonical file exists");
 
-        var migrated = MultiplayerNameStore.Read();
-
-        Assert(migrated.GetValueOrDefault(1002UL) == "Dad", "the old installation's names remain available");
-        Assert(File.Exists(fixture.CanonicalPath), "reading a valid legacy roster migrates it into user data");
-        Assert(MultiplayerNameStore.ResolveReadPath() == fixture.CanonicalPath,
-            "subsequent reads and stats select the migrated file");
-        File.WriteAllText(fixture.LegacyPath, "[{\"net_id\":1002,\"name\":\"Stale name\"}]");
-
-        RunFreshReader(NewReadProcess(fixture.WorkingDirectory));
-        Assert(File.ReadAllText(fixture.LegacyPath).Contains("Stale name", StringComparison.Ordinal),
-            "migration does not overwrite or delete the old file");
+        Assert(MultiplayerNameStore.ResolveReadPath() is null, "a names file in the launch directory is not a read path");
+        Assert(MultiplayerNameStore.Read().Count == 0, "a launch-directory roster supplies no names");
+        Assert(!File.Exists(fixture.CanonicalPath), "reading never copies a launch-directory roster into user data");
     }
 
-    private static void EmptyCanonicalRosterOutranksLegacyNames()
+    private static void EmptyCanonicalRosterReadsEmpty()
     {
         using var fixture = new Fixture();
         File.WriteAllText(fixture.LegacyPath, JsonSerializer.Serialize(FamilyNames()));
         MultiplayerNameStore.Write(fixture.CanonicalPath, []);
 
-        Assert(MultiplayerNameStore.Read().Count == 0, "an intentional empty canonical roster does not restore old names");
+        Assert(MultiplayerNameStore.Read().Count == 0, "an intentional empty canonical roster reads empty");
         Assert(MultiplayerNameStore.ResolveReadPath() == fixture.CanonicalPath,
             "an empty canonical roster still owns the read path");
-        Assert(File.ReadAllText(fixture.CanonicalPath).Trim() == "[]", "legacy fallback leaves the empty roster intact");
+        Assert(File.ReadAllText(fixture.CanonicalPath).Trim() == "[]", "a read leaves the empty roster intact");
     }
 
-    private static void CorruptCanonicalRosterDoesNotResurrectLegacyNames()
+    private static void CorruptCanonicalRosterReadsEmpty()
     {
         using var fixture = new Fixture();
         File.WriteAllText(fixture.LegacyPath, JsonSerializer.Serialize(FamilyNames()));
         Directory.CreateDirectory(Path.GetDirectoryName(fixture.CanonicalPath)!);
         File.WriteAllText(fixture.CanonicalPath, "{");
 
-        Assert(MultiplayerNameStore.Read().Count == 0, "a bad canonical read does not select stale legacy identities");
+        Assert(MultiplayerNameStore.Read().Count == 0, "a bad canonical read is empty and selects no other file");
         Assert(File.ReadAllText(fixture.CanonicalPath) == "{", "a read does not replace a corrupt canonical file");
-    }
-
-    private static void MalformedLegacyRosterIsNotMigrated()
-    {
-        using var fixture = new Fixture();
-        File.WriteAllText(fixture.LegacyPath, "{");
-
-        Assert(MultiplayerNameStore.Read().Count == 0, "malformed legacy input is an empty read");
-        Assert(!File.Exists(fixture.CanonicalPath), "a failed legacy read is not persisted as an empty canonical roster");
     }
 
     private static void RelativeEnvironmentPathIsRejected()
@@ -109,23 +89,21 @@ internal static class MultiplayerNameStoreTests
         // These tests have no Godot engine. Rejecting this override must not call native Godot interop or turn
         // the working directory into a writable data directory by resolving the relative value against it.
         Assert(MultiplayerNameStore.ResolveWritePath() is null, "a relative override is not a canonical write target");
-        Assert(MultiplayerNameStore.ResolveReadPath() is null, "a missing legacy roster supplies no alternate read path");
+        Assert(MultiplayerNameStore.ResolveReadPath() is null, "a rejected override has no read path");
         Assert(MultiplayerNameStore.Read().Count == 0, "the engine-free fallback stays safe and empty");
         Assert(!Directory.Exists(Path.Combine(fixture.WorkingDirectory, "relative-user-data")),
             "rejecting the override creates nothing relative to the working directory");
     }
 
-    private static void RootDirectoryOverrideStillReadsLegacySafely()
+    private static void RootDirectoryOverrideReadsNothing()
     {
         using var fixture = new Fixture();
         File.WriteAllText(fixture.LegacyPath, JsonSerializer.Serialize(FamilyNames()));
         Environment.SetEnvironmentVariable(MultiplayerNameStore.PathEnvironmentVariable, Path.GetPathRoot(fixture.Root));
 
         Assert(MultiplayerNameStore.ResolveWritePath() is null, "a filesystem root is not a names-file path");
-        Assert(MultiplayerNameStore.ResolveReadPath() == fixture.LegacyPath,
-            "rejecting an invalid override still permits an existing legacy roster");
-        Assert(MultiplayerNameStore.Read().GetValueOrDefault(1002UL) == "Dad",
-            "legacy reads stay available without attempting migration into a filesystem root");
+        Assert(MultiplayerNameStore.ResolveReadPath() is null, "an invalid override does not fall back to the launch directory");
+        Assert(MultiplayerNameStore.Read().Count == 0, "an invalid override reads no names");
         Assert(!File.Exists(fixture.CanonicalPath), "an invalid target creates no canonical file");
     }
 
