@@ -60,7 +60,7 @@ internal sealed partial class BrowserServerRouteTests
                     await replacement.ConnectAsync(socketUri, CancellationToken.None);
                     _ = await ReadWsMessageAsync(replacement);
                     await SendAccessJsonAsync(replacement,
-                        "{\"type\":\"input\",\"requestId\":\"replacement-held\",\"kind\":\"key\",\"key\":\"KeyA\",\"pressed\":true}");
+                        "{\"type\":\"input\",\"requestId\":\"replacement-held\",\"kind\":\"key\",\"key\":\"KeyA\",\"pressed\":true,\"presentationEpoch\":0}");
                     _ = await ReadCorrelatedReplyAsync(replacement, "replacement-held");
                     Check(runtime.LastActionRequest?.RequestId == "replacement-held", "replacement holds input before stale socket closes");
                     await CloseWebSocketSilentlyAsync(old);
@@ -69,7 +69,7 @@ internal sealed partial class BrowserServerRouteTests
                 Check(runtime.InputCancellations == 0, "retired owner cannot cancel replacement input, including after a queued claim");
                 Check(host.Owner is not null, "stale release leaves the replacement lease intact");
                 await SendAccessJsonAsync(replacement,
-                    "{\"type\":\"input\",\"requestId\":\"active-held\",\"kind\":\"key\",\"key\":\"KeyB\",\"pressed\":true}");
+                    "{\"type\":\"input\",\"requestId\":\"active-held\",\"kind\":\"key\",\"key\":\"KeyB\",\"pressed\":true,\"presentationEpoch\":0}");
                 _ = await ReadCorrelatedReplyAsync(replacement, "active-held");
                 Check(runtime.LastActionRequest?.RequestId == "active-held", "replacement controls remain usable");
                 await CloseWebSocketSilentlyAsync(replacement);

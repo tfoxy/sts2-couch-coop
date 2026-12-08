@@ -141,7 +141,6 @@ public sealed partial class CouchCoopWebSocketConnection
     private bool _rendererProtocol2;
     private volatile bool _hostRenderStreamRequested;
     private string? _presentationPageId;
-    private long _legacyPresentationEpoch;
     private long _fullPresentationEpoch = -1;
     private bool HasSelfRenderStream => _isHeadlessClient
         || _rendererSwapHost is IHotSelfRenderStreamHost { SupportsSelfRenderStream: true };
@@ -153,14 +152,18 @@ public sealed partial class CouchCoopWebSocketConnection
     private IHotPresentationHost? PresentationHost => _rendererSwapHost as IHotPresentationHost;
     private (long Epoch, bool Ready, int Width, int Height) Presentation => PresentationHost?.PresentationStatus ?? (0, true, 1920, 1080);
     private string RendererPageId => _presentationPageId ?? _id.ToString("N");
-    private bool LegacyPresentationValid => _rendererProtocol2 || Presentation.Epoch == _legacyPresentationEpoch;
+    // Set when this page asked for a renderer without declaring protocol 2: a tab from an older client. It is
+    // fenced from input, scenes and capture, and its renderer state carries this reason so it is told to reload.
+    private bool RendererUpdateRequired => _rendererPageReason is not null;
+    private const string RendererUpdateRequiredReason = "renderer-update-required";
+    private int _rendererUpdateReloadSent;
     private bool AllowsPresentationInput(long? epoch)
     {
         if (!HasSelfRenderStream) return true;
         if (!IsSelfRenderStreamPage) return false;
         var p = Presentation;
-        if (_closing || !p.Ready || !LegacyPresentationValid || (_rendererProtocol2 && epoch is null)
-            || (epoch ?? _legacyPresentationEpoch) != p.Epoch) return false;
+        // Input names the presentation epoch it was aimed at; input without one is never admitted.
+        if (_closing || !p.Ready || RendererUpdateRequired || epoch is not { } displayed || displayed != p.Epoch) return false;
         if (PresentationHost is { } host && !host.IsPresentationPageOwner(RendererPageId, _id.ToString("N"))) return false;
         if (_rendererSwapHost?.WantsRenderStream(RendererPageId) == true)
             return _rendererSwapHost.RendererStatus.Snapshot is not null;
@@ -186,7 +189,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private HostBrowserAccessState AccessState => _isHeadlessClient
         ? new(true, "allowed", Presentation.Epoch) : _hostAccess?.State ?? UnavailableAccess;
     private bool AllowsAccess(long generation) => _isHeadlessClient
-        ? !_closing && Presentation is { Ready: true, Width: 1920, Height: 1080 } p && p.Epoch == generation && LegacyPresentationValid
+        ? !_closing && Presentation is { Ready: true, Width: 1920, Height: 1080 } p && p.Epoch == generation && !RendererUpdateRequired
         : (!_closing && _watchRequested && _hostAccess?.IsAllowed(generation) == true);
     private bool AllowsWork(long generation, long watchEpoch)
         => watchEpoch == Interlocked.Read(ref _watchEpoch) && AllowsAccess(generation);
@@ -429,7 +432,6 @@ public sealed partial class CouchCoopWebSocketConnection
         var rendererPage = request.QueryValues.GetValueOrDefault("rendererPage");
         _presentationPageId = rendererPage is { Length: 32 } && rendererPage.All(Uri.IsHexDigit)
             ? rendererPage.ToLowerInvariant() : _id.ToString("N");
-        _legacyPresentationEpoch = Presentation.Epoch;
         SyncPresentationPage();
         _connections[_id] = this;
         try
@@ -1135,11 +1137,11 @@ public sealed partial class CouchCoopWebSocketConnection
                         var wantsStream = renderer.GetString() == "stream";
                         _rendererProtocol2 = document.RootElement.TryGetProperty("rendererProtocol", out var protocol)
                             && protocol.ValueKind == JsonValueKind.Number && protocol.TryGetInt32(out var version) && version == 2;
-                        _rendererPageReason = wantsStream && !_rendererProtocol2 ? "renderer-update-required" : null;
-                        if (wantsStream && _rendererPageReason is not null)
+                        // Without protocol 2 the page cannot follow presentation epochs, so neither renderer is served.
+                        _rendererPageReason = _rendererProtocol2 ? null : RendererUpdateRequiredReason;
+                        if (!_rendererProtocol2)
                         {
-                            RequestPageRenderer(false, null);
-                            await ResendSessionAsync(null, cancellationToken).ConfigureAwait(false);
+                            await ReloadForRendererUpdateAsync(cancellationToken).ConfigureAwait(false);
                             continue;
                         }
                         var aspect = document.RootElement.TryGetProperty("aspect", out var value) ? BrowserAspect.Read(value) : null;
@@ -1406,6 +1408,11 @@ public sealed partial class CouchCoopWebSocketConnection
         var watchEpoch = Interlocked.Read(ref _watchEpoch);
         if (!AllowsPresentationWork(generation, watchEpoch, action.PresentationEpoch))
         {
+            if (IsOldClientEpochlessRequest(action.PresentationEpoch))
+            {
+                await ReloadForRendererUpdateAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
             await SendResultAsync(AccessDenied(action.RequestId, "action-result")).ConfigureAwait(false);
             return;
         }
@@ -1530,9 +1537,9 @@ public sealed partial class CouchCoopWebSocketConnection
         if (_accessReady && !_closing) _ = Task.Run(() => RefreshHostAccessAsync(rendererChanged: true));
     }
 
-    private bool MirrorRestorePending => HasSelfRenderStream && (PresentationHost is not null
-        ? !LegacyPresentationValid || Presentation is not { Ready: true, Width: 1920, Height: 1080 }
-        : _rendererSwapHost is { MirrorRestoreComplete: false } swap && swap.RendererStatus.State is "mirror" or "failed");
+    private bool MirrorRestorePending => HasSelfRenderStream && (RendererUpdateRequired || (PresentationHost is not null
+        ? Presentation is not { Ready: true, Width: 1920, Height: 1080 }
+        : _rendererSwapHost is { MirrorRestoreComplete: false } swap && swap.RendererStatus.State is "mirror" or "failed"));
 
     private async Task RefreshHostAccessAsync(bool rendererChanged = false, bool granted = false)
     {
@@ -1740,6 +1747,24 @@ public sealed partial class CouchCoopWebSocketConnection
         }
     }
 
+    // An input or gameplay action with no presentation epoch, on a self-render-stream page whose socket never declared
+    // renderer protocol 2, comes from a tab older than the protocol: it can never be admitted, so the tab is reloaded.
+    // A protocol-2 socket's epoch-less or stale request stays a plain refusal.
+    private bool IsOldClientEpochlessRequest(long? epoch)
+        => epoch is null && !_rendererProtocol2 && IsSelfRenderStreamPage;
+
+    // Fence a page that cannot speak renderer protocol 2: no scene, no capture demand, a failed renderer state with
+    // the update reason, then the `server-reload` envelope (an old client reloads on it) and a close. Once per socket.
+    private async Task ReloadForRendererUpdateAsync(CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref _rendererUpdateReloadSent, 1) != 0) return;
+        _rendererPageReason = RendererUpdateRequiredReason;
+        await SetSceneStreamingAsync(false, AccessState.Generation, Interlocked.Read(ref _watchEpoch)).ConfigureAwait(false);
+        RequestPageRenderer(false, null);
+        await ResendSessionAsync(null, cancellationToken).ConfigureAwait(false);
+        await CloseForServerReloadAsync(RendererUpdateRequiredReason, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task CloseForServerReloadAsync(string reason, CancellationToken cancellationToken)
     {
         var socket = _socket;
@@ -1779,6 +1804,11 @@ public sealed partial class CouchCoopWebSocketConnection
         if (_isHeadlessClient ? !AllowsPresentationInput(input.PresentationEpoch)
             : !AllowsAccess(access.Generation) || !AllowsPresentationInput(input.PresentationEpoch))
         {
+            if (IsOldClientEpochlessRequest(input.PresentationEpoch))
+            {
+                await ReloadForRendererUpdateAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
             await SendResultAsync(AccessDenied(input.RequestId, "input-result")).ConfigureAwait(false);
             return;
         }
@@ -1865,10 +1895,11 @@ public sealed partial class CouchCoopWebSocketConnection
         if (!string.Equals(envelope.Type, "session", StringComparison.Ordinal)) return envelope;
         if (!_isHeadlessClient) envelope = WithRenderStreamLan(envelope);
         if (!IsSelfRenderStreamPage) return envelope with { RenderStream = null, RendererState = null };
+        if (_rendererPageReason is { } pageReason)
+            return envelope with { RenderStream = null,
+                RendererState = RendererState("failed", pageReason, _rendererSwapHost?.MirrorRestoreComplete ?? true) };
         if (_rendererSwapHost is not { } swap) return envelope with { RendererState = _fallbackRendererState };
         var status = swap.RendererStatus;
-        if (_rendererPageReason is { } pageReason)
-            return envelope with { RendererState = RendererState("failed", pageReason, swap.MirrorRestoreComplete) };
         var relay = swap as IHotRenderStreamRelayHost;
         var descriptor = swap.WantsRenderStream(RendererPageId)
             ? _isHeadlessClient && Environment.GetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable) == "1"
@@ -1891,8 +1922,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private BrowserRendererStateDto RendererState(string state, string? reason, bool restored)
     {
         var p = Presentation;
-        return new(state, !LegacyPresentationValid ? "renderer-reconnect-required" : reason,
-            restored, p.Epoch, p.Ready, p.Width, p.Height);
+        return new(state, reason, restored, p.Epoch, p.Ready, p.Width, p.Height);
     }
 
     // On the HOST, every session carries the LAN streaming offer while a capture is configured (CAR7b): before a join

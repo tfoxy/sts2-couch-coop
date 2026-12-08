@@ -329,22 +329,19 @@ internal static class RenderStreamPairingTests
 
     private static void TheAspectIsReadFromTheWire()
     {
-        static BrowserJoinRequestEnvelope Join(string json)
+        static double? Aspect(string json)
         {
             using var document = System.Text.Json.JsonDocument.Parse(json);
-            return System.Text.Json.JsonSerializer.Deserialize<BrowserJoinRequestEnvelope>(document, BrowserJson.Options)!;
+            return BrowserAspect.Read(document.RootElement.TryGetProperty("aspect", out var value) ? value : null);
         }
 
-        Assert(BrowserAspect.Read(Join("""{"type":"join","requestId":"j","name":"Ann","renderer":"stream","aspect":2.1666}""").Aspect) == 2.1666,
-            "a join's numeric aspect is read");
-        Assert(BrowserAspect.Read(Join("""{"type":"join","requestId":"j","name":"Ann","renderer":"stream"}""").Aspect) is null,
+        Assert(Aspect("""{"type":"renderer","rendererProtocol":2,"renderer":"stream","aspect":2.1666}""") == 2.1666,
+            "a renderer request's numeric aspect is read");
+        Assert(Aspect("""{"type":"renderer","rendererProtocol":2,"renderer":"stream"}""") is null,
             "no aspect is null (the base width)");
         foreach (var bad in new[] { "\"wide\"", "null", "true", "[2]", "{}" })
-        {
-            var join = Join($$"""{"type":"join","requestId":"j","name":"Ann","renderer":"stream","aspect":{{bad}}}""");
-            Assert(join.Renderer == "stream" && BrowserAspect.Read(join.Aspect) is null,
-                $"a malformed aspect ({bad}) is ignored and never fails the join");
-        }
+            Assert(Aspect($$"""{"type":"renderer","rendererProtocol":2,"renderer":"stream","aspect":{{bad}}}""") is null,
+                $"a malformed aspect ({bad}) is ignored and never fails the request");
     }
 
     private static void NoSeatInheritsTheCapture()
@@ -474,8 +471,7 @@ internal static class RenderStreamPairingTests
         using var h = new Harness(configured: true, maxWidth: 2200);
         var join = System.Text.Json.JsonSerializer.Deserialize<BrowserJoinRequestEnvelope>(
             """{"type":"join","requestId":"j","name":"Ann","renderer":"stream","aspect":2.1666}""", BrowserJson.Options)!;
-        Assert(join.Renderer == "stream" && BrowserAspect.Read(join.Aspect) == 2.1666,
-            "legacy join renderer and aspect remain parseable");
+        Assert(join.Name == "Ann" && join.RendererProtocol is null, "a join carrying old renderer hints still parses");
         await h.Manager.EnsureHeadlessAsync(Guid.NewGuid(), join.Name, default);
         var env = h.Environments[0];
         Assert(env["GRC_ROOT_SIZE"] == "presentation:1920x1080", "a join's aspect never fixes the seat's launch width");

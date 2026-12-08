@@ -46,22 +46,17 @@ internal sealed partial class BrowserServerRouteTests
         Set("_watchRequested", false);
         Expect(Allows(1), "gating mirror bytes does not gate the stream controller");
         Set("_rendererProtocol2", false);
-        Set("_legacyPresentationEpoch", 0L);
-        Expect(!Allows(null), "legacy input cannot implicitly adopt a changed presentation");
-        Set("_legacyPresentationEpoch", 1L);
-        Expect(Allows(null), "legacy input may use only its original settled epoch");
+        Expect(!Allows(null), "input without a displayed epoch is never admitted, even at the socket's initial epoch");
+        Set("_rendererPageReason", "renderer-update-required");
+        Expect(!Allows(1), "a page that asked for a renderer without protocol 2 cannot inject input");
         host.Stream = false;
         host.Width = 1920;
         Set("_watchRequested", true);
-        host.Epoch = 2;
-        Expect(!Allows(null), "legacy sockets cannot adopt a later base-sized presentation");
-        Set("_legacyPresentationEpoch", 2L);
-        Expect(!Allows(null), "a reconnected legacy viewer still requires a full scene for its new epoch");
-        Set("_fullPresentationEpoch", 2L);
-        Expect(Allows(null), "a fresh legacy connection can recover after a matching full scene");
+        Expect(!Allows(1) && (bool)typeof(CouchCoopWebSocketConnection).GetProperty("MirrorRestorePending",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!,
+            "an old-protocol page receives no mirror scene either");
+        Set("_rendererPageReason", null!);
         Set("_rendererProtocol2", true);
-        host.Epoch = 1;
-        Set("_fullPresentationEpoch", 1L);
         await AssertPresentationSendOrderingAsync(connection, host);
         await RunInputResultsAsync();
 
@@ -101,7 +96,7 @@ internal sealed partial class BrowserServerRouteTests
         }
         await AssertHostPresentationFencesAsync();
         InputCoalescerTests.Run();
-        Console.WriteLine("Presentation fences: 23 assertions plus input coalescer cases passed.");
+        Console.WriteLine("Presentation fences: 20 assertions plus input coalescer cases passed.");
     }
 
     internal static async Task RunInputResultsAsync()

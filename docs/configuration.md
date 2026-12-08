@@ -600,9 +600,9 @@ During a switch, the browser retains its last compatible scene with input disabl
 ready. Some animations may continue on that retained scene. Each player has an independent capture lifetime;
 the existing idle grace period allows a stream connection to reconnect without immediately discarding capture.
 
-After updating from a build without shared-endpoint streaming, restart the host and reload open browser pages.
-Pages that do not support shared-endpoint streaming use the old renderer. Reload them after updating or if
-a renderer transition requires reconnection.
+After updating from a build without shared-endpoint streaming, restart the host. A browser page left open from
+the older build cannot use either renderer: when it asks for a renderer or sends input, the host tells it to
+reload, and it reloads into the current client.
 The Website bootstrap still follows the browser's mixed-content and Local Network Access rules described in
 [local-network-access.md](local-network-access.md). Relaying does not bypass those rules.
 

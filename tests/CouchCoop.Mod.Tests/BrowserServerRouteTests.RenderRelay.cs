@@ -5,6 +5,7 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Server;
@@ -289,20 +290,92 @@ internal sealed partial class BrowserServerRouteTests
 
     private static async Task AssertRendererNegotiationAsync(RenderRelayFixture fixture)
     {
-        using var socket = new ClientWebSocket();
-        socket.Options.SetRequestHeader("Origin", CouchCoopWebOrigin.DefaultOrigin);
-        await socket.ConnectAsync(new UriBuilder(new Uri(fixture.Server.BaseUri!, "/ws?" + GatedQuery)) { Scheme = "ws" }.Uri, CancellationToken.None);
-        using (var initial = await ReadSessionAsync(socket)) RelayExpect(!initial.RootElement.TryGetProperty("renderStream", out _), "coordination has no credentials");
-        await SendControlAsync(socket, "{\"type\":\"renderer\",\"renderer\":\"stream\"}");
-        using (var legacy = await ReadSessionAsync(socket)) ExpectRenderer(legacy.RootElement, "failed", "renderer-update-required");
-        RelayExpect(fixture.Host.Requests == 1 && !fixture.Host.Wants, "legacy stream never adds capture demand");
+        async Task<ClientWebSocket> OpenAsync()
+        {
+            var socket = new ClientWebSocket();
+            socket.Options.SetRequestHeader("Origin", CouchCoopWebOrigin.DefaultOrigin);
+            await socket.ConnectAsync(new UriBuilder(new Uri(fixture.Server.BaseUri!, "/ws?" + GatedQuery)) { Scheme = "ws" }.Uri, CancellationToken.None);
+            using (var initial = await ReadSessionAsync(socket)) RelayExpect(!initial.RootElement.TryGetProperty("renderStream", out _), "coordination has no credentials");
+            return socket;
+        }
+
+        // A tab older than renderer protocol 2 asks for a renderer without declaring it: it is told why, given no
+        // stream and no capture demand, then reloaded and closed.
+        foreach (var renderer in new[] { "stream", "mirror" })
+        {
+            using var legacy = await OpenAsync();
+            await SendControlAsync(legacy, "{\"type\":\"renderer\",\"renderer\":\"" + renderer + "\"}");
+            using (var failed = await ReadSessionAsync(legacy)) ExpectRenderer(failed.RootElement, "failed", "renderer-update-required");
+            RelayExpect(!fixture.Host.Wants, $"an old-protocol {renderer} request never adds capture demand");
+            await ExpectRendererUpdateReloadAsync(legacy, $"old-protocol {renderer} request");
+        }
+
+        // The same tab with a saved mirror never sends a renderer request; its first epoch-less input or gameplay
+        // action reloads it, and reaches no executor.
+        foreach (var (kind, json) in new[]
+        {
+            ("input", "{\"type\":\"input\",\"requestId\":\"old-input\",\"kind\":\"key\",\"key\":\"KeyA\"}"),
+            ("action", "{\"type\":\"action\",\"requestId\":\"old-action\",\"semanticActionId\":\"select-map-node\",\"args\":{\"elementId\":\"42\"}}"),
+        })
+        {
+            using var old = await OpenAsync();
+            var executed = fixture.Runtime.LastActionRequest;
+            await SendControlAsync(old, json);
+            await ExpectRendererUpdateReloadAsync(old, $"epoch-less {kind} from an undeclared socket");
+            RelayExpect(ReferenceEquals(fixture.Runtime.LastActionRequest, executed), $"an old tab's epoch-less {kind} reaches no executor");
+        }
+
+        // A current page: protocol 2 arms the stream, and an epoch-less input is only refused.
+        using var socket = await OpenAsync();
+        var requests = fixture.Host.Requests;
         await SendRendererAsync(socket, "stream");
         using var session = await ReadRendererAsync(socket, "armed");
+        RelayExpect(fixture.Host.Requests > requests, "a protocol-2 request reaches the renderer host");
         var descriptor = session.RootElement.GetProperty("renderStream");
         RelayExpect(descriptor.GetProperty("url").GetString() == $"/render-stream/{fixture.Host.RenderStreamSeatRoute}/ws"
             && descriptor.GetProperty("resourceBase").GetString() == $"/render-stream/{fixture.Host.RenderStreamSeatRoute}"
             && !descriptor.TryGetProperty("webTransport", out _), "negotiated seat descriptor is relative and WebSocket only");
+        await SendControlAsync(socket, "{\"type\":\"input\",\"requestId\":\"current-input\",\"kind\":\"key\",\"key\":\"KeyA\"}");
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+        {
+            while (true)
+            {
+                using var reply = JsonDocument.Parse(await ReadWsMessageAsync(socket, deadline.Token));
+                var type = reply.RootElement.TryGetProperty("type", out var value) ? value.GetString() : null;
+                RelayExpect(type != "server-reload", "a protocol-2 page is never reloaded for an epoch-less input");
+                if (type != "input-result" || reply.RootElement.GetProperty("requestId").GetString() != "current-input") continue;
+                RelayExpect(reply.RootElement.GetProperty("code").GetString() == "host-access-denied", "a protocol-2 epoch-less input is refused");
+                break;
+            }
+        }
+        RelayExpect(socket.State == WebSocketState.Open, "the protocol-2 socket stays open after the refusal");
         await CloseWebSocketSilentlyAsync(socket);
+    }
+
+    /// <summary>The next frames are a `server-reload` for renderer-update-required, then the server's close.</summary>
+    private static async Task ExpectRendererUpdateReloadAsync(ClientWebSocket socket, string label)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var buffer = new byte[64 * 1024];
+        string? reloadReason = null;
+        while (true)
+        {
+            using var message = new MemoryStream();
+            WebSocketReceiveResult result;
+            do
+            {
+                result = await socket.ReceiveAsync(buffer, deadline.Token);
+                message.Write(buffer, 0, result.Count);
+            } while (!result.EndOfMessage && result.MessageType != WebSocketMessageType.Close);
+            if (result.MessageType == WebSocketMessageType.Close) break;
+            if (result.MessageType != WebSocketMessageType.Text) continue;
+            using var document = JsonDocument.Parse(message.ToArray());
+            var type = document.RootElement.TryGetProperty("type", out var value) ? value.GetString() : null;
+            RelayExpect(type != "input-result" && type != "action-result", label + ": answered by a reload, not a result");
+            if (type == "server-reload") reloadReason = document.RootElement.GetProperty("reason").GetString();
+        }
+        RelayExpect(reloadReason == "renderer-update-required", label + ": server-reload with the update reason precedes the close");
+        try { await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None); } catch (WebSocketException) { }
     }
 
     private static async Task AssertRenderRelayDeadlineAndEofAsync()
@@ -357,6 +430,7 @@ internal sealed partial class BrowserServerRouteTests
         internal readonly RelayRendererHost Host = new();
         internal readonly RelayRendererHost SelfHost = new() { Self = true };
         internal readonly TestHostBrowserAccess Access = new();
+        internal RecordingSpirectlRuntime Runtime = null!;
         internal CouchCoopBrowserServer Server = null!;
         internal CouchCoopHttpRequest? LastRequest;
         internal string Response = "";
@@ -401,7 +475,7 @@ internal sealed partial class BrowserServerRouteTests
             f._hub.Start();
             f.Host.Port = ((IPEndPoint)f._hub.LocalEndpoint).Port;
             f.SelfHost.Port = f.Host.Port;
-            var runtime = new RecordingSpirectlRuntime { Mode = RuntimeStateMode.MultiplayerRun };
+            var runtime = f.Runtime = new RecordingSpirectlRuntime { Mode = RuntimeStateMode.MultiplayerRun };
             f.Server = new(new StaticSpaFileProvider(f._root.Path), new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(),
                 preferredPort: 0, isHeadlessClient: true, rendererSwapHost: f.Host);
             await f.Server.StartAsync();

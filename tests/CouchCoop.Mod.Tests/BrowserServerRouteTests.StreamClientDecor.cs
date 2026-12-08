@@ -52,7 +52,7 @@ internal sealed partial class BrowserServerRouteTests
         await Desired(false, "disarming releases the aggregate");
         renderer.SetArmed(true);
         await Desired(true, "arming recomputes retained page demand");
-        await Send(first, new { type = "renderer", renderer = "mirror" });
+        await Send(first, new { type = "renderer", renderer = "mirror", rendererProtocol = 2 });
         await Desired(false, "leaving the stream removes demand");
         await Send(first, new { type = "renderer", renderer = "stream", rendererProtocol = 2 });
         await Desired(false, "returning to the stream has reset the page vote");
@@ -129,7 +129,7 @@ internal sealed partial class BrowserServerRouteTests
         await Desired(false, false, "disarming releases both votes");
         renderer.SetArmed(true);
         await Desired(true, true, "arming recomputes retained page demand");
-        await Send(first, new { type = "renderer", renderer = "mirror" });
+        await Send(first, new { type = "renderer", renderer = "mirror", rendererProtocol = 2 });
         await Desired(false, false, "leaving the stream removes demand");
         await Send(first, new { type = "renderer", renderer = "stream", rendererProtocol = 2 });
         await Desired(true, false, "returning to the stream requires a fresh capability declaration");

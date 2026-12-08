@@ -63,7 +63,8 @@ internal sealed partial class BrowserServerRouteTests
             host.Stream = false;
             host.OwnsPage = true;
             Set("_rendererProtocol2", true);
-            Set("_legacyPresentationEpoch", 1L);
+            Set("_rendererPageReason", null!);
+            Set("_rendererUpdateReloadSent", 0);
             Set("_fullPresentationEpoch", 1L);
             Set("_watchRequested", true);
             Set("_watchEpoch", 0L);
@@ -111,8 +112,8 @@ internal sealed partial class BrowserServerRouteTests
                     ("not watching", () => Set("_watchRequested", false), 1, false),
                     ("replaced owner", () => host.OwnsPage = false, 1, false),
                     ("retired connection", () => Set("_closing", true), 1, false),
-                    ("legacy initial epoch", () => Set("_rendererProtocol2", false), null, true),
-                    ("legacy changed epoch", () => { Set("_rendererProtocol2", false); host.Epoch = 2; Set("_fullPresentationEpoch", 2L); }, null, false),
+                    ("undeclared protocol, stale epoch", () => Set("_rendererProtocol2", false), 0, false),
+                    ("old renderer protocol", () => { Set("_rendererProtocol2", false); Set("_rendererPageReason", "renderer-update-required"); }, 1, false),
                     ("stream ready", () => { host.Stream = true; host.Width = 2520; Set("_watchRequested", false); Set("_fullPresentationEpoch", -1L); }, 1, true),
                 })
                 {
@@ -123,6 +124,17 @@ internal sealed partial class BrowserServerRouteTests
                     if (!allowed) Check(main.Hops == hops, label + ": rejected at receipt before a game-thread hop");
                 }
 
+                // An epoch-less action on a socket that never declared protocol 2 is an old tab: it is reloaded, not answered.
+                Reset();
+                Set("_rendererProtocol2", false);
+                var reloadHops = main.Hops;
+                var reloaded = await Receive(ActionJson(kind, null));
+                Check(runtime.LastActionRequest is null && main.Hops == reloadHops, kind + " old tab: never reaches the game");
+                Check(reloaded.Any(reply => reply.GetProperty("type").GetString() == "server-reload"
+                        && reply.GetProperty("reason").GetString() == "renderer-update-required")
+                    && !reloaded.Any(reply => reply.GetProperty("type").GetString() == "action-result"),
+                    kind + " old tab: told to reload instead of refused");
+
                 foreach (var (label, transition) in new (string, Action)[]
                 {
                     ("epoch changes", () => { host.Epoch = 2; Set("_fullPresentationEpoch", 2L); }),
@@ -132,12 +144,9 @@ internal sealed partial class BrowserServerRouteTests
                     ("watch restarts", () => { Set("_watchEpoch", 2L); Set("_fullPresentationEpoch", 1L); }),
                     ("disconnect", () => Set("_closing", true)),
                     ("owner replaced", () => host.OwnsPage = false),
-                    ("legacy generation changes", () => { host.Epoch = 2; Set("_legacyPresentationEpoch", 2L); Set("_fullPresentationEpoch", 2L); }),
                 })
                 {
                     Reset();
-                    var legacy = label == "legacy generation changes";
-                    if (legacy) Set("_rendererProtocol2", false);
                     using var entered = new ManualResetEventSlim();
                     using var release = new ManualResetEventSlim();
                     var blocked = Task.Run(() => main.Invoke(() => { entered.Set(); release.Wait(); return true; }));
@@ -146,7 +155,7 @@ internal sealed partial class BrowserServerRouteTests
                     {
                         Check(entered.Wait(TimeSpan.FromSeconds(5)), "test holds the game thread before action receipt");
                         var hops = main.Hops;
-                        pending = Task.Run(() => Receive(ActionJson(kind, legacy ? null : 1)));
+                        pending = Task.Run(() => Receive(ActionJson(kind, 1)));
                         Check(await WaitForAsync(() => main.Hops > hops), label + ": accepted action queues for the game thread");
                         transition();
                     }
@@ -165,7 +174,7 @@ internal sealed partial class BrowserServerRouteTests
             Check(!access.Started && access.ListenerCount == 0, "seat gameplay admission never acquires host privacy demand");
         }
         finally { GameMainThread.Source = prior; }
-        Console.WriteLine($"Gameplay action fences: {assertions} assertions passed (24 receipt cases, 14 queued cases, settings and seat independence).");
+        Console.WriteLine($"Gameplay action fences: {assertions} assertions passed (24 receipt cases, 12 queued cases, settings and seat independence).");
     }
 
     private sealed class GameplayActionSocket(string json) : WebSocket

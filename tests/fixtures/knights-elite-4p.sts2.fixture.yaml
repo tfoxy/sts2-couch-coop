@@ -6,7 +6,7 @@ description: >-
 
   Authored for the creature-placeholder QA leg (mirror/creaturePlaceholder.ts). A cold host has to bake eight
   `/spines/` stills before the screen is complete, so this is where the stand-in's one-second deadline is
-  actually observable, and under `?quality=off` it is where every creature box is filled by the stand-in at
+  actually observable, and under `?quality=minimum` it is where every creature box is filled by the stand-in at
   once. Four distinct characters so each player's box is a different size and the stretch-to-fit is visible
   rather than assumed.
 

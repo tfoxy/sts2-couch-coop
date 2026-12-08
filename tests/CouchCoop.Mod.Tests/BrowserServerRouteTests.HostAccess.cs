@@ -331,14 +331,14 @@ internal sealed partial class BrowserServerRouteTests
                 node => TryReadFirstUpsertOriginX(node) == 100)))
                 Expect(scene.RootElement.GetProperty("full").GetBoolean()
                     && scene.RootElement.GetProperty("presentationEpoch").GetInt64() == 0,
-                    "legacy separate seat receives its original presentation FULL before input");
-            await SendAccessInputAsync(player, "seat-input");
+                    "separate seat receives its presentation FULL before input");
+            await SendAccessInputAsync(player, "seat-input", presentationEpoch: 0);
             _ = await ReadCorrelatedReplyAsync(player, "seat-input");
             Expect(runtime.LastActionRequest?.RequestId == "seat-input", "separate player controls unaffected");
             foreach (var kind in new[] { "select-map-node", "set-scroll-offset" })
             {
                 await SendAccessJsonAsync(player, JsonSerializer.Serialize(new { type = "action", requestId = "seat-" + kind,
-                    semanticActionId = kind, args = new { elementId = "42" } }));
+                    semanticActionId = kind, args = new { elementId = "42" }, presentationEpoch = 0L }));
                 _ = await ReadCorrelatedReplyAsync(player, "seat-" + kind);
                 Expect(runtime.LastActionRequest?.RequestId == "seat-" + kind,
                     "separate seat gameplay action ignores blocked host privacy: " + kind);
@@ -346,9 +346,9 @@ internal sealed partial class BrowserServerRouteTests
             using (var seatHold = new ManualResetEventSlim(false))
             {
                 runtime.ExecuteActionGate = seatHold;
-                await SendAccessJsonAsync(player, "{\"type\":\"input\",\"requestId\":\"seat-held\",\"kind\":\"key\",\"key\":\"KeyA\",\"pressed\":true}");
+                await SendAccessJsonAsync(player, "{\"type\":\"input\",\"requestId\":\"seat-held\",\"kind\":\"key\",\"key\":\"KeyA\",\"pressed\":true,\"presentationEpoch\":0}");
                 Expect(await WaitForAsync(() => runtime.LastActionRequest?.RequestId == "seat-held"), "seat press reaches executor");
-                await SendAccessJsonAsync(player, "{\"type\":\"input\",\"requestId\":\"seat-release\",\"kind\":\"key\",\"key\":\"KeyA\",\"pressed\":false}");
+                await SendAccessJsonAsync(player, "{\"type\":\"input\",\"requestId\":\"seat-release\",\"kind\":\"key\",\"key\":\"KeyA\",\"pressed\":false,\"presentationEpoch\":0}");
                 await SendAccessJsonAsync(player, "{\"type\":\"ping\",\"t0\":67890}");
                 using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
                 {
@@ -394,7 +394,7 @@ internal sealed partial class BrowserServerRouteTests
                     var hops = mainThread.Hops;
                     foreach (var kind in new[] { "select-map-node", "set-scroll-offset" })
                         await SendAccessJsonAsync(actionPlayer, JsonSerializer.Serialize(new { type = "action", requestId = "retired-" + kind,
-                            semanticActionId = kind, args = new { elementId = "42" } }));
+                            semanticActionId = kind, args = new { elementId = "42" }, presentationEpoch = 0L }));
                     await SendAccessJsonAsync(actionPlayer, "{\"type\":\"ping\",\"t0\":123456}");
                     using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
                     {
@@ -423,8 +423,10 @@ internal sealed partial class BrowserServerRouteTests
 
     private static Task SendAccessJsonAsync(ClientWebSocket socket, string json)
         => socket.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, CancellationToken.None);
-    private static Task SendAccessInputAsync(ClientWebSocket socket, string id)
-        => SendAccessJsonAsync(socket, JsonSerializer.Serialize(new { type = "input", requestId = id, kind = "key", key = "KeyA" }));
+    private static Task SendAccessInputAsync(ClientWebSocket socket, string id, long? presentationEpoch = null)
+        => SendAccessJsonAsync(socket, presentationEpoch is { } epoch
+            ? JsonSerializer.Serialize(new { type = "input", requestId = id, kind = "key", key = "KeyA", presentationEpoch = epoch })
+            : JsonSerializer.Serialize(new { type = "input", requestId = id, kind = "key", key = "KeyA" }));
     /// <summary>The screen kind of the session that precedes the next allowed access update, or null if none did.</summary>
     private static async Task<string?> ReadSessionBeforeAccessAsync(ClientWebSocket socket)
     {

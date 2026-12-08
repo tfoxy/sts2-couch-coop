@@ -33,9 +33,8 @@ public sealed record BrowserJoinRequestEnvelope(
     // one: it selects nothing and authorises nothing, and a value outside the minted shape is dropped. Omitted
     // by a client that has none (a dev-server page, a non-browser client), which joins exactly as before.
     string? Visit = null,
-    // Legacy join hints remain parseable. Runtime renderer messages choose the renderer and arm size.
-    string? Renderer = null,
-    JsonElement? Aspect = null,
+    // The renderer protocol this client speaks. The renderer and its size are chosen by runtime renderer
+    // messages, never by the join.
     int? RendererProtocol = null);
 
 /// <summary>
