@@ -32,7 +32,7 @@ export type MirrorLoadingState =
   | "loading";
 
 /** The words each transient state puts on the join screen. */
-export const MIRROR_LOADING_KEYS: Record<MirrorLoadingState, "loading.connecting" | "loading.reconnecting" | "loading.joining" | "loading.loading"> = {
+const MIRROR_LOADING_KEYS: Record<MirrorLoadingState, "loading.connecting" | "loading.reconnecting" | "loading.joining" | "loading.loading"> = {
   connecting: "loading.connecting",
   reconnecting: "loading.reconnecting",
   joining: "loading.joining",
@@ -91,7 +91,7 @@ export function computeMirrorLoadingState(inputs: MirrorLoadingInputs): MirrorLo
 // The heading is untouched: the transient word stays exactly what it was, and this sits under it.
 
 /** The message key each host stage renders as. `failed` is absent on purpose — see `mirrorJoinProgressLine`. */
-export const MIRROR_JOIN_PROGRESS_KEYS = {
+const MIRROR_JOIN_PROGRESS_KEYS = {
   connecting: "join.progress.connecting",
   choosing: "join.progress.choosing",
   initializing: "join.progress.initializing",
@@ -147,7 +147,7 @@ export function mirrorJoinProgressLine(
 // VOICE is not, because "this player's game" on the panel is "your game" here, and "this computer" is the host's.
 
 /** The `[what is true, what to try]` message keys each announced cause renders as. `none` withdraws — see below. */
-export const MIRROR_SEAT_NOTICE_KEYS = {
+const MIRROR_SEAT_NOTICE_KEYS = {
   "port-conflict": ["seat.notice.portConflict", "seat.notice.portConflictFix"],
   "host-local-block": ["seat.notice.hostBlock", "seat.notice.hostBlockFix"],
   "network-path": ["seat.notice.networkPath", "seat.notice.networkPathFix"],
@@ -171,7 +171,7 @@ export type MirrorSeatNoticeKey = (typeof MIRROR_SEAT_NOTICE_KEYS)[keyof typeof 
 // vocabulary for a player and whoever is hosting for them.
 
 /** The host issue code each seat-notice cause is announced under on the `joinRejection` channel. */
-export const MIRROR_REJECTION_SEAT_CAUSES = {
+const MIRROR_REJECTION_SEAT_CAUSES = {
   "seat-port-taken": "port-conflict",
   "seat-port-blocked": "host-local-block",
   "seat-network-path": "network-path",

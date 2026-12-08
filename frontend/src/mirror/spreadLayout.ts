@@ -49,7 +49,7 @@ export interface SpreadBox {
 }
 
 /** The zero box the box-less paint kinds anchor at (a Line2D/trail/particle/spine anchor bakes its matrix at local (0,0)). */
-export const SPREAD_ZERO_ORIGIN: SpreadBox = Object.freeze({ x: 0, y: 0 });
+const SPREAD_ZERO_ORIGIN: SpreadBox = Object.freeze({ x: 0, y: 0 });
 
 /**
  * The inherited spread context — the subset of a walk's per-node context the algebra reads.

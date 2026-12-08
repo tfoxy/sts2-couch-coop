@@ -24,7 +24,6 @@ BandOrderingExactTests.Run(); // Ordering-exactness enforcing suite (the "looks 
 StaticBakePlanProbe.Run(); // optional; env-gated (COUCHCOOP_STATICBAKE_PROBE_NDJSON), skips silently
 BandResidencyReplayProbe.Run(); // optional; env-gated (COUCHCOOP_BGBAKE_RESIDENCY_NDJSON), skips silently — band-flatten residency
 EnergyCounterRestOriginReplayProbe.Run(); // optional; env-gated (COUCHCOOP_ENERGY_ORB_NDJSON), skips silently — energy-orb rest origin
-ArtAlphaScanTests.Run(); // Threshold-aware alpha used-rect and fade-hole scan (TextureStore.RecordArtInfo).
 TextOverlayPlannerTests.Run();
 CardLayerPlannerTests.Run(); // Full-resolution card layer planner.
 TextOverlayPlanProbe.Run(); // Optional text overlay plan replay (COUCHCOOP_TEXTOVL_PROBE_NDJSON), skips silently.
@@ -33,7 +32,6 @@ Crisp2HoleReplayProbe.Run(); // Optional occluder replay with and without holes 
 TextOverlayPlanBench.Run(); // optional; env-gated (COUCHCOOP_TEXTOVL_BENCH_NDJSON), skips silently
 SpineClipTests.Run();
 SpineWireFieldsTests.Run(); // Reader, merge and differ for SpineSkin (volatile) and spine.skelResPath (static).
-SpineClipEscalationTests.Run(); // A host-degraded single-frame clip must never trigger the &retry=1 re-request
 HoverTipScaleMathTests.Run(); // HoverTip 1.2× anchor and clamp geometry.
 HideLatchPolicyTests.Run(); // Tween hide-latch state machine.
 RestFocusReplayProbe.Run(); // Rest-site refocus held-restore self-heal (synthetic) + env-gated real capture (COUCHCOOP_MIRROR_RESTFOCUS_PROBE_NDJSON)
@@ -41,9 +39,8 @@ ShaderResourceParserTests.Run();
 MaterialSamplerParserTests.Run(); // Material `.tres` sampler sub-resource (Curve/Gradient) materialization
 AtlasTextureParserTests.Run(); // Standalone AtlasTexture `.tres` (relic/intent icon) page+region+margin parse
 ShaderStaticRewriteTests.Run();
-ShaderBakeRewriteTests.Run(); // gdshader Add-blend → bake-add premul variant (blend swap + epilogue)
 ShaderIncludeExpanderTests.Run(); // gdshader #include directive scan + splice + cycle/depth guards
-ShaderFallbackTests.Run(); // Screen-read classifier + scrim alpha + paint suppression + .exr 16-bit exemption
+Tex16ExemptTests.Run(); // .exr 16-bit packing exemption
 RasterTextureUrlTests.Run(); // Raster-format policy for `.tres` particle/sampler textures
 BackgroundSceneFamiliesTests.Run(); // static-bg events: the shared combat/event background scene-path grammar
 IntentMathTests.Run();
@@ -97,10 +94,8 @@ ViewScaleStampReplayProbe.Run();
 ViewScaleStampIndexTests.Run();
 ScalePackReplayProbe.Run(); // optional; env-gated (COUCHCOOP_MIRROR_{MAP,PILES,TREASURE}_PROBE_NDJSON), skips silently — scale-pack live-data verify
 
-// Mirror perf reductions: per-node change classification (light-apply eligibility + LOAD-BEARING completeness
-// guard) and the memoizing scene-identity/text-scale cache.
+// Per-node change classification for light-apply eligibility and its completeness guard.
 NodeChangeDifferTests.Run();
-SceneIdentityCacheTests.Run();
 
 // Host-discovery wire codec.
 HostDiscoveryCodecTests.Run();

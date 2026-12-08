@@ -27,8 +27,7 @@ import {
   VIEW_SCALE_VIEW_UPGRADES_DETAIL,
   TREASURE_RELIC_LEAF,
   TREASURE_RELIC_RESOLVED,
-  viewScaleActive,
-  viewScaleFor
+  viewScaleActive
 } from "@/mirror/viewScale";
 
 // Twin of the native ViewScaleTests / OwnerKindResolution: the same scene-file table + factors + anchors + owner-kind
@@ -48,13 +47,13 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
 
     // The screen ROOT itself resolves neutral (the child carries the entry) and is NOT a web root file — listing it
     // would make the root take the table branch of the walk and shadow the name-pre-filtered child.
-    expect(viewScaleFor("res://scenes/screens/rewards_screen.tscn", "")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/rewards_screen.tscn", "").scale).toBe(1.0);
     expect(VIEW_SCALE_ROOT_FILES.has("res://scenes/screens/rewards_screen.tscn")).toBe(false);
     expect(VIEW_SCALE_CANDIDATE_NAMES.has("Rewards")).toBe(true);
 
     // The old per-ROW reward_button.tscn entry is gone — a row now rides the panel's group stamp.
-    expect(viewScaleFor("res://scenes/rewards/reward_button.tscn", "")).toBe(1.0);
-    expect(viewScaleFor("res://scenes/rewards/reward_button.tscn", "LabelContainer/Label")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/rewards/reward_button.tscn", "").scale).toBe(1.0);
+    expect(resolveViewScale("res://scenes/rewards/reward_button.tscn", "LabelContainer/Label").scale).toBe(1.0);
     expect(VIEW_SCALE_ROOT_FILES.has("res://scenes/rewards/reward_button.tscn")).toBe(false);
   });
 
@@ -88,14 +87,14 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     // the viewport ⇒ pin the min edge to 0" branch always fires. It could only crop the whole overflow off one side,
     // and it was the lever that dragged a CLOSING panel back on-stage off a stale measure. UNCLAMPED instead.
     expect(r.noClamp).toBe(true);
-    expect(viewScaleFor("res://scenes/merchant/merchant_inventory.tscn", "")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/merchant/merchant_inventory.tscn", "").scale).toBe(1.0);
     for (const file of [
       "res://scenes/merchant/merchant_card.tscn",
       "res://scenes/merchant/merchant_potion.tscn",
       "res://scenes/merchant/merchant_relic.tscn",
       "res://scenes/merchant/merchant_card_removal.tscn"
     ]) {
-      expect(viewScaleFor(file, "")).toBe(1.0);
+      expect(resolveViewScale(file, "").scale).toBe(1.0);
     }
   });
 
@@ -125,9 +124,9 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
   });
 
   it("is neutral for a hand card, end-turn, and non-scene nodes", () => {
-    expect(viewScaleFor("res://scenes/cards/card.tscn", "CardContainer/DescriptionLabel")).toBe(1.0);
-    expect(viewScaleFor("res://scenes/combat/end_turn_button.tscn", "Visuals/Label")).toBe(1.0);
-    expect(viewScaleFor(null, null)).toBe(1.0);
+    expect(resolveViewScale("res://scenes/cards/card.tscn", "CardContainer/DescriptionLabel").scale).toBe(1.0);
+    expect(resolveViewScale("res://scenes/combat/end_turn_button.tscn", "Visuals/Label").scale).toBe(1.0);
+    expect(resolveViewScale(null, null).scale).toBe(1.0);
   });
 
   // ---- Scale pack — must stay in lockstep with the native ViewScaleTests of the same names -------------
@@ -140,9 +139,9 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(r.pivot).toBe("center");
     expect(r.noClamp).toBe(true); // the map SCROLLS — a clamp would slide an edge point off its path
     // Only the ROOT scales: a nested child would double-scale the point.
-    expect(viewScaleFor("res://scenes/ui/normal_map_point.tscn", "IconContainer/Icon")).toBe(1.0);
-    expect(viewScaleFor("res://scenes/ui/ancient_map_point.tscn", "")).toBe(1.0);
-    expect(viewScaleFor("res://scenes/ui/boss_map_point.tscn", "")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/ui/normal_map_point.tscn", "IconContainer/Icon").scale).toBe(1.0);
+    expect(resolveViewScale("res://scenes/ui/ancient_map_point.tscn", "").scale).toBe(1.0);
+    expect(resolveViewScale("res://scenes/ui/boss_map_point.tscn", "").scale).toBe(1.0);
   });
 
   it("R8: scales the map legend 1.2× as a GROUP pinned at its bottom-right corner, unclamped", () => {
@@ -154,8 +153,8 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     // The legend is a plain CHILD of the map screen (no sceneFilePath of its own) → it is pre-filtered by NAME.
     expect(VIEW_SCALE_CANDIDATE_NAMES.has("MapLegend")).toBe(true);
     expect(VIEW_SCALE_ROOT_FILES.has("res://scenes/screens/map/map_screen.tscn")).toBe(false);
-    expect(viewScaleFor("res://scenes/screens/map/map_screen.tscn", "")).toBe(1.0);
-    expect(viewScaleFor("res://scenes/screens/map/map_screen.tscn", "TheMap/Points")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/map/map_screen.tscn", "").scale).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/map/map_screen.tscn", "TheMap/Points").scale).toBe(1.0);
   });
 
   // Twin of native ViewScaleTests.DrawingToolsMatchesCenterGroup. The map's draw/erase/clear palette is a plain
@@ -179,16 +178,16 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
 
     // Nothing else scales: not the screen root, not the palette's interior (which would double-scale the buttons),
     // and the name alone never scales a same-named node under a different scene file.
-    expect(viewScaleFor("res://scenes/screens/map/map_screen.tscn", "")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/map/map_screen.tscn", "").scale).toBe(1.0);
     for (const rel of [
       "DrawingTools/HBoxContainer",
       "DrawingTools/HBoxContainer/DrawButton",
       "DrawingTools/HBoxContainer/EraseButton",
       "DrawingTools/HBoxContainer/ClearButton"
     ]) {
-      expect(viewScaleFor("res://scenes/screens/map/map_screen.tscn", rel)).toBe(1.0);
+      expect(resolveViewScale("res://scenes/screens/map/map_screen.tscn", rel).scale).toBe(1.0);
     }
-    expect(viewScaleFor("res://scenes/screens/deck_view_screen.tscn", "DrawingTools")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/deck_view_screen.tscn", "DrawingTools").scale).toBe(1.0);
   });
 
   it("WS-3: the DrawingTools box scaled 1.35 about its centre lands wholly on-stage (so noClamp is safe)", () => {
@@ -221,7 +220,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(discard.isGroup).toBe(false);
 
     // The count label rides the root stamp (it is never separately scaled).
-    expect(viewScaleFor("res://scenes/combat/draw_pile.tscn", "CountContainer/Count")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/combat/draw_pile.tscn", "CountContainer/Count").scale).toBe(1.0);
   });
 
   // Twin of native ViewScaleTests.ExhaustPileMatchesMiddleRightEdgePivot. The third combat pile is the only
@@ -235,7 +234,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     // Deliberately NOT noClamp (unlike the map legend): the scaled box stays inside the viewport, so the on-screen
     // clamp is a no-op that stays available as a backstop.
     expect(r.noClamp).toBe(false);
-    expect(viewScaleFor("res://scenes/combat/exhaust_pile.tscn", "CountContainer/Count")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/combat/exhaust_pile.tscn", "CountContainer/Count").scale).toBe(1.0);
     // Its ROOT carries the entry → it IS a web root file (unlike the map screen / deck screen presence-gate files).
     expect(VIEW_SCALE_ROOT_FILES.has("res://scenes/combat/exhaust_pile.tscn")).toBe(true);
   });
@@ -262,10 +261,10 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
 
     // Nothing else on the dialog scales: not the screen root, not the toggle's interior (which would double-scale the
     // row), not the sort buttons — and the name alone never scales a same-named node under a different scene file.
-    expect(viewScaleFor("res://scenes/screens/deck_view_screen.tscn", "")).toBe(1.0);
-    expect(viewScaleFor("res://scenes/screens/deck_view_screen.tscn", "ViewUpgrades/MarginContainer/Upgrades")).toBe(1.0);
-    expect(viewScaleFor("res://scenes/screens/deck_view_screen/deck_view_sort_button.tscn", "")).toBe(1.0);
-    expect(viewScaleFor("res://scenes/screens/map/map_screen.tscn", "ViewUpgrades")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/deck_view_screen.tscn", "").scale).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/deck_view_screen.tscn", "ViewUpgrades/MarginContainer/Upgrades").scale).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/deck_view_screen/deck_view_sort_button.tscn", "").scale).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/map/map_screen.tscn", "ViewUpgrades").scale).toBe(1.0);
 
     // The measured box, stamped at the 1.35 factor: bottom-left pinned at (16,1060), growth right/up to
     // (281.3,995.2) — offsetX/offsetY 0 IS the "still wholly inside the 1920x1080 stage" assertion (a scaled box that
@@ -296,10 +295,10 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
 
     // Nothing else on the popup scales, and the two dialogs' entries never cross-match.
     for (const rel of ["", "Backstop", "HoverTipRect", "LeftArrow", "RightArrow", "Upgrade/ShowUpgradeLabel"]) {
-      expect(viewScaleFor("res://scenes/screens/inspect_card_screen.tscn", rel)).toBe(1.0);
+      expect(resolveViewScale("res://scenes/screens/inspect_card_screen.tscn", rel).scale).toBe(1.0);
     }
-    expect(viewScaleFor("res://scenes/screens/inspect_card_screen.tscn", "ViewUpgrades")).toBe(1.0);
-    expect(viewScaleFor("res://scenes/screens/deck_view_screen.tscn", "Upgrade")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/inspect_card_screen.tscn", "ViewUpgrades").scale).toBe(1.0);
+    expect(resolveViewScale("res://scenes/screens/deck_view_screen.tscn", "Upgrade").scale).toBe(1.0);
 
     // The measured box, stamped: centre X 960 held, bottom pinned at 1054, grown up to 964.4 at the 1.40 factor.
     // offsetX/offsetY 0 IS the "still wholly on-stage" assertion — a scaled box that left the 1920x1080 viewport would
@@ -337,13 +336,13 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(TREASURE_RELIC_RESOLVED.noClamp).toBe(true);
     expect(viewScaleActive(TREASURE_RELIC_RESOLVED)).toBe(true);
     // The vote container's own scene is REUSED by the map points + the ProceedButton, so it must never key a table entry.
-    expect(viewScaleFor("res://scenes/ui/multiplayer_vote_container.tscn", "")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/ui/multiplayer_vote_container.tscn", "").scale).toBe(1.0);
     expect(VIEW_SCALE_ROOT_FILES.has("res://scenes/ui/multiplayer_vote_container.tscn")).toBe(false);
     // The holder's OWN scene file must NOT be in the web root-file set even though native's IsRootFile lists it (as a
     // presence gate): a root-file match takes the TABLE branch of the walk's if/else and would shadow the leaf branch
     // that actually stamps the holder. Same asymmetry as card_reward_selection_screen.tscn.
     expect(VIEW_SCALE_ROOT_FILES.has("res://scenes/ui/treasure_relic_holder.tscn")).toBe(false);
-    expect(viewScaleFor("res://scenes/ui/treasure_relic_holder.tscn", "")).toBe(1.0);
+    expect(resolveViewScale("res://scenes/ui/treasure_relic_holder.tscn", "").scale).toBe(1.0);
   });
 });
 

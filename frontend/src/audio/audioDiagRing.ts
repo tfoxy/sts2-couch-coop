@@ -5,7 +5,7 @@
 // so `seq` stays monotonic in ARRIVAL order. Order cross-thread rows by `performanceMs`, not `seq`.
 import type { AudioDiagEventWire } from "./audioSinkProtocol";
 
-export const AUDIO_DIAG_LIMIT = 1024;
+const AUDIO_DIAG_LIMIT = 1024;
 
 export class AudioDiagRing {
   readonly events: Array<Record<string, unknown>> = [];

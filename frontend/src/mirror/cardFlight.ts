@@ -57,8 +57,8 @@ export const FLIGHT_ROTATION_LOOK_AHEAD = 0.05;
 
 // The shuffle pop's scale ramp endpoints. The ramp is deliberately UNCLAMPED and floored at 0 instead, so the card
 // has shrunk to nothing halfway through the pop and stays gone for the rest of it.
-export const FLIGHT_POP_SCALE_FROM = 0.1;
-export const FLIGHT_POP_SCALE_TO = -0.1;
+const FLIGHT_POP_SCALE_FROM = 0.1;
+const FLIGHT_POP_SCALE_TO = -0.1;
 
 // ---- The SECOND flight kind, "discard" -------------------------------------------------------------------
 //
@@ -81,7 +81,7 @@ export const FLIGHT_POP_SCALE_TO = -0.1;
 //
 // The card also DARKENS white→black down the arc. That is an ordinary modulate animation, it keeps streaming as
 // deltas, and nothing here replays it.
-export const DISCARD_ARC_SCALE_FROM = 1;
+const DISCARD_ARC_SCALE_FROM = 1;
 export const DISCARD_ARC_SCALE_TO = 0.1;
 
 // The arc's shrink is complete at ONE THIRD of the arc's pseudo-time: `w = clamp01(time * 3 / duration)`. (Weighting
@@ -93,8 +93,8 @@ export const DISCARD_RAMP_PSEUDOTIME_FACTOR = 3;
 // than the shuffle's, so the card is gone by 0.4 of the pop rather than 0.5. Pinned as its own constant because the
 // keyframe builder must put a sample EXACTLY on the kink (a keyframe pair straddling it would cut the corner and
 // leave the card visible past the moment it should have vanished).
-export const DISCARD_POP_SCALE_FROM = 0.1;
-export const DISCARD_POP_SCALE_TO = -0.15;
+const DISCARD_POP_SCALE_FROM = 0.1;
+const DISCARD_POP_SCALE_TO = -0.15;
 export const DISCARD_POP_ZERO_PROGRESS = 0.4;
 
 // How fast the discard's angle chases the tangent, in units of "fraction of the remaining arc per WALL second":

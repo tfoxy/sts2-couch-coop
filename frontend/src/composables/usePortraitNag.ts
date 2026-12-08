@@ -20,47 +20,6 @@ export const PORTRAIT_NAG_DELAY_MS = 2500;
 /** …and how long AFTER that before we add the platform-specific rotation-lock line. */
 export const PORTRAIT_NAG_HINT_DELAY_MS = 4000;
 
-export const PORTRAIT_NAG_IOS_HINT =
-  "Rotation locked? Swipe down from the top-right and tap the lock icon.";
-export const PORTRAIT_NAG_ANDROID_HINT =
-  "Auto-rotate is off — turn it on in Quick Settings.";
-export const PORTRAIT_NAG_GENERIC_HINT =
-  "If the screen won't rotate, check your device's rotation lock.";
-
-// The hints when the overlay ALSO offers "Go fullscreen". Entering fullscreen is what asks for the
-// landscape lock (the lock hangs off `fullscreenchange`, not off the caller — see useFullscreen), so on a device
-// that has the button the first thing to say is "press this", not "go hunting in Quick Settings". The platform
-// rotation-lock advice above is still the honest fallback for the devices with no button (iPhone Safari, an
-// installed PWA) and for a player whose lock request the platform refuses.
-export const PORTRAIT_NAG_IOS_FULLSCREEN_HINT =
-  "Go fullscreen to rotate — or, if the screen still won't turn, swipe down from the top-right and tap the lock icon.";
-export const PORTRAIT_NAG_ANDROID_FULLSCREEN_HINT =
-  "Go fullscreen to rotate — or turn Auto-rotate back on in Quick Settings.";
-export const PORTRAIT_NAG_GENERIC_FULLSCREEN_HINT =
-  "Go fullscreen to rotate — or check your device's rotation lock.";
-
-/**
- * The platform line. UA-based and injectable, like the other device hints in joinModel: the two gestures are
- * genuinely different and naming the wrong one is worse than the generic sentence a desktop/unknown UA gets.
- */
-export function portraitRotationHint(
-  userAgent: string | null | undefined,
-  // Whether the overlay is showing its own "Go fullscreen" button. When it is, the advice leads with
-  // the button that is on screen; the rotation-lock gesture stays as the "still stuck?" tail.
-  withFullscreen = false
-): string {
-  if (typeof userAgent !== "string") {
-    return withFullscreen ? PORTRAIT_NAG_GENERIC_FULLSCREEN_HINT : PORTRAIT_NAG_GENERIC_HINT;
-  }
-  if (/iPad|iPhone|iPod/.test(userAgent)) {
-    return withFullscreen ? PORTRAIT_NAG_IOS_FULLSCREEN_HINT : PORTRAIT_NAG_IOS_HINT;
-  }
-  if (/Android/i.test(userAgent)) {
-    return withFullscreen ? PORTRAIT_NAG_ANDROID_FULLSCREEN_HINT : PORTRAIT_NAG_ANDROID_HINT;
-  }
-  return withFullscreen ? PORTRAIT_NAG_GENERIC_FULLSCREEN_HINT : PORTRAIT_NAG_GENERIC_HINT;
-}
-
 export interface PortraitNagInput {
   /** The game view is up (a nag over the join picker would be noise — the picker reads fine in portrait). */
   active: boolean;

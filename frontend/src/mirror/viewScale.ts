@@ -62,8 +62,8 @@ export const CARD_REWARD_SCREEN_LEAF = "NCardRewardSelectionScreen";
 export const TREASURE_RELIC_LEAF = "NTreasureRoomRelicHolder";
 
 // Ancient-event dialogue lift (must match native): translateY = −(0.2·optionsHeight + margin), optionsHeight 292.
-export const VIEW_SCALE_ANCIENT_OPTIONS_HEIGHT = 292;
-export const VIEW_SCALE_ANCIENT_DIALOGUE_MARGIN = 12;
+const VIEW_SCALE_ANCIENT_OPTIONS_HEIGHT = 292;
+const VIEW_SCALE_ANCIENT_DIALOGUE_MARGIN = 12;
 export const VIEW_SCALE_ANCIENT_DIALOGUE_TRANSLATE_Y = -(0.2 * VIEW_SCALE_ANCIENT_OPTIONS_HEIGHT + VIEW_SCALE_ANCIENT_DIALOGUE_MARGIN);
 
 type Op = "exact" | "suffix" | "contains" | "prefix";
@@ -261,7 +261,7 @@ export interface ViewScaleResolved {
   noClamp: boolean;
 }
 
-export const VIEW_SCALE_NEUTRAL: ViewScaleResolved = {
+const VIEW_SCALE_NEUTRAL: ViewScaleResolved = {
   scale: 1.0,
   isGroup: false,
   pivot: "center",
@@ -328,9 +328,4 @@ export function resolveViewScale(file: string | null, relPath: string | null): V
     }
   }
   return VIEW_SCALE_NEUTRAL;
-}
-
-// The view-scale factor for a node's scene identity (scale-only convenience). First-match-wins.
-export function viewScaleFor(file: string | null, relPath: string | null): number {
-  return resolveViewScale(file, relPath).scale;
 }

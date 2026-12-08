@@ -76,7 +76,7 @@ export const confirmTap = reactive({
 export const confirmSprites = shallowRef<ConfirmSprites | null>(null);
 
 /** Bumped whenever a resolve attempt settles, so a watcher can retry/react without polling. */
-export const confirmSpritesVersion = ref(0);
+const confirmSpritesVersion = ref(0);
 
 // The MULTIPLAYER-treasure latch: the relic this client last confirmed. A treasure vote can be changed by picking
 // another relic, so exactly one relic is "already selected" at a time — and the button must not offer to re-pick it

@@ -159,11 +159,6 @@ export function decomposeMatrixInto(out: DecomposedMatrix, m: Matrix6): Decompos
   return out;
 }
 
-/** Decompose `m` into a fresh record — the non-hot-path convenience over `decomposeMatrixInto`. */
-export function decomposeMatrix(m: Matrix6): DecomposedMatrix {
-  return decomposeMatrixInto(createDecomposedMatrix(), m);
-}
-
 /** The component set `recomposeInto` consumes — everything a `DecomposedMatrix` carries except the bookkeeping. */
 export interface MatrixComponents {
   translateX: number;

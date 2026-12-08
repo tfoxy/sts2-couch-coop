@@ -1,8 +1,8 @@
 import { resolveSceneInfo } from "@/mirror/renderer/sceneIdentity";
 import type { MirrorNode, MirrorState } from "@/mirror/sceneTree";
 
-export const SCENE_ABLATION_CONFIG_GLOBAL = "__mirrorSceneAblationConfig";
-export const SCENE_ABLATION_RECEIPT_GLOBAL = "__mirrorSceneAblationReceipt";
+const SCENE_ABLATION_CONFIG_GLOBAL = "__mirrorSceneAblationConfig";
+const SCENE_ABLATION_RECEIPT_GLOBAL = "__mirrorSceneAblationReceipt";
 
 export type SceneAblationMode =
   | "full"

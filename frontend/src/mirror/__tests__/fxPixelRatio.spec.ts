@@ -1,20 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  createFxPixelRatioGate,
   FX_PIXEL_RATIO_ATTR,
   FX_PIXEL_RATIO_MAX,
   FX_PIXEL_RATIO_STEP,
   fxAxisScale,
-  fxPixelRatioAttrValue,
-  fxPixelRatioWrite
+  fxPixelRatioAttrValue
 } from "@/mirror/canvas/fxPixelRatio";
 
 // The number the mirror hands gsw so an fx surface's backing store can be sized for the device pixels it
 // really covers (`data-godot-shader-pixel-ratio`). Pure arithmetic.
 //
-// Every test here is one of the four rules in the module header: AXIS not AABB, fit excluded, magnification
-// only, quantised up to 1/8 and written only at rest.
+// The scale follows the node's axes, and magnification rounds up to 1/8.
 
 const rotation = (deg: number): number[] => {
   const r = (deg * Math.PI) / 180;
@@ -106,89 +103,5 @@ describe("fxPixelRatioAttrValue — magnification only, quantised UP to 1/8", ()
 
   it("names the attribute gsw reads, verbatim", () => {
     expect(FX_PIXEL_RATIO_ATTR).toBe("data-godot-shader-pixel-ratio");
-  });
-});
-
-describe("fxPixelRatioWrite — the AT-REST gate", () => {
-  it("holds the FIRST sighting back one build, then commits it", () => {
-    const gate = createFxPixelRatioGate();
-    // Build 1 has nothing to compare against, so it cannot know the scale is settled.
-    expect(fxPixelRatioWrite(gate, "1.5")).toBeUndefined();
-    // Build 2 agrees ⇒ at rest ⇒ write.
-    expect(fxPixelRatioWrite(gate, "1.5")).toBe("1.5");
-  });
-
-  it("writes ONCE and then goes quiet, however many builds agree", () => {
-    // Every distinct value gsw sees is a reallocation, a cleared canvas and a retired stand-in `<img>`, so a
-    // settled node must cost exactly one write for as long as it stays settled.
-    const gate = createFxPixelRatioGate();
-    fxPixelRatioWrite(gate, "1.5");
-    expect(fxPixelRatioWrite(gate, "1.5")).toBe("1.5");
-    for (let i = 0; i < 20; i++) {
-      expect(fxPixelRatioWrite(gate, "1.5")).toBeUndefined();
-    }
-  });
-
-  it("KEEPS THE PREVIOUS VALUE through a ramp, and commits only where the ramp lands", () => {
-    // The case the gate exists for: a node easing 1.0 -> 1.4142 hands a different quantised value most builds.
-    const gate = createFxPixelRatioGate();
-    // Settle at 1.25 first, so there is a previous value to hold.
-    fxPixelRatioWrite(gate, "1.25");
-    expect(fxPixelRatioWrite(gate, "1.25")).toBe("1.25");
-
-    // …now ramp. Every build differs from the last, so NOTHING is written and 1.25 stands on the DOM.
-    for (const v of ["1.375", "1.5", "1.75", "2", "2.25"]) {
-      expect(fxPixelRatioWrite(gate, v)).toBeUndefined();
-    }
-    expect(gate.applied).toBe("1.25");
-
-    // …and the moment it settles, one write.
-    expect(fxPixelRatioWrite(gate, "2.25")).toBe("2.25");
-    expect(gate.applied).toBe("2.25");
-  });
-
-  it("drops the attribute when a settled node comes back down to 1:1", () => {
-    const gate = createFxPixelRatioGate();
-    fxPixelRatioWrite(gate, "1.5");
-    fxPixelRatioWrite(gate, "1.5");
-    expect(gate.applied).toBe("1.5");
-    // Ramping down: the larger store is held (over-resolved, never under) until the scale settles.
-    expect(fxPixelRatioWrite(gate, "1.25")).toBeUndefined();
-    expect(gate.applied).toBe("1.5");
-    expect(fxPixelRatioWrite(gate, null)).toBeUndefined();
-    expect(fxPixelRatioWrite(gate, null)).toBeNull(); // ← settled at 1:1: remove the attribute
-    expect(gate.applied).toBeNull();
-  });
-
-  it("an un-magnified node that never moves writes nothing, ever", () => {
-    // The overwhelmingly common case, and it must cost the DOM nothing at all.
-    const gate = createFxPixelRatioGate();
-    for (let i = 0; i < 30; i++) {
-      expect(fxPixelRatioWrite(gate, null)).toBeUndefined();
-    }
-    expect(gate.applied).toBeNull();
-  });
-});
-
-describe("end to end — the three cases the live page produces", () => {
-  const settle = (m: number[]): string | null | undefined => {
-    const gate = createFxPixelRatioGate();
-    const v = fxPixelRatioAttrValue(fxAxisScale(m));
-    fxPixelRatioWrite(gate, v);
-    return fxPixelRatioWrite(gate, v);
-  };
-
-  it("a node under ancestor scale sqrt(2), at rest, gets 1.5", () => {
-    expect(settle([Math.SQRT2, 0, 0, Math.SQRT2, 0, 0])).toBe("1.5");
-  });
-
-  it("a node ROTATED 45 degrees at scale 1 gets nothing — it is not magnified", () => {
-    expect(settle(rotation(45))).toBeUndefined();
-  });
-
-  it("a node at the stage's own fit scale gets nothing — the fit reaches gsw as renderScale", () => {
-    // `OverlayRecord.transform` is design-space: the stage's 0.667 fit is NOT in it, and it reaches gsw
-    // separately. A value here would apply it a second time.
-    expect(settle([1, 0, 0, 1, 40, 40])).toBeUndefined();
   });
 });

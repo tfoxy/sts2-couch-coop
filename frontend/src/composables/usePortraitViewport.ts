@@ -18,7 +18,7 @@ import { onScopeDispose, shallowRef, type ShallowRef } from "vue";
 // stale. One query, one ref, listeners attached only while somebody holds it.
 
 /** The viewport is portrait when its height is >= its width. */
-export const PORTRAIT_VIEWPORT_QUERY = "(max-aspect-ratio: 1/1)";
+const PORTRAIT_VIEWPORT_QUERY = "(max-aspect-ratio: 1/1)";
 
 /** The `MediaQueryList` slice used here — injectable, because jsdom's never changes. */
 export interface ViewportMediaQuerySeam {

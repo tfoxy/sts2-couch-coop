@@ -214,7 +214,7 @@ export const BAR_TAP_SLOP_PX = 8;
 // regardless of both gates (see flushScroll's `final`) — that is the send that decides where the game ends up, so
 // it is the one send that may never be throttled away.
 export const SCROLL_SEND_MIN_MS = 33;
-export const SCROLL_SEND_MIN_PX = 2;
+const SCROLL_SEND_MIN_PX = 2;
 
 // The map screen's own scroll limits, measured off the wire: the map container's offset is always elastically
 // pulled back inside [-600, 1800]. Clamping the EAGER offset to the same window is what stops a flick from showing
@@ -285,7 +285,7 @@ export function clampEager(target: EagerScrollTarget, value: number): number {
 // How far past the materialized band a gesture may still travel, in viewports. The host only ever streams roughly
 // one viewport of rows around the current offset, and it re-fills the instant its own position moves, so one
 // viewport is about how far the client can lead before the answer that fills it in arrives.
-export const BAND_SLACK_VIEWPORTS = 1;
+const BAND_SLACK_VIEWPORTS = 1;
 
 // THE SOFT one: the MATERIALIZED band of a virtualized grid, applied ONLY where new travel is requested (`nudge`),
 // only AGAINST the direction of that travel, and never by moving the eager offset backwards.

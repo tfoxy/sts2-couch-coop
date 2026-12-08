@@ -139,8 +139,8 @@ export interface RenderQuality {
 // how finely it is sampled (measured on a full-length flight arc: 32 points track the true curve within ~1px, 48
 // within ~0.5px). 32 is what a weak device can rebuild per sample; the high tier takes 48, which covers the
 // longest arc a flight actually lays (36-49 points) while still bounding the pathological case.
-export const TRAIL_POINT_BUDGET_WEAK = 32;
-export const TRAIL_POINT_BUDGET_HIGH = 48;
+const TRAIL_POINT_BUDGET_WEAK = 32;
+const TRAIL_POINT_BUDGET_HIGH = 48;
 
 export const STATIC_SCALE_DESKTOP = 1;
 export const STATIC_SHADER_SCALE_MOBILE = 0.5;

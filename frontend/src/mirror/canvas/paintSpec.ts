@@ -1116,14 +1116,6 @@ export interface TextGlyphSource {
   ): number | "pending";
 }
 
-/** Translate every pass of a shaped rich fragment without collapsing a shadow's relative offset. */
-export function translateTextGlyphBlock(block: TextGlyphBlock, dx: number, dy: number): void {
-  for (let i = 0; i < block.runCount; i++) {
-    block.origins[i * 2] += dx;
-    block.origins[i * 2 + 1] += dy;
-  }
-}
-
 /**
  * The ppem below which HarfBuzz's coverage shader takes its five-tap branch.
  *
@@ -1134,7 +1126,7 @@ export function translateTextGlyphBlock(block: TextGlyphBlock, dx: number, dy: n
  * number is written here — and pinned to gsw's by {@link PPEM_FLOOR_MATCHES_GSW}, a TYPE-ONLY check that is
  * erased before a byte of it can be imported.
  */
-export const PPEM_FIDELITY_FLOOR = 16;
+const PPEM_FIDELITY_FLOOR = 16;
 
 /**
  * The pin: gsw declares `PPEM_FIDELITY_FLOOR` with the LITERAL type `16`, so this assignment stops compiling the

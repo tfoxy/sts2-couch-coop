@@ -1,5 +1,5 @@
 import { AUDIO_LANE_BLOCK_FRAMES, AUDIO_SAMPLE_RATE, type AudioFrame } from "./audioWire";
-export const LANE_EARLY_TOLERANCE_SEC = 0.015;
+const LANE_EARLY_TOLERANCE_SEC = 0.015;
 export interface JitterDecision { scheduleAt: number; dropped: number; reanchored: boolean; }
 export class LaneJitterBuffer {
   private anchorDueUs: number | null = null;

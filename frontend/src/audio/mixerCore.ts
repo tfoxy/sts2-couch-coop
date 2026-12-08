@@ -31,24 +31,24 @@ import { LaneJitterBuffer } from "./laneJitterBuffer";
 import { isSinkCommand, isStaleEpoch, SINK_DIAG_SOURCE_PATH, type AudioDiagEventWire, type AudioDiagPayload, type SinkCommand,
   type SinkLaneBlock, type SinkPcm } from "./audioSinkProtocol";
 
-export const MIXER_QUANTUM = 128;
-export const MIXER_MAX_VOICES = 64;
-export const MIXER_VOICES_PER_KEY = 4;
-export const MIXER_MAX_SEGMENTS = 512;
+const MIXER_QUANTUM = 128;
+const MIXER_MAX_VOICES = 64;
+const MIXER_VOICES_PER_KEY = 4;
+const MIXER_MAX_SEGMENTS = 512;
 /** VoiceCap's eviction fade (voiceCap.ts `stop(10)`), applied as setTargetAtTime(0, now, fadeMs/3000) + stop(now + fadeMs). */
-export const MIXER_CAP_FADE_MS = 10;
+const MIXER_CAP_FADE_MS = 10;
 /** playTakeFrame: blocks never start sooner than now + 5 ms. */
-export const MIXER_TAKE_LEAD_S = 0.005;
+const MIXER_TAKE_LEAD_S = 0.005;
 /** playTakeFrame: a block whose predecessor ended before now + 1 ms is an underrun and fades in. */
-export const MIXER_TAKE_UNDERRUN_S = 0.001;
+const MIXER_TAKE_UNDERRUN_S = 0.001;
 /** Fade-in ramp after a take underrun or a lane drop/re-anchor (linearRampToValueAtTime over 5 ms). */
-export const MIXER_RAMP_S = 0.005;
-export const MIXER_LANE_TARGET_MS = 60;
+const MIXER_RAMP_S = 0.005;
+const MIXER_LANE_TARGET_MS = 60;
 /** updateLaneGains: setTargetAtTime(gain, now, 0.015). */
 export const MIXER_LANE_GAIN_TAU_S = 0.015;
 export const MIXER_KEEP_ALIVE_DC = 1e-5;
-export const MIXER_DIAG_FLUSH_S = 0.1;
-export const MIXER_DIAG_CAPACITY = 512;
+const MIXER_DIAG_FLUSH_S = 0.1;
+const MIXER_DIAG_CAPACITY = 512;
 
 const INV_S16 = 1 / 32768;
 const KIND_FREE = 0, KIND_VOICE = 1, KIND_TAKE = 2, KIND_LANE = 3;

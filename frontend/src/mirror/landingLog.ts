@@ -29,7 +29,7 @@
 import type { Affine } from "@/mirror/affine";
 
 /** The window name the backends install; a harness reads THIS and never touches a renderer. */
-export const LANDING_LOG_GLOBAL = "__mirrorLandingLog";
+const LANDING_LOG_GLOBAL = "__mirrorLandingLog";
 
 /** Which renderer installed the reader — so a late `dispose()` cannot unhook its successor (see `handPoseProbe`). */
 const LANDING_LOG_OWNER = "__mirrorLandingLogOwner";
@@ -44,10 +44,10 @@ const LANDING_LOG_OWNER = "__mirrorLandingLogOwner";
 export const LANDING_SETTLE_TIMEOUT_MS = 1500;
 
 /** Closed rows kept for reading. A hand gesture opens ~5; this is ~40 gestures of hindsight at a bounded cost. */
-export const LANDING_LOG_CAPACITY = 200;
+const LANDING_LOG_CAPACITY = 200;
 
 /** Below this a component of the drift is noise from the two paths' float order, not a mis-prediction. */
-export const LANDING_EPS_PX = 0.01;
+const LANDING_EPS_PX = 0.01;
 
 /**
  * …and the same threshold for the BASIS terms (`m[0..3]`), which are unitless and so cannot share the px one.
@@ -65,10 +65,10 @@ export const LANDING_EPS_BASIS = 0.001;
  * live under it. Half a design pixel is well below anything a player can see, and three orders of magnitude below
  * the 8-24 px the wide-screen defect produced.
  */
-export const LANDING_JUMP_EPS_PX = 0.5;
+const LANDING_JUMP_EPS_PX = 0.5;
 
 /** How close a mid-window streamed pose must be to the endpoint to count as the producer CONFIRMING it. */
-export const LANDING_CONFIRM_EPS_PX = 1;
+const LANDING_CONFIRM_EPS_PX = 1;
 
 /** What one backend hands in when it arms a transform tween on a hand holder. */
 export interface LandingArm {
@@ -504,7 +504,7 @@ export type LandingCause =
   | "raise-ramp";
 
 /** The causes that are NOT a verdict about this client — a gate must not score them. See {@link classifyLanding}. */
-export const LANDING_UNSCORED: readonly LandingCause[] = ["gone", "superseded", "game-moved"];
+const LANDING_UNSCORED: readonly LandingCause[] = ["gone", "superseded", "game-moved"];
 
 /**
  * WHY THIS ROW MISSED — the decomposition table, in code, so a harness and a spec name the same cause.
@@ -561,35 +561,6 @@ export function scoredLandings(rows: readonly LandingRow[], spreadFactor: number
 /** The worst-predicted of `rows` by `distPx`, or null when there is nothing to judge. */
 export function worstLanding(rows: readonly LandingRow[]): LandingRow | null {
   return rows.reduce<LandingRow | null>((acc, r) => (acc === null || r.distPx > acc.distPx ? r : acc), null);
-}
-
-/** One line per row, for a harness log or a failure message. */
-export function formatLandingLog(rows: readonly LandingRow[], spreadFactor = 1): string {
-  return rows
-    .map((r) => {
-      const residual = endpointFieldResidual(r, spreadFactor);
-      return [
-        `#${r.seq}`,
-        r.name,
-        `${classifyLanding(r, spreadFactor)}`,
-        `want=(${r.endpointDrawn[4].toFixed(1)},${r.endpointDrawn[5].toFixed(1)})`,
-        `got=(${r.settledDrawn[4].toFixed(1)},${r.settledDrawn[5].toFixed(1)})`,
-        `d=(${r.dx.toFixed(2)},${r.dy.toFixed(2)})`,
-        `dist=${r.distPx.toFixed(2)}`,
-        r.basisDelta > LANDING_EPS_BASIS ? `basis=${r.basisDelta.toFixed(4)}` : "",
-        r.settleJumpPx === null ? "" : `jump=${r.settleJumpPx.toFixed(2)}`,
-        `screen=${r.screenDistPx.toFixed(2)}`,
-        `raise=${r.raiseDyAtArm.toFixed(0)}→${r.raiseDyAtSettle.toFixed(0)}`,
-        `mode=${r.fieldMode}`,
-        `dx=${r.spreadDxApplied.toFixed(1)}`,
-        r.gameMovedPx === null ? "" : `gameMoved=${r.gameMovedPx.toFixed(2)}`,
-        residual === null ? "" : `fieldResidual=${residual.toFixed(2)}`,
-        r.supersededBy === null ? `closed=${r.closedBy}` : `superseded-by=#${r.supersededBy}@${(r.supersededAfterMs ?? 0).toFixed(0)}ms`
-      ]
-        .filter(Boolean)
-        .join(" ");
-    })
-    .join("\n");
 }
 
 /** What the window reader returns — the rows plus the factor a caller needs to decompose them. */

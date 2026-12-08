@@ -240,12 +240,6 @@ function erodeFactorsFrom(
   return { threshold, softness };
 }
 
-// True when a node runs the gsw particle simulation (the gate is mutually exclusive with isWebglShaderNode,
-// which early-returns false for particle nodes — see shaderAttributes.ts).
-export function isParticleNode(node: MirrorNode): boolean {
-  return node.particleSpec != null;
-}
-
 // Pure-work memo.
 // Here it covers the BINDING object: the JSON was already memoized, but a fresh `{ specsJson }` wrapper was
 // allocated on every call, i.e. once per particle node per re-style.

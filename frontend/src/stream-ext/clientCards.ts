@@ -15,7 +15,7 @@ import {
   RS_GROUP_CREATURE_RETICLE, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
 } from "@/stream-ext/groups";
 
-export const HOST_SETTLE_FRAMES = 1;
+const HOST_SETTLE_FRAMES = 1;
 export { HANDOVER_MS } from "@/stream-ext/clientCards/pose";
 export const RESUME_MS = 60;
 

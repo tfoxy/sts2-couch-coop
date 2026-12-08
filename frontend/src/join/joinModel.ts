@@ -131,11 +131,11 @@ export function isNonJoinableMirrorMode(mirrorMode: MirrorScreenKind | null): bo
 // renderer (the same split as the install/rotate guidance components).
 
 /** The label over the "type a name" form (MP character select only). */
-export const PICKER_NAME_FORM_LABEL = "Join as new player";
+const PICKER_NAME_FORM_LABEL = "Join as new player";
 /** The heading over the roster rows when they are the ONLY way in (MP load-game / MP run). */
-export const PICKER_ROSTER_HEADING = "Join as any of the following players";
+const PICKER_ROSTER_HEADING = "Join as any of the following players";
 /** …and when the name form is shown above them, so the two read as one choice with two branches. */
-export const PICKER_ROSTER_HEADING_WITH_NAME = "Or join as any of the following players";
+const PICKER_ROSTER_HEADING_WITH_NAME = "Or join as any of the following players";
 
 export interface MirrorPickerTitleInput {
   mode: MirrorJoinMode;
@@ -276,7 +276,7 @@ export function seatIsClaimable(
 }
 
 /** The controller count is only worth words from here up (see {@link shouldShowConnectionCount}). */
-export const MIN_SHOWN_CONNECTION_COUNT = 2;
+const MIN_SHOWN_CONNECTION_COUNT = 2;
 
 /**
  * Whether a roster row shows its controller count at all. ONLY when 2+ devices are on the seat — the unusual
@@ -286,11 +286,6 @@ export const MIN_SHOWN_CONNECTION_COUNT = 2;
  */
 export function shouldShowConnectionCount(connectionCount: number): boolean {
   return connectionCount >= MIN_SHOWN_CONNECTION_COUNT;
-}
-
-/** "N controllers" (the singular is unreachable through the gate above, but kept correct for direct callers). */
-export function connectionCountLabel(connectionCount: number): string {
-  return `${connectionCount} ${connectionCount === 1 ? "controller" : "controllers"}`;
 }
 
 export function trimName(name: string | null | undefined): string | null {
@@ -376,7 +371,7 @@ export function iosMajorVersion(userAgent: string | null | undefined): number | 
  * the player hunting for a control that is not there, which is worse than saying nothing — so the sentence is
  * version-gated, and an unreadable version omits it.
  */
-export const IOS_OPEN_AS_WEB_APP_MIN_VERSION = 26;
+const IOS_OPEN_AS_WEB_APP_MIN_VERSION = 26;
 
 export function showsOpenAsWebAppToggle(userAgent: string | null | undefined): boolean {
   const major = iosMajorVersion(userAgent);
@@ -523,9 +518,6 @@ export function computeGenieTransform(card: GenieRect, target: GenieRect): Genie
 export function shouldRecommendBrowser(userAgent: string | null | undefined): boolean {
   return typeof userAgent === "string" && /SamsungBrowser/i.test(userAgent);
 }
-
-export const BROWSER_ADVISORY_MESSAGE =
-  "Some text may not render correctly in this browser — Chrome or Firefox is recommended.";
 
 export interface BrowserAdvisoryEnv {
   userAgent: string | null | undefined;

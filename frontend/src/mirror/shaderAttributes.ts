@@ -214,7 +214,7 @@ function shaderProps(node: MirrorNode): Record<string, GodotVariant> {
 // MirrorView (alongside the modulate-tint filters); `hsvFilterVersion` bumps when a new matrix is registered so
 // the defs re-render. Keyed by the feColorMatrix values string (identical transforms share one filter).
 const hsvFilterIds = new Map<string, string>();
-export const hsvFilterVersion = ref(0);
+const hsvFilterVersion = ref(0);
 
 function registerHsvFilter(feValues: string): string {
   const existing = hsvFilterIds.get(feValues);

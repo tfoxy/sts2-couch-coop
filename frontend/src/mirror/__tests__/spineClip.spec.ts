@@ -5,7 +5,6 @@ import {
   __clearSpineClipCacheForTest,
   frameIndexAt,
   loadSpineClip,
-  msToNextSpineFrame,
   parseSpineClip
 } from "@/mirror/spineClip";
 import { applySceneDelta, createMirrorState, parseSceneDelta } from "@/mirror/sceneTree";
@@ -177,72 +176,6 @@ describe("spineClip — frameIndexAt", () => {
     );
     expect(frameIndexAt(single, 9999)).toBe(0);
   });
-});
-
-// M3 — THE HONEST SPINE DEADLINE. `msToNextSpineFrame` is the scheduler's twin of `frameIndexAt`: it must answer
-// exactly when that function's answer would change, on the same period and the same clamp, or the canvas stage
-// would wake for a frame that has not moved (or show one late). The clip client bakes at 15fps.
-describe("spineClip — msToNextSpineFrame", () => {
-  /** The REAL baked shape: 3 distinct frames @ 100ms plus the duplicate tail clamped to t=duration. */
-  const baked = parseSpineClip(
-    buildClipBlob(
-      [
-        { index: 0, offsetX: 0, offsetY: 0, width: 1, height: 1, durationMs: 100, png: [0] },
-        { index: 1, offsetX: 0, offsetY: 0, width: 1, height: 1, durationMs: 100, png: [1] },
-        { index: 2, offsetX: 0, offsetY: 0, width: 1, height: 1, durationMs: 100, png: [2] },
-        { index: 3, offsetX: 0, offsetY: 0, width: 1, height: 1, durationMs: 100, png: [3] } // duplicate tail
-      ],
-      4,
-      4
-    )
-  );
-
-  it("answers the time to the next frame boundary while looping", () => {
-    expect(msToNextSpineFrame(baked, 0)).toBe(100);
-    expect(msToNextSpineFrame(baked, 40)).toBe(60);
-    expect(msToNextSpineFrame(baked, 100)).toBe(100);
-    expect(msToNextSpineFrame(baked, 199)).toBe(1);
-  });
-
-  it("uses the loop boundary as a frame deadline", () => {
-    // The last REACHABLE frame is f2 (200..300). Its next boundary is the wrap back to f0 at the period (300),
-    // never the endpoint sample.
-    expect(msToNextSpineFrame(baked, 200)).toBe(100);
-    expect(msToNextSpineFrame(baked, 250)).toBe(50);
-    expect(msToNextSpineFrame(baked, 300)).toBe(100); // 300 % 300 = 0 → back at f0
-    expect(msToNextSpineFrame(baked, 450)).toBe(50);
-    expect(msToNextSpineFrame(baked, -50)).toBe(50); // negative clock skew wraps positive, like frameIndexAt
-  });
-
-  it("agrees with frameIndexAt at every millisecond of a period — the property, not a sample", () => {
-    // THE INVARIANT: sleeping exactly this long must land on a DIFFERENT frame, and one millisecond less must not.
-    for (let t = 0; t < 300; t++) {
-      const ms = msToNextSpineFrame(baked, t);
-      expect(ms).toBeGreaterThan(0);
-      expect(frameIndexAt(baked, t + ms)).not.toBe(frameIndexAt(baked, t));
-      if (ms > 1) {
-        expect(frameIndexAt(baked, t + ms - 1)).toBe(frameIndexAt(baked, t));
-      }
-    }
-  });
-
-  it("answers Infinity for a CLAMPED one-shot that has run out — a landed attack stops asking", () => {
-    // The pre-M3 stage kept repainting at the display's rate for the rest of the screen because a one-shot is
-    // still "playing": it has more than one frame and is not paused. It just has no next frame.
-    expect(msToNextSpineFrame(baked, 0, false)).toBe(100);
-    expect(msToNextSpineFrame(baked, 250, false)).toBe(50); // still inside the clip
-    expect(msToNextSpineFrame(baked, 300, false)).toBe(Number.POSITIVE_INFINITY);
-    expect(msToNextSpineFrame(baked, 999999, false)).toBe(Number.POSITIVE_INFINITY);
-  });
-
-  it("answers Infinity for a STILL — the product default on every non-dev device", () => {
-    const single = parseSpineClip(
-      buildClipBlob([{ index: 0, offsetX: 0, offsetY: 0, width: 1, height: 1, durationMs: 66, png: [1] }], 2, 2)
-    );
-    expect(msToNextSpineFrame(single, 0)).toBe(Number.POSITIVE_INFINITY);
-    expect(msToNextSpineFrame(single, 9999, false)).toBe(Number.POSITIVE_INFINITY);
-  });
-
 });
 
 describe("spineClipRoute", () => {

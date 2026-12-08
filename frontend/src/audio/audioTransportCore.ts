@@ -38,7 +38,7 @@ import { AudioDiagBatcher } from "./audioDiagRing";
 /** One-shot flush deadline for a held lane batch (see LANE COALESCING). */
 export const LANE_COALESCE_DEADLINE_MS = 12;
 /** The exported installer's name, kept as a runtime string so the emitted worker chunk can be checked for it. */
-export const AUDIO_TRANSPORT_WORKER_ENTRY = "installAudioTransportWorker";
+const AUDIO_TRANSPORT_WORKER_ENTRY = "installAudioTransportWorker";
 
 import { createWorkerSocketCtor } from "@/tunnel/workerSockets";
 

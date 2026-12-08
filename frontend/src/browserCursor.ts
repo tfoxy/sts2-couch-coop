@@ -6,14 +6,14 @@ export const GAME_CURSOR_DEFAULT_URL = "/res/images/packed/common_ui/cursor_defa
 export const GAME_CURSOR_PRESSED_URL = "/res/images/packed/common_ui/cursor_tilted.png";
 // Hotspot (the click point) in the source PNG's own pixels. computeCursorCrop maps
 // it through the trim+downscale into the processed bitmap's pixels.
-export const GAME_CURSOR_HOTSPOT_X = 14;
-export const GAME_CURSOR_HOTSPOT_Y = 5;
+const GAME_CURSOR_HOTSPOT_X = 14;
+const GAME_CURSOR_HOTSPOT_Y = 5;
 // Cap so the native `cursor: url(...)` bitmap stays within the size every browser
 // renders at viewport edges without clipping. 32 is the universally safe maximum.
 export const GAME_CURSOR_MAX_SIZE = 32;
 // Alpha strictly greater than this counts as opaque. 0 keeps the antialiased fringe
 // of the cursor outline (a higher threshold would clip the visible edge).
-export const GAME_CURSOR_ALPHA_THRESHOLD = 0;
+const GAME_CURSOR_ALPHA_THRESHOLD = 0;
 
 // The full `.game-cursor *` selector list, mirrored from the old styles.css rules so
 // the injected cursor still overrides any component-level `cursor` declaration. It is

@@ -185,51 +185,6 @@ export function frameIndexAt(
   return lo;
 }
 
-// MS UNTIL `frameIndexAt` WOULD ANSWER A DIFFERENT FRAME, or `Infinity` when it never will again. Pure, and the
-// exact twin of the function above — same period and clamp — because a scheduler that slept
-// on a different clock from the one the painter reads would show a frame late (or wake for one that has not moved).
-//
-// The next clip frame gives the canvas stage a deadline. The stage used to
-// ask only "is anything playing?" and then repaint at the display's rate, so a 15 fps bake was sampled at 60 Hz —
-// three wakeups in four painting the same pixels. Two cases answer Infinity, and both are the point:
-//
-//   * A STILL (frames.length <= 1). It has no next frame at any time, which is the product default for every
-//     non-dev device — `overlay`'s playing set already excludes them, and this agrees rather than relying on that.
-//   * A CLAMPED ONE-SHOT that has run out (`loop === false`, past the last frame). An attack that has landed holds
-//     its final pose forever; asking for frames it will never show is what kept the stage awake after every swing.
-export function msToNextSpineFrame(
-  clip: { frames: SpineClipFrame[]; totalDurationMs: number },
-  timeMs: number,
-  loop = true
-): number {
-  const frames = clip.frames;
-  if (frames.length <= 1) {
-    return Number.POSITIVE_INFINITY;
-  }
-  const lastStartMs = frames[frames.length - 1].startMs;
-  const index = frameIndexAt(clip, timeMs, loop);
-  if (loop) {
-    // The wrap back to frame 0 is a frame boundary, so the final reachable frame's deadline is the period itself.
-    const period = lastStartMs > 0 ? lastStartMs : clip.totalDurationMs > 0 ? clip.totalDurationMs : lastStartMs + 1;
-    let t = timeMs % period;
-    if (t < 0) {
-      t += period;
-    }
-    const nextStart = index + 1 < frames.length ? frames[index + 1].startMs : period;
-    const boundary = nextStart < period ? nextStart : period;
-    return boundary - t;
-  }
-  // CLAMPED: `frameIndexAt` pins `t` into [0, total) and stays on the last frame from there on.
-  if (index >= frames.length - 1) {
-    return Number.POSITIVE_INFINITY;
-  }
-  const total = clip.totalDurationMs > 0 ? clip.totalDurationMs : lastStartMs + 1;
-  if (timeMs >= total - 1) {
-    return Number.POSITIVE_INFINITY; // the clamp has taken over; the index cannot move again
-  }
-  return frames[index + 1].startMs - Math.max(0, timeMs);
-}
-
 // ---- Browser-side load + decode + cache --------------------------------------------------------------------
 
 // Sniff a frame's image MIME from its magic bytes so the Blob carries the correct type regardless of the

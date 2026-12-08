@@ -23,7 +23,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { formatHandPoseReport, type HandPoseSample } from "@/mirror/handPoseProbe";
+import { formatHandPoseReport } from "./handProbeFormat";
+import { type HandPoseSample } from "@/mirror/handPoseProbe";
 import { HAND_RAISE_PX, HAND_RAISE_RAMP_END_Y, HAND_RAISE_RAMP_START_Y } from "@/mirror/raise/constants";
 import { handRaiseDy } from "@/mirror/raise/handRaisePlan";
 import { applySceneDelta, parseSceneDelta } from "@/mirror/sceneTree";

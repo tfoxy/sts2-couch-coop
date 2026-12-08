@@ -7,7 +7,6 @@ import IosInstallOverlay from "@/join/IosInstallOverlay.vue";
 import { __resetComposerForTest, createBrowserI18n, messages } from "@/i18n";
 import {
   BROWSER_ADVISORY_DISMISSED_STORAGE_KEY,
-  BROWSER_ADVISORY_MESSAGE,
   GAMEPAD_ADVISORY_DISMISSED_STORAGE_KEY,
   IOS_INSTALL_DISMISSED_STORAGE_KEY,
   type BrowserAdvisoryEnv,
@@ -345,7 +344,9 @@ describe("BrowserAdvisory", () => {
   }
 
   it("shows the recommendation on Samsung Internet only", () => {
-    expect(mountAdvisory({ userAgent: SAMSUNG_UA }).wrapper.text()).toContain(BROWSER_ADVISORY_MESSAGE);
+    expect(mountAdvisory({ userAgent: SAMSUNG_UA }).wrapper.text()).toContain(
+      "Some text may not render correctly in this browser — Chrome or Firefox is recommended."
+    );
     expect(
       mountAdvisory({ userAgent: ANDROID_UA }).wrapper.find('[data-testid="browser-advisory"]').exists()
     ).toBe(false);

@@ -41,12 +41,12 @@ import { designAabbOf } from "@/mirror/viewScaleLayout";
 //   * `ScrollContainer` under an `NCardGrid` (`card_grid.tscn`) — the deck / draw / discard / exhaust grids.
 // Identified by (own name, parent node type): no scene-file suffix is available for either, because both are plain
 // in-scene Controls that stream with no `sceneFilePath` of their own.
-export const EAGER_MAP_CONTAINER = "TheMap";
-export const EAGER_MAP_SCREEN_TYPE = "NMapScreen";
-export const EAGER_GRID_CONTAINER = "ScrollContainer";
-export const EAGER_GRID_TYPE = "NCardGrid";
-export const EAGER_SCROLLBAR_NAME = "Scrollbar";
-export const EAGER_SCROLLBAR_HANDLE = "Handle";
+const EAGER_MAP_CONTAINER = "TheMap";
+const EAGER_MAP_SCREEN_TYPE = "NMapScreen";
+const EAGER_GRID_CONTAINER = "ScrollContainer";
+const EAGER_GRID_TYPE = "NCardGrid";
+const EAGER_SCROLLBAR_NAME = "Scrollbar";
+const EAGER_SCROLLBAR_HANDLE = "Handle";
 const EAGER_GRID_HOLDER_TYPE = "NGridCardHolder";
 
 /** A single card row's pitch, for the degenerate one-materialized-row frame where the wire gives nothing to

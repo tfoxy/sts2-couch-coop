@@ -86,7 +86,7 @@ export interface AdaptiveConfig {
   cooldownMs: number;
 }
 
-export const DEFAULT_ADAPTIVE_CONFIG: AdaptiveConfig = {
+const DEFAULT_ADAPTIVE_CONFIG: AdaptiveConfig = {
   windowMs: 2000,
   settleMs: 1500,
   quietMs: 1000,

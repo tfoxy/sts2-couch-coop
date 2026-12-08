@@ -26,7 +26,7 @@ export interface ClipTranslation {
 }
 
 /** Linear-part tolerance under which a delta counts as a pure translation (shared by every clip-moving caller). */
-export const PURE_TRANSLATION_EPSILON = 1e-9;
+const PURE_TRANSLATION_EPSILON = 1e-9;
 export function isPureTranslation(delta: ArrayLike<number>): boolean {
   return Math.abs(delta[0] - 1) < PURE_TRANSLATION_EPSILON && Math.abs(delta[1]) < PURE_TRANSLATION_EPSILON &&
     Math.abs(delta[2]) < PURE_TRANSLATION_EPSILON && Math.abs(delta[3] - 1) < PURE_TRANSLATION_EPSILON;

@@ -150,12 +150,12 @@ const TOUCH_SLOP_PX = 8;
 /** A lone finger held still on a HAND card this long becomes a peek (the old mirror's PEEK_MS). */
 export const PEEK_MS = 100;
 /** CSS px either finger travels before a two-finger drift scrolls (GSW's default scroll slop). */
-export const TWO_FINGER_SCROLL_PX = 16;
+const TWO_FINGER_SCROLL_PX = 16;
 /**
  * Vertical two-finger centroid travel (presentation px, which are the seat's host px) per wheel tick — the old
  * mirror's WHEEL_STEP_DESIGN. Deliberately chunky: clicks are never coalesced, so a per-pixel tick would flood the wire.
  */
-export const TWO_FINGER_WHEEL_STEP_PX = 56;
+const TWO_FINGER_WHEEL_STEP_PX = 56;
 
 type CouchButton = NonNullable<MirrorInputMessage["button"]>;
 

@@ -4,25 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PortraitNagOverlay from "@/components/PortraitNagOverlay.vue";
 import { __resetComposerForTest, createBrowserI18n } from "@/i18n";
 import {
-  PORTRAIT_NAG_ANDROID_HINT,
   PORTRAIT_NAG_DELAY_MS,
-  PORTRAIT_NAG_GENERIC_HINT,
   PORTRAIT_NAG_HINT_DELAY_MS,
-  PORTRAIT_NAG_IOS_HINT,
   portraitNagState,
-  portraitRotationHint,
   type MediaQuerySeam
 } from "@/composables/usePortraitNag";
 
 // WS3 — inferring "your phone is rotation-locked" from time spent portrait, because no API reports it.
 
-const IPHONE_UA =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
 const ANDROID_UA =
   "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
-const DESKTOP_UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-
 const AFTER_NAG = PORTRAIT_NAG_DELAY_MS;
 const AFTER_HINT = PORTRAIT_NAG_DELAY_MS + PORTRAIT_NAG_HINT_DELAY_MS;
 
@@ -61,15 +52,6 @@ describe("portraitNagState", () => {
     expect(portraitNagState(base({ dismissed: true })).visible).toBe(false);
     // The one that matters most: with a granted landscape lock, portrait is not a state the player is stuck in.
     expect(portraitNagState(base({ suppressed: true })).visible).toBe(false);
-  });
-});
-
-describe("portraitRotationHint", () => {
-  it("names the right gesture per platform, and stays generic when it cannot tell", () => {
-    expect(portraitRotationHint(IPHONE_UA)).toBe(PORTRAIT_NAG_IOS_HINT);
-    expect(portraitRotationHint(ANDROID_UA)).toBe(PORTRAIT_NAG_ANDROID_HINT);
-    expect(portraitRotationHint(DESKTOP_UA)).toBe(PORTRAIT_NAG_GENERIC_HINT);
-    expect(portraitRotationHint(null)).toBe(PORTRAIT_NAG_GENERIC_HINT);
   });
 });
 
@@ -128,7 +110,7 @@ describe("PortraitNagOverlay", () => {
 
     vi.advanceTimersByTime(PORTRAIT_NAG_HINT_DELAY_MS);
     await wrapper.vm.$nextTick();
-    expect(wrapper.get('[data-testid="portrait-nag-hint"]').text()).toBe(PORTRAIT_NAG_ANDROID_HINT);
+    expect(wrapper.get('[data-testid="portrait-nag-hint"]').text()).toBe("Auto-rotate is off — turn it on in Quick Settings.");
     wrapper.unmount();
   });
 

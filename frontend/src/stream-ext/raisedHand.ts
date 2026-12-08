@@ -109,7 +109,7 @@ export interface RaisePlan {
 }
 
 /** No holders and no creature HUD — nothing this module owns is on screen. */
-export const EMPTY_RAISE_PLAN: RaisePlan = Object.freeze({
+const EMPTY_RAISE_PLAN: RaisePlan = Object.freeze({
   offsets: Object.freeze([]) as readonly RaiseOffset[],
   liftPx: 0,
   holderCount: 0,

@@ -29,11 +29,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { landingDrift, crossStageDrift, formatHandPoseReport, type HandPoseReport } from "@/mirror/handPoseProbe";
+import { formatHandPoseReport, formatLandingLog } from "./handProbeFormat";
+import { landingDrift, crossStageDrift, type HandPoseReport } from "@/mirror/handPoseProbe";
 import {
   classifyLanding,
   endpointFieldResidual,
-  formatLandingLog,
   scoredLandings,
   worstLanding,
   type LandingLogReport

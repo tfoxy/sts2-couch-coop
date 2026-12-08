@@ -35,7 +35,7 @@ export interface BootManifest {
 export const SUPPORTED_BOOT_PROTOCOL = 1;
 
 /** Long enough to cross a slow LAN, short enough that probing four dead candidates is not a minute. */
-export const HOST_PROBE_TIMEOUT_MS = 4000;
+const HOST_PROBE_TIMEOUT_MS = 4000;
 
 /**
  * Validate a `/app-boot.json` body.

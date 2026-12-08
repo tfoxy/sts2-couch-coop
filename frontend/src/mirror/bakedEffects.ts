@@ -243,8 +243,3 @@ export function bakedStillCoversNode(node: MirrorNode): boolean {
   const entry = bakedStillEntryFor(node);
   return entry !== null && stillsCover(entry.family);
 }
-
-/** True when this node paints a baked still INSTEAD of a boxless effect surface (the glow emitters). */
-export function bakedStillNeedsOwnLayer(still: BakedStill): boolean {
-  return still.box !== "localRect";
-}

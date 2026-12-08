@@ -8,7 +8,6 @@ import {
   bakedStillCoversNode,
   bakedStillFor,
   bakedStillForRust,
-  bakedStillNeedsOwnLayer,
   CARD_RIPPLE_SHOWN_WIDTH
 } from "@/mirror/bakedEffects";
 import { mirrorSettings, EFFECT_MODES, type EffectMode } from "@/mirror/mirrorSettings";
@@ -230,14 +229,6 @@ describe("bakedStillCoversNode", () => {
       expect(bakedStillCoversNode(rippleNode(0))).toBe(false);
       expect(bakedStillCoversNode(rippleNode(null))).toBe(false);
     }
-  });
-});
-
-describe("bakedStillNeedsOwnLayer", () => {
-  it("separates the two mount paths", () => {
-    // The ripple is a background on the node's own element; a boxless emitter needs a positioned <img>.
-    expect(bakedStillNeedsOwnLayer(bakedStillFor(rippleNode(CARD_RIPPLE_SHOWN_WIDTH))!)).toBe(false);
-    expect(bakedStillNeedsOwnLayer(bakedStillFor(glowNode(RARE_GLOW))!)).toBe(true);
   });
 });
 

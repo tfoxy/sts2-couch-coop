@@ -14,7 +14,7 @@
 export const HOVER_TIP_SCALE = 1.2; // k — the enlargement factor (must match native)
 export const HOVER_TIP_EDGE_THRESHOLD = 48; // bottom "edge-hug" band, design px (must match native)
 export const HOVER_TIP_DESIGN_HEIGHT = 1080; // design viewport height (must match native)
-export const HOVER_TIP_SIDE_GAP = 12; // non-overlap gap enforced between a scaled tip and its owner (must match native)
+const HOVER_TIP_SIDE_GAP = 12; // non-overlap gap enforced between a scaled tip and its owner (must match native)
 
 // The semantic thing a HoverTip points at (its anchor owner), driving which side the 1.2× enlargement grows toward
 // (#17/#18). Twin of native HoverTipScaleMath.TipOwnerKind. "none" (the default) grows RIGHT unless that overflows

@@ -26,7 +26,7 @@
 export const MAP_POINT_SCENE_FILE_SUFFIX = "map_point.tscn";
 
 // The semantic action id sent to the host. Kebab-case, matching the host's SemanticActionKind matcher.
-export const SELECT_MAP_NODE_ACTION_ID = "select-map-node";
+const SELECT_MAP_NODE_ACTION_ID = "select-map-node";
 
 // WHERE THE ELEMENT LOOKUP LIVES. "Which map point did you draw at this pixel" is a question about the
 // rendered frame, so it is the RENDERER's to answer — `mirrorRenderer.mapNodeAt`, whose DOM backend is the exact

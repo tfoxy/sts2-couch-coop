@@ -21,7 +21,7 @@ export type TextPivot = "left" | "center" | "right";
 // Item metadata has no label alignment. These edge anchors come from recorded mirror label
 // alignment; unlisted labels use the centre. Rigid card-description/type transforms already
 // use the centre in the old table, regardless of the text's alignment.
-export const STREAM_TEXT_PIVOT: Readonly<Record<string, TextPivot>> = {
+const STREAM_TEXT_PIVOT: Readonly<Record<string, TextPivot>> = {
   "hovertip-description": "left",
   "topbar-hp": "left",
   "topbar-gold": "left",

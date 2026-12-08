@@ -7,7 +7,6 @@ import {
   createGlyphFloorCensus,
   createPaintScratch,
   emitTextGlyphs,
-  translateTextGlyphBlock,
   type GlyphFloorProbe,
   type OverlayRecord,
   type PaintSink,
@@ -440,18 +439,6 @@ describe("buildDrawList with the glyph path", () => {
     });
     expect(pending).toEqual(["label", "label-2"]);
     expect(built.textQuadIds.size).toBe(0);
-  });
-});
-
-describe("rich glyph fragment placement", () => {
-  it("translates shadow, outline and fill together without erasing the shadow offset", () => {
-    const shaped = block([
-      [3, 7, 0, 1, 0, 0, 0, 1],
-      [0, 0, 0, 1, 1, 1, 1, 1],
-      [0, 0, 0, 1, 1, 1, 1, 1]
-    ]);
-    translateTextGlyphBlock(shaped, 20, 40);
-    expect([...shaped.origins]).toEqual([23, 47, 20, 40, 20, 40]);
   });
 });
 

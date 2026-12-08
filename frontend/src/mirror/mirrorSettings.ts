@@ -936,13 +936,6 @@ function urlOffFlag(params: URLSearchParams, key: string): boolean | null {
   return params.get(key) !== "off";
 }
 
-// The twin of `urlOffFlag` for a setting whose default is not a fixed `true`: `?key=off` disables, anything else
-// (`?key`, `?key=on`, `?key=1`) enables. Same tri-state contract — null when the param is absent, so a URL that
-// says nothing still can't overwrite a saved choice.
-function urlOnOffFlag(params: URLSearchParams, key: string): boolean | null {
-  return urlOffFlag(params, key);
-}
-
 export interface CreateMirrorSettingsOptions {
   /** Injectable web-storage seam. Omit for localStorage; pass `null` for a store that reads/writes nothing. */
   storage?: MirrorSettingsStorage | null;
@@ -1015,9 +1008,9 @@ export function createMirrorSettings(
     streamClientDecor: saved.streamClientDecor ?? true,
     streamClientTweens: saved.streamClientTweens ?? true,
     streamReceiverWorker: params.get("receiverWorker") === "0" ? false
-      : urlOnOffFlag(params, "receiverWorker") ?? saved.streamReceiverWorker ?? false,
+      : urlOffFlag(params, "receiverWorker") ?? saved.streamReceiverWorker ?? false,
     streamLowLatencyCanvas: params.get("lowLatencyCanvas") === "0" ? false
-      : urlOnOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas ?? false,
+      : urlOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas ?? false,
     streamDecorFrozen: false,
     streamIntentsFrozen: false,
     effectModePinned: false,
@@ -1029,7 +1022,7 @@ export function createMirrorSettings(
     confirmTap: urlOffFlag(params, "confirmTap") ?? saved.confirmTap ?? true,
     // READABLE-HAND MODE. Query wins for the session, then the viewer's saved choice, then the product default:
     // off everywhere until the viewer deliberately enables it.
-    raiseHandCards: urlOnOffFlag(params, "raiseHand") ?? saved.raiseHandCards ?? false,
+    raiseHandCards: urlOffFlag(params, "raiseHand") ?? saved.raiseHandCards ?? false,
     // READABILITY SCALING (see the field): ON everywhere by default — the enlargements are what make the mirror
     // playable on a phone, and a desktop viewer comparing against the game turns them off deliberately.
     uiScaling: urlOffFlag(params, "uiScale") ?? saved.uiScaling ?? true,
@@ -1044,7 +1037,7 @@ export function createMirrorSettings(
     // build that still shows the switch. In an excluded build the saved value is dropped rather than layered, so
     // a `true` left behind by a previous build cannot arm a recorder the viewer has no way to see or stop. Note
     // the order: the URL param is read either way, which is what keeps the support escape hatch working there.
-    reproRecorder: urlOnOffFlag(params, "repro") ?? (reproUiEnabled ? (saved.reproRecorder ?? false) : false),
+    reproRecorder: urlOffFlag(params, "repro") ?? (reproUiEnabled ? (saved.reproRecorder ?? false) : false),
     // `?latency` is a harness switch that only ever turns the overlay ON, so it can't be a tri-state flag; a saved
     // choice decides when the param is absent.
     latencyOverlay: params.has("latency") || (saved.latencyOverlay ?? false),

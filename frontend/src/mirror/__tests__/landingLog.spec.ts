@@ -9,13 +9,13 @@
 
 import { describe, expect, it } from "vitest";
 
+import { formatLandingLog } from "./handProbeFormat";
 import type { Affine } from "@/mirror/affine";
 import {
   LANDING_SETTLE_TIMEOUT_MS,
   classifyLanding,
   createLandingLog,
   endpointFieldResidual,
-  formatLandingLog,
   scoredLandings,
   worstLanding,
   type LandingArm,

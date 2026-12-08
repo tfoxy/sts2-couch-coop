@@ -89,11 +89,11 @@ export interface ViewScaleInputStamp {
 
 // Lockstep with NearMiss.StageBandFraction / pointerMap's 0.95 backdrop-demote threshold: a rect covering at least
 // this fraction of the design width is a full-stage bar/backdrop, never a per-widget neighbour.
-export const VIEW_SCALE_STAGE_BAND_FRACTION = 0.95;
+const VIEW_SCALE_STAGE_BAND_FRACTION = 0.95;
 
 // Enclosure comparison epsilon (design px) — a rect within this of enclosing the stamp's pre-scale box on every side
 // counts as enclosing (a backdrop measured a fraction of a px inside still encloses).
-export const VIEW_SCALE_ENCLOSURE_EPS = 0.5;
+const VIEW_SCALE_ENCLOSURE_EPS = 0.5;
 
 export function aabbContains(b: ViewScaleAabb, x: number, y: number): boolean {
   return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;

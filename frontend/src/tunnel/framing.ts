@@ -1,4 +1,4 @@
-export const TUNNEL_LABEL = "couch-tunnel/1";
+const TUNNEL_LABEL = "couch-tunnel/1";
 export const CHUNK_BYTES = 16384;
 export const FETCH_BODY_LIMIT = 1024 * 1024;
 export type OpenChannel = (label: typeof TUNNEL_LABEL) => Promise<RTCDataChannel>;

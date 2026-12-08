@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  isParticleNode,
   nodeParticleAttributes,
   shaderCoverageFrom,
   shaderFlipbookFrom,
@@ -196,10 +195,6 @@ describe("nodeParticleAttributes", () => {
     const a = nodeParticleAttributes(glowNode({ particleEmitting: true, particleRestartEpoch: 0 }))!.specsJson;
     const b = nodeParticleAttributes(glowNode({ particleEmitting: true, particleRestartEpoch: 1 }))!.specsJson;
     expect(a).not.toBe(b);
-  });
-
-  it("isParticleNode is true for a particle node, false otherwise", () => {
-    expect(isParticleNode(glowNode())).toBe(true);
   });
 });
 

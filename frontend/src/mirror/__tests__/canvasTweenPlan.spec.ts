@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  easedProgress,
   isSelfModulateProperty,
   planTweenHints,
   HIDE_LATCH_ALPHA_EPS,
@@ -177,38 +176,5 @@ describe("canvas tween plan: what is dropped", () => {
     expect(out[0].ease).toBe("Out");
     expect(out[1].startOpacity).toBe(0);
     expect(out[1].durationMs).toBe(50);
-  });
-});
-
-describe("canvas tween plan: eased progress", () => {
-  it("samples Godot's own equations, and pins the endpoints exactly", () => {
-    const [ch] = plan(
-      wireHint({ property: "modulate:a", endOpacity: 1, trans: "Cubic", ease: "Out" }),
-      facts()
-    );
-    expect(easedProgress(ch, 0)).toBe(0);
-    expect(easedProgress(ch, 100)).toBeCloseTo(0.875, 12); // (t−1)³ + 1 at t = 0.5
-    expect(easedProgress(ch, 200)).toBe(1);
-    expect(easedProgress(ch, 5000)).toBe(1); // clamped, never extrapolated
-  });
-
-  it("defaults an absent trans to LINEAR, matching Godot's own Tween default", () => {
-    const [ch] = plan(
-      wireHint({ property: "modulate:a", endOpacity: 1, trans: null, ease: null }),
-      facts()
-    );
-    expect(easedProgress(ch, 50)).toBeCloseTo(0.25, 12);
-    expect(easedProgress(ch, 150)).toBeCloseTo(0.75, 12);
-  });
-
-  it("reaches exactly 1 for Expo/In, which the raw equation would leave at 0.999", () => {
-    // `PropertyTweener::step` assigns `final_val` outright once the elapsed time reaches the duration; it never
-    // evaluates the equation there. A replay that stopped at 0.999 would leave every Expo tween short.
-    const [ch] = plan(
-      wireHint({ property: "modulate:a", endOpacity: 1, trans: "Expo", ease: "In" }),
-      facts()
-    );
-    expect(easedProgress(ch, 199.9999)).toBeLessThan(1);
-    expect(easedProgress(ch, 200)).toBe(1);
   });
 });

@@ -96,7 +96,7 @@ export interface HandPoseReport {
 }
 
 /** The window name both backends install. A harness reads THIS and never touches a renderer. */
-export const HAND_POSE_PROBE_GLOBAL = "__mirrorHandPoses";
+const HAND_POSE_PROBE_GLOBAL = "__mirrorHandPoses";
 
 /**
  * THE LANDING VERDICT, in one place.
@@ -140,32 +140,6 @@ export function crossStageDrift(a: HandPoseSample, b: HandPoseSample): { dx: num
   const dx = a.mDrawn[4] - b.mDrawn[4];
   const dy = a.mDrawn[5] - b.mDrawn[5];
   return { dx, dy, distPx: Math.hypot(dx, dy) };
-}
-
-/** Sort a report's holders by drawn x, so two arms' rows line up regardless of node id or walk order. */
-export function byDrawnX(holders: readonly HandPoseSample[]): HandPoseSample[] {
-  return [...holders].sort((a, b) => a.mDrawn[4] - b.mDrawn[4]);
-}
-
-/** A one-line row per holder, for a harness log or a failure message. */
-export function formatHandPoseReport(report: HandPoseReport): string {
-  const rows = byDrawnX(report.holders).map((h) => {
-    const d = landingDrift(h, report.spreadFactor);
-    return [
-      `${h.name}`,
-      `game=(${h.mGame[4].toFixed(1)},${h.mGame[5].toFixed(1)})`,
-      `drawn=(${h.mDrawn[4].toFixed(1)},${h.mDrawn[5].toFixed(1)})`,
-      `spreadDx=${h.spreadDx.toFixed(1)}`,
-      `mode=${h.fieldMode}`,
-      `raiseDy=${h.raiseDy}`,
-      h.channelLive ? "LIVE" : "settled",
-      h.inFan ? "" : "OUT-OF-FAN",
-      `drift=(${d.dx.toFixed(2)},${d.dy.toFixed(2)})`
-    ]
-      .filter(Boolean)
-      .join(" ");
-  });
-  return `[${report.stage}] F=${report.spreadFactor.toFixed(4)} t=${report.atMs.toFixed(0)}\n  ${rows.join("\n  ")}`;
 }
 
 /**

@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   canChooseAssignment,
   computeMirrorJoinMode,
-  connectionCountLabel,
   hasNameParam,
   isIosSafari,
   isMultiplayerMirrorMode,
@@ -352,8 +351,6 @@ describe("roster row presentation", () => {
     expect(shouldShowConnectionCount(1)).toBe(false);
     expect(shouldShowConnectionCount(2)).toBe(true);
     expect(shouldShowConnectionCount(7)).toBe(true);
-    expect(connectionCountLabel(2)).toBe("2 controllers");
-    expect(connectionCountLabel(1)).toBe("1 controller");
   });
 });
 

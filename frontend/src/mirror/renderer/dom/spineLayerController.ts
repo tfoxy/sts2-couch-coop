@@ -606,7 +606,7 @@ export function createSpineLayerController(ports: SpineLayerControllerPorts): Sp
         // never retry there. Bounded via record.spineRetried.
         // A host-degraded clip is a deliberate single frame served because the machine is
         // oversubscribed. Escalating it would re-ask for the expensive bake, per spine node, exactly when the host
-        // just declined the work — a request storm at the worst moment. C# twin: SpineClipEscalation.
+        // just declined the work — a request storm at the worst moment.
         if (!record.spineRetried && clip.frames.length === 1 && !isSpineStillMode() && !clip.degraded) {
           record.spineRetried = true;
           dropSpineClipCacheEntry(url);

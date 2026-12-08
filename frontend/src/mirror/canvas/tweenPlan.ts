@@ -12,8 +12,6 @@
 // X claims (`spreadDxAtGlobal`). Those are geometry the walk owns; this module takes the already-GLOBAL 6-tuple.
 // See `TweenTargetFacts`.
 
-import { godotEaseSample } from "@godot-scene-web/effects/easing";
-
 import type { MirrorTweenHint } from "@/mirror/sceneTree";
 
 /**
@@ -191,15 +189,4 @@ export function planTweenHints(
     planTweenHint(hint, facts(hint), out);
   }
   return out;
-}
-
-/**
- * The eased progress of a hint at `elapsedMs`, in [0, 1]. Thin, but it is THE place the mirror's replay meets
- * Godot's own equations, so it is named rather than inlined: `godotEaseSample` reproduces
- * `scene/animation/easing_equations.h` exactly, including returning 1 at t >= 1 (which is `PropertyTweener::step`
- * assigning `final_val` outright, not a rounding convenience).
- */
-export function easedProgress(hint: TweenLoopHint, elapsedMs: number): number {
-  const raw = hint.durationMs > 0 ? elapsedMs / hint.durationMs : 1;
-  return godotEaseSample(hint.ease ?? undefined, hint.trans ?? undefined, raw);
 }

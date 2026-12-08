@@ -105,7 +105,7 @@ export type { OpacityChannel, TweenChannel, TweenLoopHint } from "@/mirror/canva
 /** How long the latch clamps a settled-to-zero node's opacity while the producer's pre-hide drain passes. */
 export const HIDE_LATCH_GRACE_MS = 400;
 /** Tolerance on "the incoming alpha IS the pre-fade resting one" — the signature match that identifies the flash. */
-export const HIDE_LATCH_RESTING_EPS = 0.02;
+const HIDE_LATCH_RESTING_EPS = 0.02;
 /**
  * The held-restore self-heal window. A latch that has been clamping a RESTING-valued write for this long with no
  * hide catching up was never a flash: it is a genuine, hint-less re-show (the rest-site refocus / first click),

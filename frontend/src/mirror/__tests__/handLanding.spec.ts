@@ -30,13 +30,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatHandPoseReport, formatLandingLog } from "./handProbeFormat";
 import { HAND_RAISE_RAMP_END_Y } from "@/mirror/mirrorRenderer";
-import { landingDrift, crossStageDrift, formatHandPoseReport, type HandPoseReport } from "@/mirror/handPoseProbe";
+import { landingDrift, crossStageDrift, type HandPoseReport } from "@/mirror/handPoseProbe";
 import type { SpreadAuditReport } from "@/mirror/canvas/spreadAudit";
 import {
   classifyLanding,
   endpointFieldResidual,
-  formatLandingLog,
   scoredLandings,
   worstLanding,
   type LandingLogReport

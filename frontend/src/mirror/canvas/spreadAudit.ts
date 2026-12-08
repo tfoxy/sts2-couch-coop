@@ -32,10 +32,10 @@ import type { MirrorNode } from "@/mirror/sceneTree";
 import { fieldDxAtGlobal, type SpreadAffine, type SpreadBox } from "@/mirror/spreadLayout";
 
 /** Sub-hundredth-px differences are float noise in an affine compose, not a misplaced claim. */
-export const SPREAD_AUDIT_EPS_PX = 0.01;
+const SPREAD_AUDIT_EPS_PX = 0.01;
 
 /** How many rows a report keeps. The WORST ones, not the first ones — see {@link auditSpreadClaim}. */
-export const SPREAD_AUDIT_CAPACITY = 64;
+const SPREAD_AUDIT_CAPACITY = 64;
 
 export type SpreadAuditReason = "drawn-pose" | "local-anim";
 
@@ -147,7 +147,7 @@ export function spreadAuditReport(audit: SpreadAudit): SpreadAuditReport {
 }
 
 /** Where a console (and the live harness) finds the last build's report. Present only with `?spreadAudit=1`. */
-export const SPREAD_AUDIT_GLOBAL = "__mirrorSpreadAudit";
+const SPREAD_AUDIT_GLOBAL = "__mirrorSpreadAudit";
 const SPREAD_AUDIT_OWNER = "__mirrorSpreadAuditOwner";
 
 /**
