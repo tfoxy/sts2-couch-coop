@@ -15,7 +15,8 @@ import type {
 
 /** What a spec may watch the stage submit. */
 export interface StageSubmissionObserver {
-  admit?(list: DrawList<string>): void;
+  /** `plan` is the retained composition's primitive/group plan the stage admitted with the list. */
+  admit?(list: DrawList<string>, plan?: unknown): void;
   patch?(patch: ClipTranslatingScenePatch): void;
   /** Every `executor.resize(...)` call, with the stage's arguments as given. */
   resize?(width: number, height: number, resolution?: number, designWidth?: number, designHeight?: number): void;
@@ -61,7 +62,7 @@ function syncExecutor(observer: StageSubmissionObserver): PromiseLike<MirrorDraw
       observer.resize?.(width, height, resolution, designWidth, designHeight),
     prefetch() {}, bindPixelTexture() {}, textureSize: () => null, textureFailureDetails: () => [],
     dispose() {}, render: () => present().presented, presentScene: present,
-    admitScene: (list: DrawList<string>) => { observer.admit?.(list); return present(); },
+    admitScene: (list: DrawList<string>, _texts: unknown, plan: unknown) => { observer.admit?.(list, plan); return present(); },
     patchScene: (patch: ClipTranslatingScenePatch) => { observer.patch?.(patch); return present(); }
   } as unknown as MirrorDrawExecutor;
   return {
@@ -72,30 +73,47 @@ function syncExecutor(observer: StageSubmissionObserver): PromiseLike<MirrorDraw
   } as unknown as PromiseLike<MirrorDrawExecutor>;
 }
 
+type PlanPrimitive = { id: string; index: number; parentId?: string };
+type PlanGroup = { id: string; transform: readonly number[] };
+const mul = (a: readonly number[], b: readonly number[]) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
+  a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+
 /**
- * The drawn matrix of the one quad filled with this colour in the last admitted list — a node's own placement when a
- * fixture gives each node a distinct fill. Throws if a retained patch has moved anything since (an alpha- or
- * source-only patch moves nothing), so a spec can never read a pose the stage has already replaced.
+ * The drawn matrix of the one quad filled with this colour — a node's own placement when a fixture gives each node a
+ * distinct fill. It reads the last admitted list with every retained patch since applied (primitive transforms and
+ * group transforms), so it reports what the stage presents now, whether that frame was a build or a patch. The quad
+ * is identified by its admitted fill; an alpha patch does not change which quad it is.
  */
 export function createDrawnQuadReader(): { observer: StageSubmissionObserver; quadMatrix(r: number, g: number, b: number): number[] } {
   let last: DrawList<string> | null = null;
-  let patchedSinceAdmit = false;
+  const primitives = new Map<number, PlanPrimitive>();
+  const groups = new Map<string, readonly number[]>();
+  const transforms = new Map<string, readonly number[]>();
   const view = createQuadView();
   return {
     observer: {
-      admit(list) { last = list; patchedSinceAdmit = false; },
+      admit(list, plan) {
+        last = list;
+        primitives.clear(); groups.clear(); transforms.clear();
+        const admitted = plan as { primitives?: PlanPrimitive[]; groups?: PlanGroup[] } | undefined;
+        for (const primitive of admitted?.primitives ?? []) primitives.set(primitive.index, primitive);
+        for (const group of admitted?.groups ?? []) groups.set(group.id, group.transform);
+      },
       patch(patch) {
-        if ((patch.groups?.length ?? 0) > 0 || (patch.clips?.length ?? 0) > 0 || (patch.texts?.length ?? 0) > 0 ||
-          patch.primitives?.some((primitive) => primitive.transform)) patchedSinceAdmit = true;
+        for (const primitive of patch.primitives ?? []) if (primitive.transform) transforms.set(primitive.id, primitive.transform);
+        for (const group of patch.groups ?? []) if (group.transform) groups.set(group.id, group.transform);
       }
     },
     quadMatrix(r, g, b) {
       if (!last) throw new Error("the stage admitted no scene");
-      if (patchedSinceAdmit) throw new Error("a retained patch moved the scene after the last admission");
       for (let index = 0; index < last.count; index++) {
         if (last.kindNameAt(index) !== "quad") continue;
         last.readQuad(index, view);
-        if (view.r === r && view.g === g && view.b === b) return Array.from(view.m);
+        if (view.r !== r || view.g !== g || view.b !== b) continue;
+        const primitive = primitives.get(index);
+        const local = (primitive && transforms.get(primitive.id)) ?? Array.from(view.m);
+        const group = primitive?.parentId !== undefined ? groups.get(primitive.parentId) : undefined;
+        return group ? mul(group, local) : [...local];
       }
       throw new Error(`no quad filled rgb(${r}, ${g}, ${b}) in the last admitted list`);
     }

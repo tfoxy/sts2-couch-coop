@@ -2,40 +2,9 @@ import { reactive, ref } from "vue";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
 
 export type ComparisonBackend = "dom" | "canvas" | "rust";
-export type ComparisonPixels = "direct" | "dirty" | "dirty-preserved" | "dirty-copy" | "layers" | "surfaces";
-
 export interface RendererComparisonConfig {
   backend: ComparisonBackend;
-  cpuIncremental: boolean;
-  gpuCommands: boolean;
-  textCache: "off" | "gpu";
-  pixels: ComparisonPixels;
-  structureReuse: boolean;
-  textPreparationReuse: boolean;
-  sourceFrameReuse: boolean;
-  animationReferenceReuse: boolean;
 }
-
-export type ComparisonPresetId = "dom" | "canvas" | "text" | "rust" | "full" | "cpu" | "gpu" | "dirty" | "layers" | "surfaces" | "preserved" | "copy" | "cpuPrep" | "sourceFrame" | "cpuBest";
-const canvasPreset = (changes: Partial<RendererComparisonConfig> = {}): RendererComparisonConfig => ({
-  backend: "canvas", cpuIncremental: true, gpuCommands: true, textCache: "off", pixels: "direct", structureReuse: false, textPreparationReuse: false, sourceFrameReuse: false, animationReferenceReuse: false, ...changes
-});
-export const RENDERER_COMPARISON_PRESETS: Record<ComparisonPresetId, RendererComparisonConfig> = {
-  dom: { backend: "dom", cpuIncremental: false, gpuCommands: false, textCache: "off", pixels: "direct", structureReuse: false, textPreparationReuse: false, sourceFrameReuse: false, animationReferenceReuse: false },
-  canvas: canvasPreset(), text: canvasPreset({ textCache: "gpu" }),
-  // Exploratory adapter over the same DrawList producer; intentionally has no independent CPU/pixel switches.
-  rust: { backend: "rust", cpuIncremental: false, gpuCommands: false, textCache: "off", pixels: "direct", structureReuse: false, textPreparationReuse: false, sourceFrameReuse: false, animationReferenceReuse: false },
-  full: canvasPreset({ cpuIncremental: false, gpuCommands: false }),
-  cpu: canvasPreset({ gpuCommands: false }), gpu: canvasPreset({ cpuIncremental: false }),
-  dirty: canvasPreset({ pixels: "dirty" }), layers: canvasPreset({ pixels: "layers" }),
-  surfaces: canvasPreset({ pixels: "surfaces" }),
-  preserved: canvasPreset({ textCache: "gpu", pixels: "dirty-preserved" }),
-  copy: canvasPreset({ textCache: "gpu", pixels: "dirty-copy" }),
-  cpuPrep: canvasPreset({ textCache: "gpu", structureReuse: true, textPreparationReuse: true }),
-  sourceFrame: canvasPreset({ textCache: "gpu", structureReuse: true, textPreparationReuse: true, sourceFrameReuse: true }),
-  // No prototype has passed CPU acceptance yet. Retain the verified starting configuration.
-  cpuBest: canvasPreset({ textCache: "gpu", structureReuse: true, textPreparationReuse: true, sourceFrameReuse: true })
-};
 
 export type RendererPhase = "initializing" | "active" | "failed";
 
@@ -46,10 +15,6 @@ export interface RendererRuntimeStatus {
   phase: RendererPhase;
   reason: string | null;
 }
-
-const DEFAULT_CONFIG: RendererComparisonConfig = {
-  backend: "dom", cpuIncremental: false, gpuCommands: false, textCache: "off", pixels: "direct", structureReuse: false, textPreparationReuse: false, sourceFrameReuse: false, animationReferenceReuse: false
-};
 
 export function comparisonEnabled(search = typeof window === "undefined" ? "" : window.location.search): boolean {
   return new URLSearchParams(search).get("rendererCompare") === "1";
@@ -72,19 +37,8 @@ export function rendererBackendForPageLoad(
 export function readRendererComparisonConfig(search = typeof window === "undefined" ? "" : window.location.search): RendererComparisonConfig {
   const params = new URLSearchParams(search);
   const backend = params.get("stage");
-  const pixels = params.get("cmpPixels");
   const config: RendererComparisonConfig = {
-    backend: backend === "canvas" || (backend === "rust" && comparisonEnabled(search)) ? backend : "dom",
-    cpuIncremental: comparisonEnabled(search) ? params.get("cmpCpu") !== "off" : true,
-    gpuCommands: comparisonEnabled(search) ? params.get("cmpGpu") !== "off" : true,
-    textCache: params.get("canvasTextCache") === "gpu" ? "gpu" : "off",
-    pixels: comparisonEnabled(search) && (pixels === "dirty" || pixels === "dirty-preserved" || pixels === "dirty-copy" || pixels === "layers" || pixels === "surfaces") ? pixels : "direct",
-    // `cmpIdle` named which idle cadence to use (authored vs. display-paced). Idle animation is always
-    // display-paced now, so a bench config or URL still passing `cmpIdle=display` is silently ignored.
-    structureReuse: comparisonEnabled(search) && params.get("cmpStructure") === "reuse",
-    textPreparationReuse: comparisonEnabled(search) && params.get("cmpTextCpu") === "reuse",
-    sourceFrameReuse: comparisonEnabled(search) && params.get("cmpSource") === "reuse",
-    animationReferenceReuse: comparisonEnabled(search) && params.get("cmpAnimation") === "reference"
+    backend: backend === "canvas" || (backend === "rust" && comparisonEnabled(search)) ? backend : "dom"
   };
   return normalizedComparisonConfig(config);
 }
@@ -129,13 +83,6 @@ export function applyViewerTextMethod(win = window): void {
   remountViewerRenderer();
 }
 
-let applyInPlace: ((next: RendererComparisonConfig) => boolean) | null = null;
-/** A renderer may retain its animation owner for changes to compatible CPU policy. */
-export function registerRendererComparisonApply(handler: (next: RendererComparisonConfig) => boolean): () => void {
-  applyInPlace = handler;
-  return () => { if (applyInPlace === handler) applyInPlace = null; };
-}
-
 /** Runtime evidence, separate from what the URL requested. Renderers publish actual admission here. */
 export const rendererRuntimeStatus = reactive<RendererRuntimeStatus>({
   requested: rendererComparisonConfig, actualBackend: null, actualConfig: null,
@@ -151,20 +98,11 @@ export function setRendererRuntimeStatus(next: Partial<RendererRuntimeStatus>): 
 }
 
 function sameConfig(a: RendererComparisonConfig | null, b: RendererComparisonConfig | null): boolean {
-  return a === b || (a !== null && b !== null && a.backend === b.backend &&
-    a.cpuIncremental === b.cpuIncremental && a.gpuCommands === b.gpuCommands &&
-    a.textCache === b.textCache && a.pixels === b.pixels &&
-    a.structureReuse === b.structureReuse && a.textPreparationReuse === b.textPreparationReuse &&
-    a.sourceFrameReuse === b.sourceFrameReuse && a.animationReferenceReuse === b.animationReferenceReuse);
+  return a === b || (a !== null && b !== null && a.backend === b.backend);
 }
 
 export function normalizedComparisonConfig(config: RendererComparisonConfig): RendererComparisonConfig {
-  if (config.backend === "rust") {
-    return { ...DEFAULT_CONFIG, backend: "rust" };
-  }
-  if (config.backend === "dom") return { ...DEFAULT_CONFIG };
-  return { ...config, sourceFrameReuse: config.cpuIncremental && config.sourceFrameReuse,
-    animationReferenceReuse: config.cpuIncremental && config.animationReferenceReuse };
+  return { backend: config.backend };
 }
 
 /** Only comparison-owned params are rewritten; seat identity and other viewer settings survive. */
@@ -173,21 +111,6 @@ export function comparisonUrl(href: string, config: RendererComparisonConfig): s
   const value = normalizedComparisonConfig(config);
   url.searchParams.set("rendererCompare", "1");
   url.searchParams.set("stage", value.backend);
-  url.searchParams.set("cmpCpu", value.cpuIncremental ? "on" : "off");
-  url.searchParams.set("cmpGpu", value.gpuCommands ? "on" : "off");
-  url.searchParams.set("cmpPixels", value.pixels);
-  // Idle animation is always display-paced; `cmpIdle` is never written back to the URL anymore.
-  url.searchParams.delete("cmpIdle");
-  if (value.textCache === "gpu") url.searchParams.set("canvasTextCache", "gpu");
-  else url.searchParams.delete("canvasTextCache");
-  if (value.structureReuse) url.searchParams.set("cmpStructure", "reuse");
-  else url.searchParams.delete("cmpStructure");
-  if (value.textPreparationReuse) url.searchParams.set("cmpTextCpu", "reuse");
-  else url.searchParams.delete("cmpTextCpu");
-  if (value.sourceFrameReuse) url.searchParams.set("cmpSource", "reuse");
-  else url.searchParams.delete("cmpSource");
-  if (value.animationReferenceReuse) url.searchParams.set("cmpAnimation", "reference");
-  else url.searchParams.delete("cmpAnimation");
   return url.toString();
 }
 
@@ -200,5 +123,5 @@ export function applyRendererComparisonConfig(config: RendererComparisonConfig,
   Object.assign(rendererComparisonConfig, next);
   setRendererRuntimeStatus({ requested: { ...next }, actualBackend: null, actualConfig: null,
     phase: "initializing", reason: null });
-  if (!applyInPlace?.(next)) rendererComparisonViewRevision.value++;
+  rendererComparisonViewRevision.value++;
 }

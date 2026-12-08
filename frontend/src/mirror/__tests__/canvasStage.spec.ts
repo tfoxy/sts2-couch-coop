@@ -167,12 +167,10 @@ function selectCanvasStage(): void {
 }
 
 /**
- * Read drawn positions off every stage built from here on (see the header). `rustFast=0` keeps every frame a full
- * admission, so the admitted list is the frame's whole picture; the retained-patch lane that otherwise re-poses
- * it is held to that same picture by `rustFastParity.spec`.
+ * Read drawn positions off every stage built from here on (see the header): the last admitted list with every
+ * retained patch since applied, i.e. the picture the stage presents now.
  */
 function watchDrawnQuads(): ReturnType<typeof createDrawnQuadReader> {
-  window.history.replaceState(null, "", "/?rustFast=0");
   const reader = createDrawnQuadReader();
   setStageSubmissionObserver(reader.observer);
   return reader;
@@ -1123,7 +1121,8 @@ describe("a tween arms from the node's RENDERED GLOBAL, never from its local mat
   function drawnAt(nodeId: string): { x: number; y: number } {
     const fill = fills.get(nodeId);
     if (!fill) throw new Error(`${nodeId} has no fill in this fixture`);
-    const m = drawn.quadMatrix(...fill);
+    // Rounded: a build draws from the float32 list, a patch from float64 transforms.
+    const m = drawn.quadMatrix(...fill).map((v) => Math.round(v * 1000) / 1000);
     return { x: m[4], y: m[5] };
   }
 

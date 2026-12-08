@@ -42,7 +42,6 @@ import { SAMPLE_LOCAL_ANIM, SAMPLE_NONE, SAMPLE_OPACITY, SAMPLE_SELF_OPACITY, SA
 import { createRustIdleLane, type RustIdleExecutor, type RustIdleLane } from "./rustIdleLane";
 import { createRetainedStageComposition, isPureTranslation, type ClipTranslation, type RetainedStagePatch } from "./retainedComposition";
 import { isCardTrailNode, isCardTrailRootNode } from "@/mirror/cardTrail";
-import { resolveRustFastFlags } from "./rustFastFlags";
 import { createSceneCandidateIndex } from "./sceneCandidateIndex";
 import { copyTransformOverrides, overrideAncestors, sameNodeExceptTransform, sameTransformOverrides, touchesOverrideLineage } from "./heldOverrides";
 import { planTextPatch, textOnlyChange } from "./textPatchPlan";
@@ -237,29 +236,26 @@ export function createStageMirrorRenderer(
   const contextBlocked = () => contextSuspended || executor?.contextReleased === true;
   const attributionQuery = new URLSearchParams(window.location.search);
   const spreadAuditEnabled = attributionQuery.get("spreadAudit") === "1";
-  const fast = resolveRustFastFlags(attributionQuery);
-  const paintOrderReuse = fast.paintOrderReuse;
-  // Text-preparation and font-check caches (rustFast). Each is null when its switch is off; see
-  // rustTextPreparation.ts for what each one validates. A font set without load events could never
-  // invalidate the check cache, so such a document keeps checking directly.
-  const textPrepCache = fast.textPrepCache ? createTextPrepCache() : null;
+  // rustFastVerify: shadow-check every reused or patched answer against a from-scratch recompute (tests, dev).
+  const fastVerify = attributionQuery.get("rustFastVerify") === "1";
+  // Text-preparation and font-check caches; see rustTextPreparation.ts for what each one validates. A font set
+  // without load events could never invalidate the check cache, so such a document keeps checking directly.
+  const textPrepCache = createTextPrepCache();
   const documentFonts = stage.ownerDocument.fonts;
-  const fontCheckCache = fast.fontCheckCache && typeof documentFonts?.addEventListener === "function"
+  const fontCheckCache = typeof documentFonts?.addEventListener === "function"
     ? createFontCheckCache(documentFonts, fontFaceInjectionVersion) : null;
   // rustSceneIndex: a superset node-id index by leaf type, kept current from `next.changedIds` at
   // `reconcile` — see sceneCandidateIndex.ts. Used today for the two reward-focus types; the two lines at
   // `reconcile` below are the only place it is fed.
-  const rewardCandidateIndex = fast.sceneIndex
-    ? createSceneCandidateIndex((node) => {
-      const leaf = nodeTypeLeaf(node.nodeType);
-      return leaf === "NRewardsScreen" || leaf === "NRewardButton" ? [leaf] : [];
-    })
-    : null;
+  const rewardCandidateIndex = createSceneCandidateIndex((node) => {
+    const leaf = nodeTypeLeaf(node.nodeType);
+    return leaf === "NRewardsScreen" || leaf === "NRewardButton" ? [leaf] : [];
+  });
   // A node's static-background skip-root answer depends on its PARENT and GRANDPARENT (scene identity, not just
   // its own fields), so a changedIds-driven candidate set could miss a reclassification that only an ancestor's
   // own upsert reports. Memoized by node OBJECT IDENTITY instead: `applySceneDelta` replaces a node's object on
   // every upsert and never mutates one in place, so a cache hit can only ever be this exact node, unchanged.
-  const staticBgSkipRootMemo = fast.sceneIndex ? new WeakMap<MirrorNode, boolean>() : null;
+  const staticBgSkipRootMemo = new WeakMap<MirrorNode, boolean>();
   const rustDiagnosticMode = attributionQuery.get("rustDiagnostics") === "1";
   const rustPhaseTimingMode = attributionQuery.get("rustPhaseTiming") === "1";
   const producerReasonMode = attributionQuery.get("rustProducerReasons") === "1";
@@ -269,9 +265,8 @@ export function createStageMirrorRenderer(
   let hiddenWalkOverflow = false;
   const rustExecutionPhaseMode = attributionQuery.get("rustExecutionPhases") === "1";
   requireSingleProfileMode(!!profile, rustExecutionPhaseMode);
-  const rustOmitStaticPixelCaches = fast.omitStaticPixelCaches;
   const rustSkipHiddenHitCandidates = attributionQuery.get("rustSkipHiddenHitCandidates") === "1";
-  const hiddenMemo = fast.hiddenMemo ? createHiddenSubtreeMemo({ captures: fast.hiddenMemoCaptures }) : null;
+  const hiddenMemo = createHiddenSubtreeMemo({ captures: true });
   const rustStaticAdmissionPhaseMode = attributionQuery.get("rustStaticAdmissionPhase") === "1";
   // A view waiting for startup/resources still owns a completion, even before an async submission exists.
   const producerReasons = producerReasonMode ? createProducerBuildReasons(rustExecutionPhaseMode) : null;
@@ -359,10 +354,10 @@ export function createStageMirrorRenderer(
   // whenever paint() starts rewriting the list, texts and owners that index would read.
   let paintGeneration = 0, lazyCompositionIndexBuilds = 0, lazyCompositionVerifyMismatches = 0;
   let lazyCompositionVerifyFirstMismatch: string | null = null;
-  const compositionLaziness = fast.lazyComposition ? { lazyPatchIndex: true, inputGeneration: () => paintGeneration,
-    strictInputs: import.meta.env.MODE === "test" || fast.verify, onPatchIndex: () => { lazyCompositionIndexBuilds++; },
-    verify: fast.verify ? { onMismatch: (method: string, detail: string) => {
-      lazyCompositionVerifyMismatches++; lazyCompositionVerifyFirstMismatch ??= `${method}: ${detail}`; } } : undefined } : {};
+  const compositionLaziness = { lazyPatchIndex: true, inputGeneration: () => paintGeneration,
+    strictInputs: import.meta.env.MODE === "test" || fastVerify, onPatchIndex: () => { lazyCompositionIndexBuilds++; },
+    verify: fastVerify ? { onMismatch: (method: string, detail: string) => {
+      lazyCompositionVerifyMismatches++; lazyCompositionVerifyFirstMismatch ??= `${method}: ${detail}`; } } : undefined };
   // rustDiagnostics: why the composition refused a patch, and on which animated root (capped by id).
   const compositionRefusals: Record<string, number> = {};
   const compositionRefusalRoots: Record<string, { count: number; reason: string; node: string }> = {};
@@ -469,12 +464,9 @@ export function createStageMirrorRenderer(
   // led up to it (a short ring, recorded under verify only). Both bounded so a long session cannot grow them.
   type HeldVerifyEntry = { run: number; revision: number; clock: number | null; notes: string[]; recent: string[] };
   const noteHeldEvent = (event: () => string) => {
-    if (!fast.verify || (!fast.heldOverridePatch && !fast.offsetPatch && !fast.wireSpreadPatch && !fast.tweenRootPatch &&
-      !fast.textPatch)) return;
+    if (!fastVerify) return;
     const text = event();
-    for (const stats of [fast.heldOverridePatch ? heldVerify : null, fast.offsetPatch ? offsetVerify : null,
-      fast.wireSpreadPatch ? spreadVerify : null, fast.tweenRootPatch ? tweenVerify : null, fast.textPatch ? textVerify : null]) {
-      if (!stats) continue;
+    for (const stats of [heldVerify, offsetVerify, spreadVerify, tweenVerify, textVerify]) {
       stats.recent.push(text);
       if (stats.recent.length > 24) stats.recent.shift();
     }
@@ -585,7 +577,7 @@ export function createStageMirrorRenderer(
   }, { clockOriginMs: deterministicClock ?? performance.now(), now: () => deterministicClock ?? performance.now(), spreadAuditEnabled, noteIdlePeriod: () => {},
     // rustCoalescedBuilds / rustOffsetPatch: a frame may sample an intent-frame swap or an opacity step and draw
     // nothing (a yielding tick, a patch that never presents), so either stays open until a committed frame drew it.
-    retainSourceSwaps: fast.coalescedBuilds || fast.offsetPatch });
+    retainSourceSwaps: true });
   /** The open source swaps each submitted patch drew, settled when it commits. */
   const patchSourceMarks = new WeakMap<RetainedStagePatch, SampleMark | null>();
   let lastSampleClock: number | null = null;
@@ -600,11 +592,10 @@ export function createStageMirrorRenderer(
     rebuildAndPaint: () => { if (state && readiness === "ready") paint(state, "local"); }, armAnimation: () => scheduler.armAnimation(performance.now()),
     // rustCoalescedBuilds: client-only changes become one per-frame build request (see frameScheduler.ts).
     // Before readiness a change is dropped exactly as `rebuildAndPaint` drops it: the first frame builds it anyway.
-    requestBuild: fast.coalescedBuilds
-      ? (urgent, offsetOnly) => state && readiness === "ready" ? scheduler.requestBuild(urgent, offsetOnly) : "deferred" : undefined,
+    requestBuild: (urgent, offsetOnly) => state && readiness === "ready" ? scheduler.requestBuild(urgent, offsetOnly) : "deferred",
     builds: () => buildEpoch, paintedFrames: () => executor?.stats.completedFrames ?? 0,
-    sceneIndex: fast.sceneIndex, sceneIndexVerify: fast.verify,
-    raiseIndexCache: fast.raiseIndexCache, raiseIndexCacheVerify: fast.verify,
+    sceneIndex: true, sceneIndexVerify: fastVerify,
+    raiseIndexCache: true, raiseIndexCacheVerify: fastVerify,
   });
   const probeOwner = {};
   installHandPoseProbe(interaction.handPoses, probeOwner);
@@ -648,33 +639,33 @@ export function createStageMirrorRenderer(
       sampleVisual,
       noteTrailFlightHeads() {}, tickTrails() {}, mergeTrailLatches() {}, advanceVisual: visual.advance, tickSpine() {},
       tryPatchAndPaint: (at) => tryRetainedPatch(at),
-      presentIdleFrame: fast.idleInRust ? (at) => presentIdleFrame(at) : undefined,
+      presentIdleFrame: (at) => presentIdleFrame(at),
       runBuild: (next, requested) => requested ? paint(next, "local", "coalesced-request") : paint(next, "animation", retainedDecline),
       syncOverlay() {}, paintAction() {},
       settleLanding: () => {}, rebuildAndPaintTexture: () => state && readiness === "ready" ? deferredPaint(state) : false,
     },
     // rustCoalescedBuilds decides; rustProducerReasons alone only counts work per frame for a switch-off arm.
     // rustOffsetPatch: a moved ramp or an offset-only request may be presented by a translate patch.
-    rampPatchable: fast.offsetPatch,
+    rampPatchable: true,
     // rustIdleScheduler: a steady idle frame is one rAF task (no park timer, no posted epoch close).
-    idleScheduler: fast.idleScheduler,
+    idleScheduler: true,
     // rustIdleDueFrame: no rAF on a vsync the passive deadline will not admit; the park timer books the due frame.
-    idleDueFrame: fast.idleDueFrame,
-    coalesce: fast.coalescedBuilds || producerReasonMode ? {
-      enabled: fast.coalescedBuilds,
+    idleDueFrame: true,
+    coalesce: {
+      enabled: true,
       localBuild: () => {
         if (!state || readiness !== "ready") return;
         // An offset-only request is served by a translate patch when one plans (an async submission counts).
-        if (fast.offsetPatch && !scheduler.buildRequired && snapshot) {
+        if (!scheduler.buildRequired && snapshot) {
           const at = deterministicClock ?? performance.now();
           if (tryRetainedPatch(at) || retainedDecline === "async-in-flight") return;
         }
         paint(state, "local");
       },
       buildBlocked: () => asyncSubmissionRevision !== null,
-    } : undefined,
+    },
   });
-  if (fast.idleInRust) idleLane = createRustIdleLane({
+  idleLane = createRustIdleLane({
     visual, composition: () => retained,
     executor: () => (executor as unknown as Partial<RustIdleExecutor> | null)?.idleAnims ? executor as unknown as RustIdleExecutor : null,
     commitKey: () => commitSerial,
@@ -688,7 +679,7 @@ export function createStageMirrorRenderer(
       interaction.publishPatch(previous, snapshot);
     },
     invalidate(reason) { retainedValid = false; committedOverrides = null; producerReasons?.noteNonBuild(reason); scheduler.scheduleTexturePaint(); },
-    verify: fast.verify,
+    verify: fastVerify,
   });
   /**
    * rustCoalescedBuilds: a presentation that settled without committing must not strand a request it blocked.
@@ -703,8 +694,7 @@ export function createStageMirrorRenderer(
   /** A client-only change that needs a fresh list: one coalesced request, or (switch off) a build right here. */
   const paintLocal = () => {
     if (!state || readiness !== "ready") return;
-    if (fast.coalescedBuilds) scheduler.requestBuild(false);
-    else paint(state, "local");
+    scheduler.requestBuild(false);
   };
   function deferredPaint(next: MirrorState, requestedSource?: ProducerBuildSource): boolean {
     beginLocalFrame("texture");
@@ -778,7 +768,7 @@ export function createStageMirrorRenderer(
     const node = input.node;
     const fonts = document.fonts;
     const fontReady = (cssFont: string, text: string): boolean =>
-      fontCheckCache ? fontCheckCache.check(cssFont, text, fontVersion, fast.verify) : fonts!.check(cssFont, text);
+      fontCheckCache ? fontCheckCache.check(cssFont, text, fontVersion, fastVerify) : fonts!.check(cssFont, text);
     const nodes = input.nodes ?? state?.nodes ?? new Map();
     const compute = (): PreparedText | TextPrepRefusal => {
       const resolved = resolveSemanticTextSpec(node, nodes, true, failedRoleFamilies,
@@ -798,7 +788,7 @@ export function createStageMirrorRenderer(
           (executor?.textureFailureDetails().some((item) => item.startsWith(`${url}:`)) ? { width: 0, height: 0 } : null); });
     };
     const prepared = textPrepCache
-      ? textPrepCache.resolve(node, nodes, fontVersion, `${textMode}:${mirrorSettings.textMethod}`, fast.verify, compute) : compute();
+      ? textPrepCache.resolve(node, nodes, fontVersion, `${textMode}:${mirrorSettings.textMethod}`, fastVerify, compute) : compute();
     if ("refusal" in prepared) return { refusal: prepared.refusal };
     const losses = [...prepared.degradations ?? []];
     if (prepared.fallbackRoles?.length) losses.push(`font-role-fallback:${prepared.fallbackRoles.join(",")}`);
@@ -905,15 +895,14 @@ export function createStageMirrorRenderer(
   const forceEffectStillOverlay: BuildDrawListOptions["forceEffectStillOverlay"] = (node) => bakedStillForRust(node) !== null ? (node.particleSpec != null ? "particles" : "shader") : null;
 
   // See `staticBgSkipRootMemo` above for why this is a per-node-object memo rather than a changedIds-driven
-  // candidate set. Under `fast.verify` a hit is recomputed and compared rather than trusted, so a stale entry
+  // candidate set. Under `fastVerify` a hit is recomputed and compared rather than trusted, so a stale entry
   // left by a since-moved ancestor would show up as a counted mismatch instead of a silent wrong skip.
   function isStaticBackgroundSkipRoot(node: MirrorNode, nodes: ReadonlyMap<string, MirrorNode>): boolean {
     const direct = () => staticBgTargetPathOf(node, nodes) !== null && isStaticBackgroundSuppressibleRoot(node, nodes);
-    if (!staticBgSkipRootMemo) return direct();
     const cached = staticBgSkipRootMemo.get(node);
-    if (cached !== undefined && !fast.verify) return cached;
+    if (cached !== undefined && !fastVerify) return cached;
     const computed = direct();
-    if (fast.verify && cached !== undefined && cached !== computed) sceneIndexVerifyMismatches++;
+    if (fastVerify && cached !== undefined && cached !== computed) sceneIndexVerifyMismatches++;
     staticBgSkipRootMemo.set(node, computed);
     return computed;
   }
@@ -962,7 +951,7 @@ export function createStageMirrorRenderer(
 
     retainedValid = false;
     // rustHeldOverridePatch: builds that run while overrides are applied or banked, by the decline that sent them.
-    if (fast.heldOverridePatch && (visual.transformOverrides.size || committedOverrides?.size))
+    if ((visual.transformOverrides.size || committedOverrides?.size))
       heldOverrideDeclines[decline] = (heldOverrideDeclines[decline] ?? 0) + 1;
     noteHeldEvent(() => `build r${next.revision} ${source}/${decline} overrides=[${[...visual.transformOverrides.keys()].join(",")}]`);
     committedOverrides = null;
@@ -987,16 +976,15 @@ export function createStageMirrorRenderer(
         staticSkipMemo.background === staticBackground) { skipRoots = staticSkipMemo.roots; staticSkipRootReuses++; }
       else {
         for (const node of next.nodes.values())
-          if (fast.sceneIndex ? isStaticBackgroundSkipRoot(node, next.nodes)
-            : staticBgTargetPathOf(node, next.nodes) !== null && isStaticBackgroundSuppressibleRoot(node, next.nodes))
+          if (isStaticBackgroundSkipRoot(node, next.nodes))
             skipRoots.add(node.id);
-        if (fast.snapshotReuse) staticSkipMemo = { nodes: next.nodes, revision: next.revision, background: staticBackground, roots: skipRoots };
+        staticSkipMemo = { nodes: next.nodes, revision: next.revision, background: staticBackground, roots: skipRoots };
       }
     }
     lifecycle?.endPhase("prepare");
 
     // rustWireSpreadPatch: what this build resolved through the registry, which a later wire patch must not move.
-    const spreadWatch = fast.wireSpreadPatch && visual.spreadFactor !== 1;
+    const spreadWatch = visual.spreadFactor !== 1;
     const ownerReads = new Set<string>();
     const followerPoints: number[] = [];
     registryReads = spreadWatch ? { owners: ownerReads, followers: followerPoints } : null;
@@ -1009,9 +997,9 @@ export function createStageMirrorRenderer(
     const buildScene = () => buildDrawList(next, list, { resetList: false, scratch, paintOrderCache,
       spreadAudit: visual.spreadAudit,
       profilePhase: profileIdentity ? (phase, run) => profile!.span(profileIdentity, `couch.draw-${phase}`, run) : undefined,
-      structureReuse: paintOrderReuse, hitMemo, skipRoots,
+      structureReuse: true, hitMemo, skipRoots,
       skipHiddenHitCandidates: rustSkipHiddenHitCandidates,
-      hiddenSubtreeMemo: hiddenMemo, hiddenSubtreeMemoVerify: fast.verify, hiddenSubtreeMemoSpread: fast.hiddenMemoSpread,
+      hiddenSubtreeMemo: hiddenMemo, hiddenSubtreeMemoVerify: fastVerify, hiddenSubtreeMemoSpread: true,
       // The wire-span refusal (`translatedSpan`) reads them in every configuration.
       trackViewScaleCandidates: true,
       hiddenWalkDiagnostic: hiddenWalkMode ? (summary) => {
@@ -1045,7 +1033,7 @@ export function createStageMirrorRenderer(
       cosmeticOffsets: interaction.cosmeticOffsets, semanticText, semanticOverlay, forceEffectStillOverlay,
       assert: false });
     // rustHeldOverridePatch: the overrides this build applies, by value, banked when its frame publishes.
-    const appliedOverrides = fast.heldOverridePatch ? builtOverrides : null;
+    const appliedOverrides = builtOverrides;
     const producerStarted = rustPhaseTimingMode || producerReasonMode ? performance.now() : 0;
     const phaseBuildId = producerBuilds + 1;
     if (rustExecutionPhaseMode) rustExecutionStamp(`cc:couch-exec:build:${phaseBuildId}:start`);
@@ -1072,10 +1060,10 @@ export function createStageMirrorRenderer(
     // A pristine committed copy of this same live map at this revision is the map a fresh copy would produce:
     // only applySceneDelta edits the live map, and it always bumps the revision. A build's paint order and hit
     // list are never edited after it returns, so snapshot reuse publishes them without copies.
-    const reuseNodes = fast.snapshotReuse && snapshotNodesSource === next.nodes && snapshot?.stateRevision === next.revision;
+    const reuseNodes = snapshotNodesSource === next.nodes && snapshot?.stateRevision === next.revision;
     if (reuseNodes) snapshotNodeReuses++;
     const candidateNodes = reuseNodes ? snapshot!.scene.nodes : new Map(next.nodes);
-    const candidateOrderedIds = fast.snapshotReuse ? frameBuild.order.ids : frameBuild.order.ids.slice();
+    const candidateOrderedIds = frameBuild.order.ids;
     const interactionCandidate = interaction.captureBuild();
     const candidateSpread: CommittedSpread = { factor: visual.spreadFactor, claimers: new Map<string, number>(),
       shifted: new Set<string>(), dx: null, modes: null, ownerReads, followerPoints };
@@ -1104,7 +1092,7 @@ export function createStageMirrorRenderer(
     try {
       if (rustExecutionPhaseMode) rustExecutionStamp(`cc:couch-exec:composition:${buildId ?? 0}:start`);
       try { const compose = () => createRetainedStageComposition(list, frameBuild, texts, textOwners, spreadDxByNode,
-        { includeStaticPixelCaches: !rustOmitStaticPixelCaches,
+        { includeStaticPixelCaches: false,
           onStaticAdmission: rustStaticAdmissionPhaseMode
             ? (edge) => console.timeStamp(`cc:couch-exec:static-admission:${buildId ?? 0}:${edge}`)
             : undefined, ...(rustDiagnosticMode ? { onPatchRefused: noteCompositionRefusal } : {}),
@@ -1213,7 +1201,7 @@ export function createStageMirrorRenderer(
     liveSpreadCommitted = true;
     visual.settleSamples(candidateSourceMark);
     retainedValid = true;
-    snapshotNodesSource = fast.snapshotReuse ? next.nodes : null;
+    snapshotNodesSource = next.nodes;
     committedSizeEpoch = asyncPresentationSizeEpoch;
     committedFontVersion = fontVersion;
     committedTextureCount = executor?.stats.textures ?? -1;
@@ -1222,7 +1210,7 @@ export function createStageMirrorRenderer(
     frameEpoch++;
     traceWarmRenderer("renderer-published", candidateRevision);
     const committedSnapshot: DrawnSceneSnapshot = { scene: { nodes: candidateNodes, orderedIds: candidateOrderedIds }, build: frameBuild, paintOrder: frameBuild.order,
-      hitEntries: fast.snapshotReuse ? frameBuild.hitEntries : frameBuild.hitEntries.slice(), capturedGlobals, buildEpoch, stateRevision: candidateRevision,
+      hitEntries: frameBuild.hitEntries, capturedGlobals, buildEpoch, stateRevision: candidateRevision,
       inputEpoch: 0, resourceEpoch: 0, textureReadyEpoch: String(executor?.stats.textures ?? 0),
       derived: { wireGraph: {}, wireHitsByNode: new Map(), wireOverlayOrders: new Set() } };
     snapshot = committedSnapshot;
@@ -1520,7 +1508,7 @@ export function createStageMirrorRenderer(
    * flight, a build somebody asked for). Null: a candidate for `planUndrawnWireSkip`.
    */
   function undrawnWireGate(next: MirrorState): string | null {
-    if (!fast.skipUndrawnWire || next.changedIds.size === 0) return "off";
+    if (next.changedIds.size === 0) return "off";
     if (readiness !== "ready" || !retainedValid || !retained || !executor || !snapshot) return "invalid-retained-state";
     if (next.sceneRewrite || next.pendingHints.length > 0 || next.pendingCardFlights.length > 0) return "inputs";
     if (asyncSubmissionRevision !== null || asyncPresentedRevision === next.revision) return "async";
@@ -1556,10 +1544,9 @@ export function createStageMirrorRenderer(
     const drawn = snapshot!, composition = retained!;
     if (visual.landingArms.length > 0 || visual.hasOpenLanding()) return decline("landing");
     if (interaction.offsetPending || !interaction.cosmeticOffsetsMatch(drawn)) return decline("offset-pending");
-    const spreadAware = fast.wireSpreadPatch;
-    if (spreadAware && (committedSpread.factor !== visual.spreadFactor || (committedSpread.factor !== 1 && !committedSpread.dx)))
+    if ((committedSpread.factor !== visual.spreadFactor || (committedSpread.factor !== 1 && !committedSpread.dx)))
       return decline("wire-spread-factor");
-    const heldLineage = fast.heldOverridePatch && visual.transformOverrides.size
+    const heldLineage = visual.transformOverrides.size
       ? overrideAncestors(visual.transformOverrides, next.nodes) : null;
     // Every id passes the cheap checks before any id is planned, so a later rejection wastes no spread re-walk or
     // pose replay on the ids before it.
@@ -1568,7 +1555,7 @@ export function createStageMirrorRenderer(
       const before = drawn.scene.nodes.get(id), after = next.nodes.get(id);
       if (!before || !after || before.parentId !== after.parentId || !before.transform || !after.transform) return decline("structure");
       // Every field but the transform, across BOTH nodes' keys: a field only `after` carries is a change too.
-      if (fast.heldOverridePatch ? !sameNodeExceptTransform(before, after) : !sameFieldsByIdentity(before, after))
+      if (!sameNodeExceptTransform(before, after))
         return decline("nontransform-change");
       if (heldLineage && touchesOverrideLineage(id, visual.transformOverrides, heldLineage, next.nodes)) return decline("under-override");
       const span = drawn.paintOrder.entries.get(id);
@@ -1580,12 +1567,8 @@ export function createStageMirrorRenderer(
       if (!inverse) return decline("noninvertible");
       const delta = affineMul(gNew, inverse);
       if (translatedSpanRefusal(id, delta, { build: drawn.build, nodes: drawn.scene.nodes,
-        spreadFactor: spreadAware ? 1 : committedSpread.factor, fieldModes: committedSpread.claimers, shifted: committedSpread.shifted,
+        spreadFactor: 1, fieldModes: committedSpread.claimers, shifted: committedSpread.shifted,
         clipsMovable: clipsMovable() })) return decline("translated-span");
-      // Without the spread-aware planner no floater lookups are recorded (`ownerReads` is empty); were one there, a
-      // node related to its owner is refused outright, since nothing here knows whether a shift would change.
-      if (!spreadAware) for (const owner of committedSpread.ownerReads)
-        if (nodesRelated(owner, id, next.nodes)) return decline("spread-owner");
       candidates.push({ id, after, spanStart: span.spanStart, spanEnd: span.spanEnd, gOld, gNew, delta });
     }
     const nodes = new Map<string, MirrorNode>(), parts = new Map<string, RetainedStagePatch>();
@@ -1596,7 +1579,7 @@ export function createStageMirrorRenderer(
     let followersStale: boolean | undefined;
     for (const { id, after, spanStart, spanEnd, gOld, gNew, delta } of candidates) {
       let spreadPlan: WireSpreadPlan | null = null;
-      if (spreadAware) {
+      {
         const input = drawn.build.nodePaintInputs.get(id);
         const committedHits = drawn.hitEntries;
         const planned = planWireSpread({ rootId: id, before: drawn.scene.nodes, after: next.nodes, order: drawn.paintOrder,
@@ -1619,17 +1602,9 @@ export function createStageMirrorRenderer(
       nodes.set(id, after);
       parts.set(id, part);
       // Verify's spread-bank comparison only.
-      if (fast.verify) for (let order = spanStart; order < spanEnd; order++) spanNodes.push(drawn.paintOrder.ids[order]);
+      if (fastVerify) for (let order = spanStart; order < spanEnd; order++) spanNodes.push(drawn.paintOrder.ids[order]);
     }
     return { revision: next.revision, nodes, parts, spread, spanNodes };
-  }
-
-  /** Every field but the transform the same object or value, across both nodes' keys (the strict wire comparison). */
-  function sameFieldsByIdentity(before: MirrorNode, after: MirrorNode): boolean {
-    const left = before as unknown as Record<string, unknown>, right = after as unknown as Record<string, unknown>;
-    for (const key of new Set([...Object.keys(left), ...Object.keys(right)]))
-      if (key !== "transform" && left[key] !== right[key]) return false;
-    return true;
   }
 
   /**
@@ -1741,7 +1716,6 @@ export function createStageMirrorRenderer(
     // rustCoalescedBuilds: an outstanding client-only change needs the full build a patch would skip.
     if (scheduler.buildRequired) return refuse("build-requested");
     // rustOffsetPatch: the sample plan below translates moved offsets instead.
-    if (!fast.offsetPatch && (interaction.offsetPending || !interaction.cosmeticOffsetsMatch(snapshot))) return refuse("offset-pending");
     retainedDecline = "plan-unsupported";
 
     const planStarted = rustPhaseTimingMode ? performance.now() : 0;
@@ -1773,7 +1747,7 @@ export function createStageMirrorRenderer(
       return true;
     }
     // rustTextPatch: a label whose only change is its text is re-prepared below instead of moved.
-    const textIds = fast.textPatch ? textOnlyChangedIds(next) : null;
+    const textIds = textOnlyChangedIds(next);
     const spans: Array<{ start: number; end: number }> = [];
     // rustWireSpreadPatch: one scene-identity env and one ancestor re-walk cache per reconcile, shared by its spans.
     let spreadScene: ReturnType<typeof spreadSceneIdentityEnv> | undefined;
@@ -1781,7 +1755,7 @@ export function createStageMirrorRenderer(
     let followersStale: boolean | undefined;
     // rustHeldOverridePatch: a streamed delta is the drawn delta only away from held overrides. On or under one the
     // node draws through the override's absolute pose; above one, the span would carry the overridden node along.
-    const heldLineage = fast.heldOverridePatch && visual.transformOverrides.size
+    const heldLineage = visual.transformOverrides.size
       ? overrideAncestors(visual.transformOverrides, next.nodes) : null;
     const spanLoopStarted = rustPhaseTimingMode ? performance.now() : 0;
     for (const id of next.changedIds) {
@@ -1789,11 +1763,8 @@ export function createStageMirrorRenderer(
       const before = snapshot.scene.nodes.get(id), after = next.nodes.get(id);
       if (!before || !after || before.parentId !== after.parentId || !before.transform || !after.transform) return refuse("wire-structure");
       // A volatile upsert rebuilds its colour objects, so the held-override lane compares small values by value.
-      if (fast.heldOverridePatch) {
-        if (!sameNodeExceptTransform(before, after)) return refuse("wire-nontransform-change");
-        if (heldLineage && touchesOverrideLineage(id, visual.transformOverrides, heldLineage, next.nodes)) return refuse("wire-under-override");
-      } else for (const key of Object.keys(before) as Array<keyof typeof before>)
-        if (key !== "transform" && before[key] !== after[key]) return refuse("wire-nontransform-change");
+      if (!sameNodeExceptTransform(before, after)) return refuse("wire-nontransform-change");
+      if (heldLineage && touchesOverrideLineage(id, visual.transformOverrides, heldLineage, next.nodes)) return refuse("wire-under-override");
       const gOld = global(snapshot.scene.nodes, id), gNew = global(next.nodes, id);
       const inverse = affineInverse(gOld);
       if (!inverse) return refuse("wire-noninvertible");
@@ -1809,18 +1780,17 @@ export function createStageMirrorRenderer(
         if (sidecar.moved.has(snapshot.paintOrder.ids[order])) return refuse("wire-offset-overlap");
       // A pure translation moves every captured pose in the span by the same vector, which the patch can recompute
       // (`rustOffsetPatch`); anything else would leave a captured global no patch can rebuild.
-      const translation = fast.offsetPatch && isPureTranslation(delta);
+      const translation = isPureTranslation(delta);
       // The drawn picture must move by the streamed delta (see `translatedSpan`), which a view-scale stamp in or
       // above the span, a clip only a rebuild can move, or (widened stage) a field claim inside it, breaks: a claim
       // is measured at the node's own game X. Checked for every wire span, with or without the round's switches: a
       // wire patch of a claimer (a selection reticle, a targeting arrow) drew it at its stale spread shift, which
       // rustOffsetPatch exposed once offset frames stopped forcing builds.
-      // rustWireSpreadPatch takes the spread part of the refusal over: it re-poses each node by its own drawn delta.
-      const spreadAware = fast.wireSpreadPatch;
+      // The spread part of the refusal is taken over below: each node is re-posed by its own drawn delta.
       {
         let blamed: string | undefined;
         const refusal = translatedSpanRefusal(id, delta, { build: snapshot.build, nodes: snapshot.scene.nodes,
-          spreadFactor: spreadAware ? 1 : committedSpread.factor, fieldModes: committedSpread.claimers, shifted: committedSpread.shifted,
+          spreadFactor: 1, fieldModes: committedSpread.claimers, shifted: committedSpread.shifted,
           clipsMovable: clipsMovable(), blame: (node) => { blamed = node; } });
         if (refusal) {
           offsetDeclines[refusal] = (offsetDeclines[refusal] ?? 0) + 1;
@@ -1829,7 +1799,7 @@ export function createStageMirrorRenderer(
         }
       }
       let spreadPlan: WireSpreadPlan | null = null;
-      if (spreadAware) {
+      {
         const committedNodes = snapshot.scene.nodes, committedHits = snapshot.hitEntries;
         const declineSpread = (reason: string, node: string) => {
           offsetDeclines[reason] = (offsetDeclines[reason] ?? 0) + 1;
@@ -1860,7 +1830,7 @@ export function createStageMirrorRenderer(
           sidecar.spreadSpans = (sidecar.spreadSpans ?? 0) + 1;
           const moves = (sidecar.spread ??= new Map());
           for (const [node, dx] of planned.dx) moves.set(node, dx);
-          if (fast.verify) sidecar.verify ??= captureHeldInputs();
+          if (fastVerify) sidecar.verify ??= captureHeldInputs();
         }
       }
       for (const [captured, entryValue] of snapshot.capturedGlobals) {
@@ -1879,12 +1849,12 @@ export function createStageMirrorRenderer(
         // The changed root's parent is outside its span and did not move; every other parent moved with it.
         (sidecar.captures ??= new Map()).set(captured, { ...from, g: shift(from.g), drawn: shift(from.drawn),
           parentTy: captured === id ? from.parentTy : from.parentTy + ty });
-        if (fast.verify) sidecar.verify ??= captureHeldInputs();
+        if (fastVerify) sidecar.verify ??= captureHeldInputs();
       }
       // rustOffsetPatch: a clip rect is baked from its clipper's drawn box, so a span with a clipper moves only by a
       // translation the executor can apply to the clip as well.
       let moveClips = false;
-      if (fast.offsetPatch) for (let order = span.spanStart; order < span.spanEnd; order++) {
+      for (let order = span.spanStart; order < span.spanEnd; order++) {
         if (!snapshot.build.clipRanges.has(snapshot.paintOrder.ids[order])) continue;
         if (!translation || !clipsMovable()) return refuse("wire-clip");
         moveClips = true;
@@ -1900,7 +1870,7 @@ export function createStageMirrorRenderer(
       if (moveClips && (delta[4] !== 0 || delta[5] !== 0) && !part.clips?.length) return refuse("wire-clip");
       if (part.clips?.length) {
         (patch.clips ??= []).push(...part.clips);
-        if (fast.verify) {
+        if (fastVerify) {
           sidecar = patchSidecars.get(patch);
           if (!sidecar) { sidecar = {}; patchSidecars.set(patch, sidecar); }
           sidecar.verify ??= captureHeldInputs();
@@ -1921,7 +1891,7 @@ export function createStageMirrorRenderer(
       patch.texts = planned;
       const sidecar = patchSidecars.get(patch) ?? {};
       sidecar.textOwners = textIds;
-      if (fast.verify) sidecar.textVerify = captureHeldInputs();
+      if (fastVerify) sidecar.textVerify = captureHeldInputs();
       patchSidecars.set(patch, sidecar);
     }
     // A landing row reads the hand holder's DRAWN pose after this frame, which a wire span that moved a captured
@@ -2032,7 +2002,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     return index.get(id);
   }
   /** rustOffsetPatch: the executor moves a clip rect by translation, so a translated clipper can be patched. */
-  const clipsMovable = () => fast.offsetPatch && executor?.translatesClips === true;
+  const clipsMovable = () => executor?.translatesClips === true;
   /** Each build's clippers' hit clip scopes, by clipper id (one scope object, shared by the hits under it). */
   const hitClipScopes = new WeakMap<readonly HitEntry[], Map<string, ClipScope>>();
   /** Move the hit clip scopes of the clips a committed patch translated: a tap clips against the drawn rect. */
@@ -2058,25 +2028,23 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     // rustHeldOverridePatch admits overrides held unchanged since the committed build: the same keys, bitwise.
     // rustTweenRootPatch (on top of it) also admits the same keys at new values: each moved override root's span is
     // re-posed below (`planTweenRoots`).
-    const tweenOn = fast.tweenRootPatch && fast.heldOverridePatch;
     let tweenRoots: string[] | null = null;
-    if (fast.heldOverridePatch) {
+    {
       if (!committedOverrides) return refuse("transform-overrides");
       if (!sameTransformOverrides(visual.transformOverrides, committedOverrides)) {
-        if (!tweenOn) return refuse("transform-overrides");
         tweenRoots = movedOverrideRoots(visual.transformOverrides, committedOverrides);
         // A new or dropped override is not a tween root moving: the build it needs is the held lane's.
         if (!tweenRoots) { declineTween("tween-root-keys", undefined); return refuse("transform-overrides"); }
       }
-    } else if (visual.transformOverrides.size) { retainedDecline = "transform-overrides"; return null; }
+    }
     // A transform sample is a tween root's (patched below, or unchanged since the committed build).
     if ((visual.frameSampleMask & ~(SAMPLE_LOCAL_ANIM | SAMPLE_OPACITY | SAMPLE_SELF_OPACITY | SAMPLE_SOURCE |
-      (tweenOn ? SAMPLE_TRANSFORM : 0))) !== 0) {
+      SAMPLE_TRANSFORM)) !== 0) {
       retainedDecline = "unsupported-sample"; return null;
     }
     // Every plan draws `next`: anchored offsets follow its bases (a no-op unless an anchored node's base moved).
     interaction.rebaseLocalTargets(next);
-    const held = fast.heldOverridePatch && visual.transformOverrides.size > 0;
+    const held = visual.transformOverrides.size > 0;
     // An overridden node draws at its absolute pose whatever its ancestors do, so a local animation above it must
     // not carry it along. The build's frames never include a root that carries an override itself.
     if (held) {
@@ -2085,9 +2053,6 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     }
     let offsetPlan: OffsetTranslation | null = null;
     const offsetsMoved = !interaction.cosmeticOffsetsMatch(snapshot);
-    if (interaction.offsetPending || offsetsMoved) {
-      if (!fast.offsetPatch) { retainedDecline = "offset-pending"; return null; }
-    }
     if (offsetsMoved) {
       const planned = planOffsetTranslation(snapshot);
       if (typeof planned === "string") { offsetDeclines[planned] = (offsetDeclines[planned] ?? 0) + 1; return refuse(planned); }
@@ -2104,7 +2069,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     if (tweenRoots?.length) {
       const refusal = planTweenRoots(snapshot, patch, tweenRoots, offsetPlan, tweenSpans);
       if (refusal) return refuse(refusal);
-    } else if (held) heldPatches.set(patch, fast.verify ? captureHeldInputs() : null);
+    } else if (held) heldPatches.set(patch, fastVerify ? captureHeldInputs() : null);
     // Eager-scroll anchors: a scroll container's wire move and the offset change that cancels it are one span's.
     const wireFolds = wire && offsetPlan && next.changedIds.size > 0 ? foldWireOffsets(next, offsetPlan, snapshot) : null;
     if (offsetPlan) {
@@ -2119,10 +2084,10 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
       const captures = new Map(offsetPlan.captures);
       for (const [id, captured] of sidecar?.captures ?? []) captures.set(id, captured);
       patchSidecars.set(patch, { ...sidecar, frame: offsetPlan.frame, captures, moved: offsetPlan.moved,
-        ...(wireFolds ? { wireFolds } : {}), verify: sidecar?.verify ?? (fast.verify ? captureHeldInputs() : undefined) });
+        ...(wireFolds ? { wireFolds } : {}), verify: sidecar?.verify ?? (fastVerify ? captureHeldInputs() : undefined) });
     }
     // rustTweenRootPatch: whether an open landing may ride this patch.
-    if ((tweenRoots?.length || offsetPlan) && fast.tweenRootPatch && fast.heldOverridePatch && visual.hasOpenLanding()) {
+    if ((tweenRoots?.length || offsetPlan) && visual.hasOpenLanding()) {
       const safe = landingRidesSafely(snapshot, tweenSpans, offsetPlan, animMovedRoots);
       if (!safe && offsetPlan) { offsetDeclines["offset-landing"] = (offsetDeclines["offset-landing"] ?? 0) + 1; return refuse("offset-landing"); }
       const sidecar = patchSidecars.get(patch) ?? {};
@@ -2168,13 +2133,11 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
         // rustHeldOverridePatch: a build skips a node at or below the paint threshold, so carrying one across it adds
         // or drops commands, text records and a painting hit surface that no alpha patch can express. The opacity
         // here is what a build would compose now, multiplied root-first exactly as the walk does.
-        if (fast.heldOverridePatch) {
-          const input = base.build.nodePaintInputs.get(id), node = visual.frameSubstitutes.get(id) ?? next.nodes.get(id);
-          if (input && node && !input.hidden) {
-            let opacity = 1;
-            for (let i = mods.length - 1; i >= 0; i--) opacity *= mods[i];
-            if (nodeIsPainting(input.node, input.ownOpacity) !== nodeIsPainting(node, opacity * ownSelf)) return refuse("opacity-paint-threshold");
-          }
+        const input = base.build.nodePaintInputs.get(id), node = visual.frameSubstitutes.get(id) ?? next.nodes.get(id);
+        if (input && node && !input.hidden) {
+          let opacity = 1;
+          for (let i = mods.length - 1; i >= 0; i--) opacity *= mods[i];
+          if (nodeIsPainting(input.node, input.ownOpacity) !== nodeIsPainting(node, opacity * ownSelf)) return refuse("opacity-paint-threshold");
         }
         const range = base.build.ranges.get(id);
         if (range) for (let index = range.start; index < range.paintEnd; index++) {
@@ -2372,7 +2335,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     for (const [id, matrix] of current) bank.set(id, planned.get(id) ?? [...matrix]);
     if (moves.size) { const spread = (sidecar.spread ??= new Map()); for (const [node, dx] of moves) spread.set(node, dx); }
     sidecar.tween = { overrides: bank, roots: patchedRoots };
-    if (fast.verify) sidecar.verify ??= captureHeldInputs();
+    if (fastVerify) sidecar.verify ??= captureHeldInputs();
     patchSidecars.set(patch, sidecar);
     return null;
   }
@@ -2467,7 +2430,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     const committed = interaction.cosmeticOffsetsFor(base), current = interaction.cosmeticOffsets;
     const build = base.build, nodes = base.scene.nodes;
     // rustTweenRootPatch: an open landing is checked once the whole patch is planned (`landingRidesSafely`).
-    if (visual.landingArms.length > 0 || (visual.hasOpenLanding() && !(fast.tweenRootPatch && fast.heldOverridePatch)))
+    if (visual.landingArms.length > 0)
       return "offset-landing";
     const deltas = new Map<string, [number, number]>();
     const owners = new Set<string>([...committed.keys(), ...current.keys()]);
@@ -2789,7 +2752,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     }
     if (visual.opacityPatchIds.size || visual.sourceSampledIds.size) return "pending-samples";
     if (visual.transformOverrides.size) {
-      if (!fast.heldOverridePatch || !committedOverrides || !sameTransformOverrides(visual.transformOverrides, committedOverrides))
+      if (!committedOverrides || !sameTransformOverrides(visual.transformOverrides, committedOverrides))
         return "transform-overrides";
       const ancestors = overrideAncestors(visual.transformOverrides, snapshot.scene.nodes);
       for (const root of snapshot.build.localAnimFrames.keys()) if (ancestors.has(root)) return "anim-over-override";
@@ -2949,12 +2912,12 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
         opacitySampleCount: visual.opacitySampledIds.size, sourceSampleCount: visual.sourceSampledIds.size,
         settledOverrideReleases: visual.stats().settledOverrideReleases } : {}),
       ...(rustPhaseTimingMode ? { retainedPlanMs, producerBuildMs, wireSpanLoopMs, wireSpreadPublishMs } : {}),
-      ...(fast.lazyComposition ? { lazyCompositionIndexBuilds, lazyCompositionVerifyMismatches } : {}),
-      ...(fast.snapshotReuse ? { snapshotNodeReuses, staticSkipRootReuses, rewardFocusSkips } : {}),
+      lazyCompositionIndexBuilds, lazyCompositionVerifyMismatches,
+      snapshotNodeReuses, staticSkipRootReuses, rewardFocusSkips,
       // rustSceneIndex: reward-focus candidates/the static-bg skip-root memo (both here) plus
       // interactionRuntime's own hand-present/cover-above candidates (item 3) share one counter.
-      ...(fast.sceneIndex ? { sceneIndexVerifyMismatches: sceneIndexVerifyMismatches + interaction.sceneIndexVerifyMismatches } : {}),
-      ...(fast.raiseIndexCache ? { raiseIndexCacheVerifyMismatches: interaction.raiseIndexCacheVerifyMismatches } : {}),
+      sceneIndexVerifyMismatches: sceneIndexVerifyMismatches + interaction.sceneIndexVerifyMismatches,
+      raiseIndexCacheVerifyMismatches: interaction.raiseIndexCacheVerifyMismatches,
       textures: executor?.stats.textures ?? 0, frameTextures: executor?.stats.frameTextures ?? 0, gpuTextures: executor?.stats.gpuTextures ?? 0,
       textureLoads: executor?.stats.textureLoads ?? 0, created: executor?.stats.created ?? 0, updated: executor?.stats.updated ?? 0,
       destroyed: executor?.stats.destroyed ?? 0, textRasterizations: executor?.stats.textRasterizations ?? 0,
@@ -2982,46 +2945,41 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
       rustIdleScheduler: scheduler.idleStats(),
       ...(hiddenWalkMode ? { rustHiddenWalk: { rows: hiddenWalkRows.slice(), overflow: hiddenWalkOverflow } } : {}),
       ageMs: performance.now() - createdAt, buildEpoch, commands: list.count,
-      paintOrderReuse: paintOrderReuse ? 1 : 0,
-      rustOmitStaticPixelCaches, rustSkipHiddenHitCandidates,
-      rustStaticAdmissionPhase: rustStaticAdmissionPhaseMode, rustFast: { ...fast },
+      rustSkipHiddenHitCandidates,
+      rustStaticAdmissionPhase: rustStaticAdmissionPhaseMode, rustFastVerify: fastVerify,
       rustTextPrepCache: { textPrep: textPrepCache?.stats() ?? null, fontCheck: fontCheckCache?.stats() ?? null },
-      // Exposed unconditionally (not gated on fast.textEvict) so an ABAB against `rustTextEvict=0` can read
-      // `resources` in both arms: flat while the switch is on, growing without bound while it is off.
       rustTextEvict: { evictions: executor?.rustTextEvictions ?? 0, resources: executor?.rustTextCacheResources ?? 0 },
-      ...(fast.damagePresent && executor?.rustDamage ? { rustDamage: executor.rustDamage } : {}),
+      ...(executor?.rustDamage ? { rustDamage: executor.rustDamage } : {}),
       rustIdleInRust: idleLane ? { ...idleLane.stats(), rendererFrames: idleRustFrames,
         executor: (executor as unknown as { rustIdleStats?: unknown } | null)?.rustIdleStats ?? null }
-        : fast.idleInRust ? "unavailable" : "off",
+        : "unavailable",
       ...(lazyCompositionVerifyFirstMismatch ? { lazyCompositionVerifyFirstMismatch } : {}),
-      ...(fast.heldOverridePatch ? { rustHeldOverride: { heldOverridePatches, heldOverrideDeclines: { ...heldOverrideDeclines }, ...(fast.verify ? { heldOverrideVerifyRuns: heldVerify.runs, heldOverrideVerifyMismatches: heldVerify.mismatches, heldOverrideVerifyMaxError: heldVerify.maxError, heldOverrideVerifyFirstMismatch: heldVerify.firstMismatch, heldOverrideVerifyLog: heldVerify.log.map((entry) => ({ ...entry, notes: [...entry.notes], recent: [...entry.recent] })) } : {}) } } : {}),
-      ...(fast.offsetPatch ? { rustOffsetPatch: { offsetPatches, offsetPatchedNodes, wireCapturedPatches, wireOffsetFolds, offsetDeclines: { ...offsetDeclines },
+      rustHeldOverride: { heldOverridePatches, heldOverrideDeclines: { ...heldOverrideDeclines }, ...(fastVerify ? { heldOverrideVerifyRuns: heldVerify.runs, heldOverrideVerifyMismatches: heldVerify.mismatches, heldOverrideVerifyMaxError: heldVerify.maxError, heldOverrideVerifyFirstMismatch: heldVerify.firstMismatch, heldOverrideVerifyLog: heldVerify.log.map((entry) => ({ ...entry, notes: [...entry.notes], recent: [...entry.recent] })) } : {}) },
+      rustOffsetPatch: { offsetPatches, offsetPatchedNodes, wireCapturedPatches, wireOffsetFolds, offsetDeclines: { ...offsetDeclines },
         offsetDeclineTypes: { ...offsetDeclineTypes },
-        ...(fast.verify ? { verifyRuns: offsetVerify.runs, verifyMismatches: offsetVerify.mismatches, verifyMaxError: offsetVerify.maxError,
+        ...(fastVerify ? { verifyRuns: offsetVerify.runs, verifyMismatches: offsetVerify.mismatches, verifyMaxError: offsetVerify.maxError,
           verifyFirstMismatch: offsetVerify.firstMismatch, verifyKinds: { ...offsetVerify.kinds },
-          verifyLog: offsetVerify.log.map((entry) => ({ ...entry, notes: [...entry.notes], recent: [...entry.recent] })) } : {}) } } : {}),
-      ...(fast.tweenRootPatch && fast.heldOverridePatch ? { rustTweenRootPatch: { patches: tweenRootPatches, roots: tweenRootsPatched,
+          verifyLog: offsetVerify.log.map((entry) => ({ ...entry, notes: [...entry.notes], recent: [...entry.recent] })) } : {}) },
+      rustTweenRootPatch: { patches: tweenRootPatches, roots: tweenRootsPatched,
         visited: tweenRootVisited, declines: { ...tweenDeclines },
-        ...(fast.verify ? { verifyRuns: tweenVerify.runs, verifyMismatches: tweenVerify.mismatches, verifyMaxError: tweenVerify.maxError,
+        ...(fastVerify ? { verifyRuns: tweenVerify.runs, verifyMismatches: tweenVerify.mismatches, verifyMaxError: tweenVerify.maxError,
           verifyFirstMismatch: tweenVerify.firstMismatch, verifyKinds: { ...tweenVerify.kinds },
-          verifyLog: tweenVerify.log.map((entry) => ({ ...entry, notes: [...entry.notes], recent: [...entry.recent] })) } : {}) } } : {}),
-      ...(fast.textPatch ? { rustTextPatch: { patches: textPatches, records: textPatchedRecords, declines: { ...textPatchDeclines },
+          verifyLog: tweenVerify.log.map((entry) => ({ ...entry, notes: [...entry.notes], recent: [...entry.recent] })) } : {}) },
+      rustTextPatch: { patches: textPatches, records: textPatchedRecords, declines: { ...textPatchDeclines },
         executor: (executor as { rustTextPatchStats?: unknown } | null)?.rustTextPatchStats ?? null,
-        ...(fast.verify ? { verifyRuns: textVerify.runs, verifyMismatches: textVerify.mismatches, verifyMaxError: textVerify.maxError,
+        ...(fastVerify ? { verifyRuns: textVerify.runs, verifyMismatches: textVerify.mismatches, verifyMaxError: textVerify.maxError,
           verifyFirstMismatch: textVerify.firstMismatch, verifyKinds: { ...textVerify.kinds },
-          verifyLog: textVerify.log.map((entry) => ({ ...entry, notes: [...entry.notes], recent: [...entry.recent] })) } : {}) } } : {}),
-      ...(!fast.textPatch ? { rustTextPatchOff: { executor:
-        (executor as { rustTextPatchStats?: unknown } | null)?.rustTextPatchStats ?? null } } : {}),
-      ...(fast.wireSpreadPatch ? { rustWireSpreadPatch: { patches: wireSpreadPatches, spans: wireSpreadSpans, shifted: wireSpreadShifted,
+          verifyLog: textVerify.log.map((entry) => ({ ...entry, notes: [...entry.notes], recent: [...entry.recent] })) } : {}) },
+      rustWireSpreadPatch: { patches: wireSpreadPatches, spans: wireSpreadSpans, shifted: wireSpreadShifted,
         visited: wireSpreadVisited, declines: { ...wireSpreadDeclines },
-        ...(fast.verify ? { verifyRuns: spreadVerify.runs, verifyMismatches: spreadVerify.mismatches, verifyMaxError: spreadVerify.maxError,
+        ...(fastVerify ? { verifyRuns: spreadVerify.runs, verifyMismatches: spreadVerify.mismatches, verifyMaxError: spreadVerify.maxError,
           verifyFirstMismatch: spreadVerify.firstMismatch, verifyKinds: { ...spreadVerify.kinds },
-          verifyLog: spreadVerify.log.map((entry) => ({ ...entry, notes: [...entry.notes], recent: [...entry.recent] })) } : {}) } } : {}),
-      ...(fast.skipUndrawnWire ? { rustSkipUndrawnWire: { skipped: skippedUndrawnWireFrames, appliedPulls: scheduler.appliedPulls,
+          verifyLog: spreadVerify.log.map((entry) => ({ ...entry, notes: [...entry.notes], recent: [...entry.recent] })) } : {}) },
+      rustSkipUndrawnWire: { skipped: skippedUndrawnWireFrames, appliedPulls: scheduler.appliedPulls,
         declines: { ...undrawnWireDeclines },
-        ...(fast.verify ? { verifyRuns: undrawnWireVerify.runs, verifyMismatches: undrawnWireVerify.mismatches,
+        ...(fastVerify ? { verifyRuns: undrawnWireVerify.runs, verifyMismatches: undrawnWireVerify.mismatches,
           verifyBuilt: undrawnWireVerify.built, verifySuperseded: undrawnWireVerify.superseded,
-          verifyFirstMismatch: undrawnWireVerify.firstMismatch } : {}) } } : {}),
+          verifyFirstMismatch: undrawnWireVerify.firstMismatch } : {}) },
       ...(rustExecutionPhaseMode ? { rustExecutionPhases: true } : {}),
       ...(profile ? { canvasProfile: profile.snapshot() } : {}),
       ...(hiddenMemo ? { rustHiddenMemo: { ...hiddenMemo.stats, missReasons: { ...hiddenMemo.stats.missReasons },
@@ -3164,18 +3122,13 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
         (row.gameCenter === null || (row.gameCenter.x === other.gameCenter!.x && row.gameCenter.y === other.gameCenter!.y));
     });
   const verifiedRewardFocus = (fastAnswer: RewardFocusSnapshot, computeTrusted: () => RewardFocusSnapshot): RewardFocusSnapshot => {
-    if (!rewardCandidateIndex || !fast.verify) return fastAnswer;
+    if (!fastVerify) return fastAnswer;
     const trusted = computeTrusted();
     if (!sameRewardFocus(fastAnswer, trusted)) sceneIndexVerifyMismatches++;
     return trusted;
   };
   const rewardFocusFor = (drawn: DrawnSceneSnapshot) => {
     const candidates = rewardFocusCandidates();
-    if (!fast.snapshotReuse) {
-      const fastAnswer = rewardFocusSnapshotFromScene(drawn.scene.nodes, drawn.paintOrder.ids, rects(), interaction.coverAbove, candidates);
-      return verifiedRewardFocus(fastAnswer,
-        () => rewardFocusSnapshotFromScene(drawn.scene.nodes, drawn.paintOrder.ids, rects(), interaction.coverAbove));
-    }
     if (noRewardScreen.has(drawn)) { rewardFocusSkips++; return { screenId: null, rows: [] }; }
     const fastAnswer = rewardFocusSnapshotFromScene(drawn.scene.nodes, drawn.paintOrder.ids, rects, interaction.coverAbove, candidates);
     const focus = verifiedRewardFocus(fastAnswer,
@@ -3248,11 +3201,11 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
       const input = (): UndrawnWirePlan | null => {
         visual.applyInputs(next, at); interaction.applyHeldLift(); interaction.applyHandRaisePass(at);
         const plan = gate === null ? planUndrawnWireSkip(next) : null;
-        if (!plan || fast.verify) sampleVisual(at);
+        if (!plan || fastVerify) sampleVisual(at);
         return plan;
       };
       const skip = lifecycle ? lifecycle.phase("input", input) : input();
-      if (skip && !fast.verify) {
+      if (skip && !fastVerify) {
         // Applied, not presented: the ack goes back, nothing else does. No `advance`/`commitIdleSample` (no idle
         // instant was drawn), no frame booked (the scheduler's chain is already as armed as the drawn picture
         // needs), and a tick that pulled this reconcile carries on with its own frame (`noteReconcileApplied`).

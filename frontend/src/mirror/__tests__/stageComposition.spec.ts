@@ -652,8 +652,8 @@ describe("Stage composition initialization", () => {
     } finally { renderer.dispose(); }
   });
 
-  it.each(["rustFast=0", "rustFast=1"])("keeps supported text and hits after a node refusal (%s)", async (query) => {
-    window.history.replaceState(null, "", `/?stage=canvas&${query}`);
+  it("keeps supported text and hits after a node refusal", async () => {
+    window.history.replaceState(null, "", "/?stage=canvas");
     Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
     measureStub();
     const state = textScene();
@@ -718,8 +718,8 @@ describe("Stage composition initialization", () => {
     } finally { renderer.dispose(); }
   });
 
-  it.each(["rustFast=0", "rustFast=1"])("draws ripple and both boxless rarity glows in paint order (%s)", async (query) => {
-    window.history.replaceState(null, "", `/?stage=canvas&${query}`);
+  it("draws ripple and both boxless rarity glows in paint order", async () => {
+    window.history.replaceState(null, "", "/?stage=canvas");
     Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
     const state = cardEffectScene();
     const adapter = fakeAdapter(true);
@@ -763,7 +763,7 @@ describe("Stage composition initialization", () => {
   });
 
   it("keeps hidden ripples dark while rarity glows still render", async () => {
-    window.history.replaceState(null, "", "/?stage=canvas&rustFast=1");
+    window.history.replaceState(null, "", "/?stage=canvas");
     Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
     const adapter = fakeAdapter(true);
     const renderer = createStageMirrorRenderer(stage(), document.createElementNS("http://www.w3.org/2000/svg", "defs"), null,
@@ -779,8 +779,8 @@ describe("Stage composition initialization", () => {
     } finally { renderer.dispose(); }
   });
 
-  it.each(["rustFast=0", "rustFast=1"])("presents rich event options with their icon and hit target (%s)", async (query) => {
-    window.history.replaceState(null, "", `/?stage=canvas&${query}`);
+  it("presents rich event options with their icon and hit target", async () => {
+    window.history.replaceState(null, "", "/?stage=canvas");
     Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
     measureStub();
     const state = textScene();
@@ -811,8 +811,8 @@ describe("Stage composition initialization", () => {
     } finally { renderer.dispose(); }
   });
 
-  it.each(["rustFast=0", "rustFast=1"])("keeps rich words and hits when styles are unavailable (%s)", async (query) => {
-    window.history.replaceState(null, "", `/?stage=canvas&${query}`);
+  it("keeps rich words and hits when styles are unavailable", async () => {
+    window.history.replaceState(null, "", "/?stage=canvas");
     Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
     const state = textScene();
     const label = state.nodes.get("label")!;

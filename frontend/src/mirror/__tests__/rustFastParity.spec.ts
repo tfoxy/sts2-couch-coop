@@ -1,13 +1,17 @@
-// End-to-end gate for the Rust producer CPU controls (`rustFast` and its items): the same scene stream, delivered
-// on the same deterministic clock, must reach the Rust executor as the same submissions with every control off and
-// with the controls under test on. The executor here records instead of drawing; nothing else is stubbed out of the
-// producer path (build, retained composition, retained patches, wire patches, snapshot publication).
+// End-to-end gate for the Rust producer's CPU work-savers (lazy composition, snapshot reuse, the scene index, the
+// hidden-subtree memo, and the retained held-override, offset, wire-spread, tween-root and undrawn-wire patches),
+// which are always on. The executor here records instead of drawing; nothing else is stubbed out of the producer
+// path (build, retained composition, retained patches, wire patches, snapshot publication).
 //
-// `rustHeldOverridePatch` is the one control that changes the call sequence: it turns full builds into retained
-// patches while stale tween overrides are held. Under it the gate is the picture instead: after every submission,
-// the last admitted scene with each later patch applied must match the baseline's within float32 rounding.
+// The reference is `rustFastVerify=1`: every reused or patched answer is shadow-checked against a from-scratch
+// recompute (a shadow build, a full scan, a fresh walk), and each family reports its verify runs and mismatches.
+// Each scenario runs twice on the same deterministic clock, once as shipped and once verified. The verified run must
+// report verify runs where a lane engaged and no mismatch anywhere, and the shipped run must leave the same steps
+// and draw the same picture after every submission, so the verify mode cannot hide a divergence of the shipped path.
+// Where the gate needs the picture rather than the call sequence, it composes the last admitted scene with every
+// later patch applied, the way the executor does, within float32 rounding.
 //
-// Add a query to PARITY_QUERIES (or set COUCHCOOP_RUST_FAST_PARITY_QUERY) to gate another combination.
+// Set COUCHCOOP_RUST_FAST_PARITY_QUERY to gate another query against the verified run of the main scenario.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DrawList } from "@godot-scene-web/canvas";
 import { createClipRectView, createNinePatchView, createQuadView, createTexturedMeshView } from "@godot-scene-web/canvas";
@@ -27,17 +31,12 @@ vi.mock("@/mirror/mirrorSettings", async (importOriginal) => ({
 vi.mock("@/mirror/fonts", () => ({ ensureNodeFonts: vi.fn(), fontFaceInjectionVersion: () => 0, loadMirrorFont: vi.fn(async () => undefined) }));
 
 import { createStageMirrorRenderer } from "@/mirror/renderer/stage/createStageMirrorRenderer";
-import { resolveRustFastFlags } from "@/mirror/renderer/stage/rustFastFlags";
 import { readRendererComparisonConfig, rendererComparisonConfig } from "@/mirror/rendererComparison";
 
+/** The shadow-checked reference every scenario is also run under. */
+const VERIFY = "rustFastVerify=1";
+
 const PARITY_QUERIES = [
-  "rustFast=0&rustLazyComposition=1&rustOmitStaticPixelCaches=1&rustSnapshotReuse=1&ccPaintOrderReuse=1",
-  "rustFast=0&rustLazyComposition=1&rustSnapshotReuse=1&rustFastVerify=1",
-  "rustFast=0&rustSceneIndex=1",
-  "rustFast=0&rustSceneIndex=1&rustSnapshotReuse=0&rustFastVerify=1",
-  "rustFast=1&rustHeldOverridePatch=0",
-  "rustFast=1",
-  "rustFastVerify=1",
   "",
   ...(process.env.COUCHCOOP_RUST_FAST_PARITY_QUERY ? [process.env.COUCHCOOP_RUST_FAST_PARITY_QUERY] : []),
 ];
@@ -88,7 +87,7 @@ function sceneNodes(rewards: boolean): Array<Record<string, unknown>> {
     node("orbitLabel", "orbit", "Label", [1, 0, 0, 1, 0, 40], { localRect: box(100, 30), ...label("Orbit") }),
     node("orbitDot2", "orbit", "ColorRect", [1, 0, 0, 1, 40, 0], { localRect: box(30, 30), fillColor: fill("#eeeeeeff") }),
     node("orbitHit", "orbit", "Control", I, { name: "Hitbox", localRect: box(70, 30), mouseFilter: 0 }),
-    // A hand holder, present on every step (`rustSceneIndex`): exercises `handPresent`'s candidate scan
+    // A hand holder, present on every step (the scene index): exercises `handPresent`'s candidate scan
     // on every tick, not just the reward steps below.
     node("hand", "stage", "NPlayerHand", I, { localRect: box(400, 300) }),
     node("holder", "hand", "NHandCardHolder", [1, 0, 0, 1, 700, 900], { localRect: box(200, 300) }),
@@ -101,7 +100,7 @@ function sceneNodes(rewards: boolean): Array<Record<string, unknown>> {
     node("rowB", "rewards", "NRewardButton", [1, 0, 0, 1, 0, 100], { localRect: box(400, 80), focused: true, fillColor: fill("#555555ff") }),
     node("rowBHit", "rowB", "Control", I, { name: "Hitbox", localRect: box(400, 80), mouseFilter: 0 }),
     // A full-stage opaque curtain painted AFTER the reward rows (a later `stage` child): exercises `coverAbove`'s
-    // candidate scan actually finding a cover (`rustSceneIndex`), not just agreeing on an empty miss.
+    // candidate scan actually finding a cover (the scene index), not just agreeing on an empty miss.
     node("coverCurtain", "stage", "ColorRect", I, { localRect: box(1920, 1080), fillColor: fill("#000000cc") }),
   );
   return nodes;
@@ -195,6 +194,7 @@ type TweenRootDiagnostics = { patches: number; roots: number; declines: Record<s
   verifyMismatches?: number; verifyFirstMismatch?: string | null; verifyKinds?: Record<string, number> };
 type WireSpreadDiagnostics = { patches: number; spans: number; shifted: number; declines: Record<string, number>;
   verifyRuns?: number; verifyMismatches?: number; verifyFirstMismatch?: string | null; verifyKinds?: Record<string, number> };
+type VerifyFamily = { verifyRuns?: number; verifyMismatches?: number; verifyFirstMismatch?: string | null };
 
 async function runScenario(query: string, script?: (context: ScenarioContext) => Promise<void>) {
   window.history.replaceState(null, "", `/?rendererCompare=1&stage=rust&rustDiagnostics=1${query ? `&${query}` : ""}`);
@@ -216,7 +216,7 @@ async function runScenario(query: string, script?: (context: ScenarioContext) =>
     // Asked twice: the second answer for an unchanged picture must equal the first.
     steps.push({ step, result, submissions: log.length, identity: diagnostics().frameIdentity,
       reward: [renderer.rewardFocusSnapshot(), renderer.rewardFocusSnapshot()], rects,
-      // handPresent/coverAbove (`rustSceneIndex`): the hand holder is present every step, the curtain only
+      // handPresent/coverAbove (the scene index): the hand holder is present every step, the curtain only
       // once rewards are on screen, so this exercises both a steady hit and a hit/miss transition.
       hand: renderer.handPresent(), cover: renderer.coverAbove("rowA") });
   };
@@ -233,12 +233,14 @@ async function runScenario(query: string, script?: (context: ScenarioContext) =>
     const final = diagnostics();
     expect(final.readiness).toBe("ready");
     expect(final.failure).toBeUndefined();
-    return { log, steps, draw: final.draw, held: final.effective.rustHeldOverride as HeldOverrideDiagnostics | undefined,
-      memo: final.effective.rustHiddenMemo as HiddenMemoDiagnostics | undefined, offsets: final.effective.rustOffsetPatch,
-      spread: final.effective.rustWireSpreadPatch as WireSpreadDiagnostics | undefined,
-      tween: final.effective.rustTweenRootPatch as TweenRootDiagnostics | undefined,
-      skip: final.effective.rustSkipUndrawnWire as { skipped: number; verifyRuns?: number; verifyMismatches?: number;
-        verifyFirstMismatch?: string | null } | undefined };
+    expect(final.effective.rustFastVerify).toBe(new URLSearchParams(query).get("rustFastVerify") === "1");
+    return { log, steps, draw: final.draw, effective: final.effective,
+      held: final.effective.rustHeldOverride as HeldOverrideDiagnostics,
+      memo: final.effective.rustHiddenMemo as HiddenMemoDiagnostics, offsets: final.effective.rustOffsetPatch,
+      spread: final.effective.rustWireSpreadPatch as WireSpreadDiagnostics,
+      tween: final.effective.rustTweenRootPatch as TweenRootDiagnostics,
+      text: final.effective.rustTextPatch as VerifyFamily,
+      skip: final.effective.rustSkipUndrawnWire as { skipped: number } & VerifyFamily };
   };
   try {
     if (script) {
@@ -284,20 +286,6 @@ async function runScenario(query: string, script?: (context: ScenarioContext) =>
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   }
-}
-
-/** Static pixel-cache groups are an adapter hint the Rust serializer turns into identity parents. */
-function withoutStaticCaches(entry: Submission): Submission {
-  if (entry.call !== "admit") return entry;
-  const plan = entry.plan as { primitives: Array<{ parentId?: string }>; groups: Array<{ id: string }> };
-  const unparent = <T extends { parentId?: string }>(row: T): T => {
-    if (!row.parentId?.startsWith("static:")) return row;
-    const { parentId: _static, ...rest } = row;
-    return rest as T;
-  };
-  return { ...entry, plan: { primitives: plan.primitives.map(unparent),
-    groups: plan.groups.filter(({ id }) => !id.startsWith("static:")) },
-    texts: (entry.texts as Array<{ parentId?: string }>).map(unparent) };
 }
 
 type PlanPrimitive = { id: string; index: number; parentId?: string };
@@ -388,32 +376,79 @@ function firstDifference(a: unknown, b: unknown, ignore: ReadonlySet<string> = n
 type ScenarioResult = Awaited<ReturnType<typeof runScenario>>;
 
 /**
- * The held-override gate: the same steps (a patch never bumps the build epoch, and its hit poses are composed rather
- * than rebuilt), one submission per baseline submission, an admit wherever the candidate admits, and the same picture
- * after every submission. Returns the positions where a baseline admit became a patch.
+ * The picture gate: the same steps (a patch never bumps the build epoch, and its hit poses are composed rather than
+ * rebuilt), one submission per reference submission, the same admission wherever the candidate admits, and the same
+ * picture after every submission. Returns the positions where a reference admit became a candidate patch.
  */
-function expectSamePicture(candidate: ScenarioResult, baseline: ScenarioResult, omitStaticPixelCaches: boolean): number[] {
-  expect(firstDifference(candidate.steps, baseline.steps, new Set(["buildEpoch"]))).toBeNull();
-  expect(candidate.log.length).toBe(baseline.log.length);
+function expectSamePicture(candidate: ScenarioResult, reference: ScenarioResult): number[] {
+  expect(firstDifference(candidate.steps, reference.steps, new Set(["buildEpoch"]))).toBeNull();
+  expect(candidate.log.length).toBe(reference.log.length);
   const replaced: number[] = [];
   candidate.log.forEach((entry, index) => {
-    const expected = baseline.log[index];
+    const expected = reference.log[index];
     if (entry.call === expected.call) return;
     expect([index, expected.call, entry.call === "admit" ? "admit" : "patch"]).toEqual([index, "admit", "patch"]);
     replaced.push(index);
   });
   candidate.log.forEach((entry, index) => {
-    if (entry.call !== "admit") return;
-    const expected = baseline.log[index];
-    if (omitStaticPixelCaches) expect(withoutStaticCaches(entry)).toEqual(withoutStaticCaches(expected));
-    else expect(entry).toEqual(expected);
+    if (entry.call === "admit") expect(entry).toEqual(reference.log[index]);
   });
-  const pictures = effectiveFrames(candidate.log), expected = effectiveFrames(baseline.log);
+  const pictures = effectiveFrames(candidate.log), expected = effectiveFrames(reference.log);
   pictures.forEach((picture, index) => expect([index, firstDifference(picture, expected[index])]).toEqual([index, null]));
   return replaced;
 }
 
-describe("Rust producer controls submit the same scene stream", () => {
+/**
+ * Every shadow check of a `rustFastVerify=1` run agreed with its from-scratch recompute. Each family is listed with
+ * its first mismatch, so a failure names the check and what differed.
+ */
+function expectVerifiedClean(result: ScenarioResult): void {
+  const family = (diagnostics: VerifyFamily) => [diagnostics.verifyMismatches, diagnostics.verifyFirstMismatch];
+  expect({
+    lazyComposition: [result.draw.lazyCompositionVerifyMismatches,
+      (result.effective.lazyCompositionVerifyFirstMismatch as string | undefined) ?? null],
+    sceneIndex: result.draw.sceneIndexVerifyMismatches,
+    raiseIndexCache: result.draw.raiseIndexCacheVerifyMismatches,
+    hiddenMemo: result.memo.verifyMismatches,
+    heldOverride: [result.held.heldOverrideVerifyMismatches, result.held.heldOverrideVerifyFirstMismatch],
+    offset: family(result.offsets as VerifyFamily), tweenRoot: family(result.tween), wireSpread: family(result.spread),
+    text: family(result.text), undrawnWire: family(result.skip),
+  }).toEqual({ lazyComposition: [0, null], sceneIndex: 0, raiseIndexCache: 0, hiddenMemo: 0, heldOverride: [0, null],
+    offset: [0, null], tweenRoot: [0, null], wireSpread: [0, null], text: [0, null], undrawnWire: [0, null] });
+}
+
+/**
+ * A scenario as shipped and under `rustFastVerify=1`. The verified run is clean, and the shipped run leaves the same
+ * steps and the same submissions and pictures: verification never changes what is drawn. (A script with a skipped
+ * undrawn wire delta differs by design, since verify runs the normal path for it; see its own test.)
+ */
+async function runShippedAndVerified(script?: (context: ScenarioContext) => Promise<void>) {
+  const shipped = await runScenario("", script);
+  const verified = await runScenario(VERIFY, script);
+  expectVerifiedClean(verified);
+  expect(expectSamePicture(shipped, verified)).toEqual([]);
+  expect(shipped.skip.skipped).toBe(0);
+  return { shipped, verified };
+}
+
+/** The submission each named step ended on. */
+const callAtStep = (result: ScenarioResult, name: string) =>
+  result.log[(result.steps.find((row) => (row as { step: string }).step === name) as { submissions: number }).submissions - 1].call;
+
+/** Full builds a step submitted: from the previous step's submission count to its own. */
+const admitsIn = (result: ScenarioResult, step: string) => {
+  const index = result.steps.findIndex((entry) => (entry as { step: string }).step === step);
+  const from = index === 0 ? 0 : (result.steps[index - 1] as { submissions: number }).submissions;
+  const to = (result.steps[index] as { submissions: number }).submissions;
+  return result.log.slice(from, to).filter((entry) => entry.call === "admit").length;
+};
+
+// What the main scenario submits as shipped: its lanes are reached only while it keeps at least this many full builds
+// (keyframes, a wire change, the reward screen) and retained patches (idle pulse, tween, fade, held-override frames).
+const ADMITS_FLOOR = 6;
+const PATCHES_FLOOR = 25;
+
+describe("the always-on Rust producer submits the verified scene stream", () => {
   beforeEach(() => { document.body.replaceChildren(); });
   afterEach(() => {
     window.history.replaceState(null, "", "/");
@@ -421,74 +456,42 @@ describe("Rust producer controls submit the same scene stream", () => {
   });
 
   it.each(PARITY_QUERIES)("with %s", async (query) => {
-    const baseline = await runScenario("rustFast=0");
     const candidate = await runScenario(query);
-    const flags = resolveRustFastFlags(new URLSearchParams(query));
+    const verified = await runScenario(VERIFY);
+    const verify = new URLSearchParams(query).get("rustFastVerify") === "1";
     const calls = (log: Submission[], call: Submission["call"]) => log.filter((entry) => entry.call === call).length;
 
     // The scenario must reach every lane it claims to cover.
-    expect(calls(baseline.log, "admit")).toBeGreaterThanOrEqual(12);
-    expect(calls(baseline.log, "patch")).toBeGreaterThanOrEqual(8);
-    expect(baseline.log.some((entry) => entry.call === "admit" &&
-      (entry.plan as { groups: Array<{ id: string }> }).groups.some(({ id }) => id.startsWith("static:")))).toBe(true);
-    expect(baseline.log.some((entry) => entry.call === "patch" &&
+    expect(calls(candidate.log, "admit")).toBeGreaterThanOrEqual(ADMITS_FLOOR);
+    expect(calls(candidate.log, "patch")).toBeGreaterThanOrEqual(PATCHES_FLOOR);
+    expect(candidate.log.some((entry) => entry.call === "patch" &&
       (entry.patch as { primitives: Array<{ alpha?: number }> }).primitives.some(({ alpha }) => alpha !== undefined))).toBe(true);
-    expect(baseline.steps.some((step) => (step as { reward: Array<{ screenId: string | null }> }).reward[0].screenId === "rewards")).toBe(true);
-    expect(baseline.log.some((entry) => entry.call === "patch" && JSON.stringify(entry.patch).includes("text:orbitLabel"))).toBe(true);
+    expect(candidate.steps.some((step) => (step as { reward: Array<{ screenId: string | null }> }).reward[0].screenId === "rewards")).toBe(true);
+    expect(candidate.log.some((entry) => entry.call === "patch" && JSON.stringify(entry.patch).includes("text:orbitLabel"))).toBe(true);
+    // Static pixel caches are never admitted: the Rust serializer would only turn them into identity parents.
+    expect(candidate.log.some((entry) => entry.call === "admit" &&
+      (entry.plan as { groups: Array<{ id: string }> }).groups.some(({ id }) => id.startsWith("static:")))).toBe(false);
 
-    if (flags.heldOverridePatch) {
-      // This scenario holds an override after each of its two position tweens, until the landing delta drops it.
-      expect(expectSamePicture(candidate, baseline, flags.omitStaticPixelCaches).length).toBeGreaterThan(0);
-      expect(candidate.held!.heldOverridePatches).toBeGreaterThan(0);
-      if (flags.verify) {
-        expect(candidate.held!.heldOverrideVerifyRuns).toBe(candidate.held!.heldOverridePatches);
-        expect(candidate.held!.heldOverrideVerifyFirstMismatch ?? null).toBeNull();
-        expect(candidate.held!.heldOverrideVerifyMismatches).toBe(0);
-      }
-    } else {
-      expect(candidate.steps).toEqual(baseline.steps);
-      expect(candidate.log.map(({ call }) => call)).toEqual(baseline.log.map(({ call }) => call));
-      // The serialized scene is compared exactly in every case. The raw plan and text parents are compared exactly
-      // too, except that omitting static pixel caches may drop `static:` groups and their parents.
-      expect(candidate.log.map((entry) => entry.encoded)).toEqual(baseline.log.map((entry) => entry.encoded));
-      if (flags.omitStaticPixelCaches) {
-        expect(candidate.log.some((entry) => entry.call === "admit" &&
-          (entry.plan as { groups: Array<{ id: string }> }).groups.some(({ id }) => id.startsWith("static:")))).toBe(false);
-        expect(candidate.log.map(withoutStaticCaches)).toEqual(baseline.log.map(withoutStaticCaches));
-      } else {
-        expect(candidate.log).toEqual(baseline.log);
-      }
-    }
+    // The verified run is clean, and the candidate submits exactly what it does.
+    expectVerifiedClean(verified);
+    if (verify) expectVerifiedClean(candidate);
+    expect(candidate.steps).toEqual(verified.steps);
+    expect(candidate.log).toEqual(verified.log);
 
-    // Each control under test actually engaged.
+    // Each work-saver actually engaged.
+    // This scenario holds an override after each of its two position tweens, until the landing delta drops it.
+    expect(candidate.held.heldOverridePatches).toBeGreaterThan(0);
+    expect(verified.held.heldOverrideVerifyRuns).toBe(verified.held.heldOverridePatches);
     const admits = calls(candidate.log, "admit");
-    if (flags.lazyComposition) {
-      expect(candidate.draw.lazyCompositionIndexBuilds).toBeGreaterThan(0);
-      // Tween-root patches index every composition they follow; with them fewer builds are admitted at all.
-      if (flags.tweenRootPatch && flags.heldOverridePatch) expect(candidate.draw.lazyCompositionIndexBuilds).toBeLessThanOrEqual(admits);
-      else expect(candidate.draw.lazyCompositionIndexBuilds).toBeLessThan(admits);
-      expect(candidate.draw.lazyCompositionVerifyMismatches).toBe(0);
-    }
-    if (flags.snapshotReuse) {
-      // A same-revision rebuild is what reuses the committed node map; tween-root patches leave this script none
-      // (the `rustFast=0&rustSnapshotReuse=1` queries keep the reuse covered).
-      if (!(flags.tweenRootPatch && flags.heldOverridePatch)) {
-        expect(candidate.draw.snapshotNodeReuses).toBeGreaterThan(0);
-        expect(candidate.draw.staticSkipRootReuses).toBeGreaterThan(0);
-      }
-      expect(candidate.draw.rewardFocusSkips).toBeGreaterThan(0);
-    }
-    if (flags.sceneIndex) {
-      // Every candidate-restricted / memoized answer agreed with its full-scan twin, every time it was checked.
-      expect(candidate.draw.sceneIndexVerifyMismatches).toBe(0);
-      // The scenario actually exercised both a hit and a miss for the hand holder and the cover curtain.
-      expect(candidate.steps.some((step) => (step as { hand: boolean }).hand === true)).toBe(true);
-      expect(candidate.steps.some((step) => (step as { cover: boolean }).cover === true)).toBe(true);
-      expect(candidate.steps.some((step) => (step as { cover: boolean }).cover === false)).toBe(true);
-    }
-    expect(baseline.draw.lazyCompositionIndexBuilds).toBeUndefined();
-    expect(baseline.draw.snapshotNodeReuses).toBeUndefined();
-    expect(baseline.draw.sceneIndexVerifyMismatches).toBeUndefined();
+    expect(candidate.draw.lazyCompositionIndexBuilds).toBeGreaterThan(0);
+    // Tween-root patches index every composition they follow, so at most one index per admitted build.
+    expect(candidate.draw.lazyCompositionIndexBuilds).toBeLessThanOrEqual(admits);
+    expect(candidate.draw.rewardFocusSkips).toBeGreaterThan(0);
+    // The scenario actually exercised both a hit and a miss for the hand holder and the cover curtain, the answers
+    // the scene index restricts to candidates and the verified run checks against a full scan.
+    expect(candidate.steps.some((step) => (step as { hand: boolean }).hand === true)).toBe(true);
+    expect(candidate.steps.some((step) => (step as { cover: boolean }).cover === true)).toBe(true);
+    expect(candidate.steps.some((step) => (step as { cover: boolean }).cover === false)).toBe(true);
   });
 });
 
@@ -571,22 +574,15 @@ async function heldScript({ state, renderer, offer, tick }: ScenarioContext): Pr
   await tick("beacon-held@1900", 1900);
 }
 
-describe("held transform overrides (rustHeldOverridePatch)", () => {
+describe("held transform overrides (retained held-override patches)", () => {
   beforeEach(() => { document.body.replaceChildren(); });
   afterEach(() => {
     window.history.replaceState(null, "", "/");
     Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
   });
 
-  // `rustTweenRootPatch` is held off: it also patches the tween frames this gate counts as rebuilds (its own suite
-  // below covers it on the same script).
-  const HELD_QUERIES = ["rustFast=0&rustHeldOverridePatch=1", "rustFast=0&rustHeldOverridePatch=1&rustFastVerify=1",
-    "rustTweenRootPatch=0", "rustTweenRootPatch=0&rustFastVerify=1"];
-
-  it.each(HELD_QUERIES)("patch held overrides and match the full-build picture with %s", async (query) => {
-    const baseline = await runScenario("rustFast=0", heldScript);
-    const candidate = await runScenario(query, heldScript);
-    const flags = resolveRustFastFlags(new URLSearchParams(query));
+  it("patches held overrides, each one matching its shadow full build", async () => {
+    const { shipped, verified } = await runShippedAndVerified(heldScript);
     const callAt = (result: ScenarioResult, name: string) => {
       const index = result.steps.findIndex((step) => (step as { step: string }).step === name);
       const before = index > 0 ? (result.steps[index - 1] as { submissions: number }).submissions : 0;
@@ -595,42 +591,43 @@ describe("held transform overrides (rustHeldOverridePatch)", () => {
       return result.log[after - 1].call === "admit" ? "admit" : "patch";
     };
 
-    const replaced = expectSamePicture(candidate, baseline, flags.omitStaticPixelCaches);
     const patched = ["held@1300", "held@1350", "eye-0", "eye-1", "eye-2", "held-eye@1400", "held-after-under@1450",
       "held-after-above@1500", "held-two@1650", "eye-two", "held-one@1700"];
     const rebuilt = ["under", "above", "on", "beacon-held@1850", "beacon-held@1900"];
-    for (const step of [...patched, ...rebuilt]) expect([step, callAt(baseline, step)]).toEqual([step, "admit"]);
-    for (const step of patched) expect([step, callAt(candidate, step)]).toEqual([step, "patch"]);
-    for (const step of rebuilt) expect([step, callAt(candidate, step)]).toEqual([step, "admit"]);
-    expect(replaced.length).toBe(patched.length);
+    for (const step of patched) expect([step, callAt(shipped, step)]).toEqual([step, "patch"]);
+    for (const step of rebuilt) expect([step, callAt(shipped, step)]).toEqual([step, "admit"]);
     // A held patch re-poses the gem that pulses under the override, against the override the build applied.
-    const held1300 = (candidate.steps.find((row) => (row as { step: string }).step === "held@1300") as { submissions: number }).submissions - 1;
-    expect(JSON.stringify(candidate.log[held1300])).toContain("cardGem:quad:0");
+    const held1300 = (shipped.steps.find((row) => (row as { step: string }).step === "held@1300") as { submissions: number }).submissions - 1;
+    expect(JSON.stringify(shipped.log[held1300])).toContain("cardGem:quad:0");
     // The coloured upserts reached the executor as wire patches that moved the eye's dot, label and hitbox.
     for (const step of ["eye-0", "eye-1", "eye-2", "eye-two"]) {
-      const index = (candidate.steps.find((row) => (row as { step: string }).step === step) as { submissions: number }).submissions - 1;
-      expect(JSON.stringify(candidate.log[index])).toContain("eyeDot:quad:0");
-      expect(JSON.stringify(candidate.log[index])).toContain("text:eyeLabel");
+      const index = (shipped.steps.find((row) => (row as { step: string }).step === step) as { submissions: number }).submissions - 1;
+      expect(JSON.stringify(shipped.log[index])).toContain("eyeDot:quad:0");
+      expect(JSON.stringify(shipped.log[index])).toContain("text:eyeLabel");
     }
 
-    const held = candidate.held!;
+    const held = shipped.held;
     expect(held.heldOverridePatches).toBe(patched.length);
     expect(held.heldOverrideDeclines["wire-under-override"]).toBe(2);
-    expect(held.heldOverrideDeclines["anim-over-override"]).toBe(2);
+    // The card's four tween frames build: the gem pulses inside the tween root's span.
+    expect(shipped.tween.declines["tween-root-anim"]).toBe(4);
+    // The beacon's two tween frames and its two held frames: the holder's own pulse would carry the overridden
+    // child along.
+    expect(held.heldOverrideDeclines["anim-over-override"]).toBe(4);
     expect(held.heldOverrideDeclines["transform-overrides"]).toBeGreaterThanOrEqual(1);
-    if (flags.verify) {
-      expect(held.heldOverrideVerifyRuns).toBe(held.heldOverridePatches);
-      expect(held.heldOverrideVerifyFirstMismatch).toBeNull();
-      expect(held.heldOverrideVerifyMismatches).toBe(0);
-      expect(held.heldOverrideVerifyMaxError).toBeGreaterThan(0);
-      expect(held.heldOverrideVerifyMaxError).toBeLessThan(1e-3);
-    }
-    expect(baseline.held).toBeUndefined();
+    // Its rebuilds at an unchanged revision reuse the committed node map and the static-background skip roots (the
+    // main scenario's tween-root patches leave it no such rebuild).
+    expect(shipped.draw.snapshotNodeReuses).toBeGreaterThan(0);
+    expect(shipped.draw.staticSkipRootReuses).toBeGreaterThan(0);
+    // Every held patch was rebuilt in the shadow and matched it, within float32 rounding of the composed pose.
+    expect(verified.held.heldOverrideVerifyRuns).toBe(patched.length);
+    expect(verified.held.heldOverrideVerifyMaxError).toBeGreaterThan(0);
+    expect(verified.held.heldOverrideVerifyMaxError).toBeLessThan(1e-3);
   });
 
   // The landing delta drops the last override. The committed build still drew the node at that override, so the
   // streamed delta does not start where the picture is; only a bank that remembers the override can refuse it.
-  it.each(["rustFast=0&rustHeldOverridePatch=1&rustFastVerify=1", ""])("rebuild when a landing drops the last override with %s", async (query) => {
+  it.each([VERIFY, ""])("rebuild when a landing drops the last override with %s", async (query) => {
     const result = await runScenario(query, async ({ state, renderer, offer, tick }) => {
       const rows = [...sceneNodes(false), heldNode("slot", "stage", "Node2D", [1, 0, 0, 1, 1000, 500]),
         heldNode("slotDot", "slot", "ColorRect", I, { localRect: box(20, 20), fillColor: fill("#ff0000ff") })];
@@ -656,14 +653,14 @@ describe("held transform overrides (rustHeldOverridePatch)", () => {
     expect(result.log[at("land")].call).toBe("admit");
     expect(dot(at("land"))).toEqual([[1, 0, 0, 1, 1040, 520]]);
     expect(dot(at("after@1250"))).toEqual([[1, 0, 0, 1, 1040, 520]]);
-    expect(result.held!.heldOverrideDeclines["transform-overrides"]).toBeGreaterThanOrEqual(1);
-    if (result.held!.heldOverrideVerifyRuns !== undefined) expect(result.held!.heldOverrideVerifyMismatches).toBe(0);
+    expect(result.held.heldOverrideDeclines["transform-overrides"]).toBeGreaterThanOrEqual(1);
+    if (query === VERIFY) expectVerifiedClean(result);
   });
 
   // A build skips a node whose own opacity is at or below the paint threshold (0.02), so an opacity patch that
   // carries a node across it would keep records a build drops (fading out) or miss a node a build draws (fading
-  // in). Both happen here under a held override, where the rustFast=0 baseline rebuilds every frame.
-  it.each(["rustFast=0&rustHeldOverridePatch=1&rustFastVerify=1", ""])("rebuild when a fade crosses the paint threshold with %s", async (query) => {
+  // in). Both happen here under a held override, whose shadow full build is what each patch is verified against.
+  it("rebuild when a fade crosses the paint threshold", async () => {
     const script = async ({ state, renderer, offer, tick }: ScenarioContext) => {
       const rows = heldSceneNodes();
       applySceneDelta(state, parseSceneDelta({ type: "scene-delta", full: true, screenType: "combat", upserts: rows,
@@ -684,29 +681,23 @@ describe("held transform overrides (rustHeldOverridePatch)", () => {
       await offer("fade-in");
       for (const at of [1650, 1700, 1750, 1800, 1850, 1900, 1950]) await tick(`fade-in@${at}`, at);
     };
-    const baseline = await runScenario("rustFast=0", script);
-    const candidate = await runScenario(query, script);
-    const flags = resolveRustFastFlags(new URLSearchParams(query));
-    expectSamePicture(candidate, baseline, flags.omitStaticPixelCaches);
+    const { shipped, verified } = await runShippedAndVerified(script);
     const steps = (result: ScenarioResult) => new Map(result.steps.map((row) => {
       const { step, submissions } = row as { step: string; submissions: number };
       return [step, result.log[submissions - 1]] as const;
     }));
-    const calls = steps(candidate);
+    const calls = steps(shipped);
     // The fade itself still patches on either side of the threshold; the crossings rebuild.
     expect(["fade-out@1350", "fade-out@1400", "fade-in@1850"].map((step) => calls.get(step)!.call)).toEqual(["patch", "patch", "patch"]);
     expect(JSON.stringify(calls.get("fade-out@1400"))).toContain('"alpha"');
     expect(calls.get("fade-out@1499")!.call).toBe("admit");
-    expect(candidate.held!.heldOverrideDeclines["opacity-paint-threshold"]).toBeGreaterThanOrEqual(2);
-    if (flags.verify) {
-      expect(candidate.held!.heldOverrideVerifyFirstMismatch).toBeNull();
-      expect(candidate.held!.heldOverrideVerifyMismatches).toBe(0);
-    }
+    expect(shipped.held.heldOverrideDeclines["opacity-paint-threshold"]).toBeGreaterThanOrEqual(2);
+    expect(verified.held.heldOverrideVerifyRuns).toBeGreaterThan(0);
   });
 });
 
-// A WIDENED stage (`rustHiddenMemoSpread`): the parity scene on an anchored stage root, plus a hidden drawer whose
-// subtree takes the anchor, box-child, pass-through and positional spread branches. The script stretches the stage
+// A WIDENED stage (the hidden-subtree memo under spread): the parity scene on an anchored stage root, plus a hidden
+// drawer whose subtree takes the anchor, box-child, pass-through and positional spread branches. The script stretches the stage
 // before the first frame, changes the drawer while it is hidden, shows and hides it, and turns the stretch off and on.
 const WIDE = 1.3125;
 
@@ -766,104 +757,59 @@ async function wideScript({ state, renderer, offer, tick }: ScenarioContext): Pr
   await tick("after-wire@1750", 1750);
 }
 
-describe("hidden-subtree memo on a widened stage (rustHiddenMemoSpread)", () => {
+describe("hidden-subtree memo on a widened stage", () => {
   beforeEach(() => { document.body.replaceChildren(); });
   afterEach(() => {
     window.history.replaceState(null, "", "/");
     Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
   });
 
-  // `rustWireSpreadPatch` is held off in both arms: it turns the script's last widened build (the orbit's wire move)
-  // into a patch, which is the build this gate needs the memo to replay into.
-  it.each(["", "rustFastVerify=1"])("submits the same stream with the switch on and off (%s)", async (query) => {
-    const extra = query ? `&${query}` : "";
-    const off = await runScenario(`rustHiddenMemoSpread=0&rustWireSpreadPatch=0${extra}`, wideScript);
-    const on = await runScenario(`rustWireSpreadPatch=0${extra}`, wideScript);
+  // The script's hidden `drawerB` move is an undrawn wire delta: shipped, it is applied without a submission, while
+  // verify runs the normal path for it and proves the skip's shadow against that commit. So the two runs are compared
+  // step by step, and submission for submission once the skipped step's own submissions are taken out.
+  it("replays the hidden drawer under spread and skips its undrawn move, as the verified run draws", async () => {
+    const shipped = await runScenario("", wideScript);
+    const verified = await runScenario(VERIFY, wideScript);
+    expectVerifiedClean(verified);
     // The scene really is widened: the drawer's box child and the stage's anchored children carry shifts.
-    expect(on.steps.some((step) => (step as { rects: Array<{ spreadDx: number }> }).rects.some(({ spreadDx }) => spreadDx !== 0)))
+    expect(shipped.steps.some((step) => (step as { rects: Array<{ spreadDx: number }> }).rects.some(({ spreadDx }) => spreadDx !== 0)))
       .toBe(true);
-    expect(on.steps).toEqual(off.steps);
-    expect(on.log).toEqual(off.log);
-    // Off: every widened build sat the memo out. On: none did, and the drawer was replayed (or verified) under spread.
-    expect(off.memo!.bypassedBuilds).toBeGreaterThan(0);
-    expect(on.memo!.bypassedBuilds).toBe(0);
-    expect(on.memo!.missReasons.env).toBeGreaterThan(0);
-    if (query.includes("rustFastVerify=1")) {
-      expect(on.memo!.verified).toBeGreaterThan(off.memo!.verified);
-      expect(on.memo!.verifyMismatches).toBe(0);
-    } else {
-      expect(on.memo!.hits).toBeGreaterThan(off.memo!.hits);
-      expect(on.memo!.replayedNodes).toBeGreaterThan(off.memo!.replayedNodes);
-    }
-  });
 
-  // The spread-aware wire patch watches the registry through one wrapper for the renderer's life: the memo keys on
-  // the registry's identity, so a wrapper per build would miss (`env`) on every widened build.
-  it("keeps the memo's registry key stable under rustWireSpreadPatch", async () => {
-    const pinned = await runScenario("rustWireSpreadPatch=0", wideScript);
-    const watched = await runScenario("", wideScript);
-    expect(watched.memo!.missReasons.env).toBeLessThanOrEqual(pinned.memo!.missReasons.env);
-    expect(watched.memo!.hits).toBeGreaterThan(0);
-  });
+    // No widened build sat the memo out, and the drawer was replayed under spread (verified, under verify).
+    expect(shipped.memo.bypassedBuilds).toBe(0);
+    expect(shipped.memo.hits).toBeGreaterThan(0);
+    expect(shipped.memo.replayedNodes).toBeGreaterThan(0);
+    expect(verified.memo.bypassedBuilds).toBe(0);
+    expect(verified.memo.verified).toBeGreaterThan(0);
+    // The spread-aware wire patch watches the registry through one wrapper for the renderer's life: the memo keys on
+    // the registry's identity, so a wrapper per build would miss (`env`) on every widened build.
+    expect(shipped.memo.missReasons.env).toBeGreaterThan(0);
+    expect(shipped.memo.missReasons.env).toBeLessThan(shipped.log.filter((entry) => entry.call === "admit").length);
 
-  it("draws the same picture as every control off", async () => {
-    const baseline = await runScenario("rustFast=0", wideScript);
-    // A submission-for-submission gate: `rustCoalescedBuilds` folds each `setStretch` build into the next
-    // reconcile, so it is held off here and gated by its own spec (rustCoalescedBuilds.spec.ts). `rustSkipUndrawnWire`
-    // is held off too: it removes the submission of the script's hidden `drawerB` move by design. The skip-ON gate
-    // below compares the same widened script with it on.
-    const candidate = await runScenario("rustCoalescedBuilds=0&rustSkipUndrawnWire=0", wideScript);
-    expectSamePicture(candidate, baseline, true);
-  });
-
-  // `rustSkipUndrawnWire` on the widened script: the hidden `drawerB` move is applied without a submission. Against
-  // the same configuration with the switch off, every step leaves the same picture, hit rects, reward focus,
-  // hand/cover answers, revision and clock, and the submissions are the switch-off ones minus exactly those of the
-  // skipped steps. Under verify the normal path runs and the skip's shadow is proved against its commit.
-  it("with the undrawn-wire skip on, leaves every step as the switch-off arm does", async () => {
-    const off = await runScenario("rustCoalescedBuilds=0&rustSkipUndrawnWire=0", wideScript);
-    const on = await runScenario("rustCoalescedBuilds=0", wideScript);
+    // Every step leaves the same picture, hit rects, reward focus, hand/cover answers, revision and clock, and the
+    // shipped submissions are the verified ones minus exactly those of the skipped step.
     type Step = { step: string; result: unknown; submissions: number };
-    const offSteps = off.steps as Step[], onSteps = on.steps as Step[];
-    const skippedSteps = onSteps.flatMap((step, index) => Array.isArray(step.result) && step.result.includes("applied") ? [index] : []);
-    expect(skippedSteps.map((index) => onSteps[index].step)).toEqual(["hidden-change"]);
-    expect(on.skip!.skipped).toBe(1);
-    expect(firstDifference(onSteps, offSteps, new Set(["buildEpoch", "presentEpoch", "submissions", "result"]))).toBeNull();
+    const verifiedSteps = verified.steps as Step[], shippedSteps = shipped.steps as Step[];
+    const skippedSteps = shippedSteps.flatMap((step, index) => Array.isArray(step.result) && step.result.includes("applied") ? [index] : []);
+    expect(skippedSteps.map((index) => shippedSteps[index].step)).toEqual(["hidden-change"]);
+    expect(shipped.skip.skipped).toBe(1);
+    expect(firstDifference(shippedSteps, verifiedSteps, new Set(["buildEpoch", "presentEpoch", "submissions", "result"]))).toBeNull();
     const pictureAt = (log: Submission[], steps: Step[], index: number) => effectiveFrames(log)[steps[index].submissions - 1];
-    onSteps.forEach((_, index) =>
-      expect([onSteps[index].step, firstDifference(pictureAt(on.log, onSteps, index), pictureAt(off.log, offSteps, index))])
-        .toEqual([onSteps[index].step, null]));
+    shippedSteps.forEach((_, index) =>
+      expect([shippedSteps[index].step, firstDifference(pictureAt(shipped.log, shippedSteps, index), pictureAt(verified.log, verifiedSteps, index))])
+        .toEqual([shippedSteps[index].step, null]));
     const removed = new Set<number>();
     for (const index of skippedSteps)
-      for (let entry = offSteps[index - 1].submissions; entry < offSteps[index].submissions; entry++) removed.add(entry);
+      for (let entry = verifiedSteps[index - 1].submissions; entry < verifiedSteps[index].submissions; entry++) removed.add(entry);
     expect(removed.size).toBeGreaterThan(0);
-    expect(on.log).toEqual(off.log.filter((_, entry) => !removed.has(entry)));
+    expect(shipped.log).toEqual(verified.log.filter((_, entry) => !removed.has(entry)));
 
-    const verified = await runScenario("rustCoalescedBuilds=0&rustFastVerify=1", wideScript);
-    expect(verified.skip!.skipped).toBe(0);
-    expect(verified.skip!.verifyRuns).toBe(1);
-    expect(verified.skip!.verifyFirstMismatch).toBeNull();
-    expect(verified.skip!.verifyMismatches).toBe(0);
-    expect(verified.log).toEqual(off.log);
-  });
-
-  // The default configuration (coalescing on) on the same widened script: its submissions differ (a stretch build
-  // moves into the next reconcile), so it is compared on what each step leaves drawn and on the final picture
-  // rather than submission by submission. `rustSkipUndrawnWire` stays on default here: a skipped step's revision and
-  // clock are the committed ones, and its picture is the previous step's.
-  it.each(["rustCoalescedBuilds=0", "rustFast=0"])("with coalesced builds, ends every step on the same picture as %s", async (query) => {
-    const baseline = await runScenario(query, wideScript);
-    const candidate = await runScenario("", wideScript);
-    // Per step: hit rects, reward focus, hand/cover answers and the drawn revision and clock, everything but the
-    // submission counters (and the reconcile's own return values, which differ by when a build settled).
-    expect(firstDifference(candidate.steps, baseline.steps,
-      new Set(["buildEpoch", "presentEpoch", "submissions", "result"]))).toBeNull();
-    expect(firstDifference(effectiveFrames(candidate.log).at(-1), effectiveFrames(baseline.log).at(-1))).toBeNull();
-    expect(candidate.log.length).toBeLessThanOrEqual(baseline.log.length);
+    expect(verified.skip.skipped).toBe(0);
+    expect(verified.skip.verifyRuns).toBe(1);
   });
 });
 
-// COSMETIC OFFSETS AS A RETAINED TRANSLATE PATCH (`rustOffsetPatch`). A held card lifts and drops, an ancestor of it
+// COSMETIC OFFSETS AS A RETAINED TRANSLATE PATCH. A held card lifts and drops, an ancestor of it
 // takes a client-side offset on top, a clipping group takes one (refused: a clip rect is built from the drawn pose),
 // and the producer streams a pure translation of the held card itself (captured, recomputed by the wire patch).
 function offsetSceneNodes(): Array<Record<string, unknown>> {
@@ -1027,7 +973,7 @@ async function anchorScript({ state, renderer, offer, tick }: ScenarioContext): 
   await tick("released@1350", 1350);
 }
 
-describe("cosmetic offsets as a retained translate patch (rustOffsetPatch)", () => {
+describe("cosmetic offsets as a retained translate patch", () => {
   beforeEach(() => { document.body.replaceChildren(); });
   afterEach(() => {
     window.history.replaceState(null, "", "/");
@@ -1038,62 +984,41 @@ describe("cosmetic offsets as a retained translate patch (rustOffsetPatch)", () 
     offsetDeclines: Record<string, number>; verifyRuns?: number; verifyMismatches?: number; verifyFirstMismatch?: string | null };
 
   // With an executor that moves clips (the Rust one), a translated clipper patches too; without one it rebuilds.
-  it.each([
-    ["", true], ["rustFastVerify=1", true], ["rustFastVerify=1", false],
-  ] as const)("draws the same picture as rustOffsetPatch=0, patching what it can (%s, clips %s)", async (query, clips) => {
+  it.each([true, false])("patches what it can, each patch matching its shadow build (clips %s)", async (clips) => {
     executorTranslatesClips = clips;
     try {
-      const extra = query ? `&${query}` : "";
-      const baseline = await runScenario(`rustOffsetPatch=0${extra}`, offsetScript);
-      const candidate = await runScenario(query, offsetScript);
-      const replaced = expectSamePicture(candidate, baseline, false);
+      const { shipped, verified } = await runShippedAndVerified(offsetScript);
       // Full builds per step: a step's submissions run from the previous step's count to its own (a held-card
       // request is served at once, then the clock frame submits its own present or patch).
-      const admitsIn = (result: ScenarioResult, step: string) => {
-        const index = result.steps.findIndex((entry) => (entry as { step: string }).step === step);
-        const from = index === 0 ? 0 : (result.steps[index - 1] as { submissions: number }).submissions;
-        const to = (result.steps[index] as { submissions: number }).submissions;
-        return result.log.slice(from, to).filter((entry) => entry.call === "admit").length;
-      };
       const clipSteps = ["clipper-again@1400", "clipper-moves"];
       const patched = ["drop@1150", "lift@1200", "tray-again@1300", "card-moves", ...(clips ? clipSteps : [])];
-      for (const step of patched) {
-        expect([step, admitsIn(baseline, step)]).toEqual([step, 1]);
-        expect([step, admitsIn(candidate, step)]).toEqual([step, 0]);
-      }
+      for (const step of patched) expect([step, admitsIn(shipped, step)]).toEqual([step, 0]);
       // A pick-up, an uncaptured new owner and a release still build, and so does a moved clip nothing can move.
       for (const step of ["pickup@1050", "tray@1250", "clipper@1350", "release@1500", ...(clips ? [] : clipSteps)])
-        expect([step, admitsIn(candidate, step)]).toEqual([step, admitsIn(baseline, step)]);
-      expect(replaced.length).toBe(patched.length);
-      const offsets = candidate.offsets as OffsetDiagnostics | undefined;
-      expect(offsets).toBeDefined();
-      if (clips) expect(offsets!.offsetDeclines["offset-clip"]).toBeUndefined();
-      else expect(offsets!.offsetDeclines["offset-clip"]).toBeGreaterThanOrEqual(1);
-      expect(offsets!.offsetDeclines["offset-uncaptured"]).toBeGreaterThanOrEqual(1);
+        expect([step, admitsIn(shipped, step)]).toEqual([step, 1]);
+      const offsets = shipped.offsets as OffsetDiagnostics;
+      if (clips) expect(offsets.offsetDeclines["offset-clip"]).toBeUndefined();
+      else expect(offsets.offsetDeclines["offset-clip"]).toBeGreaterThanOrEqual(1);
+      expect(offsets.offsetDeclines["offset-uncaptured"]).toBeGreaterThanOrEqual(1);
       // The tray carries a local-animation root along: its frame moves, nothing refuses `offset-anim`.
-      expect(offsets!.offsetDeclines["offset-anim"]).toBeUndefined();
-      expect(offsets!.wireCapturedPatches).toBe(clips ? 2 : 1);
+      expect(offsets.offsetDeclines["offset-anim"]).toBeUndefined();
+      expect(offsets.wireCapturedPatches).toBe(clips ? 2 : 1);
       // The clip moves reach the executor as clip translations of the clipper's push.
-      const clipMoves = candidate.log.flatMap((entry) => entry.call === "patch"
+      const clipMoves = shipped.log.flatMap((entry) => entry.call === "patch"
         ? ((entry.patch as { clips?: Array<{ id: string }> }).clips ?? []).map((clip) => clip.id) : []);
       expect(clipMoves).toEqual(clips ? ["clipper", "clipper"] : []);
-      if (query) {
-        expect(offsets!.verifyFirstMismatch).toBeNull();
-        expect(offsets!.verifyMismatches).toBe(0);
-        expect(offsets!.verifyRuns).toBeGreaterThanOrEqual(patched.length);
-      }
+      expect((verified.offsets as OffsetDiagnostics).verifyRuns).toBeGreaterThanOrEqual(patched.length);
     } finally {
       executorTranslatesClips = true;
     }
   });
 
-  // The shadow build is the reference: with `rustOffsetPatch=0` a clipper's wire move is a full build, so there is no
-  // patch to compare submission for submission.
-  // The widened clipper claims the field, so its shift changes with the move: refused by the plain wire patch
-  // (`wire-spread`) and by the spread-aware one alike (`wire-spread-clip`: its clip and children would part).
-  it.each([[1, "patch", ""], [WIDE, "admit", "wire-spread-clip"], [WIDE, "admit", "wire-spread"]] as const)(
+  // The shadow build is the reference for a clipper's wire move.
+  // The widened clipper claims the field, so its shift changes with the move: refused by the spread-aware wire patch
+  // (`wire-spread-clip`: its clip and children would part).
+  it.each([[1, "patch", ""], [WIDE, "admit", "wire-spread-clip"]] as const)(
     "moves an uncaptured clipper's clip only where the spread allows (stretch %s, %s)", async (stretch, call, decline) => {
-    const candidate = await runScenario(`rustFastVerify=1${decline === "wire-spread" ? "&rustWireSpreadPatch=0" : ""}`, clipMoveScript(stretch));
+    const candidate = await runScenario(VERIFY, clipMoveScript(stretch));
     const step = candidate.steps.findIndex((entry) => (entry as { step: string }).step === "clipper-moves");
     const from = (candidate.steps[step - 1] as { submissions: number }).submissions;
     const to = (candidate.steps[step] as { submissions: number }).submissions;
@@ -1111,58 +1036,44 @@ describe("cosmetic offsets as a retained translate patch (rustOffsetPatch)", () 
     else expect(clipX(final)).toBe(clipX(rebuilt));
     expect(offsets.verifyMismatches).toBe(0);
     expect(offsets.verifyRuns).toBe(call === "patch" ? 1 : 0);
+    expectVerifiedClean(candidate);
   });
 
   it("refuses a local-animation root's shift over a clipper in its span", async () => {
-    const baseline = await runScenario("rustOffsetPatch=0&rustFastVerify=1", animClipScript);
-    const candidate = await runScenario("rustFastVerify=1", animClipScript);
-    expect(expectSamePicture(candidate, baseline, false)).toEqual([]);
-    const offsets = candidate.offsets as OffsetDiagnostics & { offsetDeclineTypes: Record<string, number> };
+    const { shipped } = await runShippedAndVerified(animClipScript);
+    const offsets = shipped.offsets as OffsetDiagnostics & { offsetDeclineTypes: Record<string, number> };
     expect(offsets.offsetDeclines["offset-anim-clip"]).toBe(1);
-    expect(offsets.verifyMismatches).toBe(0);
+    // The refused shift builds: the step after the captured owner's first build is a full build too.
+    expect(admitsIn(shipped, "tray-again@1100")).toBe(1);
   });
 
-  it.each(["", "rustFastVerify=1"])("draws an eager-scroll anchor's wire steps as rustOffsetPatch=0 does (%s)", async (query) => {
-    const extra = query ? `&${query}` : "";
-    const baseline = await runScenario(`rustOffsetPatch=0${extra}`, anchorScript);
-    const candidate = await runScenario(query, anchorScript);
-    const replaced = expectSamePicture(candidate, baseline, false);
+  it("draws an eager-scroll anchor's wire steps folded into one pose", async () => {
+    const { shipped, verified } = await runShippedAndVerified(anchorScript);
     // The offset-only move patches, and so does each wire step, with the offset change that cancels it folded in —
     // the last one included, where the host arrives and the offset drops to nothing.
-    expect(replaced.length).toBe(5);
-    const offsets = candidate.offsets as OffsetDiagnostics & { wireOffsetFolds: number };
+    for (const step of ["anchor-moves@1100", "ease0", "ease1", "ease2", "arrived"])
+      expect([step, admitsIn(shipped, step)]).toEqual([step, 0]);
+    const offsets = shipped.offsets as OffsetDiagnostics & { wireOffsetFolds: number };
     expect(offsets.wireOffsetFolds).toBe(4);
     expect(offsets.offsetDeclines["wire-offset-overlap"]).toBeUndefined();
-    if (query) {
-      expect(offsets.verifyFirstMismatch).toBeNull();
-      expect(offsets.verifyMismatches).toBe(0);
-      expect(offsets.verifyRuns).toBeGreaterThanOrEqual(4);
-    }
+    expect((verified.offsets as OffsetDiagnostics).verifyRuns).toBeGreaterThanOrEqual(4);
   });
 
-  it.each(["", "rustFastVerify=1"])("moves every captured node of a streamed translation (%s)", async (query) => {
-    const extra = query ? `&${query}` : "";
-    const baseline = await runScenario(`rustOffsetPatch=0${extra}`, handScript);
-    const candidate = await runScenario(query, handScript);
-    const replaced = expectSamePicture(candidate, baseline, false);
-    // Both hand moves were full builds before (`wire-captured-global`) and are wire patches now.
-    expect(replaced.length).toBe(2);
-    const offsets = candidate.offsets as OffsetDiagnostics;
-    expect(offsets.wireCapturedPatches).toBe(2);
-    if (query) {
-      // The shadow build compares every captured global, so a holder left at its old pose is a mismatch here.
-      expect(offsets.verifyFirstMismatch).toBeNull();
-      expect(offsets.verifyMismatches).toBe(0);
-      expect(offsets.verifyRuns).toBe(2);
-    }
+  it("moves every captured node of a streamed translation", async () => {
+    const { shipped, verified } = await runShippedAndVerified(handScript);
+    // Both hand moves are wire patches, not full builds (`wire-captured-global`).
+    for (const step of ["hand-moves", "hand-moves-again"]) expect([step, admitsIn(shipped, step)]).toEqual([step, 0]);
+    expect((shipped.offsets as OffsetDiagnostics).wireCapturedPatches).toBe(2);
+    // The shadow build compares every captured global, so a holder left at its old pose is a mismatch there.
+    expect((verified.offsets as OffsetDiagnostics).verifyRuns).toBe(2);
   });
 });
 
-// WIRE DELTAS ON A WIDENED STAGE (`rustWireSpreadPatch`): a targeting arrow (a box-less group of sprite segments, each
-// a positional field claimer) and a creature's selection reticle (a boxed Control riding the creature's claim, its
-// borders under it). A seeded stream rotates, scales and moves them, across the field's clamp at 0 and 1920 too. A
-// plain wire patch refuses every such span (`wire-spread`) and rebuilds; the spread-aware patch re-poses each node by
-// its own drawn delta, and must draw the same picture and publish the same hits.
+// WIRE DELTAS ON A WIDENED STAGE: a targeting arrow (a box-less group of sprite segments, each a positional field
+// claimer) and a creature's selection reticle (a boxed Control riding the creature's claim, its borders under it). A
+// seeded stream rotates, scales and moves them, across the field's clamp at 0 and 1920 too. A plain wire patch cannot
+// move such a span (its shifts change with the move); the spread-aware patch re-poses each node by its own drawn
+// delta, and must draw the picture and publish the hits its shadow build does.
 function wireSpreadNodes(): Array<Record<string, unknown>> {
   const rows = sceneNodes(false).map((row) => row.id === "stage" ? { ...row, anchorLeft: 0, anchorRight: 1 } : row);
   rows.push(
@@ -1236,45 +1147,36 @@ function wireSpreadScript(seed: number, stretch: number, steps = 24) {
   };
 }
 
-describe("wire deltas on a widened stage (rustWireSpreadPatch)", () => {
+describe("wire deltas on a widened stage", () => {
   beforeEach(() => { document.body.replaceChildren(); });
   afterEach(() => {
     window.history.replaceState(null, "", "/");
     Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
   });
 
-  it.each([[1, WIDE], [7, WIDE], [23, WIDE], [5, 1]] as const)("draws the same picture as the plain wire patch (seed %s, stretch %s)", async (seed, stretch) => {
-    const baseline = await runScenario("rustWireSpreadPatch=0&rustFastVerify=1", wireSpreadScript(seed, stretch));
-    const candidate = await runScenario("rustFastVerify=1", wireSpreadScript(seed, stretch));
-    const replaced = expectSamePicture(candidate, baseline, false);
-    const spread = candidate.spread!;
-    expect(spread.verifyFirstMismatch).toBeNull();
-    expect(spread.verifyMismatches).toBe(0);
-    expect(spread.verifyKinds).toEqual({});
+  it.each([[1, WIDE], [7, WIDE], [23, WIDE], [5, 1]] as const)("re-poses moving claimers as their shadow builds draw them (seed %s, stretch %s)", async (seed, stretch) => {
+    const { shipped, verified } = await runShippedAndVerified(wireSpreadScript(seed, stretch));
+    const spread = shipped.spread;
+    expect(verified.spread.verifyKinds).toEqual({});
+    const wireSteps = shipped.steps.filter((row) => /^wire\d+$/.test((row as { step: string }).step))
+      .map((row) => (row as { step: string }).step);
+    const patchedSteps = wireSteps.filter((step) => admitsIn(shipped, step) === 0);
     if (stretch === 1) {
-      // Nothing is widened: every span patches as before, and nothing is the spread-aware patch's.
-      expect(replaced).toEqual([]);
+      // Nothing is widened: every span patches with the plain wire patch, and nothing is the spread-aware patch's.
+      expect(patchedSteps).toEqual(wireSteps);
       expect(spread.patches).toBe(0);
       return;
     }
-    // Widened: the plain patch refused the moving claimers and rebuilt; most steps are now patches (a step whose span covers the teammate's indicator still builds).
-    expect((baseline.offsets as { offsetDeclines: Record<string, number> }).offsetDeclines["wire-spread"]).toBeGreaterThanOrEqual(16);
-    expect(replaced.length).toBeGreaterThanOrEqual(12);
-    expect(spread.patches).toBe(replaced.length);
+    // Widened: most steps are spread-aware patches (a step whose span covers the teammate's indicator still builds).
+    expect(spread.patches).toBeGreaterThanOrEqual(12);
+    expect(patchedSteps.length).toBeGreaterThanOrEqual(spread.patches);
     expect(spread.shifted).toBeGreaterThan(0);
-    expect(spread.verifyRuns).toBe(spread.patches);
+    expect(verified.spread.verifyRuns).toBe(spread.patches);
     if (seed === 7) expect(spread.declines["wire-spread-follower-hit"]).toBeGreaterThan(0);
-  });
-
-  it("with the switch off, submits what every control off submits", async () => {
-    const off = await runScenario("rustWireSpreadPatch=0", wireSpreadScript(11, WIDE));
-    const baseline = await runScenario("rustFast=0", wireSpreadScript(11, WIDE));
-    expect(expectSamePicture(off, baseline, true)).toEqual([]);
-    expect(off.spread).toBeUndefined();
   });
 });
 
-// TWEEN ROOTS AS A RETAINED PATCH (`rustTweenRootPatch`): the hand holder's wire-hinted pick-up and release (Expo
+// TWEEN ROOTS AS A RETAINED PATCH: the hand holder's wire-hinted pick-up and release (Expo
 // Out, the real `endTransform` shape: a 0.8 scale and a lift) re-pose its span every frame instead of rebuilding. The
 // holder carries a face, a label, a hitbox and a positional sprite (a field claimer that re-bases at the drawn pose
 // on a widened stage). The holder is a hand holder, so a landing row is open through each tween.
@@ -1365,81 +1267,65 @@ function randomTweenScript(seed: number, stretch: number) {
   };
 }
 
-describe("tween roots as a retained patch (rustTweenRootPatch)", () => {
+describe("tween roots as a retained patch", () => {
   beforeEach(() => { document.body.replaceChildren(); });
   afterEach(() => {
     window.history.replaceState(null, "", "/");
     Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
   });
 
-  it.each([[WIDE, ""], [WIDE, "rustFastVerify=1"], [1, "rustFastVerify=1"]] as const)(
-    "patches a hand holder's pick-up and release, drawing the full-build picture (stretch %s, %s)", async (stretch, query) => {
-    const extra = query ? `&${query}` : "";
-    const baselineRows: { rows?: unknown } = {}, candidateRows: { rows?: unknown } = {};
-    const baseline = await runScenario(`rustTweenRootPatch=0${extra}`, tweenScript(stretch, [], [], baselineRows));
-    const candidate = await runScenario(query, tweenScript(stretch, [], [], candidateRows));
-    const replaced = expectSamePicture(candidate, baseline, false);
-    // The open landing rows rode the patches: each closed on the drawn poses a rebuild records.
-    expect((baselineRows.rows as unknown[]).length).toBe(2);
-    expect(firstDifference(candidateRows.rows, baselineRows.rows)).toBeNull();
-    const tween = candidate.tween!;
-    // Nearly every tween frame of both tweens was a build and is now a patch.
-    expect(replaced.length).toBeGreaterThanOrEqual(24);
-    expect(tween.patches).toBe(replaced.length);
-    if (query) {
-      expect(tween.verifyFirstMismatch).toBeNull();
-      expect(tween.verifyMismatches).toBe(0);
-      expect(tween.verifyKinds).toEqual({});
-      expect(tween.verifyRuns).toBe(tween.patches);
-    }
+  /** The landing rows each run closed, collected by running the scenario as shipped and verified. */
+  async function runTween(stretch: number, extra: TweenExtra = [], hints: unknown[] = [], lift?: TweenLift) {
+    const shippedRows: { rows?: unknown } = {}, verifiedRows: { rows?: unknown } = {};
+    const shipped = await runScenario("", tweenScript(stretch, extra, hints, shippedRows, lift));
+    const verified = await runScenario(VERIFY, tweenScript(stretch, extra, hints, verifiedRows, lift));
+    expectVerifiedClean(verified);
+    expect(expectSamePicture(shipped, verified)).toEqual([]);
+    expect(firstDifference(shippedRows.rows, verifiedRows.rows)).toBeNull();
+    return { shipped, verified, rows: shippedRows.rows as unknown[] | undefined };
+  }
+  /** Tween frames (`<prefix>@<ms>` clock steps) that patched rather than built. */
+  const patchedFrames = (result: ScenarioResult, prefix: string) => result.steps
+    .map((row) => (row as { step: string }).step).filter((step) => step.startsWith(`${prefix}@`) && admitsIn(result, step) === 0);
+
+  it.each([[WIDE], [1]] as const)("patches a hand holder's pick-up and release, each patch matching its shadow build (stretch %s)", async (stretch) => {
+    const { shipped, verified, rows } = await runTween(stretch);
+    // The open landing rows rode the patches and closed, one per tween.
+    expect(rows!.length).toBe(2);
+    const tween = shipped.tween;
+    // Nearly every tween frame of both tweens is a patch.
+    expect(tween.patches).toBeGreaterThanOrEqual(24);
+    expect(patchedFrames(shipped, "pickup").length + patchedFrames(shipped, "release").length).toBeGreaterThanOrEqual(24);
+    expect(verified.tween.verifyKinds).toEqual({});
+    expect(verified.tween.verifyRuns).toBe(tween.patches);
   });
 
   // The held-card lift ramps on the holder (and once on the hand above it) through the pick-up, with the landing row
   // open: the tween patch folds the offset translation into its own deltas, and the offset-only frames patch too.
   it.each([[WIDE], [1]] as const)("folds the lift ramp into the pick-up patch (stretch %s)", async (stretch) => {
     const lift: TweenLift = (index) => index < 16 ? [["holder", -4 * (index + 1)], ...(index === 4 ? [["hand", 3] as [string, number]] : [])] : [];
-    const baselineRows: { rows?: unknown } = {}, candidateRows: { rows?: unknown } = {};
-    const baseline = await runScenario("rustTweenRootPatch=0&rustFastVerify=1", tweenScript(stretch, [], [], baselineRows, lift));
-    const candidate = await runScenario("rustFastVerify=1", tweenScript(stretch, [], [], candidateRows, lift));
-    const replaced = expectSamePicture(candidate, baseline, false);
+    const { shipped, verified, rows } = await runTween(stretch, [], [], lift);
     // The landing rows subtract the lift the frame was drawn with (a patched lift ramp, like a rebuilt one).
-    expect((baselineRows.rows as unknown[]).length).toBe(2);
-    expect(firstDifference(candidateRows.rows, baselineRows.rows)).toBeNull();
-    expect(replaced.length).toBeGreaterThanOrEqual(20);
-    expect(candidate.tween!.declines["tween-root-offset-overlap"]).toBeUndefined();
-    expect((candidate.offsets as { offsetDeclines: Record<string, number> }).offsetDeclines["offset-landing"]).toBeUndefined();
-    expect(candidate.tween!.verifyMismatches).toBe(0);
-    expect(candidate.tween!.verifyFirstMismatch).toBeNull();
+    expect(rows!.length).toBe(2);
+    expect(patchedFrames(shipped, "pickup").length + patchedFrames(shipped, "release").length).toBeGreaterThanOrEqual(20);
+    expect(shipped.tween.declines["tween-root-offset-overlap"]).toBeUndefined();
+    expect((shipped.offsets as { offsetDeclines: Record<string, number> }).offsetDeclines["offset-landing"]).toBeUndefined();
+    expect(verified.tween.verifyRuns).toBeGreaterThan(0);
   });
 
   it("refuses an offset owner inside the tween span moving on its own", async () => {
     const lift: TweenLift = (index) => index < 4 ? [["holderFace", -5 * (index + 1)]] : [];
-    const baseline = await runScenario("rustTweenRootPatch=0&rustFastVerify=1", tweenScript(WIDE, [], [], undefined, lift));
-    const candidate = await runScenario("rustFastVerify=1", tweenScript(WIDE, [], [], undefined, lift));
-    expectSamePicture(candidate, baseline, false);
-    expect(candidate.tween!.declines["tween-root-offset-overlap"]).toBeGreaterThan(0);
-    expect(candidate.tween!.verifyMismatches).toBe(0);
+    const { shipped } = await runTween(WIDE, [], [], lift);
+    expect(shipped.tween.declines["tween-root-offset-overlap"]).toBeGreaterThan(0);
   });
 
-  it.each([[3, WIDE], [17, WIDE], [29, 1]] as const)("matches the full-build picture on a seeded tween stream (seed %s, stretch %s)", async (seed, stretch) => {
-    const baseline = await runScenario("rustTweenRootPatch=0&rustFastVerify=1", randomTweenScript(seed, stretch));
-    const candidate = await runScenario("rustFastVerify=1", randomTweenScript(seed, stretch));
-    const replaced = expectSamePicture(candidate, baseline, false);
-    expect(replaced.length).toBeGreaterThan(10);
-    expect(candidate.tween!.verifyMismatches).toBe(0);
-    expect(candidate.tween!.verifyFirstMismatch).toBeNull();
+  it.each([[3, WIDE], [17, WIDE], [29, 1]] as const)("matches the shadow builds on a seeded tween stream (seed %s, stretch %s)", async (seed, stretch) => {
+    const { shipped, verified } = await runShippedAndVerified(randomTweenScript(seed, stretch));
+    expect(shipped.tween.patches).toBeGreaterThan(10);
+    expect(verified.tween.verifyRuns).toBe(shipped.tween.patches);
   });
 
-  it("with the switch off, submits what every control off submits", async () => {
-    const off = await runScenario("rustTweenRootPatch=0&rustHeldOverridePatch=0", tweenScript(WIDE));
-    const baseline = await runScenario("rustFast=0", tweenScript(WIDE));
-    expect(firstDifference(effectiveFrames(off.log).at(-1), effectiveFrames(baseline.log).at(-1))).toBeNull();
-    expect(off.tween).toBeUndefined();
-    const offOnly = await runScenario("rustTweenRootPatch=0", tweenScript(WIDE));
-    expect(offOnly.tween).toBeUndefined();
-  });
-
-  // Each refusal draws the full-build picture and names itself. (The local-animation case runs at 16:9: on a
+  // Each refusal draws the verified picture and names itself. (The local-animation case runs at 16:9: on a
   // widened stage the composition already refuses an animated root re-based under an override.)
   it.each([
     ["tween-root-clip", [heldNode("holderClip", "holder", "Control", [1, 0, 0, 1, 20, 20], { localRect: box(60, 60), clipContents: true }),
@@ -1449,19 +1335,16 @@ describe("tween roots as a retained patch (rustTweenRootPatch)", () => {
     ["tween-root-nested", [], [expoHint("holderFace", [1, 0, 0, 1, 0, -30], 300)]],
   ] as const)("refuses %s", async (reason, extra, hints) => {
     const stretch = reason === "tween-root-anim" ? 1 : WIDE;
-    const baseline = await runScenario("rustTweenRootPatch=0&rustFastVerify=1", tweenScript(stretch, [...extra], [...hints]));
-    const candidate = await runScenario("rustFastVerify=1", tweenScript(stretch, [...extra], [...hints]));
-    expectSamePicture(candidate, baseline, false);
-    expect(candidate.tween!.declines[reason]).toBeGreaterThan(0);
-    expect(candidate.tween!.verifyMismatches ?? 0).toBe(0);
+    const { shipped, verified } = await runTween(stretch, [...extra], [...hints]);
+    expect(shipped.tween.declines[reason]).toBeGreaterThan(0);
+    expect(verified.tween.declines[reason]).toBe(shipped.tween.declines[reason]);
   });
 });
-
 
 // A REFUSED FULL PRESENTATION refills the live spread maps with a walk that never committed. The next frame must
 // rebuild (no retained patch rides an uncommitted build), and every later spread patch must leave the live map,
 // the committed bank and a shadow rebuild in agreement (`rustFastVerify` compares all three).
-describe("spread shifts across a refused full presentation (rustWireSpreadPatch)", () => {
+describe("spread shifts across a refused full presentation", () => {
   beforeEach(() => { document.body.replaceChildren(); });
   afterEach(() => {
     executorRefusesAdmits = 0;
@@ -1489,10 +1372,8 @@ describe("spread shifts across a refused full presentation (rustWireSpreadPatch)
     expect(refused).toBeGreaterThan(0);
     // The refused admission is followed by a full one before any patch.
     expect(result.log.slice(refused + 1).find((entry) => entry.call !== "present")?.call).toBe("admit");
-    const spread = result.spread!;
-    expect(spread.patches).toBeGreaterThan(4);
-    expect(spread.verifyFirstMismatch).toBeNull();
-    expect(spread.verifyMismatches).toBe(0);
+    expect(result.spread.patches).toBeGreaterThan(4);
+    expectVerifiedClean(result);
   });
 });
 

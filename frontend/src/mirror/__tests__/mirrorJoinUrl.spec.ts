@@ -7,8 +7,7 @@ import MirrorView from "@/mirror/MirrorView.vue";
 import * as audioEngineModule from "@/audio/audioEngine";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
 import { RECONNECT_BASE_DELAY_MS } from "@/mirror/reconnectPolicy";
-import { applyRendererComparisonConfig, rendererComparisonConfig, RENDERER_COMPARISON_PRESETS,
-  registerRendererComparisonApply } from "@/mirror/rendererComparison";
+import { applyRendererComparisonConfig, rendererComparisonConfig } from "@/mirror/rendererComparison";
 import { setComparisonStageBackend } from "@/mirror/rendererFactory";
 
 // WS3 — the browser's join state lives in the page URL, and the page URL is NAVIGABLE.
@@ -336,15 +335,14 @@ describe("MirrorApp — join state in the page URL", () => {
     }
   });
 
-  it.each([false, true])("retains both seat sockets when applying comparison (in place: %s)", async (inPlace) => {
+  it("retains both seat sockets when applying comparison", async () => {
     const previous = { ...rendererComparisonConfig };
     let disposedViews = 0;
     const ViewStub = defineComponent({
       name: "MirrorView",
       props: { state: { type: Object, required: true }, revision: { type: Number, required: true } },
       setup(props) {
-        const unregister = inPlace ? registerRendererComparisonApply(() => true) : null;
-        onBeforeUnmount(() => { unregister?.(); disposedViews++; });
+        onBeforeUnmount(() => { disposedViews++; });
         return () => h("div", { "data-testid": "retained-scene" }, String(props.revision));
       },
     });
@@ -367,14 +365,13 @@ describe("MirrorApp — join state in the page URL", () => {
       expect(oldView.exists()).toBe(true);
       const retainedState = oldView.props("state");
       setComparisonStageBackend("canvas");
-      applyRendererComparisonConfig({ ...RENDERER_COMPARISON_PRESETS.canvas, animationReferenceReuse: inPlace });
+      applyRendererComparisonConfig({ backend: "canvas" });
       await settle();
       const newView = app!.findComponent(MirrorView);
       expect(newView.exists()).toBe(true);
-      if (inPlace) expect(newView.vm).toBe(oldView.vm);
-      else expect(newView.vm).not.toBe(oldView.vm);
+      expect(newView.vm).not.toBe(oldView.vm);
       expect(newView.props("state")).toBe(retainedState);
-      expect(disposedViews).toBe(inPlace ? 0 : 1);
+      expect(disposedViews).toBe(1);
       expect(MockWebSocket.instances).toEqual([host, seat]);
       expect(host.readyState).toBe(MockWebSocket.OPEN);
       expect(seat.readyState).toBe(MockWebSocket.OPEN);

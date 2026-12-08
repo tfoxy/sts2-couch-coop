@@ -2,16 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   applyRendererComparisonConfig, comparisonUrl, normalizedComparisonConfig, readRendererComparisonConfig,
   rendererBackendForPageLoad, remountViewerRenderer, applyViewerTextMethod,
-  rendererComparisonConfig, rendererComparisonViewRevision, rendererRuntimeStatus, setRendererRuntimeStatus,
-  RENDERER_COMPARISON_PRESETS, registerRendererComparisonApply
+  rendererComparisonConfig, rendererComparisonViewRevision, rendererRuntimeStatus, setRendererRuntimeStatus
 } from "@/mirror/rendererComparison";
 
 describe("renderer comparison URL", () => {
-  it("exposes only supported stage backends", () => {
-    expect(new Set(Object.values(RENDERER_COMPARISON_PRESETS).map((preset) => preset.backend)))
-      .toEqual(new Set(["dom", "canvas", "rust"]));
-  });
-
   it("uses explicit developer backends only on a comparison page load", () => {
     expect(rendererBackendForPageLoad("?rendererCompare=1&stage=rust", "dom")).toBe("rust");
     expect(rendererBackendForPageLoad("?stage=rust", "canvas")).toBe("canvas");
@@ -46,22 +40,35 @@ describe("renderer comparison URL", () => {
     }
   });
 
-  it("keeps the Rust/WASM slice behind renderer comparison and normalizes it independently", () => {
-    // `cmpIdle=display` is a historical URL param: idle animation is always display-paced now, so it is
-    // accepted but ignored, and never written back to the URL.
-    const rust = readRendererComparisonConfig("?rendererCompare=1&stage=rust&cmpIdle=display");
-    expect(rust).toMatchObject({ backend: "rust", cpuIncremental: false, gpuCommands: false, textCache: "off", pixels: "direct" });
+  it("keeps the Rust/WASM slice behind renderer comparison", () => {
+    expect(readRendererComparisonConfig("?rendererCompare=1&stage=rust")).toEqual({ backend: "rust" });
     expect(readRendererComparisonConfig("?stage=rust").backend).toBe("dom");
-    const url = new URL(comparisonUrl("http://localhost/?name=Ann", rust));
+    const url = new URL(comparisonUrl("http://localhost/?name=Ann", { backend: "rust" }));
     expect(url.searchParams.get("rendererCompare")).toBe("1");
     expect(url.searchParams.get("stage")).toBe("rust");
-    expect(url.searchParams.has("cmpIdle")).toBe(false);
     expect(url.searchParams.get("name")).toBe("Ann");
-    expect(normalizedComparisonConfig({ ...RENDERER_COMPARISON_PRESETS.rust, cpuIncremental: true,
-      gpuCommands: true, textCache: "gpu", pixels: "surfaces", structureReuse: true })).toMatchObject({
-      backend: "rust", cpuIncremental: false, gpuCommands: false, textCache: "off", pixels: "direct",
-      structureReuse: false
-    });
+  });
+
+  it("ignores retired comparison knobs: the config is the backend alone", () => {
+    const search = "?rendererCompare=1&stage=canvas&cmpCpu=off&cmpGpu=off&cmpPixels=layers&cmpStructure=reuse" +
+      "&cmpTextCpu=reuse&cmpSource=reuse&cmpAnimation=reference&canvasTextCache=gpu";
+    expect(readRendererComparisonConfig(search)).toEqual({ backend: "canvas" });
+    const url = new URL(comparisonUrl("http://192.168.1.5:5178/?name=Ann%20Lee&quality=low#game", { backend: "canvas" }));
+    expect(url.origin).toBe("http://192.168.1.5:5178");
+    expect(url.searchParams.get("name")).toBe("Ann Lee");
+    expect(url.searchParams.get("quality")).toBe("low");
+    expect(url.hash).toBe("#game");
+    expect([...url.searchParams.keys()].some((key) => key.startsWith("cmp"))).toBe(false);
+    expect(normalizedComparisonConfig({ backend: "rust" })).toEqual({ backend: "rust" });
+  });
+
+  it("does not replace reactive actual config for identical paint reports", () => {
+    setRendererRuntimeStatus({ actualConfig: { backend: "canvas" } });
+    const first = rendererRuntimeStatus.actualConfig;
+    setRendererRuntimeStatus({ actualConfig: { backend: "canvas" } });
+    expect(rendererRuntimeStatus.actualConfig).toBe(first);
+    setRendererRuntimeStatus({ actualConfig: { backend: "rust" } });
+    expect(rendererRuntimeStatus.actualConfig?.backend).toBe("rust");
   });
 
   it("remounts the scene view for a device text choice without changing backend or URL", () => {
@@ -69,7 +76,7 @@ describe("renderer comparison URL", () => {
     const revision = rendererComparisonViewRevision.value;
     const href = window.location.href;
     try {
-      Object.assign(rendererComparisonConfig, { ...RENDERER_COMPARISON_PRESETS.rust });
+      Object.assign(rendererComparisonConfig, { backend: "rust" as const });
       setRendererRuntimeStatus({ phase: "active", actualBackend: "rust", reason: null });
       remountViewerRenderer();
       expect(rendererComparisonConfig.backend).toBe("rust");
@@ -89,7 +96,7 @@ describe("renderer comparison URL", () => {
     const revision = rendererComparisonViewRevision.value;
     try {
       window.history.replaceState({ seat: "keep" }, "", "/?name=Ann&textMethod=bitmap&quality=high#game");
-      Object.assign(rendererComparisonConfig, { ...RENDERER_COMPARISON_PRESETS.rust });
+      Object.assign(rendererComparisonConfig, { backend: "rust" as const });
       applyViewerTextMethod();
       const url = new URL(window.location.href);
       expect(url.searchParams.has("textMethod")).toBe(false);
@@ -107,154 +114,12 @@ describe("renderer comparison URL", () => {
     }
   });
 
-  it("retains the seat, origin, and unrelated viewer settings across a mode reload", () => {
-    const before = "http://192.168.1.5:5178/?name=Ann%20Lee&quality=low&shaders=dynamic&sw=off#game";
-    const after = new URL(comparisonUrl(before, {
-      backend: "canvas", cpuIncremental: false, gpuCommands: true,
-      textCache: "gpu", pixels: "layers", structureReuse: true, textPreparationReuse: true, sourceFrameReuse: true, animationReferenceReuse: true
-    }));
-    expect(after.origin).toBe("http://192.168.1.5:5178");
-    expect(after.searchParams.get("name")).toBe("Ann Lee");
-    expect(after.searchParams.get("quality")).toBe("low");
-    expect(after.searchParams.get("shaders")).toBe("dynamic");
-    expect(after.searchParams.get("sw")).toBe("off");
-    expect(after.hash).toBe("#game");
-    expect(after.searchParams.has("cmpSource")).toBe(false);
-    expect(readRendererComparisonConfig(after.search)).toEqual({
-      backend: "canvas", cpuIncremental: false, gpuCommands: true,
-      textCache: "gpu", pixels: "layers", structureReuse: true, textPreparationReuse: true, sourceFrameReuse: false, animationReferenceReuse: false
-    });
-  });
-
-  it("ignores comparison toggles outside the explicit comparison page", () => {
-    expect(readRendererComparisonConfig("?stage=canvas&cmpCpu=off&cmpGpu=off&cmpPixels=layers&cmpIdle=display&cmpStructure=reuse&cmpTextCpu=reuse&cmpSource=reuse")).toEqual({
-      backend: "canvas", cpuIncremental: true, gpuCommands: true,
-      textCache: "off", pixels: "direct", structureReuse: false, textPreparationReuse: false, sourceFrameReuse: false, animationReferenceReuse: false
-    });
-  });
-
-  it("normalizes CPU preparation controls off for DOM and Rust", () => {
-    for (const backend of ["dom", "rust"] as const) {
-      const parsed = readRendererComparisonConfig(`?rendererCompare=1&stage=${backend}&cmpStructure=reuse&cmpTextCpu=reuse&cmpSource=reuse`);
-      expect(parsed.structureReuse).toBe(false);
-      expect(parsed.textPreparationReuse).toBe(false);
-      expect(parsed.sourceFrameReuse).toBe(false);
-      const url = new URL(comparisonUrl("http://localhost/?name=Ann", { ...RENDERER_COMPARISON_PRESETS.sourceFrame, backend }));
-      expect(url.searchParams.has("cmpStructure")).toBe(false);
-      expect(url.searchParams.has("cmpTextCpu")).toBe(false);
-      expect(url.searchParams.has("cmpSource")).toBe(false);
-    }
-  });
-
-  it("admits animated-frame reuse only with incremental Canvas CPU updates", () => {
-    const oldUrl = readRendererComparisonConfig("?rendererCompare=1&stage=canvas&cmpCpu=on");
-    expect(oldUrl.sourceFrameReuse).toBe(false);
-    const requested = "?rendererCompare=1&stage=canvas&cmpCpu=off&cmpSource=reuse";
-    expect(readRendererComparisonConfig(requested).sourceFrameReuse).toBe(false);
-    const url = new URL(comparisonUrl("http://localhost/?name=Ann&cmpSource=reuse", {
-      ...RENDERER_COMPARISON_PRESETS.sourceFrame, cpuIncremental: false
-    }));
-    expect(url.searchParams.has("cmpSource")).toBe(false);
-  });
-
-  it("round-trips every preset, including non-Canvas inactive flags", () => {
-    for (const preset of Object.values(RENDERER_COMPARISON_PRESETS)) {
-      const url = new URL(comparisonUrl("http://192.168.1.5:5178/?name=Ann", preset));
-      expect(readRendererComparisonConfig(url.search)).toEqual(preset);
-      expect(url.searchParams.get("name")).toBe("Ann");
-    }
-  });
-
-  it("keeps reference patches off in older presets and admits their switch independently", () => {
-    for (const preset of Object.values(RENDERER_COMPARISON_PRESETS)) expect(preset.animationReferenceReuse).toBe(false);
-    for (const query of ["?stage=canvas&cmpAnimation=reference", "?rendererCompare=1&stage=canvas",
-      "?rendererCompare=1&stage=canvas&cmpCpu=off&cmpAnimation=reference",
-      "?rendererCompare=1&stage=dom&cmpAnimation=reference"]) {
-      expect(readRendererComparisonConfig(query).animationReferenceReuse).toBe(false);
-    }
-    const next = { ...RENDERER_COMPARISON_PRESETS.canvas, animationReferenceReuse: true };
-    const url = new URL(comparisonUrl("http://localhost/?name=Ann%20Lee&other=a&other=b#game", next));
-    expect(readRendererComparisonConfig(url.search)).toEqual(next);
-    expect(url.searchParams.get("cmpAnimation")).toBe("reference");
-    expect(url.searchParams.get("name")).toBe("Ann Lee");
-    expect(url.searchParams.getAll("other")).toEqual(["a", "b"]);
-    expect(url.hash).toBe("#game");
-  });
-
-  it("retains the view when its active renderer accepts an in-place policy change", () => {
-    const before = { ...rendererComparisonConfig }, revision = rendererComparisonViewRevision.value;
-    const status = { ...rendererRuntimeStatus };
-    const next = { ...RENDERER_COMPARISON_PRESETS.sourceFrame, animationReferenceReuse: true };
-    const handler = vi.fn(() => true), replaceState = vi.fn();
-    const unregister = registerRendererComparisonApply(handler);
-    try {
-      applyRendererComparisonConfig(next, { location: { href: "http://localhost/?name=001002&refresh=60" },
-        history: { state: null, replaceState } });
-      expect(handler).toHaveBeenCalledWith(next);
-      expect(rendererComparisonViewRevision.value).toBe(revision);
-      expect(rendererRuntimeStatus.phase).toBe("initializing");
-      const url = new URL(replaceState.mock.calls[0][2] as string);
-      expect(url.searchParams.get("name")).toBe("001002");
-      expect(url.searchParams.get("refresh")).toBe("60");
-      unregister();
-      applyRendererComparisonConfig(next, { location: { href: url.href }, history: { state: null, replaceState } });
-      expect(rendererComparisonViewRevision.value).toBe(revision + 1);
-    } finally {
-      unregister(); Object.assign(rendererComparisonConfig, before);
-      rendererComparisonViewRevision.value = revision; setRendererRuntimeStatus(status);
-    }
-  });
-
-  it("does not let a disposed renderer unregister its replacement", () => {
-    const before = { ...rendererComparisonConfig }, revision = rendererComparisonViewRevision.value;
-    const status = { ...rendererRuntimeStatus };
-    const stale = registerRendererComparisonApply(() => false);
-    const current = registerRendererComparisonApply(() => true);
-    stale();
-    try {
-      applyRendererComparisonConfig(RENDERER_COMPARISON_PRESETS.sourceFrame,
-        { location: { href: "http://localhost/" }, history: { state: null, replaceState: vi.fn() } });
-      expect(rendererComparisonViewRevision.value).toBe(revision);
-    } finally {
-      current(); Object.assign(rendererComparisonConfig, before);
-      rendererComparisonViewRevision.value = revision; setRendererRuntimeStatus(status);
-    }
-  });
-
-  it("keeps all GPU idle experiments on cached text", () => {
-    for (const [id, preset] of Object.entries(RENDERER_COMPARISON_PRESETS)) {
-      if (id === "preserved" || id === "copy" || id === "cpuPrep" || id === "sourceFrame" || id === "cpuBest") {
-        expect(preset).toMatchObject({ backend: "canvas", cpuIncremental: true,
-          gpuCommands: true, textCache: "gpu" });
-      }
-    }
-    for (const [id, preset] of Object.entries(RENDERER_COMPARISON_PRESETS)) {
-      expect(preset.structureReuse).toBe(id === "cpuPrep" || id === "sourceFrame" || id === "cpuBest");
-      expect(preset.textPreparationReuse).toBe(id === "cpuPrep" || id === "sourceFrame" || id === "cpuBest");
-      expect(preset.sourceFrameReuse).toBe(id === "sourceFrame" || id === "cpuBest");
-    }
-    expect(RENDERER_COMPARISON_PRESETS.preserved.pixels).toBe("dirty-preserved");
-    expect(RENDERER_COMPARISON_PRESETS.copy.pixels).toBe("dirty-copy");
-  });
-
-  it("does not replace reactive actual config for identical paint reports", () => {
-    const config = { backend: "canvas" as const, cpuIncremental: true, gpuCommands: true,
-      textCache: "off" as const, pixels: "dirty" as const, structureReuse: false, textPreparationReuse: false, sourceFrameReuse: false, animationReferenceReuse: false };
-    setRendererRuntimeStatus({ actualConfig: config });
-    const first = rendererRuntimeStatus.actualConfig;
-    setRendererRuntimeStatus({ actualConfig: { ...config } });
-    expect(rendererRuntimeStatus.actualConfig).toBe(first);
-    setRendererRuntimeStatus({ actualConfig: { ...config, sourceFrameReuse: true } });
-    expect(rendererRuntimeStatus.actualConfig).not.toBe(first);
-    expect(rendererRuntimeStatus.actualConfig?.sourceFrameReuse).toBe(true);
-  });
-
   it("applies a mode in this document while preserving the exact seat URL", () => {
     const before = { ...rendererComparisonConfig };
     const revision = rendererComparisonViewRevision.value;
     const replaceState = vi.fn();
     const location = { href: "http://192.168.1.5:5178/?name=Ann%20Lee&quality=low#game" };
-    const next = { ...RENDERER_COMPARISON_PRESETS.layers, textCache: "gpu" as const };
+    const next = { backend: "canvas" as const };
     try {
       applyRendererComparisonConfig(next, { location, history: { state: { keep: true }, replaceState } });
       const url = new URL(replaceState.mock.calls[0][2] as string);
@@ -273,24 +138,4 @@ describe("renderer comparison URL", () => {
     }
   });
 
-  it("keeps an admitted animated-frame flag and preserves the seat during Apply", () => {
-    const before = { ...rendererComparisonConfig };
-    const revision = rendererComparisonViewRevision.value;
-    const replaceState = vi.fn();
-    const location = { href: "http://localhost/?name=Ann&quality=low&animation=off#game" };
-    const next = RENDERER_COMPARISON_PRESETS.sourceFrame;
-    try {
-      applyRendererComparisonConfig(next, { location, history: { state: null, replaceState } });
-      const url = new URL(replaceState.mock.calls[0][2] as string);
-      expect(url.searchParams.get("cmpSource")).toBe("reuse");
-      expect(url.searchParams.get("name")).toBe("Ann");
-      expect(url.searchParams.get("animation")).toBe("off");
-      expect(readRendererComparisonConfig(url.search)).toEqual(next);
-      expect(rendererComparisonViewRevision.value).toBe(revision + 1);
-      expect(rendererRuntimeStatus.requested.sourceFrameReuse).toBe(true);
-    } finally {
-      Object.assign(rendererComparisonConfig, before);
-      rendererComparisonViewRevision.value = revision;
-    }
-  });
 });

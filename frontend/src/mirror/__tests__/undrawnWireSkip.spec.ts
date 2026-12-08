@@ -304,10 +304,10 @@ describe("skipping undrawn wire deltas (rustSkipUndrawnWire)", () => {
     h.renderer.dispose();
   });
 
-  // The strict (switch-off) field comparison reads the union of both nodes' keys: a field only the new node
-  // carries is a change, not a transform-only move.
-  it.each(["", "rustHeldOverridePatch=0"])("never skips a delta that adds a field (%s)", async (query) => {
-    const h = await setup(query);
+  // The field comparison reads the union of both nodes' keys: a field only the new node carries is a change, not a
+  // transform-only move.
+  it("never skips a delta that adds a field", async () => {
+    const h = await setup("");
     // Parsed nodes always carry the full key set, so the extra key is written straight into the live map.
     const node = h.state.nodes.get("eyeSlot")!;
     h.state.nodes.set("eyeSlot", { ...node, transform: [1, 0, 0, 1, 520, 420], futureField: 1 } as typeof node);
@@ -350,16 +350,14 @@ describe("skipping undrawn wire deltas (rustSkipUndrawnWire)", () => {
       return { result, drawnAt1050, afterDelta, drawnAt1100, pulse };
     };
     const on = await run("");
-    const off = await run("rustSkipUndrawnWire=0");
     expect(on.result).toBe("applied");
     expect(on.afterDelta.presentEpoch).toBe(on.drawnAt1050.presentEpoch);
     expect(on.afterDelta.clock).toBe(1050);
-    // The 1100 frame is drawn, at the new revision, with the same pulse pose as the switch-off arm.
+    // The 1100 frame is drawn, at the new revision, with the pulse still animating.
     expect(on.drawnAt1100.clock).toBe(1100);
-    expect(on.drawnAt1100.revision).toBe(off.drawnAt1100.revision);
+    expect(on.drawnAt1100.revision).toBeGreaterThan(on.drawnAt1050.revision);
     expect(on.drawnAt1100.presentEpoch).toBeGreaterThan(on.afterDelta.presentEpoch);
     expect(on.pulse).not.toBeNull();
-    expect(on.pulse).toEqual(off.pulse);
   });
 
   it("closes the reconcile's frame-lifecycle row as applied", async () => {
@@ -389,16 +387,6 @@ describe("skipping undrawn wire deltas (rustSkipUndrawnWire)", () => {
     // eyeFire's own local transform is identity, so it draws at eyeSlot's latest (not its first-skipped) position.
     expect(matrix![4]).toBeCloseTo(333, 5);
     expect(matrix![5]).toBeCloseTo(444, 5);
-    h.renderer.dispose();
-  });
-
-  it("patches every move as before with the switch off", async () => {
-    const h = await setup("rustSkipUndrawnWire=0");
-    const before = h.log.length;
-    h.move(520, 420);
-    expect(h.renderer.reconcile(h.state)).toBeUndefined();
-    expect(h.log.slice(before).length).toBeGreaterThan(0);
-    expect(diagnostics().effective.rustSkipUndrawnWire).toBeUndefined();
     h.renderer.dispose();
   });
 

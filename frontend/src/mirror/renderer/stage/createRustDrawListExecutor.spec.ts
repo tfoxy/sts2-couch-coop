@@ -931,41 +931,8 @@ describe("rustFast WP3 executor switches", () => {
     renderer.dispose();
   });
 
-  it("never populates the style cache when textPrepCache is off", async () => {
-    window.history.replaceState({}, "", "/?rustTextPrepCache=0&rustDiagnostics=1");
-    mockInkContext();
-    (globalThis as Record<string, unknown>).__rustProjectionTest = {
-      engine: { backend: "WebGL2", resize: () => {}, dispose: () => {}, upload_rgba_batch: () => 0,
-        admit_scene: () => JSON.stringify({ accepted: true, revision: 1, unsupportedCommands: 0, resourcePending: 0 }),
-        apply_patch: () => "{}",
-        present: async () => JSON.stringify({ presented: true, revision: 1, draws: 2, resourcePending: 0, unsupportedCommands: 0 }) },
-      encode: (input: { texts: readonly StageTextRecord[];
-        resolveText: (record: StageTextRecord) => { resource: { key: string; width: number; height: number }; pixels: Uint8Array } | null }) => {
-        const results = input.texts.map((record) => input.resolveText(record)!);
-        return { bytes: new Uint8Array([1]), scene: { version: 2, revision: 1, resources: [], commands: [] },
-          resources: results.map((r) => r.resource),
-          textUploads: results.map((r) => ({ ...r.resource, pixels: r.pixels })), unsupportedCommands: 0 };
-      },
-    };
-    stubEngineAndSerializer(
-      "export function encodeRustScene(input){return globalThis.__rustProjectionTest.encode(input)};export function encodeRustPatch(){return null};export function encodeRustResources(){return new Uint8Array([2])}",
-    );
-    const renderer = await createRustDrawListExecutor({ canvas: document.createElement("canvas"), width: 1, height: 1,
-      designWidth: 1, designHeight: 1, onInvalidate: () => {} });
-    const style = { fontFamily: "Test", fontSize: 16, fill: "#ffffff" };
-    const textA = { key: "a", insertionIndex: 0, text: "Hi", transform: [1, 0, 0, 1, 0, 0],
-      resourceRevision: "1:font", style } as StageTextRecord;
-    const textB = { key: "b", insertionIndex: 1, text: "Yo", transform: [1, 0, 0, 1, 0, 0],
-      resourceRevision: "1:font", style } as StageTextRecord;
-    expect(await renderer.render(createDrawList<string>(), [textA, textB])).toBe(true);
-    const stats = (window as unknown as { __mirrorRustStats(): { styleCacheHits: number; styleCacheMisses: number } })
-      .__mirrorRustStats();
-    expect(stats).toMatchObject({ styleCacheHits: 0, styleCacheMisses: 0 });
-    renderer.dispose();
-  });
-
-  it.each([[true], [false]])("skips a redundant prefetch only when snapshotReuse is %s", async (on) => {
-    window.history.replaceState({}, "", on ? "/?rustSnapshotReuse=1&rustDiagnostics=1" : "/?rustSnapshotReuse=0&rustDiagnostics=1");
+  it("skips a redundant prefetch of the same texture", async () => {
+    window.history.replaceState({}, "", "/?rustDiagnostics=1");
     vi.stubGlobal("fetch", () => Promise.reject(new Error("blocked in test")));
     (globalThis as Record<string, unknown>).__rustProjectionTest = { engine: {
       backend: "WebGL2", resize: () => {}, dispose: () => {}, upload_rgba_batch: () => 0,
@@ -984,12 +951,12 @@ describe("rustFast WP3 executor switches", () => {
     list.pushQuad(quad, "atlas-a"); list.pushQuad(quad, "atlas-a"); list.pushQuad(quad, "atlas-b"); list.pushQuad(quad, "atlas-a");
     void Promise.resolve(renderer.render(list)).catch(() => {});
     const stats = (window as unknown as { __mirrorRustStats(): { prefetchSkips: number } }).__mirrorRustStats();
-    expect(stats.prefetchSkips).toBe(on ? 1 : 0);
+    expect(stats.prefetchSkips).toBe(1);
     renderer.dispose();
   });
 
-  it.each([[true], [false]])("passes fast:true to encodeRustScene and encodeRustPatch only when fastSerializer is %s", async (on) => {
-    window.history.replaceState({}, "", on ? "/?rustFastSerializer=1" : "/?rustFastSerializer=0");
+  it("passes fast:true to encodeRustScene and encodeRustPatch", async () => {
+    window.history.replaceState({}, "", "/");
     let sceneFastFlag: boolean | undefined;
     let patchOptions: unknown;
     const scene = (revision: number) => ({ version: 2 as const, revision, width: 1, height: 1, designWidth: 1, designHeight: 1,
@@ -1013,13 +980,13 @@ describe("rustFast WP3 executor switches", () => {
     const quad = createQuadView(); quad.w = quad.h = quad.srcW = quad.srcH = 1; list.pushQuad(quad);
     expect(await renderer.render(list)).toBe(true); // full-scene admission — exercises encodeRustScene
     expect(await renderer.render(list)).toBe(true); // second build — committedTypedScene is set, exercises encodeRustPatch
-    expect(sceneFastFlag).toBe(on ? true : undefined);
-    expect(patchOptions).toEqual(on ? { fast: true } : undefined);
+    expect(sceneFastFlag).toBe(true);
+    expect(patchOptions).toEqual({ fast: true });
     renderer.dispose();
   });
 
   it("consults the serializer's cached command index for a retained patch when fastSerializer is on and the index is present", async () => {
-    window.history.replaceState({}, "", "/?rustFastSerializer=1");
+    window.history.replaceState({}, "", "/");
     let acceptedRevision = 0;
     const scene = (revision: number) => ({ version: 2 as const, revision, width: 1, height: 1, designWidth: 1, designHeight: 1,
       resources: [], commands: [
@@ -1147,7 +1114,7 @@ describe("rustFast WP3 executor switches", () => {
   });
 
   it("falls back to rebuilding its own command index when the serializer offers none", async () => {
-    window.history.replaceState({}, "", "/?rustFastSerializer=1");
+    window.history.replaceState({}, "", "/");
     let acceptedRevision = 0;
     const scene = (revision: number) => ({ version: 2 as const, revision, width: 1, height: 1, designWidth: 1, designHeight: 1,
       resources: [], commands: [
@@ -1196,8 +1163,8 @@ describe("rustFast WP3 executor switches", () => {
     renderer.dispose();
   });
 
-  it.each([[true], [false]])("calls set_draw_state_dedupe once after create only when drawStateDedupe is %s", async (on) => {
-    window.history.replaceState({}, "", on ? "/?rustDrawStateDedupe=1" : "/?rustDrawStateDedupe=0");
+  it("calls set_draw_state_dedupe once after create", async () => {
+    window.history.replaceState({}, "", "/");
     const dedupeCalls: boolean[] = [];
     (globalThis as Record<string, unknown>).__rustProjectionTest = { engine: {
       backend: "WebGL2", resize: () => {}, dispose: () => {}, upload_rgba_batch: () => 0,
@@ -1211,7 +1178,7 @@ describe("rustFast WP3 executor switches", () => {
     );
     const renderer = await createRustDrawListExecutor({ canvas: document.createElement("canvas"), width: 1, height: 1,
       designWidth: 1, designHeight: 1, onInvalidate: () => {} });
-    expect(dedupeCalls).toEqual(on ? [true] : []);
+    expect(dedupeCalls).toEqual([true]);
     renderer.dispose();
   });
 
@@ -1260,8 +1227,8 @@ describe("rustFast WP3 executor switches", () => {
     renderer.dispose();
   });
 
-  it("does not throw when set_draw_state_dedupe is absent from the glue, even with the flag on", async () => {
-    window.history.replaceState({}, "", "/?rustDrawStateDedupe=1");
+  it("does not throw when set_draw_state_dedupe is absent from the glue", async () => {
+    window.history.replaceState({}, "", "/");
     (globalThis as Record<string, unknown>).__rustProjectionTest = { engine: {
       backend: "WebGL2", resize: () => {}, dispose: () => {}, upload_rgba_batch: () => 0,
       admit_scene: () => JSON.stringify({ accepted: true, revision: 1, unsupportedCommands: 0, resourcePending: 0 }),
@@ -1622,9 +1589,8 @@ describe("rustGlBackend executor backend choice", () => {
     renderer.dispose();
   });
 
-  it("stays on wgpu under rustGlBackend=0, and under rustPresent=surface", async () => {
-    for (const [query, expected] of [["/?rustGlBackend=0", "createWithPresent:preserved-desync"],
-      ["/?rustPresent=surface", "create"]] as const) {
+  it("stays on wgpu under rustPresent=surface", async () => {
+    for (const [query, expected] of [["/?rustPresent=surface", "create"]] as const) {
       const { renderer, calls, diagnostics } = await createWith(query, { createWithGl: () => engine("webgl2-gl") });
       expect(calls).toEqual([expected]);
       expect(diagnostics.rustGlBackend).toBe(false);
@@ -1778,23 +1744,6 @@ describe("rustFast WP1 bounded Bitmap text cache (rustTextEvict)", () => {
     } finally { renderer.dispose(); }
   });
 
-  it("never evicts or releases anything with the switch off, matching today's unbounded cache", async () => {
-    window.history.replaceState({}, "", "/?rustTextEvict=0");
-    mockInkContext();
-    const releaseCalls: Array<ReadonlyArray<{ operation: string; key: string }>> = [];
-    const renderer = await setUpRenderer(releaseCalls);
-    try {
-      for (let i = 0; i < 110; i++) expect(await renderer.render(createDrawList<string>(), [labelRecord(`T${i}`)])).toBe(true);
-      expect(releaseCalls).toHaveLength(0);
-      expect(renderer.rustTextEvictions).toBe(0);
-      expect(renderer.rustTextCacheResources).toBe(110); // every distinct label is still cached
-    } finally { renderer.dispose(); }
-  });
-
-  // The invariant: "no eviction while a key is in flight." `asyncSubmissionRevision` (the
-  // mirror renderer above this executor) is expected to serialize builds, but this proves the EXECUTOR does
-  // not merely trust that: two `render()` calls fired back-to-back, with neither awaited before the other
-  // starts, race exactly the way a caller bug (or a future caller) could.
   it("never evicts a key a still-encoding sibling submission needs, even when two renders overlap", async () => {
     mockInkContext();
     const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext");
@@ -1950,7 +1899,7 @@ describe("rustTextPatch executor", () => {
     } finally { renderer.dispose(); }
   });
 
-  it("is not advertised, and a text patch refuses, without the renderer capability or with the switch off", async () => {
+  it("is not advertised, and a text patch refuses, without the renderer capability", async () => {
     mockInkContext();
     const older = await setUp({});
     try {
@@ -1958,8 +1907,5 @@ describe("rustTextPatch executor", () => {
       expect(await older.renderer.patchScene({ primitives: [], groups: [], texts: [clock("04:01")] }))
         .toMatchObject({ presented: false, reason: "retained patch requires full scene admission" });
     } finally { older.renderer.dispose(); }
-    window.history.replaceState({}, "", "/?rustTextPatch=0");
-    const off = await setUp();
-    try { expect(off.renderer.patchesText).toBe(false); } finally { off.renderer.dispose(); }
   });
 });

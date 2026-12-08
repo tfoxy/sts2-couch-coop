@@ -14,7 +14,7 @@ import { emitBusyStartupEvent } from "./busyStartupEvent";
 import { ensureFontFace, loadMirrorFont, mirrorFontRegistration } from "@/mirror/fonts";
 import type { ProducerExecutorEvent } from "./producerBuildReasons";
 import { requireSingleProfileMode, type ProfileIdentity } from "./couchCanvasProfile";
-import { rustFastFlagsFromLocation, rustPresentModeFromLocation, type RustPresentMode } from "./rustFastFlags";
+import { rustPresentModeFromLocation, type RustPresentMode } from "./rustFastFlags";
 import { buildRustIdleSet, RUST_IDLE_BUSY, type IdleRootSpec, type RustIdleSetInput } from "./rustIdleDescriptor";
 import type { RetainedIdlePlan } from "./retainedComposition";
 
@@ -110,8 +110,8 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
   const startupResourceHook = (window as unknown as { __benchStartupResourceEvent?: unknown }).__benchStartupResourceEvent;
   const startupResourceEvent = typeof startupResourceHook === "function"
     ? startupResourceHook as (name: string, detail: unknown) => void : null;
-  const fast = rustFastFlagsFromLocation();
-  // rustPresent: not part of `fast`, so `rustFast=0` never changes the present path (see rustFastFlags.ts).
+  // rustFastVerify: shadow-check damage plans and committed text patches (tests, dev).
+  const fastVerify = new URLSearchParams(window.location.search).get("rustFastVerify") === "1";
   const presentMode = rustPresentModeFromLocation();
   const zeroCopyPixels = new URLSearchParams(window.location.search).get("rustZeroCopyPixels") === "1";
   // On unless `=0`: a GPU-backed ink canvas makes every Bitmap text miss a synchronous GPU readback queued behind the
@@ -188,7 +188,7 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
     // present mode. A glue without it falls back to wgpu silently (an optional method, like every other). A refusal
     // is logged, counted and latched; the wgpu fallback reuses the canvas's context, which the GL backend created
     // with the same mode's attributes and left in its default state.
-    if (fast.glBackend && !glRefused && presentMode !== "surface") {
+    if (!glRefused && presentMode !== "surface") {
       const createWithGl = wasmModule.RustRenderer.createWithGl;
       if (createWithGl) {
         try {
@@ -219,16 +219,15 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
    * glue, so a build that predates one is a silent no-op; settings are set once per engine, never polled.
    */
   const configureEngine = (target: RustWasmRenderer) => {
-    // rustFast `drawStateDedupe`.
-    if (fast.drawStateDedupe) target.set_draw_state_dedupe?.(true);
+    target.set_draw_state_dedupe?.(true);
     // rustDamagePresent: the renderer keeps its picture and redraws only what a patch changes; a present with
     // nothing to change skips the GPU and leaves the canvas showing the previous frame.
-    damagePresent = fast.damagePresent && typeof target.set_damage_present === "function";
+    damagePresent = typeof target.set_damage_present === "function";
     if (damagePresent) {
       target.set_damage_present!(true);
       // rustFastVerify: the renderer re-derives each partial plan by brute force (a miss is redrawn whole and
       // counted). It shares the planner's bounds model, so it catches bookkeeping slips, not a wrong model.
-      if (fast.verify) target.set_damage_verify?.(true);
+      if (fastVerify) target.set_damage_verify?.(true);
     }
     rustDamageStats = null; rustLastDamage = null;
     rustLastPresentMode = null; rustBlitPixelsTotal = 0; rustLastBlitPixels = null;
@@ -642,7 +641,7 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
     committedResourceBytes: committedResourceByteLength,
     pendingResources: [...pendingDetails].map(([key, value]) => ({ key, ...value, elapsedMs: performance.now() - value.startedAt })),
     resourceFailures: [...failures].map(([key, reason]) => ({ key, reason })),
-    rustFast: { ...fast }, styleCacheHits, styleCacheMisses, prefetchSkips,
+    rustFastVerify: fastVerify, styleCacheHits, styleCacheMisses, prefetchSkips,
   });
   if (new URLSearchParams(window.location.search).get("rustDiagnostics") === "1") {
     globals.__mirrorRustRollbackProbe = async () => {
@@ -774,12 +773,9 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
     pending.set(texture, task); stats.resourcePending = pending.size; stats.textureLoads++;
   }
 
-  // rustFast `textPrepCache`: `record.style` is the SAME object reference across builds only when the renderer's
-  // own text-prep cache is also on (see rustTextPreparation.ts's `PreparedTextRun.style`) — with the renderer's
-  // cache off this WeakMap simply never hits and costs one extra `.get`/`.set` per call, which is why this half
-  // is keyed off the identical `fast.textPrepCache` switch rather than a switch of its own.
+  // `record.style` is the SAME object reference across builds because the renderer's text-prep cache reuses it
+  // (see rustTextPreparation.ts's `PreparedTextRun.style`), so its serialized form is cached by identity.
   const styleJson = (style: StageTextRecord["style"]): string => {
-    if (!fast.textPrepCache) return JSON.stringify(style);
     const cached = styleStringCache.get(style);
     if (cached !== undefined) { styleCacheHits++; return cached; }
     styleCacheMisses++;
@@ -1307,7 +1303,7 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
     for (let i = 0; i < list.count; i++) {
       const texture = list.textureAt(i);
       if (texture) {
-        if (!fast.snapshotReuse || texture !== previousPrefetchTexture) {
+        if (texture !== previousPrefetchTexture) {
           prefetch(texture);
           previousPrefetchTexture = texture;
         } else {
@@ -1333,7 +1329,7 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
     const encode = () => serializer.encodeRustScene({ drawList: list, revision, width: surfaceWidth, height: surfaceHeight,
       designWidth: sceneDesignWidth, designHeight: sceneDesignHeight,
       resolveTexture: (texture) => { const image = textures.get(texture); return image ? { key: image.key, width: image.width, height: image.height } : null; },
-      texts: text, resolveText, plan, ...(fast.fastSerializer ? { fast: true } : {}) });
+      texts: text, resolveText, plan, fast: true });
     const encoded = profile && profileIdentity ? profile.span(profileIdentity, "couch.text-and-resource-prep", encode) : encode();
     if (profile && profileIdentity) { profile.counter(profileIdentity,
       { sceneBytes: encoded.bytes.byteLength, commands: list.count, textRecords: text.length }); }
@@ -1361,9 +1357,8 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
     const sceneGlyphPages = glyphPages(encoded.scene);
     for (const key of sceneGlyphPages) inFlightGlyphPages.set(key, (inFlightGlyphPages.get(key) ?? 0) + 1);
     // rustTextEvict: pin this submission's Bitmap keys for the same reason `inFlightGlyphPages` pins MSDF
-    // pages — see `inFlightTextKeys`'s own comment. No-op while the switch is off (nothing ever reads the pin).
-    const sceneTextKeys = fast.textEvict
-      ? encoded.resources.filter((resource) => resource.key.startsWith("text:")).map((resource) => resource.key) : [];
+    // pages — see `inFlightTextKeys`'s own comment.
+    const sceneTextKeys = encoded.resources.filter((resource) => resource.key.startsWith("text:")).map((resource) => resource.key);
     for (const key of sceneTextKeys) inFlightTextKeys.set(key, (inFlightTextKeys.get(key) ?? 0) + 1);
     const cardAtlasUpload = profileCardAtlas
       ? uniqueUploads.find((row) => isCardAtlas(row.key)) ?? null : null;
@@ -1413,7 +1408,7 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
       }
       const diffStarted = phaseTimingEnabled ? performance.now() : 0;
       const patch = committedTypedScene
-        ? serializer.encodeRustPatch(committedTypedScene, encoded.scene, undefined, fast.fastSerializer ? { fast: true } : undefined)
+        ? serializer.encodeRustPatch(committedTypedScene, encoded.scene, undefined, { fast: true })
         : null;
       diagnostic?.({ stage: "api-attempt", operationId: revision, mode: patch ? "scene-patch" : "full-scene" });
       if (phaseTimingEnabled) sceneDiffMs += performance.now() - diffStarted;
@@ -1476,7 +1471,7 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
         // walking `scene.commands` + `String(command.id)` ourselves. Copied into a fresh, OWNED `Map` either way
         // — `committedCommandIndexes` is mutated in place by `submitRetained` below, and a serializer-owned map
         // may be cached/shared across calls, so writing into it directly would be unsafe.
-        const fastIndex = fast.fastSerializer ? serializer.rustSceneCommandIndex?.(encoded.scene) : undefined;
+        const fastIndex = serializer.rustSceneCommandIndex?.(encoded.scene);
         committedCommandIndexes = fastIndex
           ? new Map(fastIndex)
           : new Map((encoded.scene?.commands ?? []).map((command, index) => [String(command.id), index]));
@@ -1496,7 +1491,7 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
         lastRevision = revision;
         // `!disposed`, mirroring `submitRetained`'s `result.presented && !disposed`: `dispose()` may have torn
         // down `engine` while this continuation was awaiting `presentResult`, and a release must never touch it.
-        if (fast.textEvict && !disposed) evictUnreferencedText(encoded.resources);
+        if (!disposed) evictUnreferencedText(encoded.resources);
       }
       return result;
     });
@@ -1605,7 +1600,7 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
   }
 
   /** rustTextPatch: whether this serializer and renderer can patch a re-prepared label (both probed, never polled). */
-  const patchesText = () => fast.textPatch && serializer.RUST_RETAINED_TEXT_PATCH === true && engine.patch_resources === true;
+  const patchesText = () => serializer.RUST_RETAINED_TEXT_PATCH === true && engine.patch_resources === true;
   function encodeRetainedPatch(patch: ClipTranslatingScenePatch): RetainedPatchEncoding | null {
     const started = phaseTimingEnabled ? performance.now() : 0;
     const base = committedTypedScene;
@@ -1693,7 +1688,7 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
     for (const key of patchGlyphPages) inFlightGlyphPages.set(key, (inFlightGlyphPages.get(key) ?? 0) + 1);
     // rustTextPatch + rustTextEvict: the raster keys a text patch names are pinned while it is in flight, exactly as
     // a full build's are, so an eviction cannot release a patched-in key before the patch commits.
-    const patchTextKeys = fast.textEvict && encoded.resourcesChanged
+    const patchTextKeys = encoded.resourcesChanged
       ? encoded.scene.resources.filter((resource) => resource.key.startsWith("text:")).map((resource) => resource.key) : [];
     for (const key of patchTextKeys) inFlightTextKeys.set(key, (inFlightTextKeys.get(key) ?? 0) + 1);
     const queuedAt = phaseTimingEnabled ? performance.now() : 0;
@@ -1762,13 +1757,13 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
             bytes + 16 + new TextEncoder().encode(item.key).byteLength + item.pixels.byteLength, 0);
         }
         if (patch.texts?.length) textPatchCommits++;
-        if (fast.verify) for (const prepared of encoded.preparedTexts ?? []) committedTextCarriers.set(`t${prepared.record.key}`, prepared);
+        if (fastVerify) for (const prepared of encoded.preparedTexts ?? []) committedTextCarriers.set(`t${prepared.record.key}`, prepared);
         // MSDF: a glyph page this patch stops naming is released the same way as after a full build — never by
         // reference count, only when the atlas needs room (`MsdfAtlas.flush`, pinned by the committed scene this
         // assignment just updated and by in-flight submissions).
         // rustTextEvict: the committed scene now names the patched-in key and no longer the replaced one, so the
         // tracker sees the new key referenced and moves the old one into its recently-unreferenced pool.
-        if (encoded.resourcesChanged && fast.textEvict && !disposed) evictUnreferencedText(encoded.scene.resources);
+        if (encoded.resourcesChanged && !disposed) evictUnreferencedText(encoded.scene.resources);
       }
       return result;
     });

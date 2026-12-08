@@ -124,12 +124,8 @@ type Diagnostics = { asyncSubmissionRevision: number | null; readiness: string;
     rustTweenRootPatch?: { patches: number } } };
 const diagnostics = () => (window as unknown as { __mirrorRendererDiagnostics(): Diagnostics }).__mirrorRendererDiagnostics();
 
-async function setup(query: string, options: { sync?: boolean; tweenPatch?: boolean;
-  extraNodes?: Array<Record<string, unknown>> } = {}) {
-  // `rustTweenRootPatch` is held off unless asked for: these specs use a long position tween as per-frame BUILD
-  // demand, which that switch turns into retained patches (the default-config case below covers the two together).
-  const tween = options.tweenPatch ? "" : "rustTweenRootPatch=0&";
-  window.history.replaceState(null, "", `/?rendererCompare=1&stage=rust&rustProducerReasons=1&${tween}${query}`);
+async function setup(query: string, options: { sync?: boolean; extraNodes?: Array<Record<string, unknown>> } = {}) {
+  window.history.replaceState(null, "", `/?rendererCompare=1&stage=rust&rustProducerReasons=1&${query}`);
   Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
   const measureText = (value: string) => ({ width: value.length * 10, fontBoundingBoxAscent: 16, fontBoundingBoxDescent: 4,
     actualBoundingBoxAscent: 16, actualBoundingBoxDescent: 4 });
@@ -182,8 +178,8 @@ describe("one build per frame (rustCoalescedBuilds)", () => {
     Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
   });
 
-  it.each(["rustCoalescedBuilds=0", ""])("lifts a card picked up on an idle stage at once (%s)", async (query) => {
-    const h = await setup(query);
+  it("lifts a card picked up on an idle stage at once", async () => {
+    const h = await setup("");
     const before = h.log.length;
     h.renderer.setHeldCard("card", 0, 900, "drag");
     // No tick is coming: the request builds where the synchronous build did, before the next frame.
@@ -192,30 +188,21 @@ describe("one build per frame (rustCoalescedBuilds)", () => {
   });
 
   it("presents a lift raised between frames in the next frame, with that frame's tick as the only build", async () => {
-    const results: Record<string, { work: Submission[]; lifted: number | null }> = {};
-    for (const query of ["rustCoalescedBuilds=0", ""]) {
-      const h = await setup(query);
-      await h.startTween();
-      const before = h.log.length;
-      h.renderer.setHeldCard("card", 0, 900, "drag"); // a pointer event: its own task, before the frame
-      await drain();
-      await h.frame();
-      const work = h.log.slice(before);
-      results[query] = { work, lifted: work.find((entry) => entry.call === "admit")?.faceY ?? null };
-      h.renderer.dispose();
-    }
-    // Same frame as before: by the end of the next display frame the lift is drawn on both arms.
-    expect(results["rustCoalescedBuilds=0"].lifted).toBe(CARD_Y - HELD_CARD_DRAG_LIFT_PX);
-    expect(results[""].lifted).toBe(CARD_Y - HELD_CARD_DRAG_LIFT_PX);
-    // Off: the synchronous build plus the tick's own. On: the tick's build carries the lift.
-    expect(results["rustCoalescedBuilds=0"].work.length).toBe(2);
-    expect(results[""].work).toEqual([{ call: "admit", faceY: CARD_Y - HELD_CARD_DRAG_LIFT_PX }]);
+    const h = await setup("");
+    await h.startTween();
+    const before = h.log.length;
+    h.renderer.setHeldCard("card", 0, 900, "drag"); // a pointer event: its own task, before the frame
+    await drain();
+    await h.frame();
+    // By the end of the next display frame the lift is drawn, and the tick's build is the frame's only work.
+    expect(h.log.slice(before)).toEqual([{ call: "admit", faceY: CARD_Y - HELD_CARD_DRAG_LIFT_PX }]);
+    h.renderer.dispose();
   });
 
   // The default configuration: the tween's frames are tween-root patches, one per frame, and a lift with a streamed
   // delta in one frame is still that frame's only work (one build carrying the lift).
   it("with tween-root patches on, patches the tween and folds a lift into the frame's one build", async () => {
-    const h = await setup("", { tweenPatch: true });
+    const h = await setup("");
     await h.startTween();
     const before = h.log.length;
     for (let i = 0; i < 3; i++) await h.frame();
@@ -236,23 +223,16 @@ describe("one build per frame (rustCoalescedBuilds)", () => {
   });
 
   it("folds a held-card lift, the animation tick and a streamed delta into one build", async () => {
-    const counts: Record<string, number> = {};
-    for (const query of ["rustCoalescedBuilds=0", ""]) {
-      const h = await setup(query);
-      await h.startTween();
-      const before = h.log.length;
-      h.deltaArrives([{ id: "other", parentId: "stage", name: "other", nodeType: "ColorRect", visible: true,
-        transform: xf([1, 0, 0, 1, 210, 200]), localRect: box(50, 50), fillColor: fill("#33aa33ff") }]);
-      h.renderer.setHeldCard("card", 0, 900, "drag");
-      await drain();
-      await h.frame();
-      const work = h.log.slice(before);
-      counts[query] = work.length;
-      expect(work.at(-1)).toEqual({ call: "admit", faceY: CARD_Y - HELD_CARD_DRAG_LIFT_PX });
-      h.renderer.dispose();
-    }
-    expect(counts[""]).toBe(1);
-    expect(counts["rustCoalescedBuilds=0"]).toBeGreaterThan(1);
+    const h = await setup("");
+    await h.startTween();
+    const before = h.log.length;
+    h.deltaArrives([{ id: "other", parentId: "stage", name: "other", nodeType: "ColorRect", visible: true,
+      transform: xf([1, 0, 0, 1, 210, 200]), localRect: box(50, 50), fillColor: fill("#33aa33ff") }]);
+    h.renderer.setHeldCard("card", 0, 900, "drag");
+    await drain();
+    await h.frame();
+    expect(h.log.slice(before)).toEqual([{ call: "admit", faceY: CARD_Y - HELD_CARD_DRAG_LIFT_PX }]);
+    h.renderer.dispose();
   });
 
   it("builds an urgent lift from an input lane that runs after the frame's tick, in that lane", async () => {
@@ -276,25 +256,20 @@ describe("one build per frame (rustCoalescedBuilds)", () => {
   });
 
   it("keeps a lift raised while a presentation is in flight and draws it once that settles", async () => {
-    const lifted: Record<string, number | null> = {};
-    for (const query of ["rustCoalescedBuilds=0", ""]) {
-      const h = await setup(query);
-      h.control.hold = true;
-      h.deltaArrives([{ id: "other", parentId: "stage", name: "other", nodeType: "ColorRect", visible: true,
-        transform: xf([1, 0, 0, 1, 220, 200]), localRect: box(50, 50), fillColor: fill("#33aa33ff") }]);
-      await h.frame(); // the reconcile's build is now in flight
-      expect(diagnostics().asyncSubmissionRevision).not.toBeNull();
-      h.renderer.setHeldCard("card", 0, 900, "drag");
-      h.control.hold = false;
-      for (const release of h.control.held.splice(0)) release();
-      await h.frame();
-      await h.frame();
-      lifted[query] = h.log.filter((entry) => entry.call === "admit").at(-1)!.faceY;
-      h.renderer.dispose();
-    }
-    // Off keeps today's behaviour: the build refused as in flight is lost and the card is drawn unlifted.
-    expect(lifted["rustCoalescedBuilds=0"]).toBe(CARD_Y);
-    expect(lifted[""]).toBe(CARD_Y - HELD_CARD_DRAG_LIFT_PX);
+    const h = await setup("");
+    h.control.hold = true;
+    h.deltaArrives([{ id: "other", parentId: "stage", name: "other", nodeType: "ColorRect", visible: true,
+      transform: xf([1, 0, 0, 1, 220, 200]), localRect: box(50, 50), fillColor: fill("#33aa33ff") }]);
+    await h.frame(); // the reconcile's submission is now in flight
+    expect(diagnostics().asyncSubmissionRevision).not.toBeNull();
+    h.renderer.setHeldCard("card", 0, 900, "drag");
+    h.control.hold = false;
+    for (const release of h.control.held.splice(0)) release();
+    await h.frame();
+    await h.frame();
+    // The lift refused while the presentation was in flight is drawn once it settles.
+    expect(h.log.filter((entry) => entry.call === "admit").at(-1)!.faceY).toBe(CARD_Y - HELD_CARD_DRAG_LIFT_PX);
+    h.renderer.dispose();
   });
 
   // Every settle path of both in-flight kinds: a full build (a delta that changes a fill) and a retained wire patch
@@ -324,39 +299,9 @@ describe("one build per frame (rustCoalescedBuilds)", () => {
     h.renderer.dispose();
   });
 
-  it("builds no more than switch-off for an eager-scroll burst on a quiet stage", async () => {
-    const results: Record<string, { admits: number; faceY: number | null }> = {};
-    // Counted in full builds: the translate patch (`rustOffsetPatch`, own spec) would carry the trailing offsets.
-    for (const query of ["rustCoalescedBuilds=0&rustOffsetPatch=0", "rustOffsetPatch=0"]) {
-      const h = await setup(query);
-      const before = h.log.length;
-      h.renderer.applyLocalOffset!("card", 10); // the burst's first offset, then two more in the same task
-      h.renderer.applyLocalOffset!("card", 20);
-      h.renderer.applyLocalOffset!("card", 30);
-      await drain();
-      for (let i = 0; i < 3; i++) await h.frame();
-      const admits = h.log.slice(before).filter((entry) => entry.call === "admit");
-      results[query] = { admits: admits.length, faceY: admits.at(-1)?.faceY ?? null };
-      h.renderer.dispose();
-    }
-    expect(results["rustOffsetPatch=0"].faceY).toBe(CARD_Y + 30);
-    expect(results["rustCoalescedBuilds=0&rustOffsetPatch=0"].faceY).toBe(CARD_Y + 30);
-    expect(results["rustOffsetPatch=0"].admits).toBeLessThanOrEqual(results["rustCoalescedBuilds=0&rustOffsetPatch=0"].admits);
-  });
-
   // The default configuration: the translate patch (`rustOffsetPatch`) carries the trailing offsets, and the shadow
   // build proves each patched picture is the one a full build of the same offsets draws.
   it("patches an eager-scroll burst's trailing offsets in the default configuration", async () => {
-    const offArm = await setup("rustCoalescedBuilds=0&rustOffsetPatch=0");
-    const offBefore = offArm.log.length;
-    offArm.renderer.applyLocalOffset!("card", 10);
-    offArm.renderer.applyLocalOffset!("card", 20);
-    offArm.renderer.applyLocalOffset!("card", 30);
-    await drain();
-    for (let i = 0; i < 3; i++) await offArm.frame();
-    const offAdmits = offArm.log.slice(offBefore).filter((entry) => entry.call === "admit").length;
-    offArm.renderer.dispose();
-
     const h = await setup("rustFastVerify=1");
     const before = h.log.length;
     h.renderer.applyLocalOffset!("card", 10); // the first offset builds at once and captures the card
@@ -366,7 +311,7 @@ describe("one build per frame (rustCoalescedBuilds)", () => {
     for (let i = 0; i < 3; i++) await h.frame();
     const work = h.log.slice(before);
     const admits = work.filter((entry) => entry.call === "admit");
-    expect(admits.length).toBeLessThanOrEqual(offAdmits);
+    expect(admits.length).toBe(1);
     expect(admits[0]?.faceY).toBe(CARD_Y + 10);
     expect(work.some((entry) => entry.call === "patch")).toBe(true);
     const offsets = (diagnostics().effective as { rustOffsetPatch?: { offsetPatches: number; verifyRuns?: number;
@@ -404,8 +349,8 @@ describe("one build per frame (rustCoalescedBuilds)", () => {
   // move of the container therefore never draws on top of the offset composed for its old base while its presentation
   // is in flight (the map jumping by the wire step, then snapping back), and settling it needs no correction.
   // Default: the wire patch draws the move with the offset change folded in. `rustFastVerify=1`: the shadow build of
-  // that patch draws the same picture. `rustFast=0`: no patches, the move is a full build reading the rebased offset.
-  it.each(["", "rustFastVerify=1", "rustFast=0"])("keeps an anchored scroll container in place across an in-flight wire move (%s)", async (query) => {
+  // that patch draws the same picture.
+  it.each(["", "rustFastVerify=1"])("keeps an anchored scroll container in place across an in-flight wire move (%s)", async (query) => {
     const h = await setup(query, { extraNodes: mapNodes() });
     const QUAD_Y = 400;
     const anchor = (y: number) => h.renderer.applyLocalTarget!("map", y);
@@ -419,7 +364,7 @@ describe("one build per frame (rustCoalescedBuilds)", () => {
     const before = h.log.length;
     h.deltaArrives([mapRow(MAP_Y + 30)]); // the game's ease catches up 30px under the player's eager position
     await h.frame(); // the reconcile plans and submits the move; its presentation stays in flight
-    expect(h.log.slice(before).map((entry) => entry.call)).toEqual([query === "rustFast=0" ? "admit" : "patch"]);
+    expect(h.log.slice(before).map((entry) => entry.call)).toEqual(["patch"]);
     expect(diagnostics().asyncSubmissionRevision).not.toBeNull();
     // The submission in flight draws the container where the player put it, not one wire step further on.
     expect(drawnMapY(h.log)).toBe(MAP_Y + QUAD_Y + 50);
@@ -436,15 +381,13 @@ describe("one build per frame (rustCoalescedBuilds)", () => {
     expect(drawnMapY(h.log)).toBe(MAP_Y + QUAD_Y + 50);
     // The engine reads the moved base as painted (the capture moved with the wire), so its next compose is a no-op.
     expect(h.renderer.scrollRenderedY("map")).toBe(MAP_Y + 30);
-    if (query !== "rustFast=0") {
-      const offsets = (diagnostics().effective as { rustOffsetPatch?: { wireOffsetFolds: number; verifyRuns?: number;
-        verifyMismatches?: number; verifyFirstMismatch?: string | null } }).rustOffsetPatch!;
-      expect(offsets.wireOffsetFolds).toBe(1);
-      if (query) {
-        expect(offsets.verifyFirstMismatch).toBeNull();
-        expect(offsets.verifyMismatches).toBe(0);
-        expect(offsets.verifyRuns).toBeGreaterThanOrEqual(1);
-      }
+    const offsets = (diagnostics().effective as { rustOffsetPatch?: { wireOffsetFolds: number; verifyRuns?: number;
+      verifyMismatches?: number; verifyFirstMismatch?: string | null } }).rustOffsetPatch!;
+    expect(offsets.wireOffsetFolds).toBe(1);
+    if (query) {
+      expect(offsets.verifyFirstMismatch).toBeNull();
+      expect(offsets.verifyMismatches).toBe(0);
+      expect(offsets.verifyRuns).toBeGreaterThanOrEqual(1);
     }
     h.renderer.dispose();
   });

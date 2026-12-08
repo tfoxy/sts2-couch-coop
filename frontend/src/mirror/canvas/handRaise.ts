@@ -73,9 +73,9 @@ export interface HandRaiseTweenEnv {
  * A pure function of the state plus the two live facts in `HandRaiseInput` — so a caller can run it, diff it
  * against the last one, and repaint only when it changed.
  *
- * `cache`/`verify` are WP4's `rustRaiseIndexCache`/`rustFastVerify` (see the cache block below): `cache` is the
- * CALLER's own {@link RaiseIndexCacheSlot} (or `null` to run uncached), threaded through rather than read off a
- * flags object here so this module stays free of any dependency on `rustFastFlags`.
+ * `cache`/`verify` are the raise-index cache and its `rustFastVerify` shadow check (see the cache block below):
+ * `cache` is the CALLER's own {@link RaiseIndexCacheSlot} (or `null` to run uncached), threaded through rather than
+ * read from the URL here.
  * `renderer/canvas/interactionRuntime.ts` is the one caller — it owns one slot per runtime instance and clears it
  * on `dispose()` (see the slot's own doc).
  */
@@ -135,9 +135,9 @@ export function canvasRaiseIndex(
 // client's own drag is cached here: those come from `HandRaiseInput`/`HandRaiseTweenEnv` and `canvasPoseEnv` reads
 // them fresh on every call, cache hit or not — see `planHandRaise`'s own `holderLocalY(id)` calls.
 //
-// Rust-only by construction: a non-null `cache` slot and `verify=true` only ever come from a caller that read them
-// off `rustFastFlags.resolveRustFastFlags`'s `rustRaiseIndexCache`/`rustFastVerify`. Other callers use
-// `cache: null` (the default), so this cache never engages for them.
+// Rust-only by construction: a non-null `cache` slot comes only from the Rust stage's interaction runtime, and
+// `verify=true` only from its `rustFastVerify`. Other callers use `cache: null` (the default), so this cache never
+// engages for them.
 
 /**
  * Per-RUNTIME storage for the cache above — owned by the caller (one per `createCanvasInteractionRuntime`

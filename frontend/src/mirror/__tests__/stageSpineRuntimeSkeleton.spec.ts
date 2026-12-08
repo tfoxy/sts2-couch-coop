@@ -106,7 +106,7 @@ async function furtherBuilds(h: ReturnType<typeof harness>, skel: string | null)
 
 beforeEach(() => {
   document.body.replaceChildren();
-  window.history.replaceState(null, "", "/?rendererCompare=1&stage=rust&rustFast=0");
+  window.history.replaceState(null, "", "/?rendererCompare=1&stage=rust");
   Object.assign(rendererComparisonConfig, readRendererComparisonConfig());
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ font: "", measureText: () => ({ width: 0 }) } as never);
   __clearSpineSkelRequiredForTest();
