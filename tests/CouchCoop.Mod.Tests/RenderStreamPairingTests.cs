@@ -380,7 +380,7 @@ internal static class RenderStreamPairingTests
         Assert(!streaming.Environment.ContainsKey("GRC_CANVAS_TEXTURE_RESOLVE"), "seats drop the host's pre-load resolver");
         Assert(table.All(kv => streaming.Environment[kv.Key] == kv.Value), "the whole table is applied");
 
-        var launcher = File.ReadAllText(Path.Combine(RepoRoot(), "src", "CouchCoop.Mod", "Session", "HeadlessClientManager.cs"));
+        var launcher = File.ReadAllText(Path.Combine(RepoRoot(), "src", "CouchCoop.Mod", "Session", "HeadlessClientManager.Launch.cs"));
         var clear = launcher.IndexOf("StreamingSeatLaunch.ClearInherited(psi);", StringComparison.Ordinal);
         var apply = launcher.IndexOf("ApplyStreamingSeatLocked(slot, psi,", StringComparison.Ordinal);
         var start = launcher.IndexOf("Process.Start(psi)", StringComparison.Ordinal);
@@ -834,7 +834,7 @@ internal static class RenderStreamPairingTests
         Assert(!body.Contains("Log", StringComparison.Ordinal), "attaching the descriptor logs nothing");
 
         // The host's launch line names the hub and the evidence dir; the token does not exist yet on the host.
-        var launcher = File.ReadAllText(Path.Combine(root, "src", "CouchCoop.Mod", "Session", "HeadlessClientManager.cs"));
+        var launcher = File.ReadAllText(Path.Combine(root, "src", "CouchCoop.Mod", "Session", "HeadlessClientManager.Launch.cs"));
         var apply = launcher.IndexOf("internal void ApplyStreamingSeatLocked(", StringComparison.Ordinal);
         var applyBody = launcher[apply..launcher.IndexOf("\n    }\n", apply, StringComparison.Ordinal)];
         Assert(!applyBody.Contains("live-token\"", StringComparison.Ordinal) && !applyBody.Contains("ReadAllText", StringComparison.Ordinal),

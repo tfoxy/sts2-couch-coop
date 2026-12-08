@@ -1017,7 +1017,7 @@ internal static class HeadlessClientManagerTests
             Assert(HeadlessClientManager.SeatGameArguments(null, bad) == "--headless",
                 $"a value that is not one plain token ('{bad}') is not passed on");
         }
-        var launcher = File.ReadAllText(Path.Combine(RepoRootForSeatArgs(), "src", "CouchCoop.Mod", "Session", "HeadlessClientManager.cs"));
+        var launcher = File.ReadAllText(Path.Combine(RepoRootForSeatArgs(), "src", "CouchCoop.Mod", "Session", "HeadlessClientManager.Launch.cs"));
         Assert(launcher.Contains("SeatGameArguments(preparedUserDir is null ? seatLogPath : null, _hostForceSteam.Value)", StringComparison.Ordinal),
             "LaunchReal hands the host's value to every seat");
     }

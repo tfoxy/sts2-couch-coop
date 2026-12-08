@@ -180,7 +180,7 @@ internal static class StreamingSeatRoleTests
         AssertGated(init, "StreamEnergyPlacementPatch.Apply()", "if (RenderStreamSelf.Enabled)");
 
         var launcher = File.ReadAllText(
-            Path.Combine(root, "src", "CouchCoop.Mod", "Session", "HeadlessClientManager.cs"));
+            Path.Combine(root, "src", "CouchCoop.Mod", "Session", "HeadlessClientManager.Launch.cs"));
         Assert(launcher.Contains("StreamingSeatRole.ClearInheritedRole(psi);", StringComparison.Ordinal),
             "the seat launcher drops an inherited role");
     }
