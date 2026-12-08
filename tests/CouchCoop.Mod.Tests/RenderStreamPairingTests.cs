@@ -248,7 +248,7 @@ internal static class RenderStreamPairingTests
 
         var root = Path.Combine(Path.GetTempPath(), "cc-payload");
         var packaged = Path.Combine(root, "render-capture", "linux", "render_stream_capture.gdextension");
-        var payload = new HashSet<string> { packaged, Path.Combine(Path.GetDirectoryName(packaged)!, "calibration"),
+        var payload = new HashSet<string> { packaged, Path.Combine(Path.GetDirectoryName(packaged)!, "calibration.stable"),
             Path.Combine(Path.GetDirectoryName(packaged)!, "librender_stream_net.so") };
         Assert(StreamingSeatLaunch.ResolveConfig(null, null, path => path == Library || payload.Contains(path), root,
             ReadCaptureFile, "linux", "x86_64", _ => payload, UnexpectedPeIdentity, () => "aabb").Config?.NetModule

@@ -67,24 +67,23 @@ internal static class RenderCaptureAvailability
             if (!fileExists(libraryPath)) return new(null, $"the capture library does not exist: '{libraryPath}'", Reason: UnavailableReason.LibraryMissing);
 
             var audioTable = FindAbiTable(directory, "-audio-driver", listFiles, fileExists);
-            string calibrationPath;
-            if (!string.IsNullOrWhiteSpace(calibration))
-            {
-                calibrationPath = calibration.Trim();
-                if (!Path.IsPathFullyQualified(calibrationPath))
-                    return new(null, $"{StreamingSeatLaunch.CalibrationEnvironmentVariable} must be an absolute path, got '{calibrationPath}'", Reason: UnavailableReason.CalibrationInvalid);
-            }
-            else calibrationPath = Path.Combine(directory, StreamingSeatLaunch.DefaultCalibrationFileName);
+            var operatorCalibration = string.IsNullOrWhiteSpace(calibration) ? null : calibration.Trim();
+            if (operatorCalibration is not null && !Path.IsPathFullyQualified(operatorCalibration))
+                return new(null, $"{StreamingSeatLaunch.CalibrationEnvironmentVariable} must be an absolute path, got '{operatorCalibration}'", Reason: UnavailableReason.CalibrationInvalid);
 
+            IEnumerable<string> CalibrationCandidates() => operatorCalibration is not null
+                ? [operatorCalibration]
+                : listFiles(directory)
+                    .Where(path => Path.GetFileName(path).StartsWith("calibration.", StringComparison.Ordinal))
+                    .OrderBy(Path.GetFileName, StringComparer.Ordinal);
+
+            var calibrationPath = operatorCalibration;
             if (os == "windows")
             {
                 var identity = readIdentity();
                 if (identity is null) return new(null, "the host executable has no readable Windows x86_64 PE identity", Reason: UnavailableReason.IdentityUnreadable);
-                var candidates = !string.IsNullOrWhiteSpace(calibration) ? [calibrationPath] : listFiles(directory)
-                    .Where(path => Path.GetFileName(path) == "calibration.json" || Path.GetFileName(path).StartsWith("calibration.", StringComparison.Ordinal))
-                    .OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
                 string? matching = null;
-                foreach (var candidate in candidates)
+                foreach (var candidate in CalibrationCandidates())
                 {
                     if (!fileExists(candidate)) continue;
                     try
@@ -105,7 +104,7 @@ internal static class RenderCaptureAvailability
                 {
                     // Same fallback as Linux: never for an operator's record, and the capture refuses on its own when
                     // the engine does not match the table.
-                    var table = string.IsNullOrWhiteSpace(calibration) ? FindAbiTable(directory, "-rendering-server", listFiles, fileExists) : null;
+                    var table = operatorCalibration is null ? FindAbiTable(directory, "-rendering-server", listFiles, fileExists) : null;
                     if (table is not null)
                     {
                         var derivedNet = Path.Combine(directory, "render_stream_net.dll");
@@ -113,7 +112,7 @@ internal static class RenderCaptureAvailability
                             AbiTable: table, AudioAbiTable: audioTable), null);
                     }
                     return new(null, $"no capture calibration matches the host executable ({identity.Value})",
-                        Reason: string.IsNullOrWhiteSpace(calibration) ? UnavailableReason.NoMatchingRecord : UnavailableReason.OperatorRecordMismatch);
+                        Reason: operatorCalibration is null ? UnavailableReason.NoMatchingRecord : UnavailableReason.OperatorRecordMismatch);
                 }
                 calibrationPath = matching;
             }
@@ -121,11 +120,8 @@ internal static class RenderCaptureAvailability
             {
                 var buildId = readBuildId?.Invoke();
                 if (string.IsNullOrWhiteSpace(buildId)) return new(null, "the host executable has no readable Linux x86_64 GNU build-id", Reason: UnavailableReason.IdentityUnreadable);
-                var candidates = !string.IsNullOrWhiteSpace(calibration) ? [calibrationPath] : listFiles(directory)
-                    .Where(path => Path.GetFileName(path) == "calibration" || Path.GetFileName(path).StartsWith("calibration.", StringComparison.Ordinal))
-                    .OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
                 string? matching = null;
-                foreach (var candidate in candidates)
+                foreach (var candidate in CalibrationCandidates())
                 {
                     if (!fileExists(candidate)) continue;
                     try
@@ -142,7 +138,7 @@ internal static class RenderCaptureAvailability
                 {
                     // An operator's record never falls back; otherwise an unrecorded executable may still stream through
                     // the capture's live derivation, which refuses on its own if the engine does not match the table.
-                    var table = string.IsNullOrWhiteSpace(calibration) ? FindAbiTable(directory, "-rendering-server", listFiles, fileExists) : null;
+                    var table = operatorCalibration is null ? FindAbiTable(directory, "-rendering-server", listFiles, fileExists) : null;
                     if (table is not null)
                     {
                         var derivedNet = Path.Combine(directory, "librender_stream_net.so");
@@ -150,7 +146,7 @@ internal static class RenderCaptureAvailability
                             AbiTable: table, AudioAbiTable: audioTable), null);
                     }
                     return new(null, $"no capture calibration matches the host executable (build_id={buildId})",
-                        Reason: string.IsNullOrWhiteSpace(calibration) ? UnavailableReason.NoMatchingRecord : UnavailableReason.OperatorRecordMismatch);
+                        Reason: operatorCalibration is null ? UnavailableReason.NoMatchingRecord : UnavailableReason.OperatorRecordMismatch);
                 }
                 calibrationPath = matching;
             }
@@ -165,11 +161,8 @@ internal static class RenderCaptureAvailability
                 if (identity.Value.Hardened && !identity.Value.DisableLibraryValidation)
                     return new(null, "the hardened macOS host does not disable library validation for the capture dylib",
                         Reason: UnavailableReason.LibraryValidation);
-                var candidates = !string.IsNullOrWhiteSpace(calibration) ? [calibrationPath] : listFiles(directory)
-                    .Where(path => Path.GetFileName(path) == "calibration" || Path.GetFileName(path).StartsWith("calibration.", StringComparison.Ordinal))
-                    .OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
                 string? matching = null;
-                foreach (var candidate in candidates)
+                foreach (var candidate in CalibrationCandidates())
                 {
                     if (!fileExists(candidate)) continue;
                     try
@@ -185,7 +178,7 @@ internal static class RenderCaptureAvailability
                 }
                 if (matching is null)
                 {
-                    var table = string.IsNullOrWhiteSpace(calibration) ? FindAbiTable(directory, "-rendering-server", listFiles, fileExists) : null;
+                    var table = operatorCalibration is null ? FindAbiTable(directory, "-rendering-server", listFiles, fileExists) : null;
                     if (table is not null)
                     {
                         var derivedNet = Path.Combine(directory, "librender_stream_net.dylib");
@@ -193,14 +186,11 @@ internal static class RenderCaptureAvailability
                             AbiTable: table, AudioAbiTable: audioTable), null);
                     }
                     return new(null, $"no capture calibration matches the host executable (uuid={identity.Value.Uuid}, platform=macos-{arch})",
-                        Reason: string.IsNullOrWhiteSpace(calibration) ? UnavailableReason.NoMatchingRecord : UnavailableReason.OperatorRecordMismatch);
+                        Reason: operatorCalibration is null ? UnavailableReason.NoMatchingRecord : UnavailableReason.OperatorRecordMismatch);
                 }
                 calibrationPath = matching;
             }
-            else if (string.IsNullOrWhiteSpace(calibration) && !fileExists(calibrationPath))
-            {
-                calibrationPath = Path.Combine(directory, StreamingSeatLaunch.PackagedCalibrationFileName);
-            }
+            if (calibrationPath is null) return new(null, "no capture calibration path was specified", Reason: UnavailableReason.CalibrationMissing);
             if (!fileExists(calibrationPath)) return new(null, $"the capture's calibration record does not exist: '{calibrationPath}'", Reason: UnavailableReason.CalibrationMissing);
             var net = Path.Combine(directory, os switch { "windows" => "render_stream_net.dll", "macos" => "librender_stream_net.dylib", _ => "librender_stream_net.so" });
             return new(new StreamingSeatLaunch.Config(request.Path, calibrationPath, NetModule: fileExists(net) ? net : null,

@@ -183,10 +183,6 @@ const JOIN_TIMEOUT_MS = 90_000;
 // the initial lifetime peak. The gate is one-shot: leaving that view starts the existing sequence exactly once.
 const imagePrefetchGate = sceneAblation.prefetchEnabled ? createMirrorImagePrefetchGate() : null;
 
-// `?latency=1` turns on the ping→pong RTT probe + the on-screen readout (off by default, zero overhead).
-const latencyEnabled =
-  typeof window !== "undefined" && new URLSearchParams(window.location.search).has("latency");
-
 // ---- REPRO RECORDER (reproRecorder.ts) -------------------------------------------------------------------
 //
 // The arming point. Everything else about the recorder is already wired at the two places the data flows
@@ -529,13 +525,10 @@ function stopClientVitals(): void {
   }
 }
 
-// The latency probe runs only while something is actually SHOWING the numbers: the settings panel is open (start on
-// open, stop on close), the viewer turned on the floating overlay (which stays up with the panel closed — native
-// parity with UiRoot's SettingsPanelOpen || OverlayEnabled), or the legacy `?latency=1` harness path, which keeps it
-// on for the whole session. 250ms cadence; 0 = off.
+// Probe every 250 ms while the settings panel or floating overlay shows the readout.
 const PROBE_INTERVAL_MS = 250;
 const desiredPingIntervalMs = () =>
-  mirrorSettings.panelOpen || mirrorSettings.latencyOverlay || latencyEnabled ? PROBE_INTERVAL_MS : 0;
+  mirrorSettings.panelOpen || mirrorSettings.latencyOverlay ? PROBE_INTERVAL_MS : 0;
 
 // The joined (headless) connections that have already received the initial settings push (once each, on connect).
 const settingsPushed = new WeakSet<MirrorClient>();
@@ -1577,7 +1570,7 @@ const viewControls = computed(() => {
 // The latest ack, republished as a fresh object so MirrorView's identity watch sees every one (two acks carrying
 // the same clamped offset are two different facts — the second says the game re-confirmed a later send).
 const scrollAck = shallowRef<MirrorScrollAck | null>(null);
-// Drive the latency probe on the CURRENT connection to match the panel state (open → probe on, closed → off).
+// Apply the probe interval to the current connection.
 function applyPingInterval(): void {
   activeClient.setPingInterval(desiredPingIntervalMs());
 }
@@ -1735,10 +1728,6 @@ function openSeatView(target: string | number): void {
   mirrorState.value = activeClient.state;
   status.value = activeClient.status;
   revision.value = activeClient.state.revision;
-  if (latencyEnabled && typeof window !== "undefined") {
-    (window as unknown as { __mirrorLatency?: () => MirrorLatency }).__mirrorLatency =
-      () => ({ ...activeClient.latency });
-  }
   // A flip made on the picker never reached the host socket (no settings channel there yet); catch it up now
   // that the host socket is the gated one this seat viewer keeps.
   syncHostStaticBg();
@@ -1908,10 +1897,6 @@ function reconnectToHost(): void {
   mirrorState.value = activeClient.state;
   status.value = activeClient.status;
   revision.value = activeClient.state.revision;
-  if (latencyEnabled && typeof window !== "undefined") {
-    (window as unknown as { __mirrorLatency?: () => MirrorLatency }).__mirrorLatency =
-      () => ({ ...activeClient.latency });
-  }
 }
 
 // Reclaim the seat this device was granted before the drop, the moment the host offers it again (i.e. once the
@@ -1988,13 +1973,6 @@ function maybeAutoHostView(): void {
   if (!host) return; // keep the marker, stay unlatched — a later session may well carry the host row
   hostViewRequested = true;
   submitJoin(host.name, host.playerId);
-}
-
-// Expose a latency snapshot for external measurement tooling to poll.
-if (latencyEnabled && typeof window !== "undefined") {
-  (window as unknown as { __mirrorLatency?: () => MirrorLatency }).__mirrorLatency = () => ({
-    ...activeClient.latency
-  });
 }
 
 // Expose a send-input hook for automated tests and browser-console debugging.
@@ -2233,9 +2211,7 @@ onBeforeUnmount(() => {
       <FullscreenButton compact />
       <IosInstallButton compact @open="iosInstallOpenTick++" />
     </div>
-    <!-- Floating latency readout: the `?latency=1` harness path forces it on for the whole session; the settings
-         panel's "Show overlay" checkbox is the viewer-facing switch (and keeps working with the panel closed). -->
-    <LatencyOverlay v-if="latencyEnabled || mirrorSettings.latencyOverlay" :latency="latency" />
+    <LatencyOverlay v-if="mirrorSettings.latencyOverlay" :latency="latency" />
     <!-- REPRO RECORDER's REC pill: fixed browser-space chrome at the top LEFT, a sibling of the letterboxed
          stage so a press on MARKER/SAVE is never seen by inputCapture and never enters the recording. Rendered
          only while the recorder is armed, and only in a build that ships the tool (or a session that asked for

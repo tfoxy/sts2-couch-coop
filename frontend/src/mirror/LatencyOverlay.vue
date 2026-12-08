@@ -4,10 +4,8 @@ import { translate as t } from "@/i18n";
 
 import type { MirrorLatency } from "@/mirror/mirrorClient";
 
-// A tiny, unobtrusive round-trip latency readout. Shown by the `?latency=1` harness path OR the settings panel's
-// "Show overlay" checkbox (`mirrorSettings.latencyOverlay`), which keeps it up with the panel CLOSED. Green while the p95
-// stays within the 50ms target, red once it slips — so the latency budget is visible while actually playing,
-// not just in a script. Pure display: the RTT comes from the client's ping→pong probe.
+// The settings panel's "Show overlay" checkbox keeps the client's ping→pong RTT visible during play.
+// Green means the p95 is within the 50 ms target.
 const props = defineProps<{ latency: MirrorLatency }>();
 
 const TARGET_MS = 50;

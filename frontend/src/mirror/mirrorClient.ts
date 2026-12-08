@@ -120,8 +120,7 @@ export interface MirrorScrollAck {
 // Rolling round-trip latency, measured by a `ping`→`pong` echo. TWO buckets, from TWO ping variants sent on the
 // same probe tick:
 //   NETWORK RTT — the plain `{type:"ping"}` the host answers immediately from its send loop (real congestion).
-//     Kept as the FLAT `lastMs`/`p50`/`p95`/`count` fields (backward-compatible with external measurement tooling
-//     and the `?latency=1` overlay).
+//     Reported in `lastMs`/`p50`/`p95`/`count` for the settings panel and floating overlay.
 //   GAME end-to-end — the `{type:"ping", mainThread:true}` the server answers from the game's MAIN THREAD, so its
 //     RTT folds in the game's per-frame processing delay (governed by the refresh rate). Reported in the `game*`
 //     fields; stays empty (`gameCount` 0) until/unless the server answers main-thread pings.
@@ -340,7 +339,7 @@ export function connectMirrorClient(options: {
   // VALUE rather than for the fact that it failed. Fired only for a SUCCESSFUL `set-scroll-offset` result, i.e.
   // strictly after the join backstop above has had its look, so nothing about join failure changes.
   onScrollAck?: (ack: MirrorScrollAck) => void;
-  // When > 0, send a `ping` this often (ms) and track the round-trip in `client.latency` (the `?latency=1` path).
+  // When > 0, send pings at this interval (ms) and track the round trips in `client.latency`.
   pingIntervalMs?: number;
   // Whether this connection starts WATCHING the host's scene stream. Defaults to true.
   // False appends `watch=0` to the derived URL, so the host sends no connect keyframe and no

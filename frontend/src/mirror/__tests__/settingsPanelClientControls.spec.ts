@@ -121,17 +121,14 @@ describe("SettingsPanel — quality row", () => {
 });
 
 describe("SettingsPanel — latency overlay toggle (R9 item 11)", () => {
-  it("seeds OFF (no ?latency) and flips the client-only store field when checked", async () => {
+  it("defaults off and saves the overlay setting when checked", async () => {
     expect(createMirrorSettings(quality(), "").latencyOverlay).toBe(false);
-    expect(createMirrorSettings(quality(), "").latencyOverlay).toBe(false);
-    // The `?latency=1` harness param seeds it ON so the checkbox reads truthfully for that session.
-    expect(createMirrorSettings(quality(), "?latency=1").latencyOverlay).toBe(true);
-
     const wrapper = mountPanel();
     const box = wrapper.get('[data-testid="mirror-latency-overlay"]');
     expect((box.element as HTMLInputElement).checked).toBe(false);
     await box.setValue(true);
     expect(mirrorSettings.latencyOverlay).toBe(true);
+    expect(createMirrorSettings(quality(), "").latencyOverlay).toBe(true);
   });
 
   it("lives in the Latency group next to the readout it duplicates", () => {
@@ -156,8 +153,6 @@ describe("SettingsPanel — seat audio toggle", () => {
   });
 });
 
-// The overlay component itself is what the flag renders (MirrorApp's `latencyEnabled || settings.latencyOverlay`
-// gate). Assert it renders the live numbers so a toggle-on shows something meaningful with the panel CLOSED.
 describe("LatencyOverlay", () => {
   it("renders the live RTT readout it is toggled on to show", () => {
     const wrapper = mount(LatencyOverlay, { props: { latency } });

@@ -67,9 +67,16 @@ internal static class RenderCaptureAvailabilityTests
         files[Extension] = "[libraries]\nwindows.x86_64 = \"missing.dll\"";
         Check(Resolve().Config is null, "missing relative library");
         files[Extension] = "[libraries]\nlinux.x86_64 = \"/dev/absolute.so\"";
-        files["/dev/absolute.so"] = "ELF"; files["/capture/calibration"] = "{\"engine\":{\"platform\":\"linux-x86_64\",\"build_id\":\"aabb\"}}";
-        Check(Resolve("linux", identity: () => throw new Exception()).Config?.Calibration == "/capture/calibration",
+        files["/dev/absolute.so"] = "ELF";
+        files["/capture/calibration.aabb"] = "{\"engine\":{\"platform\":\"linux-x86_64\",\"build_id\":\"aabb\"}}";
+        Check(Resolve("linux", identity: () => throw new Exception()).Config?.Calibration == "/capture/calibration.aabb",
             "absolute Linux dev library accepted without a PE identity read");
+        files["/capture/calibration"] = files["/capture/calibration.aabb"];
+        files.Remove("/capture/calibration.aabb");
+        Check(Resolve("linux").Reason == RenderCaptureAvailability.UnavailableReason.NoMatchingRecord,
+            "a bare calibration filename is not discovered");
+        Check(Resolve("linux", record: "/capture/calibration").Config?.Calibration == "/capture/calibration",
+            "an explicit absolute path accepts a bare calibration filename");
         var unset = StreamingSeatLaunch.ResolveConfig(null, null, _ => false, "/mod/lanes/0.103.0");
         Check(unset.Config is null && unset.Refusal is null, "unset configuration is simply off");
         var mac = RenderCaptureAvailability.Resolve(null, null, "macos", "arm64", _ => throw new Exception(), _ => false, _ => [], () => throw new Exception());

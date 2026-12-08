@@ -369,9 +369,7 @@ export interface MirrorSettings {
   // not be left recording by a value they set on a previous build. The URL param is still honoured there — it is
   // the support escape hatch, and the badge renders on that path so there is a SAVE button to press.
   reproRecorder: boolean;
-  // CLIENT ui (browser-only) — the on-screen latency readout (LatencyOverlay). Seeded from the `?latency` harness
-  // param so the checkbox reads truthfully on load. NOTE the render gate is `?latency` OR this: the harness path
-  // (external measurement tooling via window.__mirrorLatency) can never be switched off by a stray tap in the panel.
+  // CLIENT ui (browser-only) — show the floating latency readout, including while the settings panel is closed.
   latencyOverlay: boolean;
   // CLIENT audio (browser-only) — opt in to this seat's game sounds. No URL override by design.
   audio: boolean;
@@ -1038,9 +1036,7 @@ export function createMirrorSettings(
     // a `true` left behind by a previous build cannot arm a recorder the viewer has no way to see or stop. Note
     // the order: the URL param is read either way, which is what keeps the support escape hatch working there.
     reproRecorder: urlOffFlag(params, "repro") ?? (reproUiEnabled ? (saved.reproRecorder ?? false) : false),
-    // `?latency` is a harness switch that only ever turns the overlay ON, so it can't be a tri-state flag; a saved
-    // choice decides when the param is absent.
-    latencyOverlay: params.has("latency") || (saved.latencyOverlay ?? false),
+    latencyOverlay: saved.latencyOverlay ?? false,
     audio: saved.audio ?? false,
     // A saved refresh rate is this viewer's preference and outranks the host's reported baseline — MirrorApp skips
     // its session seed when one exists, so the on-connect push carries the saved value to the game.

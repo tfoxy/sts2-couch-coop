@@ -548,11 +548,11 @@ describe("createMirrorSettings — persistence layering", () => {
     }
   });
 
-  it("`?latency` only ever turns the overlay ON; a saved choice decides when it is absent", () => {
-    expect(build(quality(), "?latency=1").latencyOverlay).toBe(true);
+  it("uses the saved latency overlay setting and ignores the retired query flag", () => {
+    expect(build(quality(), "", null).latencyOverlay).toBe(false);
     expect(build(quality(), "", fakeStorage({ latencyOverlay: true })).latencyOverlay).toBe(true);
     expect(build(quality(), "", fakeStorage({ latencyOverlay: false })).latencyOverlay).toBe(false);
-    expect(build(quality(), "?latency=1", fakeStorage({ latencyOverlay: false })).latencyOverlay).toBe(true);
+    expect(build(quality(), "?latency", fakeStorage({ latencyOverlay: false })).latencyOverlay).toBe(false);
   });
 });
 

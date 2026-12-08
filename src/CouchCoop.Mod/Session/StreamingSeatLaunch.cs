@@ -59,15 +59,6 @@ internal static class StreamingSeatLaunch
     internal const double MinAspect = 0.25;
     internal const double MaxAspect = 5.0;
 
-    /// <summary>The legacy dev calibration file name; its engine identity must match.</summary>
-    internal const string DefaultCalibrationFileName = "calibration.json";
-
-    /// <summary>
-    /// The legacy packaged calibration file name. Records use <c>calibration.&lt;lane&gt;</c> because STS2 scans every
-    /// <c>*.json</c> under a mod's folder as a mod manifest.
-    /// </summary>
-    internal const string PackagedCalibrationFileName = "calibration";
-
     /// <summary>
     /// The net module's file name. The capture looks for it beside its own library; the host looks beside the
     /// <c>.gdextension</c>, which is the same directory in every layout that ships it (a payload's
