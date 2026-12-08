@@ -177,7 +177,7 @@ export function sessionRenderStreamEndpoint(raw: unknown, base = hostBase()): Re
   try {
     const value = raw as Record<string, unknown>;
     if ((value.protocol !== DEFAULT_RENDER_STREAM_PROTOCOL && value.protocol !== 17 && value.protocol !== 18 && value.protocol !== 19
-      && value.protocol !== 20 && value.protocol !== 21 && value.protocol !== 22)
+      && value.protocol !== 20 && value.protocol !== 21 && value.protocol !== 22 && value.protocol !== 23)
       || typeof value.url !== "string" || typeof value.resourceBase !== "string") return null;
     const url = hostRouteUrl(value.url, base);
     if (url.protocol === "http:") url.protocol = "ws:";

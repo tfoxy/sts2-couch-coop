@@ -277,7 +277,7 @@ export interface BrowserRenderStreamDescriptor {
   /** 64 lowercase hex, sent in the hello and as `Authorization: Bearer`; null when the hub needs none. */
   token: string | null;
   /** The seat's `GRC_STREAM_VERSION`. */
-  protocol: 16 | 17 | 18 | 19 | 20 | 21 | 22;
+  protocol: 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23;
   presentation?: [number, number];
   /** Independent audio capability, present only for opted-in streaming seats. */
   audio?: { token: string };
