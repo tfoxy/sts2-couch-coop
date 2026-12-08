@@ -51,9 +51,10 @@ import {
 } from "./rustTextPreparation";
 import { createFrameLifecycleDiagnostic } from "./frameLifecycleDiagnostic";
 import { createAsyncPresentationGate } from "./asyncPresentationGate";
-import { emitBusyStartupEvent } from "./busyStartupEvent";
+import { createStageStartupEvents } from "./stageStartupEvents";
 import { createProducerBuildReasons, type ProducerBuildSource, type ProducerExecutorEvent } from "./producerBuildReasons";
 import { createCouchCanvasProfile, requireSingleProfileMode, type ProfileIdentity } from "./couchCanvasProfile";
+import { readCanvasProfileRunId, readContentTrace, readFrameLifecycle, readPaintDump, readRustDebug, readStageDiagnosticFlags } from "./stageDiagnosticFlags";
 
 type Readiness = "initializing" | "ready" | "failed";
 type PresentationResult = { presented: boolean; reason?: string; revision?: number; completedFrames?: number };
@@ -167,34 +168,15 @@ export function createStageMirrorRenderer(
 ): MirrorRenderer {
   const backend = "rust";
   const instance = nextInstance++;
-  const profileRunId = new URLSearchParams(window.location.search).get("canvasProfileRun");
-  const contentTrace = new URLSearchParams(window.location.search).get("contentTrace") === "1";
+  const profileRunId = readCanvasProfileRunId(window.location.search);
+  const contentTrace = readContentTrace(window.location.search);
   const profile = profileRunId ? createCouchCanvasProfile(instance, profileRunId) : undefined;
   let profileBuildAttempts = 0;
   if (profile) {
     const activeProfile = profile;
     (window as unknown as { __mirrorCanvasProfile?: () => ReturnType<ReturnType<typeof createCouchCanvasProfile>["snapshot"]> }).__mirrorCanvasProfile = () => activeProfile.snapshot();
   }
-  const startupEnabled = typeof (window as unknown as {
-    __benchBusyStartupEvent?: unknown }).__benchBusyStartupEvent === "function";
-  const completionCandidate = (window as unknown as { __benchStartupPresentationComplete?: unknown }).__benchStartupPresentationComplete;
-  const startupCompletionHook = typeof completionCandidate === "function"
-    ? completionCandidate as () => void : null;
-  const commitCandidate = (window as unknown as { __benchStartupCommittedPresentation?: unknown }).__benchStartupCommittedPresentation;
-  const startupCommitHook = typeof commitCandidate === "function"
-    ? commitCandidate as (detail: Record<string, unknown>) => void : null;
-  const startupDocumentNonce = startupCommitHook
-    ? (window as unknown as { __benchDocumentNonce?: string }).__benchDocumentNonce ?? null : null;
-  const noteStartupCommit = (sceneRevision: number, result: PresentationResult | boolean | undefined,
-    identity: Record<string, unknown>) => {
-    if (!startupCommitHook || !result || typeof result !== "object" || result.presented !== true) return;
-    startupCommitHook({ documentNonce: startupDocumentNonce, rendererInstance: instance,
-      sceneRevision, backendRevision: result.revision ?? null,
-      completedFrames: result.completedFrames ?? null, frameIdentity: identity, presented: true });
-  };
-  const startupEvent = (name: string, detail: Record<string, unknown> = {}) => {
-    if (startupEnabled) emitBusyStartupEvent(name, { instance, ...detail });
-  };
+  const { startupEnabled, startupCompletionHook, startupCommitHook, noteStartupCommit, startupEvent } = createStageStartupEvents(instance);
   startupEvent("renderer.create", { backend, documentNonce: (window as unknown as {
     __benchDocumentNonce?: string }).__benchDocumentNonce ?? null,
     width: stage.clientWidth, height: stage.clientHeight });
@@ -234,10 +216,8 @@ export function createStageMirrorRenderer(
   let executor: MirrorDrawExecutor | null = null;
   let contextSuspended = false;
   const contextBlocked = () => contextSuspended || executor?.contextReleased === true;
-  const attributionQuery = new URLSearchParams(window.location.search);
-  const spreadAuditEnabled = attributionQuery.get("spreadAudit") === "1";
-  // rustFastVerify: shadow-check every reused or patched answer against a from-scratch recompute (tests, dev).
-  const fastVerify = attributionQuery.get("rustFastVerify") === "1";
+  const { spreadAuditEnabled, fastVerify, rustDiagnosticMode, rustPhaseTimingMode, producerReasonMode, hiddenWalkMode,
+    rustExecutionPhaseMode, rustStaticAdmissionPhaseMode } = readStageDiagnosticFlags(window.location.search);
   // Text-preparation and font-check caches; see rustTextPreparation.ts for what each one validates. A font set
   // without load events could never invalidate the check cache, so such a document keeps checking directly.
   const textPrepCache = createTextPrepCache();
@@ -256,17 +236,11 @@ export function createStageMirrorRenderer(
   // own upsert reports. Memoized by node OBJECT IDENTITY instead: `applySceneDelta` replaces a node's object on
   // every upsert and never mutates one in place, so a cache hit can only ever be this exact node, unchanged.
   const staticBgSkipRootMemo = new WeakMap<MirrorNode, boolean>();
-  const rustDiagnosticMode = attributionQuery.get("rustDiagnostics") === "1";
-  const rustPhaseTimingMode = attributionQuery.get("rustPhaseTiming") === "1";
-  const producerReasonMode = attributionQuery.get("rustProducerReasons") === "1";
-  const hiddenWalkMode = attributionQuery.get("rustHiddenWalk") === "1";
   if (hiddenWalkMode && !producerReasonMode) throw new Error("rustHiddenWalk requires rustProducerReasons=1 for build outcomes");
   const hiddenWalkRows: Array<{ buildId: number; revision: number; summary: import("@/mirror/canvas/buildDrawList").HiddenWalkSummary }> = [];
   let hiddenWalkOverflow = false;
-  const rustExecutionPhaseMode = attributionQuery.get("rustExecutionPhases") === "1";
   requireSingleProfileMode(!!profile, rustExecutionPhaseMode);
   const hiddenMemo = createHiddenSubtreeMemo({ captures: true });
-  const rustStaticAdmissionPhaseMode = attributionQuery.get("rustStaticAdmissionPhase") === "1";
   // A view waiting for startup/resources still owns a completion, even before an async submission exists.
   const producerReasons = producerReasonMode ? createProducerBuildReasons(rustExecutionPhaseMode) : null;
   if (rustExecutionPhaseMode && (!producerReasons || typeof console.timeStamp !== "function"))
@@ -275,7 +249,7 @@ export function createStageMirrorRenderer(
     throw new Error("Rust static admission phase requires console.timeStamp");
   const rustExecutionStamp = (label: string) => { if (rustExecutionPhaseMode) console.timeStamp(label); };
   let producerBuilds = 0, producerBuildMs = 0, retainedPlanCount = 0, retainedPlanMs = 0, retainedAsyncSubmitted = 0, retainedAsyncPublished = 0;
-  const lifecycle = new URLSearchParams(window.location.search).has("frameLifecycle")
+  const lifecycle = readFrameLifecycle(window.location.search)
     ? createFrameLifecycleDiagnostic(() => performance.now()) : null;
   const completedDraws = () => executor?.stats.completedFrames ?? 0;
   const beginLocalFrame = (source: "texture" | "refinement" | "local" | "clock") => {
@@ -520,7 +494,7 @@ export function createStageMirrorRenderer(
   const spineClips = new Map<string, LoadedSpineClip>();
   const semanticFailures = new Map<string, string>();
   let semanticRows: Array<Record<string, unknown>> = [], semanticCandidate: Array<Record<string, unknown>> = [];
-  const semanticEnabled = new URLSearchParams(window.location.search).has("paintDump");
+  const semanticEnabled = readPaintDump(window.location.search);
   let staticBackground: { scenePath: string; url: string } | null = null;
   let handRaiseChrome: CanvasHandRaiseChrome | null = null;
   const handRaiseChromeKey = "client://hand-raise";
@@ -2879,7 +2853,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     if (state) deferredPaint(state, "startup");
     else onStatus?.("initializing"); // Engine is ready; wait for the first scene without re-locking reconcile.
   }).catch((error: unknown) => {
-    const verboseRustError = new URLSearchParams(window.location.search).get("rustDebug") === "1";
+    const verboseRustError = readRustDebug(window.location.search);
     const reason = error instanceof Error ? (verboseRustError ? error.stack ?? error.message : error.message) : String(error);
     publishStatus("failed", reason);
   });
