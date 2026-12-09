@@ -1008,7 +1008,7 @@ export function createMirrorSettings(
     streamReceiverWorker: params.get("receiverWorker") === "0" ? false
       : urlOffFlag(params, "receiverWorker") ?? saved.streamReceiverWorker ?? false,
     streamLowLatencyCanvas: params.get("lowLatencyCanvas") === "0" ? false
-      : urlOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas ?? false,
+      : urlOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas ?? true,
     streamDecorFrozen: false,
     streamIntentsFrozen: false,
     effectModePinned: false,
