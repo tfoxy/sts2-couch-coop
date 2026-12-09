@@ -105,6 +105,19 @@ export interface DomSubLayers {
   ): void;
 }
 
+export function applyShaderSelfOpacity(record: RenderRecord, opacity: string, transition: string): void {
+  const layer = record.shaderSelf;
+  if (!layer) return;
+  if (record.shaderSelfOpacityTransition !== transition) {
+    layer.style.transition = transition;
+    record.shaderSelfOpacityTransition = transition;
+  }
+  if (record.shaderSelfOpacity !== opacity) {
+    layer.style.opacity = opacity;
+    record.shaderSelfOpacity = opacity;
+  }
+}
+
 export function createDomSubLayers(ports: DomSubLayerPorts): DomSubLayers {
   const {
     syncShaderUvWindow,
@@ -233,6 +246,8 @@ export function createDomSubLayers(ports: DomSubLayerPorts): DomSubLayers {
     } else if (record.shaderSelf) {
       record.shaderSelf.remove();
       record.shaderSelf = null;
+      record.shaderSelfOpacity = "";
+      record.shaderSelfOpacityTransition = "";
       record.shaderSelfFit = null;
       record.shaderSelfTex = null;
       record.shaderSelfFlamed = false; // a later shaderSelf rebuild re-applies the flame loop
@@ -826,6 +841,12 @@ export function createDomSubLayers(ports: DomSubLayerPorts): DomSubLayers {
     const needSelfLayer =
       selfLayerPaint != null &&
       (paintEls.length > 0 || Object.keys(selfLayerPaint).length > 0);
+    const pinnedSelfOpacity =
+      selfLayerPaint != null && record.tweenSelfOpacityUntil !== 0 && record.tweenSelfOpacityUntil > walk.now()
+        ? record.tweenSelfOpacity
+        : null;
+    const selfOpacityTransition =
+      pinnedSelfOpacity == null ? "" : record.tweenSelfOpacityTransition ?? "";
     const subEls: HTMLElement[] = [];
     // The node's own paint GROUP: the self-layer wrapper if it needs one, else the bare paint sub-layers. Held
     // apart from `subEls` because a pinned rotation/glow loop nests the whole group inside animSelf (below).
@@ -839,14 +860,9 @@ export function createDomSubLayers(ports: DomSubLayerPorts): DomSubLayers {
       // pinTween): the self-paint layer is where selfAlpha lives, so we write the pinned value + transition here
       // instead of the freshly-cascaded selfAlpha and never restart the fade. selfLayer is created lazily, so this
       // is the DURABLE home of the pin (armTweenSelfOpacity also writes it directly when the layer exists).
-      if (
-        record.tweenSelfOpacityUntil !== 0 &&
-        record.tweenSelfOpacityUntil > walk.now() &&
-        record.tweenSelfOpacity != null
-      ) {
-        selfLayerPaint!.opacity = record.tweenSelfOpacity;
-        record.selfLayer.style.transition =
-          record.tweenSelfOpacityTransition ?? "";
+      if (pinnedSelfOpacity != null) {
+        selfLayerPaint!.opacity = pinnedSelfOpacity;
+        selfLayerPaint!.transition = selfOpacityTransition;
       }
       applyStyleMap(record.selfLayer, selfLayerPaint!, record.selfLayerStyle);
       for (let i = 0; i < paintEls.length; i++) {
@@ -884,6 +900,8 @@ export function createDomSubLayers(ports: DomSubLayerPorts): DomSubLayers {
       }
     }
     if (record.shaderSelf) {
+      // The shader mount is a sibling of the paint layer. Give it the same self opacity for interior nodes.
+      applyShaderSelfOpacity(record, pinnedSelfOpacity ?? selfLayerPaint?.opacity ?? "", selfOpacityTransition);
       subEls.push(record.shaderSelf);
     }
     if (record.particleSelf) {

@@ -254,6 +254,8 @@ export function createNodeController(p: NodeControllerPorts): NodeController {
       shaderSelfFlamed: false,
       pinnedLoopSig: null,
       shaderSelf: null,
+      shaderSelfOpacity: "",
+      shaderSelfOpacityTransition: "",
       shaderSelfFit: null,
       shaderSelfTex: null,
       shaderSelfWindow: null,

@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SHADER_DORMANT_ATTR } from "@godot-scene-web/html";
+import * as godotHtml from "@godot-scene-web/html";
 
 import {
   isShaderInputNode,
@@ -11,6 +11,8 @@ import {
 import { mirrorSettings, EFFECT_MODES, type EffectMode } from "@/mirror/mirrorSettings";
 import { __setRenderQualityForTest, type RenderQuality } from "@/render/quality";
 import type { MirrorNode, MirrorShaderParam } from "@/mirror/sceneTree";
+
+const { SHADER_DORMANT_ATTR } = godotHtml;
 
 function shaderNode(over: Partial<MirrorNode> = {}): MirrorNode {
   return {
@@ -225,10 +227,16 @@ describe("nodeShaderAttributes", () => {
     });
   });
 
-  it("renders an HSV-adjust shader via a feColorMatrix filter, NOT WebGL", () => {
+  it("renders an HSV-adjust shader via a feColorMatrix filter with its full modulate", ({ onTestFinished }) => {
+    const materialColorMatrix = vi.spyOn(godotHtml, "materialColorMatrix");
+    onTestFinished(() => {
+      materialColorMatrix.mockRestore();
+    });
     const binding = nodeShaderAttributes(
       shaderNode({
         shaderId: "res://shaders/hsv.gdshader",
+        modulate: { r: 0.5, g: 0.8, b: 1, a: 0.5, html: "#80ccff80" },
+        selfModulate: { r: 1, g: 1, b: 1, a: 0.75, html: "#ffffffbf" },
         // Non-identity h/s/v so the matrix isn't collapsed to identity.
         shaderParams: [numberParam("h", 0.5), numberParam("s", 1), numberParam("v", 1)]
       })
@@ -236,6 +244,10 @@ describe("nodeShaderAttributes", () => {
     expect(binding).not.toBeNull();
     expect(binding?.attributes["data-godot-shader-webgl"]).toBeUndefined();
     expect(binding?.style.filter).toMatch(/^url\(#mhsv-\d+\)$/);
+    expect(materialColorMatrix.mock.lastCall?.[1]).toMatchObject({
+      modulate: { type: "Color", args: [0.5, 0.8, 1, 0.5] },
+      self_modulate: { type: "Color", args: [1, 1, 1, 0.75] }
+    });
   });
 
   // THE MODE PIN. Everything below is about the LIVE WebGL ripple, and the live ripple is now a DYNAMIC-mode
@@ -437,6 +449,13 @@ describe("nodeShaderAttributes", () => {
         localRect: { x: 0, y: 0, width: 1920, height: 1080 },
         ...over
       });
+
+    it("passes the RGB product and unit alpha to WebGL", () => {
+      const binding = nodeShaderAttributes(
+        lowHpNode({ modulate: { r: 0.5, g: 0.8, b: 1, a: 0.5, html: "#80ccff80" } })
+      );
+      expect(binding?.attributes["data-godot-shader-modulate"]?.split(",").map(Number)).toEqual([0.5, 0.8, 1, 1]);
+    });
 
     it("parks the vignette at the recorded resting multiplier (0.0025295)", () => {
       const binding = nodeShaderAttributes(

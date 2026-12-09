@@ -621,6 +621,72 @@ describe("mirror declarative tween replay (Part C, Stage 1)", () => {
     expect(el0.querySelector(":scope > .mirror-clip-self")).toBeNull(); // leaf → no self-layer
   });
 
+  it("primes, arms, and clears a self-opacity tween on both of an interior shader node's paint layers", () => {
+    const { stage, renderer } = harness();
+    const state = createMirrorState();
+    const shader = (alpha: number) => ({
+      ...nodeSelfMod("fx", null, 100, 100, alpha),
+      shader: { resourcePath: "res://shaders/ripple.gdshader", resourceType: "Shader" }
+    });
+    full(state, [shader(0.75), nodeMod("kid", "fx", 110, 110, 0.5)], ["fx", "kid"]);
+    renderer.reconcile(state);
+    const target = el(stage, "fx");
+    const shaderMount = () => target.querySelector<HTMLElement>(":scope > .mirror-shader-self");
+    const shaderSelf = shaderMount()!;
+    const selfLayer = target.querySelector<HTMLElement>(":scope > .mirror-clip-self")!;
+    const paintState = (paint: HTMLElement) => [paint.style.opacity, paint.style.transition];
+    const shaderAlpha = () => target.getAttribute("data-godot-shader-modulate")?.split(",")[3];
+
+    hintsOnly(state, [{ ...selfOpacityHint("fx", 0.25), startOpacity: 0.6 }]);
+    renderer.reconcile(state);
+    expect(paintState(selfLayer)).toEqual(["0.6", "none"]);
+    expect.soft(paintState(shaderSelf)).toEqual(paintState(selfLayer));
+    expect.soft(shaderAlpha()).toBe("1");
+
+    flushRaf(0);
+    expect(paintState(selfLayer)).toEqual(["0.25", "opacity 200ms cubic-bezier(0.33, 1, 0.68, 1)"]);
+    expect.soft(paintState(shaderSelf)).toEqual(paintState(selfLayer));
+
+    clock = 100;
+    volatile(state, [shader(0.4)]);
+    renderer.reconcile(state);
+    expect.soft(paintState(shaderSelf)).toEqual(paintState(selfLayer));
+    expect.soft(shaderAlpha()).toBe("1");
+    expect(paintState(target)).toEqual(["1", ""]);
+    expect(paintState(el(stage, "kid"))).toEqual(["0.5", ""]);
+
+    volatile(state, [nodeSelfMod("fx", null, 100, 100, 0.4)]);
+    renderer.reconcile(state);
+    expect(shaderMount()).toBeNull();
+    volatile(state, [shader(0.4)]);
+    renderer.reconcile(state);
+    const recreatedShaderSelf = shaderMount()!;
+    expect(recreatedShaderSelf).not.toBe(shaderSelf);
+    expect(paintState(recreatedShaderSelf)).toEqual(paintState(selfLayer));
+    expect(shaderAlpha()).toBe("1");
+
+    flushRaf(210);
+    expect(paintState(selfLayer)).toEqual(["0.25", ""]);
+    expect(paintState(recreatedShaderSelf)).toEqual(paintState(selfLayer));
+
+    hintsOnly(state, [selfOpacityHint("fx", 0.5)]);
+    renderer.reconcile(state);
+    expect(paintState(recreatedShaderSelf)).toEqual(["0.5", "opacity 200ms cubic-bezier(0.33, 1, 0.68, 1)"]);
+
+    applySceneDelta(state, parseSceneDelta({
+      type: "scene-delta",
+      full: false,
+      screenType: "run",
+      upserts: [shader(0.45)],
+      removedIds: ["kid"],
+      orderedIds: ["fx"]
+    })!);
+    renderer.reconcile(state);
+    expect(paintState(target)).toEqual(["0.45", ""]);
+    expect(shaderMount()).toBe(recreatedShaderSelf);
+    expect(paintState(recreatedShaderSelf)).toEqual(["", ""]);
+  });
+
   it("animates a clip container's self-paint layer (not the container) on a self_modulate fade (item C)", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();

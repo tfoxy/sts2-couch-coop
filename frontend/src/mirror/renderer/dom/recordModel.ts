@@ -265,6 +265,8 @@ interface RenderRecord {
   pinnedLoopSig: string | null;
   // Sub-elements (created lazily; always positioned at the FRONT, before nested clip children).
   shaderSelf: HTMLElement | null;
+  shaderSelfOpacity: string;
+  shaderSelfOpacityTransition: string;
   shaderSelfFit: string | null;
   shaderSelfTex: string | null;
   shaderSelfWindow: string | null;

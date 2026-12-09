@@ -103,8 +103,8 @@ function solidColorDataUrl(color: MirrorColor): string {
 // actual doc is stashed on the source node).
 const SYNTH_MATERIAL_PATH = "mirror://shader-material";
 
-function colorVariant(color: MirrorColor | null): GodotVariant | undefined {
-  return color ? { type: "Color", args: [color.r, color.g, color.b, color.a] } : undefined;
+function colorVariant(color: MirrorColor | null, alphaOverride?: number): GodotVariant | undefined {
+  return color ? { type: "Color", args: [color.r, color.g, color.b, alphaOverride ?? color.a] } : undefined;
 }
 
 // True when this node is the game's screen-transition overlay AND its `threshold` uniform is streamed AND ≈ 0 —
@@ -196,13 +196,13 @@ export function synthesizeMirrorShaderMaterial(node: MirrorNode): GodotResource 
   return { type: "ShaderMaterial", header: null, properties, extResources, subResources: [], diagnostics: [] };
 }
 
-function shaderProps(node: MirrorNode): Record<string, GodotVariant> {
+function shaderProps(node: MirrorNode, alphaOverride?: number): Record<string, GodotVariant> {
   const props: Record<string, GodotVariant> = { material: { type: "ExtResource", path: SYNTH_MATERIAL_PATH } };
-  const modulate = colorVariant(node.modulate);
+  const modulate = colorVariant(node.modulate, alphaOverride);
   if (modulate) {
     props.modulate = modulate;
   }
-  const selfModulate = colorVariant(node.selfModulate);
+  const selfModulate = colorVariant(node.selfModulate, alphaOverride);
   if (selfModulate) {
     props.self_modulate = selfModulate;
   }
@@ -438,7 +438,6 @@ function computeShaderAttributes(node: MirrorNode, nodes?: Map<string, MirrorNod
     return null; // never reached (the wrapper gates on shaderId) — kept only so TS narrows shaderId to string below
   }
 
-  const props = shaderProps(node);
   // gsw threads `source` into resolveResource untouched — stash the synthesized doc on it so resolveResource
   // returns it for the material ref.
   const source = { name: "", attributes: {}, properties: {}, __mirrorDoc: synthesizeMirrorShaderMaterial(node) } as unknown as GodotNode;
@@ -450,7 +449,7 @@ function computeShaderAttributes(node: MirrorNode, nodes?: Map<string, MirrorNod
   // Render via a feColorMatrix filter, or fall back when the matrix is identity (e.g. params not yet streamed)
   // — crucially never WebGL, so an HSV node can't garble regardless of whether params are present.
   if (HSV_SHADER_IDS.includes(node.shaderId)) {
-    const matrix = materialColorMatrix(attributes, props, source, mirrorShaderRenderOptions);
+    const matrix = materialColorMatrix(attributes, shaderProps(node), source, mirrorShaderRenderOptions);
     if (!matrix) {
       return null;
     }
@@ -500,8 +499,8 @@ function computeShaderAttributes(node: MirrorNode, nodes?: Map<string, MirrorNod
   //     parking makes the next flip a one-attribute wake instead of a rebuild + forced layout per card.
   const rippleOff = CARD_RIPPLE_SHADER_IDS.includes(node.shaderId) && rippleEffectivelyOff(node);
 
-  // Everything else → WebGL. assignMaterialAttributes stamps data-godot-shader-* (path/params/samplers/modulate).
-  assignMaterialAttributes(attributes, style, props, source, mirrorShaderRenderOptions);
+  // CSS opacity owns the cascade and tweens. WebGL receives the node's modulate colours with unit alpha.
+  assignMaterialAttributes(attributes, style, shaderProps(node, 1), source, mirrorShaderRenderOptions);
   if (!attributes["data-godot-shader-webgl"]) {
     return null;
   }

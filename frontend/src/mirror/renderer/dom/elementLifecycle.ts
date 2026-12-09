@@ -154,6 +154,8 @@ export function createElementLifecycle(env: ElementLifecycleEnv): ElementLifecyc
     record.pinnedLoopTarget = null;
     record.pinnedLoopStash = null;
     record.shaderSelf = null;
+    record.shaderSelfOpacity = "";
+    record.shaderSelfOpacityTransition = "";
     record.shaderSelfFit = null;
     record.shaderSelfTex = null;
     record.shaderSelfWindow = null;

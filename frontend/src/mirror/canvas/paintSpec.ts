@@ -762,13 +762,8 @@ export function emitFxQuad(
     // because gsw feeds the node's modulate into the shader itself through `data-godot-shader-modulate`. A CSS
     // tint on top would double it, and so would one here.
     //
-    // TODO(fidelity): this RESTATES the DOM twin rather than improving on it, and the twin DOUBLE-APPLIES
-    // the node's alpha. gsw folds `modulate.a` into the shader, so the surface's pixels already carry it; the
-    // overlay then writes CSS `opacity: record.opacity` over the top, i.e. the effect fades as alpha SQUARED. A
-    // faded glow is therefore fainter than the game draws it on both backends. Reproducing it is a deliberate
-    // PARITY choice — the canvas arm must not diverge from the DOM arm on a bug the DOM arm has — and it is
-    // registered as a divergence-from-the-game rather than a divergence-between-backends. Fixing it means
-    // fixing both together (drop the CSS opacity there, drop this multiply here).
+    // The shader surface uses unit node alpha. This quad applies the node's opacity once, matching CSS opacity
+    // in the DOM mirror.
     view.r = alpha;
     view.g = alpha;
     view.b = alpha;

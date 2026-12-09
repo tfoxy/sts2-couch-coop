@@ -322,11 +322,7 @@ describe("an fx quad's colour and blend — the DOM twin RESTATED, not improved"
     expect(pushed[0].rgba[3]).toBe(0.5);
   });
 
-  it("REPRODUCES the DOM's double-applied node alpha rather than correcting it (TODO(M3))", () => {
-    // gsw folds `modulate.a` into the shader, so the surface's PIXELS already carry it; the overlay then writes
-    // CSS `opacity` over the top, and the effect fades as alpha SQUARED on the DOM stage. The quad multiplies the
-    // same second factor onto the same already-faded pixels, so the two backends agree — which is the point. It
-    // is a registered divergence from the GAME, not one between the arms, and fixing it means fixing both.
+  it("applies the node's opacity once to a shader surface with unit node alpha", () => {
     shaderBindingMock.mockReturnValue(WEBGL_BINDING);
     const fx = fxSourceOf(surface());
     const { pushed } = emit(nodeOf([shaderSpec()], "fx"), record({ opacity: 0.25 }), fx);

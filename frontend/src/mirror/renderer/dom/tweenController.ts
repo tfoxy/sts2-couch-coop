@@ -14,6 +14,7 @@ import {
   notePostSettleSnap,
 } from "./handParity";
 import type { RenderRecord } from "./recordModel";
+import { applyShaderSelfOpacity } from "./subLayers";
 
 type Placement = {
   transform: string | null;
@@ -208,6 +209,22 @@ export function createTweenController(
     active.add(r);
   }
 
+  function writeSelfOpacity(r: RenderRecord, value: string, transition: string): void {
+    if (r.selfLayer) {
+      if (r.selfLayerStyle.get("transition") !== transition) {
+        r.selfLayer.style.transition = transition;
+        r.selfLayerStyle.set("transition", transition);
+      }
+      if (r.selfLayerStyle.get("opacity") !== value) {
+        r.selfLayer.style.opacity = value;
+        r.selfLayerStyle.set("opacity", value);
+      }
+    }
+    if (r.shaderSelf && p.childrenOf(r.id).length > 0) {
+      applyShaderSelfOpacity(r, value, transition);
+    }
+  }
+
   function armSelfOpacity(
     r: RenderRecord,
     value: string,
@@ -220,11 +237,7 @@ export function createTweenController(
     r.tweenSelfOpacityTransition = transition;
     r.tweenGroup = group ?? r.tweenGroup;
     p.noteDeadline(until);
-    if (r.selfLayer) {
-      r.selfLayer.style.transition = transition;
-      r.selfLayer.style.opacity = value;
-      r.selfLayerStyle.set("opacity", value);
-    }
+    writeSelfOpacity(r, value, transition);
     active.add(r);
   }
 
@@ -274,15 +287,11 @@ export function createTweenController(
 
   function primeSelfOpacity(r: RenderRecord, value: string): void {
     r.tweenSelfOpacity = value;
-    r.tweenSelfOpacityTransition = "";
+    r.tweenSelfOpacityTransition = "none";
     r.tweenSelfOpacityUntil = p.now() + PRIME_PIN_GRACE_MS;
     p.noteDeadline(r.tweenSelfOpacityUntil);
     active.add(r);
-    if (r.selfLayer) {
-      r.selfLayer.style.transition = "none";
-      r.selfLayer.style.opacity = value;
-      r.selfLayerStyle.set("opacity", value);
-    }
+    writeSelfOpacity(r, value, "none");
   }
 
   function pin(
@@ -593,7 +602,8 @@ export function createTweenController(
         r.tweenSelfOpacity = null;
         r.tweenSelfOpacityUntil = 0;
         r.tweenSelfOpacityTransition = null;
-        if (r.selfLayer) r.selfLayer.style.transition = "";
+        if (r.selfLayer && r.selfLayerStyle.delete("transition")) r.selfLayer.style.transition = "";
+        applyShaderSelfOpacity(r, r.shaderSelfOpacity, "");
         changed = true;
       }
       if (
@@ -710,7 +720,8 @@ export function createTweenController(
         record.hideLatchHeldAt = 0;
         record.hideLatchStreamedOpacity = null;
         if (record.el) record.el.style.transition = composeTransition(record);
-        if (record.selfLayer) record.selfLayer.style.transition = "";
+        if (record.selfLayer && record.selfLayerStyle.delete("transition")) record.selfLayer.style.transition = "";
+        applyShaderSelfOpacity(record, record.shaderSelfOpacity, "");
       }
       active.clear();
     },

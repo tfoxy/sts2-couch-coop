@@ -23,7 +23,7 @@ beforeEach(() => {
   } as Response);
 });
 
-function shaderState(): MirrorState {
+function shaderState(withChild = false): MirrorState {
   const state = createMirrorState();
   applySceneDelta(
     state,
@@ -31,7 +31,7 @@ function shaderState(): MirrorState {
       type: "scene-delta",
       full: true,
       screenType: "run",
-      orderedIds: ["card"],
+      orderedIds: withChild ? ["card", "child"] : ["card"],
       upserts: [
         {
           id: "card",
@@ -41,10 +41,23 @@ function shaderState(): MirrorState {
           transform: { xAxis: { x: 1, y: 0 }, yAxis: { x: 0, y: 1 }, origin: { x: 0, y: 0 } },
           localRect: { position: { x: 0, y: 0 }, size: { x: 200, y: 280 } },
           visible: true,
+          modulate: { r: 1, g: 1, b: 1, a: 0.5, html: "#ffffff80" },
+          selfModulate: { r: 1, g: 1, b: 1, a: 0.75, html: "#ffffffbf" },
           texture: { resourcePath: "res://images/card.png", resourceType: "Texture2D" },
           shader: { resourcePath: "res://shaders/card_ripple.gdshader", resourceType: "Shader" },
           shaderParameters: [{ name: "strength", kind: "number", number: 0.5 }]
-        }
+        },
+        ...(withChild ? [{
+          id: "child",
+          parentId: "card",
+          name: "Child",
+          nodeType: "ColorRect",
+          transform: { xAxis: { x: 1, y: 0 }, yAxis: { x: 0, y: 1 }, origin: { x: 0, y: 0 } },
+          localRect: { position: { x: 0, y: 0 }, size: { x: 20, y: 20 } },
+          visible: true,
+          modulate: { r: 1, g: 1, b: 1, a: 0.625, html: "#ffffff9f" },
+          fillColor: { r: 1, g: 1, b: 1, a: 1, html: "#ffffff" }
+        }] : [])
       ]
     })!
   );
@@ -52,6 +65,30 @@ function shaderState(): MirrorState {
 }
 
 describe("MirrorView shader nodes", () => {
+  it("splits an interior shader node's opacity across its container and own paint", ({ onTestFinished }) => {
+    const wrapper = mount(MirrorView, { props: { state: shaderState(true), revision: 1 } });
+    onTestFinished(() => wrapper.unmount());
+    const card = wrapper.get<HTMLElement>('[data-node-id="card"]');
+    const shaderLayer = card.get<HTMLElement>(`:scope > .${SELF_LAYER_CLASS}`);
+    const paintLayer = card.get<HTMLElement>(":scope > .mirror-clip-self");
+    const child = card.get<HTMLElement>('[data-node-id="child"]');
+    expect(card.element.style.opacity).toBe("0.5");
+    expect(child.element.style.opacity).toBe("0.625");
+    expect(paintLayer.element.style.opacity).toBe("0.75");
+    expect.soft(shaderLayer.element.style.opacity).toBe("0.75");
+    expect(card.attributes("data-godot-shader-modulate")?.split(",")[3]).toBe("1");
+  });
+
+  it("applies both opacity factors on a leaf shader node's element", ({ onTestFinished }) => {
+    const wrapper = mount(MirrorView, { props: { state: shaderState(), revision: 1 } });
+    onTestFinished(() => wrapper.unmount());
+    const card = wrapper.get<HTMLElement>('[data-node-id="card"]');
+    const shaderLayer = card.get<HTMLElement>(`:scope > .${SELF_LAYER_CLASS}`);
+    expect(card.element.style.opacity).toBe("0.375");
+    expect(shaderLayer.element.style.opacity).toBe("");
+    expect(card.attributes("data-godot-shader-modulate")?.split(",")[3]).toBe("1");
+  });
+
   it("stamps WebGL shader attributes + self-layer synchronously from the delta params", () => {
     const wrapper = mount(MirrorView, { props: { state: shaderState(), revision: 1 } });
 
