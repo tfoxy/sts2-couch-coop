@@ -130,19 +130,6 @@ export function landingDrift(
 }
 
 /**
- * The same question ACROSS the two stages: how far apart are the two backends' drawn poses for one holder?
- *
- * A cross-stage comparison is strictly weaker than {@link landingDrift} (two arms can agree and both be wrong,
- * which is exactly what "share one implementation" is meant to make impossible), so it is the SECOND assertion a
- * spec makes and never the only one.
- */
-export function crossStageDrift(a: HandPoseSample, b: HandPoseSample): { dx: number; dy: number; distPx: number } {
-  const dx = a.mDrawn[4] - b.mDrawn[4];
-  const dy = a.mDrawn[5] - b.mDrawn[5];
-  return { dx, dy, distPx: Math.hypot(dx, dy) };
-}
-
-/**
  * Install (or, with `read` null, remove) the window seam.
  *
  * Ungated, unlike the paint-dump family: this reports the same geometry `interactiveRects()` already publishes to

@@ -1,5 +1,30 @@
 import { landingDrift, type HandPoseReport, type HandPoseSample } from "@/mirror/handPoseProbe";
-import { classifyLanding, endpointFieldResidual, LANDING_EPS_BASIS, type LandingRow } from "@/mirror/landingLog";
+import { classifyLanding, endpointFieldResidual, LANDING_EPS_BASIS, type LandingCause, type LandingRow } from "@/mirror/landingLog";
+
+const LANDING_UNSCORED: readonly LandingCause[] = ["gone", "superseded", "game-moved"];
+
+/** The rows a gate should judge: everything the classifier does not exclude. */
+export function scoredLandings(rows: readonly LandingRow[], spreadFactor: number): LandingRow[] {
+  return rows.filter((r) => !LANDING_UNSCORED.includes(classifyLanding(r, spreadFactor)));
+}
+
+/** The worst-predicted of `rows` by `distPx`, or null when there is nothing to judge. */
+export function worstLanding(rows: readonly LandingRow[]): LandingRow | null {
+  return rows.reduce<LandingRow | null>((acc, r) => (acc === null || r.distPx > acc.distPx ? r : acc), null);
+}
+
+/**
+ * The same question ACROSS the two stages: how far apart are the two backends' drawn poses for one holder?
+ *
+ * A cross-stage comparison is strictly weaker than {@link landingDrift} (two arms can agree and both be wrong,
+ * which is exactly what "share one implementation" is meant to make impossible), so it is the SECOND assertion a
+ * spec makes and never the only one.
+ */
+export function crossStageDrift(a: HandPoseSample, b: HandPoseSample): { dx: number; dy: number; distPx: number } {
+  const dx = a.mDrawn[4] - b.mDrawn[4];
+  const dy = a.mDrawn[5] - b.mDrawn[5];
+  return { dx, dy, distPx: Math.hypot(dx, dy) };
+}
 
 /** Sort a report's holders by drawn x, so two arms' rows line up regardless of node id or walk order. */
 function byDrawnX(holders: readonly HandPoseSample[]): HandPoseSample[] {

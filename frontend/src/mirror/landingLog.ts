@@ -503,9 +503,6 @@ export type LandingCause =
   /** The pose landed; the cosmetic readable-hand lift changed under it. */
   | "raise-ramp";
 
-/** The causes that are NOT a verdict about this client — a gate must not score them. See {@link classifyLanding}. */
-const LANDING_UNSCORED: readonly LandingCause[] = ["gone", "superseded", "game-moved"];
-
 /**
  * WHY THIS ROW MISSED — the decomposition table, in code, so a harness and a spec name the same cause.
  *
@@ -551,16 +548,6 @@ export function classifyLanding(row: LandingRow, spreadFactor: number): LandingC
     return "raise-ramp";
   }
   return "clean";
-}
-
-/** The rows a gate should judge: everything the classifier does not exclude. */
-export function scoredLandings(rows: readonly LandingRow[], spreadFactor: number): LandingRow[] {
-  return rows.filter((r) => !LANDING_UNSCORED.includes(classifyLanding(r, spreadFactor)));
-}
-
-/** The worst-predicted of `rows` by `distPx`, or null when there is nothing to judge. */
-export function worstLanding(rows: readonly LandingRow[]): LandingRow | null {
-  return rows.reduce<LandingRow | null>((acc, r) => (acc === null || r.distPx > acc.distPx ? r : acc), null);
 }
 
 /** What the window reader returns — the rows plus the factor a caller needs to decompose them. */
