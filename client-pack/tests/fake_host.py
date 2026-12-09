@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
@@ -149,12 +150,15 @@ class ControlContract(unittest.TestCase):
         server = await asyncio.start_server(connected, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
         env = {key: value for key, value in os.environ.items()
-               if key not in ["DISPLAY", "WAYLAND_DISPLAY", "COUCH_PACK_DIAGNOSTICS",
-                              "RS_RECEIVER_RECEIVED_MAX_BYTES", "RS_RECEIVER_MEMORY_BUDGET_BYTES"]}
-        env.update(COUCH_HOST_ORIGIN=f"http://127.0.0.1:{port}", COUCH_PLAYER_NAME=" Offline player ")
+               if key not in ["DISPLAY", "WAYLAND_DISPLAY", "COUCH_PACK_DIAGNOSTICS"]
+               and not key.startswith("RS_RECEIVER_")}
         env.update(env_overrides)
+        user_data = tempfile.TemporaryDirectory(dir=OUTPUT)
+        env["XDG_DATA_HOME"] = user_data.name
         process = await asyncio.create_subprocess_exec(EDITOR, "--headless", "--path", PROJECT, "--script",
-                                                       "res://tests/offline.gd", "--", *args, env=env,
+                                                       "res://tests/offline.gd", "--",
+                                                       f"--host-origin=http://127.0.0.1:{port}",
+                                                       "--player-name= Offline player ", *args, env=env,
                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         try:
             log, _ = await asyncio.wait_for(process.communicate(), 20)
@@ -166,9 +170,12 @@ class ControlContract(unittest.TestCase):
             self.assertEqual(process.returncode, 0, text)
             self.assertNotIn("SCRIPT ERROR", text, text)
             self.assertNotIn("ERROR:", text, text)
+            self.assertIn("[pack] Couch seat initialized", text)
             if scenario == "flow":
                 self.assertIn("[offline] input-result: ok", text)
                 self.assertIn("[offline] input-result: access-denied", text)
+                if "--receiver-error" not in args:
+                    self.assertIn("[pack] leaving: Stream finished (code 0)", text)
                 self.assertEqual([m["type"] for m in messages], ["join", "renderer", "client-frame-presented"] + ["input"] * 4)
                 (Path(OUTPUT) / "inputs.json").write_text(json.dumps(raw_inputs, indent=2) + "\n")
             else:
@@ -185,6 +192,7 @@ class ControlContract(unittest.TestCase):
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             await server.wait_closed()
+            user_data.cleanup()
         if errors:
             raise errors[0]
         return text
@@ -196,17 +204,25 @@ class ControlContract(unittest.TestCase):
 
     def test_receiver_config_defaults(self):
         text = self.run_scenario("flow", log_name="receiver-defaults")
-        self.assertIn("[offline] receiver-config: received-max-bytes=0 memory-budget-bytes=134217728", text)
+        self.assert_receiver_config(text, "0", "134217728")
 
     def test_receiver_mounts_directly_in_window(self):
         text = self.run_scenario("flow", log_name="direct-window")
         self.assertIn("[offline] direct-window receiver and content-space overlay", text)
 
+    def test_receiver_failure_leaves_through_api(self):
+        packs = Path(__file__).resolve().parents[1] / "packs"
+        for script in packs.rglob("*.gd"):
+            self.assertNotRegex(script.read_text(), r"\bquit\s*\(", str(script))
+        text = self.run_scenario("flow", args=["--receiver-error"], log_name="receiver-error")
+        self.assertIn("[pack] Stream ended with an error (code 2)", text)
+        self.assertIn("[pack] leaving: Stream ended with an error (code 2)", text)
+
     def test_receiver_config_argument_overrides(self):
         text = self.run_scenario("flow", args=["--rs-env=RS_RECEIVER_RECEIVED_MAX_BYTES=4096",
                                               "--rs-env=RS_RECEIVER_MEMORY_BUDGET_BYTES=67108864"],
                                  log_name="receiver-args")
-        self.assertIn("[offline] receiver-config: received-max-bytes=4096 memory-budget-bytes=67108864", text)
+        self.assert_receiver_config(text, "4096", "67108864")
 
     def test_receiver_config_environment_overrides_arguments(self):
         text = self.run_scenario("flow", {"RS_RECEIVER_RECEIVED_MAX_BYTES": "1048576",
@@ -214,7 +230,25 @@ class ControlContract(unittest.TestCase):
                                  args=["--rs-env=RS_RECEIVER_RECEIVED_MAX_BYTES=4096",
                                        "--rs-env=RS_RECEIVER_MEMORY_BUDGET_BYTES=67108864"],
                                  log_name="receiver-env")
-        self.assertIn("[offline] receiver-config: received-max-bytes=1048576 memory-budget-bytes=268435456", text)
+        self.assert_receiver_config(text, "1048576", "268435456")
+
+    def test_warm_cache_directory_override(self):
+        with tempfile.TemporaryDirectory(dir=OUTPUT) as directory:
+            cache = Path(directory) / "custom-cache"
+            text = self.run_scenario("flow", args=[f"--rs-env=RS_RECEIVER_CACHE_DIR={cache}"],
+                                     log_name="receiver-cache")
+            self.assertEqual(self.receiver_config(text)["RS_RECEIVER_CACHE_DIR"], str(cache))
+            self.assertTrue(cache.is_dir())
+
+    def receiver_config(self, text):
+        prefix = "[offline] receiver-config: "
+        line = next(line for line in text.splitlines() if line.startswith(prefix))
+        return json.loads(line.removeprefix(prefix))
+
+    def assert_receiver_config(self, text, received_bytes, memory_bytes):
+        config = self.receiver_config(text)
+        self.assertEqual(config["RS_RECEIVER_RECEIVED_MAX_BYTES"], received_bytes)
+        self.assertEqual(config["RS_RECEIVER_MEMORY_BUDGET_BYTES"], memory_bytes)
 
     def test_diagnostics_environment_opt_in(self):
         text = self.run_scenario("flow", {"COUCH_PACK_DIAGNOSTICS": "1"}, log_name="diagnostics-env")

@@ -2,7 +2,7 @@ config_version=5
 
 [application]
 config/name="Couch Seat Pack"
-run/main_scene="res://couch/entry.tscn"
+run/main_scene="res://packs/couch-seat/entry.tscn"
 
 [rendering]
 renderer/rendering_method="gl_compatibility"

@@ -15,6 +15,7 @@ const SELECTORS := "staticBg=0&cardFlight=1&handTween=1&trailDrive=0"
 var origin := "http://127.0.0.1:13337"
 var player_name := "Native client"
 var aspect := 16.0 / 9.0
+var diagnostics := false
 var presentation_epoch := -1
 var presentation_ready := false
 var _control: WebSocketPeer
@@ -28,11 +29,9 @@ var _frame_seen := false
 var _input_sequence := 0
 var _allowed := false
 var _failed := false
-var _diagnostics := false
 
 
 func start() -> void:
-	_diagnostics = RsConfig.get_env("COUCH_PACK_DIAGNOSTICS") == "1"
 	origin = origin.trim_suffix("/")
 	var check := RegEx.new()
 	check.compile("^https?://(\\[[0-9a-fA-F:]+\\]|[a-zA-Z0-9.-]+)(:[0-9]+)?$")
@@ -69,7 +68,7 @@ func _pump(peer: WebSocketPeer, seat: bool) -> void:
 		if not peer.was_string_packet():
 			continue
 		var message: Variant = JSON.parse_string(packet.get_string_from_utf8())
-		if _diagnostics:
+		if diagnostics:
 			# Type and size only; bodies can carry credentials.
 			print("[couch-pack] %s recv type=%s bytes=%d" % [
 				"seat" if seat else "control",
@@ -85,7 +84,7 @@ func _receive(message: Dictionary, seat: bool) -> void:
 		if message.get("code") == "access-denied":
 			result = "access-denied"
 		input_result.emit(result)
-		if _diagnostics:
+		if diagnostics:
 			print("[couch-pack] input-result: " + result)
 		return
 	if message.get("type") != "session":

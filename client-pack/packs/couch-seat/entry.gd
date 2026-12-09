@@ -1,14 +1,19 @@
 extends Control
 
-const ControlClient = preload("res://couch/control_client.gd")
-const ReceiverView = preload("res://couch/view.gd")
+const ControlClient = preload("res://packs/couch-seat/control_client.gd")
 
 var control: Node
+var _api: RefCounted
 var _view: Node
 var _descriptor: Dictionary = {}
 var _overlay: CanvasLayer
 var _status: Label
 var _last_input: Label
+
+
+func _shell_init(api: RefCounted) -> void:
+	_api = api
+	_api.log("Couch seat initialized")
 
 
 func _ready() -> void:
@@ -27,37 +32,31 @@ func _ready() -> void:
 	_last_input.position = Vector2(8, 30)
 	_overlay.add_child(_last_input)
 	control = ControlClient.new()
-	control.origin = _config("COUCH_HOST_ORIGIN", "http://127.0.0.1:13337")
-	control.player_name = _config("COUCH_PLAYER_NAME", "Native client")
+	control.origin = _api.host_origin
+	control.player_name = _api.player_name
+	control.diagnostics = _api.config("COUCH_PACK_DIAGNOSTICS") == "1"
 	control.aspect = size.x / size.y if size.y > 0 else 16.0 / 9.0
 	control.status_changed.connect(func(text: String) -> void: _status.text = text)
 	control.input_result.connect(func(text: String) -> void: _last_input.text = "Input: " + text)
 	control.descriptor_received.connect(_connect_descriptor)
 	add_child(control)
-	_receiver_defaults()
 	control.start()
 
 
-func _config(key: String, fallback: String) -> String:
-	return RsConfig.get_env(key) if RsConfig.get_env(key) != "" else fallback
-
-
-func _receiver_defaults() -> void:
-	var defaults := {"RS_RECEIVER_OUT": ProjectSettings.globalize_path("user://couch/applied.json"),
-		"RS_RECEIVER_CACHE_DIR": ProjectSettings.globalize_path("user://couch/cache"),
+func _receiver_options() -> Dictionary:
+	var cache: String = _api.data_dir("cache")
+	var state: String = _api.data_dir("state")
+	if cache.is_empty() or state.is_empty():
+		return {}
+	var options := {"RS_RECEIVER_OUT": state.path_join("applied.json"),
+		"RS_RECEIVER_CACHE_DIR": cache,
 		"RS_RECEIVER_CACHE_MODE": "warm", "RS_RECEIVER_LOG": "summary",
 		"RS_RECEIVER_RECEIVED_MAX_BYTES": "0", "RS_RECEIVER_MEMORY_BUDGET_BYTES": "134217728"}
-	for key: String in defaults:
-		if RsConfig.get_env(key) == "":
-			RsConfig._args[key] = defaults[key]
-	# Warm mode keeps payloads across launches but refuses a missing directory (a first run, or cleared app
-	# data), so the pack creates it before the receiver opens it.
-	if RsConfig.get_env("RS_RECEIVER_CACHE_MODE") == "warm":
-		DirAccess.make_dir_recursive_absolute(RsConfig.get_env("RS_RECEIVER_CACHE_DIR"))
-
-
-func _make_view() -> Node:
-	return ReceiverView.new()
+	# The API creates the default cache directory. Warm mode also needs an override to exist.
+	var cache_override: String = _api.config("RS_RECEIVER_CACHE_DIR")
+	if not cache_override.is_empty() and _api.config("RS_RECEIVER_CACHE_MODE", "warm") == "warm":
+		DirAccess.make_dir_recursive_absolute(cache_override)
+	return options
 
 
 func _connect_descriptor(descriptor: Dictionary) -> void:
@@ -67,12 +66,19 @@ func _connect_descriptor(descriptor: Dictionary) -> void:
 	if _view != null:
 		remove_child(_view)
 		_view.queue_free()
-	_view = _make_view()
+		_view = null
+	var options := _receiver_options()
+	if not options.is_empty():
+		_view = _api.create_render_stream_view(options)
+	if _view == null:
+		_status.text = "Stream view unavailable"
+		return
 	_view.fit_presentation = true
 	var client: RefCounted = _view.live_client()
 	client.origin = control.origin
 	client.tapped.connect(control.tapped)
 	_view.first_frame.connect(_receiver_first_frame)
+	_view.finished.connect(_receiver_finished)
 	var result: Error = client.connect_descriptor(descriptor)
 	if result != OK:
 		_status.text = "Stream descriptor refused"
@@ -86,3 +92,11 @@ func _receiver_first_frame() -> void:
 	# CanvasLayer ignores the global canvas transform that the receiver adopts for host content.
 	_overlay.transform = get_viewport().global_canvas_transform
 	control.first_frame()
+
+
+func _receiver_finished(code: int) -> void:
+	var reason := "Stream finished (code 0)"
+	if code != 0:
+		reason = "Stream ended with an error (code %d)" % code
+		_api.log(reason)
+	_api.leave(reason)
