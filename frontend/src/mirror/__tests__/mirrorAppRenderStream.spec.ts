@@ -722,6 +722,8 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     streamAvailable();
     mirrorSettings.renderer = "stream";
     const seat = await joinSeat();
+    const [host] = MockWebSocket.instances;
+    host.sent.length = 0;
     seat.sent.length = 0;
 
     fail({ kind: "failed", reason: "host-error", detail: "capture stopped" });
@@ -735,6 +737,8 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     expect(seat.sent.map((m) => m.type)).toEqual(["settings", "watch"]);
     expect(seat.sent[0]).toMatchObject({ ...HEADLESS_FREEZES, staticBg: true });
     expect(seat.sent[1]).toEqual({ type: "watch", on: true });
+    expect(host.ofType("settings")).toEqual([{ type: "settings", requestId: expect.any(String), staticBg: true }]);
+    expect(host.ofType("watch")).toEqual([]);
   });
 
   it("pushes tween replay off under the stream and restores it after", async () => {
@@ -3283,6 +3287,35 @@ describe("MirrorApp — the stage chunk fails to load", () => {
 describe("MirrorApp — stream audio toggle", () => {
   const descriptor = { url: "ws://127.0.0.1:13366/render-stream", resourceBase: "http://127.0.0.1:13366",
     token: "c".repeat(64), protocol: 19, audio: { token: "d".repeat(64) } };
+
+  it("arms audio synchronously and releases both document listeners on unmount", async () => {
+    const addListener = vi.spyOn(document, "addEventListener");
+    const removeListener = vi.spyOn(document, "removeEventListener");
+    const visibilityState = vi.spyOn(document, "visibilityState", "get");
+    try {
+      streamAvailable(); mirrorSettings.renderer = "stream";
+      await joinSeat({ renderStream: descriptor, rendererState: { state: "armed" } }, { headlessMirrorPath: "/ws?seat=14000" });
+      mirrorSettings.audio = true;
+      const [engine] = audio.engines;
+      expect(engine.kind).toBe("gsw");
+      const gesture = addListener.mock.calls.find(([type, , capture]) => type === "pointerdown" && capture === true);
+      expect(gesture).toBeDefined();
+      const visibilityListeners = addListener.mock.calls.filter(([type]) => type === "visibilitychange");
+      visibilityState.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(engine.handle.stop).toHaveBeenCalledTimes(1);
+
+      app!.unmount();
+      app = null;
+      expect(engine.handle.dispose).toHaveBeenCalledTimes(1);
+      expect(removeListener).toHaveBeenCalledWith(...gesture!);
+      for (const listener of visibilityListeners) expect(removeListener).toHaveBeenCalledWith(...listener);
+    } finally {
+      addListener.mockRestore();
+      removeListener.mockRestore();
+      visibilityState.mockRestore();
+    }
+  });
 
   it("recovers a failed audio rebuild on the next document pointerdown", async () => {
     const { createStreamAudioEngine } = await vi.importActual<typeof import("@/audio/streamAudioEngine")>("@/audio/streamAudioEngine");
