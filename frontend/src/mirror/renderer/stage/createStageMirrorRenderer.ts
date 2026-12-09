@@ -1,8 +1,8 @@
-import { createClipRectView, createDrawList, createNinePatchView, createPolylineView, createQuadView, createTexturedMeshView } from "@godot-scene-web/canvas";
+import { createDrawList, createNinePatchView, createQuadView, createTexturedMeshView } from "@godot-scene-web/canvas";
 import type { StageDrawListRendererStats, StageScenePlan, StageScenePatch, StageTextRecord } from "./stageTypes";
 import {
-  buildDrawList, streamedAlphasOf, type AlphaOverride, type BuildDrawListOptions, type CapturedGlobal, type CosmeticOffset,
-  type DrawListBuild, type LocalAnim, type SpreadRegistry
+  buildDrawList, streamedAlphasOf, type BuildDrawListOptions, type CapturedGlobal, type CosmeticOffset,
+  type DrawListBuild, type SpreadRegistry
 } from "@/mirror/canvas/buildDrawList";
 import { createColorValidator } from "@/mirror/canvas/richSimple";
 import { createPaintOrderCache } from "@/mirror/canvas/paintOrder";
@@ -22,8 +22,11 @@ import { mapPointerToGame } from "@/mirror/pointerMap";
 import { isSpineSkelRequired, markSpineSkelRequired, spineClipUrl } from "@/mirror/spineAttributes";
 import { loadSpineClip, type LoadedSpineClip } from "@/mirror/spineClip";
 import { isStaticBackgroundSuppressibleRoot, spreadSceneIdentityEnv, staticBgTargetPathOf } from "@/mirror/renderer/staticBackgroundPolicy";
-import { createCanvasInteractionRuntime, type OffsetPatchFrame } from "@/mirror/renderer/canvas/interactionRuntime";
+import { createCanvasInteractionRuntime } from "@/mirror/renderer/canvas/interactionRuntime";
 import { translatedSpanRefusal } from "./translatedSpan";
+import { createUndrawnWireSpan, planUndrawnWireSkip as planUndrawnWire, type UndrawnWirePlan } from "./undrawnWirePlan";
+import { foldWireOffsets, global, landingRidesSafely, movedOverrideRoots, planOffsetTranslation, planTweenRoots,
+  type CommittedSpread, type OffsetTranslation, type PatchSidecar } from "./retainedTransformPlan";
 import { nodesRelated, planWireSpread, type AncestorFrame, type WireSpreadPlan } from "./wireSpreadPlan";
 import type { DrawnSceneSnapshot } from "@/mirror/renderer/canvas/drawnSceneSnapshot";
 import { createCanvasVisualState, type LandingPresentation, type SampleMark } from "@/mirror/renderer/canvas/visualState";
@@ -41,10 +44,11 @@ import { affineInverse, affineMul, type Affine } from "@/mirror/affine";
 import { SAMPLE_LOCAL_ANIM, SAMPLE_NONE, SAMPLE_OPACITY, SAMPLE_SELF_OPACITY, SAMPLE_SOURCE, SAMPLE_TRANSFORM } from "@/mirror/canvas/tweenLoop";
 import { createRustIdleLane, type RustIdleExecutor, type RustIdleLane } from "./rustIdleLane";
 import { createRetainedStageComposition, isPureTranslation, type ClipTranslation, type RetainedStagePatch } from "./retainedComposition";
-import { isCardTrailNode, isCardTrailRootNode } from "@/mirror/cardTrail";
 import { createSceneCandidateIndex } from "./sceneCandidateIndex";
 import { copyTransformOverrides, overrideAncestors, sameNodeExceptTransform, sameTransformOverrides, touchesOverrideLineage } from "./heldOverrides";
 import { planTextPatch, textOnlyChange } from "./textPatchPlan";
+import { captureHeldInputs as captureHeldVerificationInputs, verifyHeldOverridePatch as verifyHeldPatch,
+  verifyStats, type HeldPatchInputs, type VerifyStats } from "./heldPatchVerification";
 import {
   buildPreparedText, composePreparedTextRecords, createFontCheckCache, createTextPrepCache,
   resolveSemanticTextSpec, type PreparedText, type TextPrepRefusal
@@ -301,14 +305,6 @@ export function createStageMirrorRenderer(
   let committedTextureCount = -1;
   let resourceEpoch = 0;
   let retained = null as ReturnType<typeof createRetainedStageComposition> | null;
-  // rustOffsetPatch: the committed build's stretch factor and its spread field claimers (mode 1/2), for the
-  // translated-span refusal. `spreadFieldModeByNode` is refilled by every build attempt, committed or not.
-  // rustWireSpreadPatch (widened stage only): `dx` is the committed per-node spread shift, the build's value with every
-  // committed wire patch's moves applied (copy-on-write: the interaction frame data of each snapshot shares it), plus
-  // the floater owners and the follower lookups the committed build resolved through the registry.
-  type CommittedSpread = { factor: number; claimers: ReadonlyMap<string, number>; shifted: ReadonlySet<string>;
-    dx: ReadonlyMap<string, number> | null; modes: ReadonlyMap<string, number> | null; ownerReads: ReadonlySet<string>;
-    followerPoints: readonly number[] };
   let committedSpread: CommittedSpread =
     { factor: 1, claimers: new Map(), shifted: new Set(), dx: null, modes: null, ownerReads: new Set(), followerPoints: [] };
   // Whether the live `spreadDxByNode`/`spreadFieldModeByNode` still hold the committed build's walk. A build attempt
@@ -365,17 +361,12 @@ export function createStageMirrorRenderer(
   // full build is the only way `retainedValid` turns on, and it always replaces this bank; every path that turns it
   // off clears it. Patches planned under held overrides are remembered for the counters and for verification.
   let committedOverrides: ReadonlyMap<string, readonly number[]> | null = null;
-  type HeldPatchInputs = { overrides: Map<string, readonly number[]>; alphas: Map<string, AlphaOverride>;
-    anims: Map<string, LocalAnim>; substitutes: Map<string, MirrorNode>; offsets: Map<string, CosmeticOffset> };
   const heldPatches = new WeakMap<RetainedStagePatch, HeldPatchInputs | null>();
   let heldOverridePatches = 0;
   // rustFastVerify accumulators, one per patch family that claims exactness (held overrides, cosmetic offsets).
   // Each keeps its own ring of the builds and patches that led up to a run, so one family's log does not depend on
   // the other's switch.
   // `kinds` counts mismatches by what disagreed (a command kind, `text`, `hit`, `captured`, `spread`, ...).
-  type VerifyStats = { runs: number; mismatches: number; maxError: number; firstMismatch: string | null; log: HeldVerifyEntry[];
-    recent: string[]; kinds: Record<string, number> };
-  const verifyStats = (): VerifyStats => ({ runs: 0, mismatches: 0, maxError: 0, firstMismatch: null, log: [], recent: [], kinds: {} });
   const heldVerify = verifyStats(), offsetVerify = verifyStats();
   // rustWireSpreadPatch: its own family, so a run reports the spread re-poses apart from the offset translations.
   const spreadVerify = verifyStats();
@@ -385,29 +376,7 @@ export function createStageMirrorRenderer(
   const textVerify = verifyStats();
   let textPatches = 0, textPatchedRecords = 0;
   const textPatchDeclines: Record<string, number> = {};
-  // rustOffsetPatch: what a translate patch publishes beyond its commands (the offsets and raise plan it drew and the
-  // captured globals it moved), plus its planned inputs under verify. A wire translation of captured nodes adds its
-  // recomputed entries to `captures` and sets `wireCaptured`.
-  // rustWireSpreadPatch: `spread` is set on every patch whose wire spans the switch re-posed (even with no shift
-  // change), and holds each span node's new spread shift where it moved along the field.
-  type PatchSidecar = { frame?: OffsetPatchFrame; captures?: Map<string, CapturedGlobal>; moved?: ReadonlySet<string>;
-    /** rustOffsetPatch: wire roots whose span's offset change the wire patch draws (`foldWireOffsets`), by shift. */
-    wireFolds?: ReadonlyMap<string, readonly [number, number]>;
-    verify?: HeldPatchInputs; wireCaptured?: boolean; spread?: Map<string, number>; spreadSpans?: number;
-    // rustTweenRootPatch: the override bank the patch drew (committed on publication), how many roots it re-posed,
-    // and whether an open landing may ride it (no local animation or offset translation moved a landing node).
-    tween?: { overrides: Map<string, readonly number[]>; roots: number };
-    /** rustTweenRootPatch: an open landing may ride this patch (every landing node it moves was recomputed). */
-    landingPatchable?: boolean;
-    /** rustTextPatch: the labels whose re-prepared records this patch carries, and its verify inputs. */
-    textOwners?: ReadonlySet<string>; textVerify?: HeldPatchInputs };
   const patchSidecars = new WeakMap<RetainedStagePatch, PatchSidecar>();
-  // rustSkipUndrawnWire: a wire delta whose every changed node draws nothing is applied and acknowledged without a
-  // patch, a frame or a present (`planUndrawnWireSkip`). `parts` are the pose replays into `retained` (node matrices
-  // only), `spread` the shifts the normal path would bank per re-posed span, `spanNodes` every node of those spans
-  // (filled under verify only).
-  type UndrawnWirePlan = { revision: number; nodes: ReadonlyMap<string, MirrorNode>; parts: ReadonlyMap<string, RetainedStagePatch>;
-    spread: ReadonlyMap<string, ReadonlyMap<string, number>>; spanNodes: readonly string[] };
   let skippedUndrawnWireFrames = 0;
   const undrawnWireDeclines: Record<string, number> = {};
   // Under rustFastVerify the plan is a shadow of the normal path, compared at its commit (`settleUndrawnWireShadow`):
@@ -415,9 +384,7 @@ export function createStageMirrorRenderer(
   // newer revision committed first (nothing to compare).
   const undrawnWireVerify = { runs: 0, mismatches: 0, built: 0, superseded: 0, firstMismatch: null as string | null };
   let undrawnWireShadow: { plan: UndrawnWirePlan; previousDx: ReadonlyMap<string, number> | null; faults: string[] } | null = null;
-  // `undrawnWireSpan`'s answers, valid for one committed build (`buildEpoch`): the facts it reads are build products.
-  let undrawnSpanEpoch = -1;
-  const undrawnSpanCache = new Map<string, boolean>();
+  const undrawnWireSpan = createUndrawnWireSpan();
   let offsetPatches = 0, offsetPatchedNodes = 0, wireCapturedPatches = 0, wireOffsetFolds = 0;
   let wireSpreadPatches = 0, wireSpreadSpans = 0, wireSpreadShifted = 0, wireSpreadVisited = 0;
   // `rustPhaseTiming=1`: the wire reconcile's per-span planning loop and the spread bank's publication.
@@ -433,9 +400,6 @@ export function createStageMirrorRenderer(
     offsetDeclineTypes[key] = (offsetDeclineTypes[key] ?? 0) + 1;
   };
   const heldOverrideDeclines: Record<string, number> = {};
-  // rustFastVerify: every verify run that found a mismatch, with all of its notes and the builds and patches that
-  // led up to it (a short ring, recorded under verify only). Both bounded so a long session cannot grow them.
-  type HeldVerifyEntry = { run: number; revision: number; clock: number | null; notes: string[]; recent: string[] };
   const noteHeldEvent = (event: () => string) => {
     if (!fastVerify) return;
     const text = event();
@@ -1429,51 +1393,6 @@ export function createStageMirrorRenderer(
     });
   }
 
-  /** `id`'s global affine composed by walking `nodes`' parent chain. Shared by `tryRetainedWire`'s own wire-span
-   * loop and `rustSkipUndrawnWire`'s planner, so there is exactly one copy of this walk. */
-  function global(nodes: ReadonlyMap<string, MirrorNode>, id: string): Affine {
-    const chain: MirrorNode[] = [];
-    for (let node = nodes.get(id); node; node = node.parentId ? nodes.get(node.parentId) : undefined) chain.push(node);
-    let pose: Affine = [1, 0, 0, 1, 0, 0];
-    for (let i = chain.length - 1; i >= 0; i--) if (chain[i].transform) pose = affineMul(pose, chain[i].transform as Affine);
-    return pose;
-  }
-
-  /**
-   * rustSkipUndrawnWire: does `id`'s committed paint-order span draw nothing? Read straight off the committed build,
-   * never re-derived: no node in the span pushed a command (`build.ranges`) or opened a clip (`build.clipRanges`),
-   * none has a hit entry, and no captured global (a remote follower's position, an eager-scroll bank, a landing's
-   * hand holder) resolves inside it. All four are products of the BUILD — a retained patch moves them but never adds
-   * one — so the answer is memoized per build epoch, across every patch and skip in between.
-   */
-  function undrawnWireSpan(id: string, drawn: DrawnSceneSnapshot): boolean {
-    if (undrawnSpanEpoch !== drawn.buildEpoch) { undrawnSpanEpoch = drawn.buildEpoch; undrawnSpanCache.clear(); }
-    const cached = undrawnSpanCache.get(id);
-    if (cached !== undefined) return cached;
-    const order = drawn.paintOrder;
-    const entry = order.entries.get(id);
-    let result = entry !== undefined;
-    if (entry) {
-      const { spanStart, spanEnd } = entry;
-      for (let i = spanStart; i < spanEnd && result; i++)
-        if (drawn.build.ranges.has(order.ids[i]) || drawn.build.clipRanges.has(order.ids[i])) result = false;
-      if (result) {
-        // `hitEntries` is pushed in the same ascending paint-order walk as every command, so it is sorted by
-        // `.order`: a binary search finds whether any entry falls in the span without scanning the whole list.
-        const hits = drawn.hitEntries;
-        let lo = 0, hi = hits.length;
-        while (lo < hi) { const mid = (lo + hi) >>> 1; if (hits[mid].order < spanStart) lo = mid + 1; else hi = mid; }
-        if (lo < hits.length && hits[lo].order < spanEnd) result = false;
-      }
-      if (result) for (const capturedId of drawn.capturedGlobals.keys()) {
-        const capturedOrder = order.entries.get(capturedId)?.order;
-        if (capturedOrder !== undefined && capturedOrder >= spanStart && capturedOrder < spanEnd) { result = false; break; }
-      }
-    }
-    undrawnSpanCache.set(id, result);
-    return result;
-  }
-
   /**
    * rustSkipUndrawnWire, before the delta's inputs land: the gates that `visual.applyInputs` would consume or that
    * the normal reconcile resolves some other way (a keyframe, a tween hint or card flight to arm, a presentation in
@@ -1488,95 +1407,13 @@ export function createStageMirrorRenderer(
     return null;
   }
 
-  /**
-   * rustSkipUndrawnWire: a plan that applies this wire delta to the committed state without a patch, a frame or a
-   * present, or null (the normal path runs). Called once the delta's inputs have landed (held lift, hand raise) and
-   * BEFORE any visual is sampled: a skip samples nothing, so every tween step, settle, idle-loop phase and landing
-   * stays exactly where the last drawn frame left it, for the scheduler's own next tick to draw at its own time.
-   *
-   * Every changed node must qualify, or nothing is skipped (a delta that mixes drawn and undrawn nodes takes the
-   * normal path unchanged). Per node, the same refusals the normal per-id wire loop applies, so a node skips only
-   * where the normal path would have retained-patched it — never where it would have built:
-   * - structure: same parent, a transform before AND after (null↔set is the normal path's `wire-structure`), every
-   *   other field equal (a `visible` flip, a resource or key change counts as a change);
-   * - no held-override lineage, no overlap with another changed id's span, an invertible committed pose;
-   * - a committed span that draws nothing (`undrawnWireSpan`);
-   * - `translatedSpanRefusal`, and on a spread-aware stage `planWireSpread` itself, whose refusals include an owner
-   *   a floater was resolved against that is the node, an ancestor or a descendant of it (`related`) while any
-   *   shift in the span changes, and a follower hit under the span;
-   * - a pose replay into `retained` that adds no primitive, hit or clip.
-   * Outside the node: no landing, and the cosmetic offsets still the committed ones (no lift or raise to draw).
-   */
   function planUndrawnWireSkip(next: MirrorState): UndrawnWirePlan | null {
     const decline = (reason: string) => { undrawnWireDeclines[reason] = (undrawnWireDeclines[reason] ?? 0) + 1; return null; };
     // The input pass (held lift, hand raise) can open a build request of its own; the normal path honours it.
     if (scheduler.buildRequested) return decline("build-requested");
     // rustIdleInRust: plan against what Rust shows, as `tryRetainedWire` does (it may publish a new snapshot wrapper).
     idleLane?.sync();
-    const drawn = snapshot!, composition = retained!;
-    if (visual.landingArms.length > 0 || visual.hasOpenLanding()) return decline("landing");
-    if (interaction.offsetPending || !interaction.cosmeticOffsetsMatch(drawn)) return decline("offset-pending");
-    if ((committedSpread.factor !== visual.spreadFactor || (committedSpread.factor !== 1 && !committedSpread.dx)))
-      return decline("wire-spread-factor");
-    const heldLineage = visual.transformOverrides.size
-      ? overrideAncestors(visual.transformOverrides, next.nodes) : null;
-    // Every id passes the cheap checks before any id is planned, so a later rejection wastes no spread re-walk or
-    // pose replay on the ids before it.
-    const candidates: Array<{ id: string; after: MirrorNode; spanStart: number; spanEnd: number; gOld: Affine; gNew: Affine; delta: Affine }> = [];
-    for (const id of next.changedIds) {
-      const before = drawn.scene.nodes.get(id), after = next.nodes.get(id);
-      if (!before || !after || before.parentId !== after.parentId || !before.transform || !after.transform) return decline("structure");
-      // Every field but the transform, across BOTH nodes' keys: a field only `after` carries is a change too.
-      if (!sameNodeExceptTransform(before, after))
-        return decline("nontransform-change");
-      if (heldLineage && touchesOverrideLineage(id, visual.transformOverrides, heldLineage, next.nodes)) return decline("under-override");
-      const span = drawn.paintOrder.entries.get(id);
-      if (!span) return decline("unspanned");
-      if (candidates.some((other) => other.spanStart < span.spanEnd && span.spanStart < other.spanEnd)) return decline("overlapping-span");
-      if (!undrawnWireSpan(id, drawn)) return decline("drawn");
-      const gOld = global(drawn.scene.nodes, id), gNew = global(next.nodes, id);
-      const inverse = affineInverse(gOld);
-      if (!inverse) return decline("noninvertible");
-      const delta = affineMul(gNew, inverse);
-      if (translatedSpanRefusal(id, delta, { build: drawn.build, nodes: drawn.scene.nodes,
-        spreadFactor: 1, fieldModes: committedSpread.claimers, shifted: committedSpread.shifted,
-        clipsMovable: clipsMovable() })) return decline("translated-span");
-      candidates.push({ id, after, spanStart: span.spanStart, spanEnd: span.spanEnd, gOld, gNew, delta });
-    }
-    const nodes = new Map<string, MirrorNode>(), parts = new Map<string, RetainedStagePatch>();
-    const spread = new Map<string, ReadonlyMap<string, number>>();
-    const spanNodes: string[] = [];
-    let spreadScene: ReturnType<typeof spreadSceneIdentityEnv> | undefined;
-    let ancestorCache: Map<string, AncestorFrame | null> | undefined;
-    let followersStale: boolean | undefined;
-    for (const { id, after, spanStart, spanEnd, gOld, gNew, delta } of candidates) {
-      let spreadPlan: WireSpreadPlan | null = null;
-      {
-        const input = drawn.build.nodePaintInputs.get(id);
-        const committedHits = drawn.hitEntries;
-        const planned = planWireSpread({ rootId: id, before: drawn.scene.nodes, after: next.nodes, order: drawn.paintOrder,
-          gOld, gNew, delta, drawnRoot: input ? composition.logicalNodeMatrix(id, input.global) : null,
-          spreadFactor: committedSpread.factor, dx: committedSpread.dx ?? EMPTY_SPREAD, ownerReads: committedSpread.ownerReads,
-          followerPoints: committedSpread.followerPoints, hitsOf: (node) => spanHits(committedHits, node),
-          clipRanges: drawn.build.clipRanges, sceneEnv: (spreadScene ??= spreadSceneIdentityEnv((node) => resolveSceneInfo(node, next.nodes))),
-          ancestorCache: (ancestorCache ??= new Map()) });
-        if ("reason" in planned) return decline(planned.reason);
-        if (planned.reposed && (followersStale ??= followerAnswersMoved(committedSpread.followerPoints)))
-          return decline("wire-spread-follower-stale");
-        spreadPlan = planned;
-        // The shifts the normal path banks for a re-posed span (`sidecar.spread`), so the committed bank matches.
-        if (planned.reposed) spread.set(id, planned.dx);
-      }
-      const part = composition.patchWireTransform(id, delta, spreadPlan ? { clips: false, nodeDeltas: spreadPlan.nodeDeltas,
-        uniformDrawn: spreadPlan.uniform, hitSpreadDx: spreadPlan.dx } : { clips: false });
-      if (!part) return decline("wire-transform-unsupported");
-      if (part.primitives.length > 0 || part.hits.length > 0 || (part.clips?.length ?? 0) > 0) return decline("drawn-part");
-      nodes.set(id, after);
-      parts.set(id, part);
-      // Verify's spread-bank comparison only.
-      if (fastVerify) for (let order = spanStart; order < spanEnd; order++) spanNodes.push(drawn.paintOrder.ids[order]);
-    }
-    return { revision: next.revision, nodes, parts, spread, spanNodes };
+    return planUndrawnWire(next, snapshot!, retained!, undrawnWireBindings, decline);
   }
 
   /**
@@ -2026,7 +1863,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     let offsetPlan: OffsetTranslation | null = null;
     const offsetsMoved = !interaction.cosmeticOffsetsMatch(snapshot);
     if (offsetsMoved) {
-      const planned = planOffsetTranslation(snapshot);
+      const planned = planOffsetTranslation(snapshot, interaction, visual, IDENTITY_LINEAR, clipsMovable, noteDeclineType);
       if (typeof planned === "string") { offsetDeclines[planned] = (offsetDeclines[planned] ?? 0) + 1; return refuse(planned); }
       offsetPlan = planned;
     }
@@ -2039,7 +1876,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     // own deltas, and leaves the offset plan with the rest.
     const tweenSpans: Array<{ start: number; end: number }> = [];
     if (tweenRoots?.length) {
-      const refusal = planTweenRoots(snapshot, patch, tweenRoots, offsetPlan, tweenSpans);
+      const refusal = planTweenRoots(snapshot, patch, tweenRoots, offsetPlan, tweenSpans, tweenRootBindings);
       if (refusal) return refuse(refusal);
     } else if (held) heldPatches.set(patch, fastVerify ? captureHeldInputs() : null);
     // Eager-scroll anchors: a scroll container's wire move and the offset change that cancels it are one span's.
@@ -2060,7 +1897,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     }
     // rustTweenRootPatch: whether an open landing may ride this patch.
     if ((tweenRoots?.length || offsetPlan) && visual.hasOpenLanding()) {
-      const safe = landingRidesSafely(snapshot, tweenSpans, offsetPlan, animMovedRoots);
+      const safe = landingRidesSafely(snapshot, tweenSpans, offsetPlan, animMovedRoots, visual);
       if (!safe && offsetPlan) { offsetDeclines["offset-landing"] = (offsetDeclines["offset-landing"] ?? 0) + 1; return refuse("offset-landing"); }
       const sidecar = patchSidecars.get(patch) ?? {};
       sidecar.landingPatchable = safe;
@@ -2172,538 +2009,37 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
     return reason;
   }
 
-  /** The override roots whose sample moved since the committed bank, or null when the key sets differ. */
-  function movedOverrideRoots(current: ReadonlyMap<string, readonly number[]>, committed: ReadonlyMap<string, readonly number[]>): string[] | null {
-    if (current.size !== committed.size) return null;
-    const moved: string[] = [];
-    for (const [id, matrix] of current) {
-      const banked = committed.get(id);
-      if (!banked || banked.length !== matrix.length) return null;
-      for (let i = 0; i < matrix.length; i++) if (!Object.is(matrix[i], banked[i])) { moved.push(id); break; }
-    }
-    return moved;
-  }
+  const tweenRootBindings = {
+    visual, patchSidecars, list, fastVerify, EMPTY_SPREAD, IDENTITY_AFFINE,
+    declineTween, spanHits, followerAnswersMoved, captureHeldInputs,
+    get committedOverrides() { return committedOverrides; },
+    get committedSpread() { return committedSpread; },
+    get retained() { return retained; },
+    get tweenRootVisited() { return tweenRootVisited; },
+    set tweenRootVisited(value: number) { tweenRootVisited = value; },
+  };
+  const undrawnWireBindings = {
+    visual, interaction, fastVerify, EMPTY_SPREAD, clipsMovable, undrawnWireSpan, spanHits, followerAnswersMoved,
+    get committedSpread() { return committedSpread; },
+  };
 
-  /** A node's streamed (game) global, composed root-first as the walk composes `gGame`. */
-  function streamedGameGlobal(nodes: ReadonlyMap<string, MirrorNode>, id: string): Affine {
-    const chain: MirrorNode[] = [];
-    for (let node = nodes.get(id); node; node = node.parentId ? nodes.get(node.parentId) : undefined) chain.push(node);
-    let pose: Affine = [1, 0, 0, 1, 0, 0];
-    for (let i = chain.length - 1; i >= 0; i--) if (chain[i].transform) pose = affineMul(pose, chain[i].transform as Affine);
-    return pose;
-  }
-
-  /**
-   * rustTweenRootPatch: re-pose the span of every override root whose sample moved (a hand holder's pick-up or release
-   * tween) and append it to `patch`, or say why it must build.
-   *
-   * An override is the root's ABSOLUTE rendered global (`gRaw`); its descendants compose through it, and the build
-   * re-bases every field claim in the span at the rendered pose. So the span's rendered globals move by
-   * `Δ = O_new·O_old⁻¹` while its game globals stay, and each node is re-posed by `T(O + s'ᵢ)·Δ·T(−O − sᵢ)` with `s'ᵢ`
-   * from the re-walk (`planWireSpread` with `rendered`). Hits keep `mGame`. Text needs no refusal: the Rust text
-   * path rasters at the style's size, keyed without the transform (`createRustDrawListExecutor.textResourceKey`), so
-   * a scaled record draws what a rebuild draws. Refused: a clip or polyline in the span (`Δ` scales), a view-scale
-   * stamp or candidate in or above it, a nested override, a local animation or source sample in it, a card trail, an
-   * overlap with this frame's offset translation, and everything `planWireSpread` refuses.
-   */
-  function planTweenRoots(base: DrawnSceneSnapshot, patch: RetainedStagePatch, roots: readonly string[],
-    offsetPlan: OffsetTranslation | null, spans: Array<{ start: number; end: number }>): string | null {
-    const build = base.build, nodes = base.scene.nodes, current = visual.transformOverrides, committed = committedOverrides!;
-    if (committedSpread.factor !== visual.spreadFactor || (committedSpread.factor !== 1 && !committedSpread.dx))
-      return declineTween("tween-root-factor", roots[0]);
-    const sidecar = patchSidecars.get(patch) ?? {};
-    const sceneEnv = spreadSceneIdentityEnv((node) => resolveSceneInfo(node, nodes));
-    const ancestorCache = new Map<string, AncestorFrame | null>();
-    let followersStale: boolean | undefined;
-    const planned = new Map<string, readonly number[]>();
-    const moves = new Map<string, number>();
-    let patchedRoots = 0;
-    for (const id of roots) {
-      const span = build.order.entries.get(id), input = build.nodePaintInputs.get(id);
-      // A root the committed build never walked drew nothing to move.
-      if (!span || !input) continue;
-      if (spans.some((other) => other.start < span.spanEnd && span.spanStart < other.end)) return declineTween("tween-root-nested", id);
-      spans.push({ start: span.spanStart, end: span.spanEnd });
-      for (let order = span.spanStart; order < span.spanEnd; order++) {
-        const node = build.order.ids[order], wire = nodes.get(node);
-        if (node !== id && current.has(node)) return declineTween("tween-root-nested", node);
-        if (visual.localAnims.has(node) || build.localAnimFrames.has(node)) return declineTween("tween-root-anim", node);
-        if (visual.sourceSampledIds.has(node)) return declineTween("tween-root-source", node);
-        if (wire && (isCardTrailNode(wire) || isCardTrailRootNode(wire))) return declineTween("tween-root-trail", node);
-        const range = build.ranges.get(node);
-        if (range) for (let index = range.start; index < range.paintEnd; index++)
-          if (list.kindNameAt(index) === "polyline") return declineTween("tween-root-polyline", node);
-      }
-      for (const root of build.localAnimFrames.keys()) {
-        const other = build.order.entries.get(root);
-        if (other && other.spanStart < span.spanEnd && span.spanStart < other.spanEnd) return declineTween("tween-root-anim", root);
-      }
-      // This frame's offsets over the span: one translation `d` for every node (an owner at or above the root
-      // moved) folds into each drawn delta, `T(d)·Dᵢ`; an owner inside the span moving on its own does not.
-      let shift: readonly [number, number] | null = null;
-      if (offsetPlan) for (let order = span.spanStart; order < span.spanEnd; order++) {
-        const node = build.order.ids[order], own = offsetPlan.deltas.get(node) ?? null;
-        if (order === span.spanStart) { shift = own; continue; }
-        if ((own === null) !== (shift === null) || (own && shift && (own[0] !== shift[0] || own[1] !== shift[1])))
-          return declineTween("tween-root-offset-overlap", node);
-      }
-      const old = committed.get(id) as Affine, now = [...current.get(id)!] as Affine;
-      const inverse = affineInverse(old);
-      if (!inverse) return declineTween("tween-root-noninvertible", id);
-      const delta = affineMul(now, inverse);
-      {
-        let blamed: string | undefined;
-        const refusal = translatedSpanRefusal(id, delta, { build, nodes, spreadFactor: 1, fieldModes: committedSpread.claimers,
-          shifted: committedSpread.shifted, clipsMovable: false, blame: (node) => { blamed = node; } });
-        if (refusal) return declineTween(refusal.replace(/^wire-/, "tween-root-"), blamed ?? id);
-      }
-      const g = streamedGameGlobal(nodes, id);
-      const plan = planWireSpread({ rootId: id, before: nodes, after: nodes, order: build.order, gOld: g, gNew: g, delta,
-        rendered: { old, now }, gameDelta: IDENTITY_AFFINE, tag: "tween-root",
-        drawnRoot: retained!.logicalNodeMatrix(id, input.global), spreadFactor: committedSpread.factor,
-        dx: committedSpread.dx ?? EMPTY_SPREAD, ownerReads: committedSpread.ownerReads, followerPoints: committedSpread.followerPoints,
-        hitsOf: (node) => spanHits(base.hitEntries, node),
-        clipRanges: build.clipRanges, sceneEnv, ancestorCache });
-      if ("reason" in plan) return declineTween(plan.reason, plan.id);
-      if (plan.dx.size && (followersStale ??= followerAnswersMoved(committedSpread.followerPoints)))
-        return declineTween("tween-root-follower-stale", id);
-      const shifted = (m: Affine): Affine => shift ? [m[0], m[1], m[2], m[3], m[4] + shift[0], m[5] + shift[1]] : m;
-      const nodeDeltas = plan.nodeDeltas && shift ? new Map([...plan.nodeDeltas].map(([node, m]) => [node, shifted(m)])) : plan.nodeDeltas;
-      const uniform = shifted(plan.uniform);
-      const part = retained!.patchWireTransform(id, IDENTITY_AFFINE, { nodeDeltas, uniformDrawn: uniform, hitSpreadDx: plan.dx });
-      if (!part) return declineTween("tween-root-anim-span", id);
-      // Captured globals in the span: `g` is the pre-offset rendered pose `T(s)·gRaw`, `drawn` the drawn one, and
-      // `parentTy` the parent's drawn Y (the root's parent did not move).
-      const deltaOf = (node: string) => nodeDeltas?.get(node) ?? uniform;
-      for (const [captured, value] of base.capturedGlobals) {
-        const entry = build.order.entries.get(captured);
-        if (!entry || entry.order < span.spanStart || entry.order >= span.spanEnd) continue;
-        const s = committedSpread.factor === 1 ? 0 : committedSpread.dx?.get(captured) ?? 0, s2 = plan.dx.get(captured) ?? s;
-        const g2 = affineMul([1, 0, 0, 1, s2, 0], affineMul(delta, affineMul([1, 0, 0, 1, -s, 0], value.g)));
-        const parent = nodes.get(captured)?.parentId;
-        // The root's parent is outside the span: only this frame's offsets can move its drawn Y.
-        let parentTy = value.parentTy + (parent == null ? 0 : offsetPlan?.deltas.get(parent)?.[1] ?? 0);
-        if (captured !== id && parent != null) {
-          const parentInput = build.nodePaintInputs.get(parent);
-          if (!parentInput) return declineTween("tween-root-capture", captured);
-          const m = retained!.logicalNodeMatrix(parent, parentInput.global), d = deltaOf(parent);
-          parentTy = d[1] * m[4] + d[3] * m[5] + d[5];
-        }
-        (sidecar.captures ??= new Map()).set(captured, { ...value, g: g2, drawn: affineMul(deltaOf(captured), value.drawn), parentTy });
-      }
-      for (const [node, dx] of plan.dx) moves.set(node, dx);
-      // The span's offset translation is in its deltas now: the offset plan must not move it again.
-      if (shift) for (let order = span.spanStart; order < span.spanEnd; order++) offsetPlan!.deltas.delete(build.order.ids[order]);
-      patch.primitives.push(...part.primitives);
-      patch.hits.push(...part.hits);
-      patch.nodeMatrices.push(...part.nodeMatrices);
-      patch.movedRoots++;
-      patchedRoots++;
-      tweenRootVisited += plan.visited;
-      planned.set(id, now);
-    }
-    // Every override, moved or not, by value: the bank the next frame's deltas are measured against.
-    const bank = new Map<string, readonly number[]>();
-    for (const [id, matrix] of current) bank.set(id, planned.get(id) ?? [...matrix]);
-    if (moves.size) { const spread = (sidecar.spread ??= new Map()); for (const [node, dx] of moves) spread.set(node, dx); }
-    sidecar.tween = { overrides: bank, roots: patchedRoots };
-    if (fastVerify) sidecar.verify ??= captureHeldInputs();
-    patchSidecars.set(patch, sidecar);
-    return null;
-  }
-
-  /**
-   * rustTweenRootPatch: whether every open landing node this patch moves has its captured pose recomputed, so the
-   * landing probe can read the patched captures: a node in a tween span (re-posed above) or one this frame's offsets
-   * moved (the offset plan recomputes every captured node it moves; landing nodes are captured). A node a moving
-   * local animation carries is not.
-   */
-  function landingRidesSafely(base: DrawnSceneSnapshot, tweenSpans: ReadonlyArray<{ start: number; end: number }>,
-    offsetPlan: OffsetTranslation | null, animMovedRoots: number): boolean {
-    const build = base.build, landingIds = new Set<string>();
-    visual.collectLandingCaptureIds(landingIds);
-    for (const id of landingIds) {
-      const entry = build.order.entries.get(id);
-      if (!entry || tweenSpans.some((span) => entry.order >= span.start && entry.order < span.end)) continue;
-      if (offsetPlan?.deltas.has(id) && !offsetPlan.captures.has(id)) return false;
-      if (animMovedRoots > 0) for (const root of build.localAnimFrames.keys()) {
-        const span = build.order.entries.get(root);
-        if (span && entry.order >= span.spanStart && entry.order < span.spanEnd) return false;
-      }
-    }
-    return true;
-  }
-
-  type OffsetTranslation = { deltas: Map<string, [number, number]>; captures: Map<string, CapturedGlobal>; frame: OffsetPatchFrame;
-    /** Outermost local-animation roots whose whole span moves by one translation, which the root's frame carries. */
-    rootShifts: Map<string, readonly [number, number]>;
-    /** Every node the patch moves, root spans included. */
-    moved: ReadonlySet<string> };
-
-  /**
-   * rustOffsetPatch, eager-scroll anchors: the wire spans this frame's offset translation folds into, by the shift
-   * each one's nodes owe it. Takes those spans out of `plan` (its deltas and `moved`); their captures stay in
-   * `plan.captures`, which the wire loop moves on by the wire delta.
-   *
-   * An anchored scroll container changes its offset by −Δ exactly when the wire moves it by +Δ (the renderer
-   * re-derives the offset against the state it is about to draw: `rebaseLocalTargets`), so one span owes both. Posed
-   * by both patches, the second pose would be composed from the committed one and drop the first, which is why the
-   * wire loop refuses such a span (`wire-offset-overlap`); folded, `patchWireTransform` poses it once with the
-   * offset change as its `drawnShift`. Admitted only for a span the offsets move uniformly (every node owes the same
-   * shift, none of it through a local-animation root's frame), vertically (an eager scroll; a horizontal one would
-   * have to be checked against the widened stage's field claims), under a wire delta that is a pure translation.
-   * Anything else stays an overlap and the reconcile builds.
-   */
-  function foldWireOffsets(next: MirrorState, plan: OffsetTranslation, base: DrawnSceneSnapshot):
-    ReadonlyMap<string, readonly [number, number]> | null {
-    const order = base.paintOrder;
-    let folds: Map<string, readonly [number, number]> | null = null;
-    for (const id of next.changedIds) {
-      const span = order.entries.get(id);
-      if (!span || !plan.moved.has(id)) continue;
-      let shift: readonly [number, number] | undefined;
-      for (let at = span.spanStart; at < span.spanEnd; at++) {
-        const own = plan.deltas.get(order.ids[at]);
-        if (!own || (shift && (own[0] !== shift[0] || own[1] !== shift[1]))) { shift = undefined; break; }
-        shift ??= own;
-      }
-      if (!shift || shift[0] !== 0) continue;
-      const before = base.scene.nodes.get(id), after = next.nodes.get(id);
-      // An unmoved node is not posed by the wire loop at all (a text-only change skips it), so it keeps its offset.
-      if (!before?.transform || !after?.transform || before.parentId !== after.parentId ||
-        before.transform.every((value, i) => value === after.transform![i])) continue;
-      const inverse = affineInverse(global(base.scene.nodes, id));
-      if (!inverse || !isPureTranslation(affineMul(global(next.nodes, id), inverse))) continue;
-      (folds ??= new Map()).set(id, [shift[0], shift[1]]);
-    }
-    if (!folds) return null;
-    const moved = new Set(plan.moved);
-    for (const id of folds.keys()) {
-      const span = order.entries.get(id)!;
-      for (let at = span.spanStart; at < span.spanEnd; at++) { plan.deltas.delete(order.ids[at]); moved.delete(order.ids[at]); }
-    }
-    plan.moved = moved;
-    return folds;
-  }
-
-  /**
-   * rustOffsetPatch: the design-space translation every drawn node owes the cosmetic offsets that changed since the
-   * committed build, or the reason a translation cannot express them.
-   *
-   * The walk adds an owner's offset to its drawn origin as `parentFinal.linear · offset · kIn`, and every
-   * descendant inherits it as a plain translation (`buildDrawList.ts`, COSMETIC OFFSET). Offsets never touch a
-   * linear part, so the parent's committed drawn linear IS the walk's `parentFinal` linear wherever no view-scale
-   * stamp sits above the owner (then `kIn` is 1); a stamped or candidate ancestor is refused. What a translation
-   * cannot carry is refused too: a clip rect (built from the drawn pose), a view-scale candidate in the moved set
-   * (its stamp is measured where it is drawn), a local-animation root (posed against its own reference), an open
-   * landing, and an offset owner the committed build did not capture.
-   */
-  function planOffsetTranslation(base: DrawnSceneSnapshot): OffsetTranslation | string {
-    const committed = interaction.cosmeticOffsetsFor(base), current = interaction.cosmeticOffsets;
-    const build = base.build, nodes = base.scene.nodes;
-    // rustTweenRootPatch: an open landing is checked once the whole patch is planned (`landingRidesSafely`).
-    if (visual.landingArms.length > 0)
-      return "offset-landing";
-    const deltas = new Map<string, [number, number]>();
-    const owners = new Set<string>([...committed.keys(), ...current.keys()]);
-    for (const id of owners) {
-      const was = committed.get(id), now = current.get(id);
-      const ddx = (now?.dx ?? 0) - (was?.dx ?? 0), ddy = (now?.dy ?? 0) - (was?.dy ?? 0);
-      if (ddx === 0 && ddy === 0) continue;
-      // A node the committed build never walked draws nothing an offset could move.
-      if (!build.nodePaintInputs.has(id)) continue;
-      const node = nodes.get(id), span = build.order.entries.get(id);
-      if (!node || !span) return "offset-missing-span";
-      if (now && !base.capturedGlobals.has(id)) return "offset-uncaptured";
-      let linear: ArrayLike<number> = IDENTITY_LINEAR;
-      if (node.parentId != null) {
-        const parent = build.nodePaintInputs.get(node.parentId);
-        if (!parent) return "offset-missing-parent";
-        linear = parent.global;
-      }
-      for (let up: string | null | undefined = node.parentId; up != null; up = nodes.get(up)?.parentId)
-        if (build.viewScaleCandidates.has(up) || build.viewScaleStamps.has(up)) return "offset-view-scale";
-      const dx = linear[0] * ddx + linear[2] * ddy, dy = linear[1] * ddx + linear[3] * ddy;
-      for (let order = span.spanStart; order < span.spanEnd; order++) {
-        const moved = build.order.ids[order], prior = deltas.get(moved);
-        if (prior) { prior[0] += dx; prior[1] += dy; } else deltas.set(moved, [dx, dy]);
-      }
-    }
-    for (const id of deltas.keys()) {
-      if (build.clipRanges.has(id) && !clipsMovable()) { noteDeclineType("offset-clip", nodes.get(id)); return "offset-clip"; }
-      if (build.viewScaleCandidates.has(id) || build.viewScaleStamps.has(id)) { noteDeclineType("offset-view-scale", nodes.get(id)); return "offset-view-scale"; }
-    }
-    // A moved local-animation root: its frame's `outer` carries the inherited cosmetic offset, so a span that moves
-    // as one translation re-poses as `T · outer · raw` (`retainedComposition.patch`). Only the outermost root of the
-    // span is shifted: a nested root's delta is composed under its outer root's, which already carries `T`. The
-    // span must move uniformly (no offset owner inside it), and hold no captured global (an animated node's
-    // captured pose is the admission phase, which no patch re-poses) and no clipper.
-    const moved = new Set(deltas.keys());
-    const rootShifts = new Map<string, readonly [number, number]>();
-    for (const root of build.localAnimFrames.keys()) {
-      const shift = deltas.get(root);
-      if (!shift) continue;
-      const span = build.order.entries.get(root)!;
-      let outermost = true;
-      for (const other of build.localAnimFrames.keys()) {
-        const enclosing = other === root ? undefined : build.order.entries.get(other);
-        if (enclosing && enclosing.spanStart <= span.spanStart && span.spanEnd <= enclosing.spanEnd) { outermost = false; break; }
-      }
-      if (!outermost) continue;
-      for (let order = span.spanStart; order < span.spanEnd; order++) {
-        const id = build.order.ids[order], own = deltas.get(id);
-        if (!own || own[0] !== shift[0] || own[1] !== shift[1]) { noteDeclineType("offset-anim", nodes.get(root)); return "offset-anim"; }
-        if (base.capturedGlobals.has(id)) { noteDeclineType("offset-anim-captured", nodes.get(id)); return "offset-anim-captured"; }
-        // The root's frame moves its commands and hits, not a clip rect or a hit clip scope.
-        if (build.clipRanges.has(id)) { noteDeclineType("offset-anim-clip", nodes.get(id)); return "offset-anim-clip"; }
-      }
-      rootShifts.set(root, [shift[0], shift[1]]);
-    }
-    for (const [root] of rootShifts) {
-      const span = build.order.entries.get(root)!;
-      for (let order = span.spanStart; order < span.spanEnd; order++) deltas.delete(build.order.ids[order]);
-    }
-    // A root still in `deltas` sits inside an unshifted root's span (moved by an owner between them): refused.
-    for (const id of deltas.keys())
-      if (build.localAnimFrames.has(id)) { noteDeclineType("offset-anim", nodes.get(id)); return "offset-anim"; }
-    const captures = new Map<string, CapturedGlobal>();
-    for (const [id, captured] of base.capturedGlobals) {
-      const own = deltas.get(id), parentId = nodes.get(id)?.parentId, ofParent = parentId == null ? undefined : deltas.get(parentId);
-      if (!own && !ofParent) continue;
-      const drawn = own ? [captured.drawn[0], captured.drawn[1], captured.drawn[2], captured.drawn[3],
-        captured.drawn[4] + own[0], captured.drawn[5] + own[1]] as Affine : captured.drawn;
-      captures.set(id, { ...captured, drawn, parentTy: captured.parentTy + (ofParent?.[1] ?? 0) });
-    }
-    return { deltas, captures, frame: interaction.captureOffsetFrame(), rootShifts, moved };
-  }
-
-  // rustFastVerify: the visual inputs a held-override patch was planned from, by value, so the shadow build of its
-  // picture sees the same sample even when the patch publishes asynchronously.
   function captureHeldInputs(): HeldPatchInputs {
-    const anims = new Map<string, LocalAnim>();
-    for (const [id, anim] of visual.localAnims) anims.set(id, { pre: anim.pre?.slice() ?? null, post: anim.post?.slice() ?? null });
-    const alphas = new Map<string, AlphaOverride>();
-    for (const [id, alpha] of visual.alphaOverrides) alphas.set(id, { mod: alpha.mod, self: alpha.self });
-    const offsets = new Map<string, CosmeticOffset>();
-    for (const [id, offset] of interaction.cosmeticOffsets) offsets.set(id, { ...offset });
-    return { overrides: copyTransformOverrides(visual.transformOverrides), alphas, anims,
-      substitutes: new Map(visual.frameSubstitutes), offsets };
+    return captureHeldVerificationInputs(visual, interaction);
   }
 
-  /**
-   * rustFastVerify: rebuild the picture a committed held-override patch claims to show, without submitting it, and
-   * compare matrices: every owned command (and clip rect), every text record and every hit entry's mFinal/mGame.
-   * The shadow writes its own draw list; it borrows the live text and spread scratch the build callbacks fill, and
-   * puts both back before returning. Tolerance is relative 1e-5: the list stores float32 while patches compose
-   * in float64, so the two spellings of one pose differ in the last bits.
-   */
-  const poseText = (m: ArrayLike<number> | undefined) => m ? `[${Array.from(m, (v) => +v.toFixed(3)).join(",")}]` : "none";
-  /**
-   * `compareCaptures` is the offset family's verify (captured globals move too). `moved` is the set the patch
-   * translated (empty for a held-override patch); given, a mismatching command's note carries both poses and what
-   * drove the owner.
-   */
-  function verifyHeldOverridePatch(inputs: HeldPatchInputs, stats: VerifyStats, compareCaptures = false,
+  function verifyHeldOverridePatch(inputs: HeldPatchInputs, stats: VerifyStats, compareCaptures?: boolean,
     moved?: ReadonlySet<string>, spreadMoves?: ReadonlyMap<string, number>, textContent?: ReadonlySet<string>): void {
-    const current = state, drawn = snapshot, composition = retained;
-    if (!current || !drawn || !composition) return;
-    stats.runs++;
-    const shadowCaptures = new Map<string, CapturedGlobal>();
-    const shadow = createDrawList<string>();
-    const skipRoots = new Set<string>();
-    if (staticBackground) for (const node of current.nodes.values())
-      if (staticBgTargetPathOf(node, current.nodes) !== null && isStaticBackgroundSuppressibleRoot(node, current.nodes)) skipRoots.add(node.id);
-    const refill = <K, V>(map: Map<K, V>, entries: ReadonlyArray<[K, V]>) => { map.clear(); for (const [k, v] of entries) map.set(k, v); };
-    const liveTexts = texts.slice(), liveOwners = [...textOwners], liveKeys = [...textKeysByOwner], liveFailures = [...semanticFailures];
-    const liveTextInputs = [...textBuildInputs];
-    const liveDx = [...spreadDxByNode], liveModes = [...spreadFieldModeByNode], liveLayouts = nativeLayouts;
-    texts.length = 0; textOwners.clear(); textKeysByOwner.clear(); textBuildInputs.clear(); semanticFailures.clear(); spreadDxByNode.clear(); spreadFieldModeByNode.clear();
-    let reference: DrawListBuild | null = null, referenceTexts: StageTextRecord[] = [], refused: string | null = null;
-    let shadowSpread: Map<string, number> | null = null;
-    try {
-      reference = buildDrawList(current, shadow, { scratch: createPaintScratch(), skipRoots,
-        handRaiseChrome: handRaiseChrome ? handRaiseChromePainter : null,
-        textureSize: (url) => executor?.textureSize(url) ?? null, spreadFactor: visual.spreadFactor,
-        spreadRegistry: visual.spreadRegistry, spreadDxOut: spreadDxByNode, spreadFieldModeOut: spreadFieldModeByNode,
-        transformOverrides: inputs.overrides.size ? inputs.overrides : null, alphaOverrides: inputs.alphas.size ? inputs.alphas : null,
-        localAnims: inputs.anims.size ? inputs.anims : null, frameSubstitutes: inputs.substitutes.size ? inputs.substitutes : null,
-        viewScaleEnv: visual.viewScaleEnv, tipScaleEnv: visual.tipScaleEnv, pinnedLocals: visual.pinnedLocals,
-        cosmeticOffsets: inputs.offsets, semanticText,
-        captureGlobals: compareCaptures ? { ids: new Set(drawn.capturedGlobals.keys()), out: shadowCaptures } : null,
-        semanticOverlay: (input, record, index) => semanticOverlay(input, record, index, shadow),
-        forceEffectStillOverlay, assert: false });
-      if (semanticFailures.size !== liveFailures.length ||
-          [...semanticFailures].some(([id, reason]) => liveFailures.find(([liveId]) => liveId === id)?.[1] !== reason))
-        refused = "semantic omissions changed during shadow build";
-    } catch (error) {
-      refused = error instanceof Error ? error.message : String(error);
-    } finally {
-      // rustWireSpreadPatch: the shifts the shadow walk banked, against the committed (patched) bank below.
-      if (spreadMoves) shadowSpread = new Map(spreadDxByNode);
-      referenceTexts = texts.slice();
-      texts.length = 0; for (const text of liveTexts) texts.push(text);
-      refill(textOwners, liveOwners); refill(textKeysByOwner, liveKeys); refill(semanticFailures, liveFailures);
-      refill(textBuildInputs, liveTextInputs);
-      refill(spreadDxByNode, liveDx); refill(spreadFieldModeByNode, liveModes); nativeLayouts = liveLayouts;
-    }
-    let mismatches = 0;
-    const notes: string[] = [];
-    const note = (detail: string) => {
-      mismatches++; stats.firstMismatch ??= detail; if (notes.length < 32) notes.push(detail);
-      const kind = verifyNoteKind(detail);
-      stats.kinds[kind] = (stats.kinds[kind] ?? 0) + 1;
-    };
-    // What a mismatching owner looked like on each side: its opacity and hidden state as drawn and as rebuilt.
-    const ownerState = (id: string | undefined) => {
-      if (!id) return "owner=?";
-      const was = drawn.build.nodePaintInputs.get(id), now = reference?.nodePaintInputs.get(id), node = current.nodes.get(id);
-      return `owner=${id} ${node?.nodeType ?? "?"} visible=${node?.visible ?? "?"} opacity ${was?.ownOpacity ?? "-"}` +
-        `${was?.hidden ? "(hidden)" : ""}->${now?.ownOpacity ?? "-"}${now?.hidden ? "(hidden)" : ""}`;
-    };
-    const matches = (expected: ArrayLike<number>, actual: ArrayLike<number> | undefined, count = 6): boolean => {
-      if (!actual) return false;
-      let within = true;
-      for (let i = 0; i < count; i++) {
-        const error = Math.abs(expected[i] - actual[i]);
-        if (!(error <= 1e-5 * Math.max(1, Math.abs(expected[i]), Math.abs(actual[i])))) within = false;
-        if (!(error <= stats.maxError)) stats.maxError = Number.isNaN(error) ? Infinity : error;
-      }
-      return within;
-    };
-    if (refused !== null || !reference) note(`shadow build: ${refused}`);
-    else {
-      const quad = createQuadView(), nine = createNinePatchView(), mesh = createTexturedMeshView();
-      const clip = createClipRectView(), liveClip = createClipRectView(), line = createPolylineView(), liveLine = createPolylineView();
-      const liveQuad = createQuadView();
-      for (const owner of drawn.build.ranges.keys())
-        if (!reference.ranges.has(owner)) note(`commands drawn, not rebuilt: ${ownerState(owner)}`);
-      for (const [owner, range] of reference.ranges) {
-        const committedRange = drawn.build.ranges.get(owner), count = range.paintEnd - range.start;
-        if (!committedRange) { note(`commands rebuilt, not drawn: ${ownerState(owner)}`); continue; }
-        if (committedRange.paintEnd - committedRange.start !== count) { note(`${owner}: command count ${committedRange.paintEnd - committedRange.start} drawn, ${count} rebuilt`); continue; }
-        for (let ordinal = 0; ordinal < count; ordinal++) {
-          const index = range.start + ordinal, liveIndex = committedRange.start + ordinal;
-          const kind = shadow.kindNameAt(index), key = `${owner}:${kind}:${ordinal}`;
-          if (kind !== list.kindNameAt(liveIndex)) note(`${key}: kind`);
-          else if (kind === "quad" || kind === "ninePatch" || kind === "texturedMesh") {
-            let m: ArrayLike<number> = kind === "quad" ? shadow.readQuad(index, quad).m
-              : kind === "ninePatch" ? shadow.readNinePatch(index, nine).m : shadow.readTexturedMesh(index, mesh).m;
-            let drawnMatrix: ArrayLike<number> | undefined = composition.logicalMatrix(key);
-            if (kind === "quad" && drawnMatrix) {
-              // A source patch re-expresses a new atlas frame in the admitted quad's box (a scaled matrix), where a
-              // rebuild draws the frame at its own size. Compare what is placed: the matrix times its box.
-              const live = list.readQuad(liveIndex, liveQuad);
-              const placed = (pose: ArrayLike<number>, w: number, h: number) =>
-                [pose[0] * w, pose[1] * w, pose[2] * h, pose[3] * h, pose[4], pose[5]];
-              drawnMatrix = placed(drawnMatrix, live.w, live.h);
-              m = placed(m, quad.w, quad.h);
-            }
-            if (!matches(m, drawnMatrix)) note(moved ? `${key} drawn=${poseText(drawnMatrix)} rebuilt=${poseText(m)}` +
-              `${moved.has(owner) ? " moved" : ""}${visual.sourceSampledIds.has(owner) ? " source" : ""}` +
-              `${visual.localAnims.has(owner) || drawn.build.localAnimFrames.has(owner) ? " anim" : ""}` : key);
-          } else if (kind === "polyline") {
-            // A polyline is baked in design space; its retained matrix is the delta applied since admission.
-            const delta = composition.logicalMatrix(key);
-            const rebuilt = shadow.readPolyline(index, line), committed = list.readPolyline(liveIndex, liveLine);
-            let within = !!delta && rebuilt.pointCount === committed.pointCount;
-            for (let p = 0; within && p < rebuilt.pointCount; p++) {
-              const x = committed.points[p * 2], y = committed.points[p * 2 + 1];
-              within = matches([rebuilt.points[p * 2], rebuilt.points[p * 2 + 1]],
-                [delta![0] * x + delta![2] * y + delta![4], delta![1] * x + delta![3] * y + delta![5]], 2);
-            }
-            if (!within) note(key);
-          } else if (kind === "clipPush") {
-            // A clip rect moves only by a committed translation (`rustOffsetPatch`).
-            const rebuilt = shadow.readClipRect(index, clip), committed = list.readClipRect(liveIndex, liveClip);
-            const [dx, dy] = composition.clipOffset(liveIndex);
-            if (!matches([rebuilt.x, rebuilt.y, rebuilt.w, rebuilt.h], [committed.x + dx, committed.y + dy, committed.w, committed.h], 4)) note(key);
-          }
-        }
-      }
-      const drawnTexts = new Set(texts.map((record) => record.key)), rebuiltTexts = new Set(referenceTexts.map((record) => record.key));
-      for (const record of texts) if (!rebuiltTexts.has(record.key))
-        note(`text drawn, not rebuilt: ${record.key} alpha ${record.alpha ?? 1}->${retainedDiagnosticFields.get(`text:${record.key}`)?.alpha ?? "unpatched"} ${ownerState(textOwners.get(record.key))}`);
-      for (const record of referenceTexts) {
-        if (!drawnTexts.has(record.key)) note(`text rebuilt, not drawn: ${record.key} alpha ${record.alpha ?? 1} ${ownerState(record.labelId)}`);
-        else if (!matches(record.transform, composition.logicalMatrix(`text:${record.key}`))) note(`text:${record.key}`);
-        else if (textContent?.has(record.labelId ?? "")) {
-          // rustTextPatch: a re-prepared label must be the record a rebuild prepares, not just placed like one.
-          const drawnRecord = texts.find((entry) => entry.key === record.key);
-          // Every field the executor's resource key or command reads: rich runs, both revision keys, style, tint.
-          const content = (entry: StageTextRecord | undefined) => {
-            const extra = entry as (StageTextRecord & Record<string, unknown>) | undefined;
-            return entry && JSON.stringify([entry.text, entry.style, entry.alpha, entry.tint, entry.blend,
-              entry.resourceRevision, extra?.contentKey, extra?.runs, extra?.localTransform, entry.insertionIndex,
-              extra?.labelId, extra?.msdf, extra?.inlineImage]);
-          };
-          if (!drawnRecord || content(drawnRecord) !== content(record) || !matches(record.transform, drawnRecord.transform))
-            note(`text-content:${record.key} drawn=${JSON.stringify(drawnRecord?.text)} rebuilt=${JSON.stringify(record.text)}`);
-        }
-      }
-      // rustTextPatch: the committed Rust command (and its resource) of each re-prepared label must be the one the
-      // executor emits for the rebuilt record, so a stale rich run or font revision cannot hide behind a matching
-      // record transform.
-      if (textContent?.size && typeof executor?.verifyTextCommands === "function")
-        for (const detail of executor.verifyTextCommands(referenceTexts.filter((record) => textContent.has(record.labelId ?? ""))))
-          note(`text-command:${detail}`);
-      // Every clip rect, wherever its push sits: the drawn one (as admitted plus any committed translation) must be
-      // the rebuilt one.
-      for (const [owner, range] of reference.clipRanges) {
-        const committedRange = drawn.build.clipRanges.get(owner);
-        if (!committedRange) { note(`clip rebuilt, not drawn: ${owner}`); continue; }
-        const rebuilt = shadow.readClipRect(range.push, clip), committed = list.readClipRect(committedRange.push, liveClip);
-        const [dx, dy] = composition.clipOffset(committedRange.push);
-        if (!matches([rebuilt.x, rebuilt.y, rebuilt.w, rebuilt.h], [committed.x + dx, committed.y + dy, committed.w, committed.h], 4))
-          note(`clip:${owner}`);
-      }
-      for (const owner of drawn.build.clipRanges.keys()) if (!reference.clipRanges.has(owner)) note(`clip drawn, not rebuilt: ${owner}`);
-      const sameChain = (a: readonly ClipScope[], b: readonly ClipScope[]) => a.length === b.length && a.every((scope, i) =>
-        scope.id === b[i].id && matches([scope.spec.x, scope.spec.y, scope.spec.w, scope.spec.h],
-          [b[i].spec.x, b[i].spec.y, b[i].spec.w, b[i].spec.h], 4));
-      if (reference.hitEntries.length !== drawn.hitEntries.length)
-        note(`hit entries: ${drawn.hitEntries.length} drawn, ${reference.hitEntries.length} rebuilt`);
-      else for (let i = 0; i < drawn.hitEntries.length; i++) {
-        const rebuilt = reference.hitEntries[i], committed = drawn.hitEntries[i];
-        if (rebuilt.nodeId !== committed.nodeId || !matches(rebuilt.mFinal, committed.mFinal) ||
-          !matches(rebuilt.mGame, committed.mGame)) note(`hit:${committed.nodeId}${rebuilt.nodeId !== committed.nodeId ? ` vs ${rebuilt.nodeId}` : ""}`);
-        else if (!sameChain(rebuilt.clipScopeChain, committed.clipScopeChain)) note(`hit-clip:${committed.nodeId}`);
-        else if (spreadMoves && (!matches([rebuilt.spreadDx, rebuilt.renderedWidth], [committed.spreadDx, committed.renderedWidth], 2)))
-          note(`spread-hit:${committed.nodeId} drawn=${committed.spreadDx} rebuilt=${rebuilt.spreadDx}`);
-      }
-    }
-    // rustOffsetPatch moves captured globals at publication; the rebuilt captures are their ground truth.
-    if (compareCaptures && reference) for (const [id, committed] of drawn.capturedGlobals) {
-      const rebuilt = shadowCaptures.get(id);
-      if (!rebuilt) note(`captured drawn, not rebuilt: ${id}`);
-      else if (!matches(rebuilt.drawn, committed.drawn) || !matches(rebuilt.g, committed.g) ||
-        !matches([rebuilt.parentTy], [committed.parentTy], 1)) note(`captured:${id}`);
-    }
-    // rustWireSpreadPatch: every shift the shadow walk banked is the committed bank's, the patched ones included,
-    // and the live map the input side reads between builds holds the same.
-    if (shadowSpread && reference) {
-      const bank = committedSpread.dx ?? EMPTY_SPREAD;
-      if (shadowSpread.size !== bank.size) note(`spread-bank: ${bank.size} committed, ${shadowSpread.size} rebuilt`);
-      if (liveSpreadCommitted && shadowSpread.size !== spreadDxByNode.size)
-        note(`spread-live: ${spreadDxByNode.size} live, ${shadowSpread.size} rebuilt`);
-      for (const [id, dx] of shadowSpread) {
-        const committed = bank.get(id), live = spreadDxByNode.get(id);
-        if (committed === undefined || !matches([dx], [committed], 1))
-          note(`spread:${id} drawn=${committed ?? "none"} rebuilt=${dx}${spreadMoves?.has(id) ? " moved" : ""}`);
-        else if (liveSpreadCommitted && (live === undefined || !matches([dx], [live], 1)))
-          note(`spread-live:${id} live=${live ?? "none"} rebuilt=${dx}`);
-      }
-    }
-    stats.mismatches += mismatches;
-    if (notes.length && stats.log.length < 16)
-      stats.log.push({ run: stats.runs, revision: current.revision, clock: drawnClock, notes, recent: stats.recent.slice() });
-  }
-
-  /** What a verify note disagreed about: its leading tag, or the command kind in an `owner:kind:ordinal` key. */
-  function verifyNoteKind(detail: string): string {
-    const tagged = /^(hit-clip|spread-hit|spread-bank|spread-live|spread|hit|text|captured|clip|shadow build|commands)\b/.exec(detail);
-    if (tagged) return tagged[1];
-    const keyed = /:(quad|ninePatch|texturedMesh|polyline|clipPush|kind):/.exec(detail + ":");
-    return keyed ? keyed[1] : /command count/.test(detail) ? "command-count" : "other";
+    verifyHeldPatch({
+      state, snapshot, retained, staticBackground, handRaiseChrome, handRaiseChromePainter, visual, list,
+      texts, textOwners, textKeysByOwner, textBuildInputs, semanticFailures, spreadDxByNode, spreadFieldModeByNode,
+      semanticText, semanticOverlay, forceEffectStillOverlay, retainedDiagnosticFields, emptySpread: EMPTY_SPREAD,
+      get executor() { return executor; },
+      get committedSpread() { return committedSpread; },
+      get liveSpreadCommitted() { return liveSpreadCommitted; },
+      get drawnClock() { return drawnClock; },
+      get nativeLayouts() { return nativeLayouts; },
+      set nativeLayouts(value) { nativeLayouts = value; },
+    }, inputs, stats, compareCaptures, moved, spreadMoves, textContent);
   }
 
   /**
