@@ -236,6 +236,15 @@ sed "0,/steps\.iphone_safari_contract\.outcome != 'skipped'/s//steps.iphone_safa
   "$workflow" > "$tmp/skipped-simulator.yml"
 expect_reject skipped-simulator "$tmp/skipped-simulator.yml" "ARM artifacts must not be validated when their producer was skipped"
 
+cp "$workflow" "$tmp/blocking-simulator.yml"
+sed '/id: iphone_safari_contract$/{n;/continue-on-error: true/d;}' "$workflow" > "$tmp/blocking-simulator.yml"
+expect_reject blocking-simulator "$tmp/blocking-simulator.yml" "the ARM Simulator contract must stay advisory"
+
+cp "$workflow" "$tmp/silent-simulator.yml"
+sed "s/steps\.iphone_safari_contract\.outcome == 'failure'/steps.iphone_safari_contract.outcome == 'never'/" \
+  "$workflow" > "$tmp/silent-simulator.yml"
+expect_reject silent-simulator "$tmp/silent-simulator.yml" "an advisory Simulator failure must raise a visible warning"
+
 cp "$workflow" "$tmp/simulator-api-lane.yml"
 sed '0,/-p:Sts2GameApi=v111 -p:CouchCoopBuildToLocalMods=false --/s//-p:CouchCoopBuildToLocalMods=false --/' \
   "$workflow" > "$tmp/simulator-api-lane.yml"

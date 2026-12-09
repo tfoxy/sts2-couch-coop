@@ -588,9 +588,13 @@ jobs:
             codesign --verify --strict --all-architectures "$library"
           done
 
+      # Advisory: hosted runners give the Simulator a paravirtual GPU whose Metal host can abort under WebKit's GPU
+      # process (even on the small baseline workload), so a failure here is not by itself a Safari finding. It still
+      # stages and uploads its diagnostics; the hermetic WebKit job is the blocking iPhone check.
       - name: Run iPhone 13 Simulator Safari survival contract
         timeout-minutes: 25
         id: iphone_safari_contract
+        continue-on-error: true
         working-directory: sources/sts2-couch-coop
         run: |
           set -euo pipefail
@@ -641,6 +645,15 @@ jobs:
         if: ${{ always() && steps.iphone_safari_contract.outcome != 'skipped' }}
         working-directory: sources/sts2-couch-coop
         run: node scripts/validate-iphone-artifact-stage.mjs safari .ci-artifacts/iphone-safari-arm/field-repro
+
+      - name: Warn when the advisory Simulator Safari leg failed
+        timeout-minutes: 1
+        if: ${{ always() && steps.iphone_safari_contract.outcome == 'failure' }}
+        run: |
+          echo "::warning title=iPhone Simulator Safari (advisory)::The Simulator Safari leg failed. Read its staged result, host log and crash reports before treating it as a Safari finding."
+          printf '%s\n' '### iPhone Simulator Safari leg failed (advisory)' \
+            'This leg does not fail the run. Download the `iphone-safari-arm-synthetic-*` artifact and check its result and crash reports.' \
+            >>"$GITHUB_STEP_SUMMARY"
 
       - name: Verify stock Godot honors a fake HOME
         timeout-minutes: 5

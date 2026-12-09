@@ -255,6 +255,11 @@ require_fixed "id: iphone_safari_contract" \
   "the ARM Simulator producer must expose an outcome for artifact validation"
 require_fixed "steps.iphone_safari_contract.outcome != 'skipped'" \
   "ARM artifacts must not be validated when their producer was skipped"
+if ! awk '/id: iphone_safari_contract$/ { getline next_line; found = (next_line ~ /^ +continue-on-error: true$/) } END { exit found ? 0 : 1 }' "$workflow"; then
+  fail "the ARM Simulator contract must stay advisory (continue-on-error right after its id)"
+fi
+require_fixed "steps.iphone_safari_contract.outcome == 'failure'" \
+  "an advisory Simulator failure must raise a visible warning"
 require_fixed "-p:Sts2GameApi=v111 -p:CouchCoopBuildToLocalMods=false --" \
   "the ARM Simulator harness must preserve its verified public-beta API lane"
 require_fixed "--iphone-profile field-repro" "ARM Simulator must run the field-reproduction profile"
