@@ -37,7 +37,8 @@ for (const candidate of candidates.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0
   let header = {};
   let parsedHeader = false;
   try { header = JSON.parse(bytes.subarray(0, bytesRead).toString("utf8").split(/\r?\n/, 1)[0]); parsedHeader = true; } catch { /* Legacy report bodies are never read. */ }
-  const declaredProcess = String(header.procName ?? header.process ?? "");
+  // Older reports name the process `procName`/`process`; current .ips headers use `app_name`/`name`.
+  const declaredProcess = String(header.procName ?? header.process ?? header.app_name ?? header.name ?? "");
   if (!jetsamName.test(candidate.name) && parsedHeader
     && !/^(?:MobileSafari|Safari|WebKit(?:\.[A-Za-z0-9_-]+)*|com\.apple\.WebKit(?:\.[A-Za-z0-9_-]+)*)$/.test(declaredProcess)) continue;
   const processCategory = jetsamName.test(candidate.name) ? "simulator-jetsam" : candidate.name.startsWith("MobileSafari") ? "mobile-safari" : candidate.name.startsWith("Safari") ? "safari" : "webkit";
