@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Source before resolving either renderer checkout.
+# Source before resolving renderer and native client checkouts.
 if [[ -n "${COUCHCOOP_GSW_ROOT+x}" ]]; then
   echo 'COUCHCOOP_GSW_ROOT was renamed. Set COUCHCOOP_SCENEWIRE_ROOT and COUCHCOOP_SCENE_WEB_ROOT instead.' >&2
   exit 1
@@ -11,6 +11,10 @@ couchcoop_scenewire_root() {
 
 couchcoop_scene_web_root() {
   printf '%s\n' "${COUCHCOOP_SCENE_WEB_ROOT:-$1/../godot-scene-web}"
+}
+
+couchcoop_couch_client_root() {
+  printf '%s\n' "${COUCHCOOP_COUCH_CLIENT_ROOT:-$1/../godot-couch-client}"
 }
 
 # A new worktree links its generated wasm output dirs to the main checkout's so readers (vitest, Vite) work

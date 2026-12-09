@@ -1,17 +1,26 @@
 """Dependency-free loopback WebSocket host for the pack's control contract."""
+import argparse
 import asyncio
 import base64
+from contextlib import suppress
 import hashlib
 import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
-EDITOR, PROJECT, OUTPUT = sys.argv[1:]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("editor")
+parser.add_argument("project")
+parser.add_argument("output", type=Path)
+parser.add_argument("--shell", nargs=3, metavar=("PROJECT", "SERVE_PACK", "FINGERPRINT"))
+ARGS = parser.parse_args()
+OUTPUT = ARGS.output
 TOKEN = "abcdef0123456789" * 4
 # The real host emits Convert.ToHexString (upper case); the pack must accept it.
 SEAT = "0123456789ABCDEF" * 2
@@ -51,15 +60,38 @@ def session(epoch, ready=True, access=True, descriptor=False):
     return message
 
 
+async def run_godot(project, args, env, log_path, stop=None):
+    with log_path.open("wb") as log:
+        process = await asyncio.create_subprocess_exec(
+            ARGS.editor, "--headless", "--path", project, *args, env=env,
+            stdout=log, stderr=asyncio.subprocess.STDOUT)
+        exited = asyncio.create_task(process.wait())
+        stopped = asyncio.create_task(stop.wait()) if stop is not None else None
+        waiters = [exited, stopped] if stopped is not None else [exited]
+        try:
+            done, _ = await asyncio.wait(waiters, timeout=20, return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                raise TimeoutError(log_path.read_text())
+            return process.returncode
+        finally:
+            if stopped is not None:
+                stopped.cancel()
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    process.kill()
+            await asyncio.gather(*waiters, return_exceptions=True)
+
+
 class ControlContract(unittest.TestCase):
     def run_scenario(self, scenario, env_overrides=None, args=(), log_name=None):
-        return asyncio.run(self.scenario(scenario, env_overrides or {}, args, log_name or scenario))
+        return asyncio.run(self.scenario(scenario, env_overrides or {}, args, f"offline-{log_name or scenario}"))
 
     async def scenario(self, scenario, env_overrides, args, log_name):
         messages, raw_inputs, writers, tasks = [], [], [], []
         errors = []
         control_writer = None
         presented = asyncio.Event()
+        shell_done = asyncio.Event()
 
         async def handle(reader, writer):
             nonlocal control_writer
@@ -99,6 +131,9 @@ class ControlContract(unittest.TestCase):
                     await send(writer, dict(type="session", requestId="join:1", connectionAttemptId="attempt-1", headlessMirrorPath=route))
                     if scenario == "invalid-route":
                         return
+                    if scenario == "shell":
+                        await reader.read()
+                        return
                     message, _ = await receive(reader)
                     messages.append(message)
                     self.assertEqual(message, dict(type="client-frame-presented", attemptId="attempt-1"))
@@ -112,7 +147,16 @@ class ControlContract(unittest.TestCase):
                 else:
                     self.assertIsNotNone(control_writer)
                     self.assertFalse(control_writer.is_closing())
-                    self.assertEqual(message, dict(type="renderer", rendererProtocol=2, renderer="stream", aspect=1.6))
+                    expected_aspect = 1.6
+                    if scenario == "shell":
+                        # The headless shell uses a synthetic window size.
+                        expected_aspect = message["aspect"]
+                        self.assertGreater(expected_aspect, 0)
+                    self.assertEqual(message, dict(type="renderer", rendererProtocol=2, renderer="stream", aspect=expected_aspect))
+                    if scenario == "shell":
+                        shell_done.set()
+                        await reader.read()
+                        return
                     self.assertFalse(presented.is_set(), "receipt before the simulated first frame")
                     await send(writer, session(41, ready=False, descriptor=True))
                     await presented.wait()
@@ -142,6 +186,7 @@ class ControlContract(unittest.TestCase):
                         pass
             except Exception as error:
                 errors.append(error)
+                shell_done.set()
 
         async def connected(reader, writer):
             task = asyncio.create_task(handle(reader, writer))
@@ -153,25 +198,33 @@ class ControlContract(unittest.TestCase):
                if key not in ["DISPLAY", "WAYLAND_DISPLAY", "COUCH_PACK_DIAGNOSTICS"]
                and not key.startswith("RS_RECEIVER_")}
         env.update(env_overrides)
-        user_data = tempfile.TemporaryDirectory(dir=OUTPUT)
-        env["XDG_DATA_HOME"] = user_data.name
-        process = await asyncio.create_subprocess_exec(EDITOR, "--headless", "--path", PROJECT, "--script",
-                                                       "res://tests/offline.gd", "--",
-                                                       f"--host-origin=http://127.0.0.1:{port}",
-                                                       "--player-name= Offline player ", *args, env=env,
-                                                       stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        project, godot_args, stop = ARGS.project, ["--script", "res://tests/offline.gd"], None
+        if scenario == "shell":
+            project, godot_args, stop = ARGS.shell[0], [], shell_done
+        log_path = OUTPUT / f"{log_name}.log"
         try:
-            log, _ = await asyncio.wait_for(process.communicate(), 20)
-            text = log.decode()
+            with tempfile.TemporaryDirectory(dir=OUTPUT) as directory:
+                env["XDG_DATA_HOME"] = directory
+                status = await run_godot(
+                    project, [*godot_args, "--", f"--host-origin=http://127.0.0.1:{port}",
+                              "--player-name= Offline player ", *args], env, log_path, stop)
+            text = log_path.read_text()
             self.assertNotIn(TOKEN, text, "credential leaked in Godot logs")
-            (Path(OUTPUT) / f"offline-{log_name}.log").write_text(text)
             if errors:
                 raise errors[0]
-            self.assertEqual(process.returncode, 0, text)
             self.assertNotIn("SCRIPT ERROR", text, text)
+            self.assertNotIn("Parse Error:", text, text)
             self.assertNotIn("ERROR:", text, text)
             self.assertIn("[pack] Couch seat initialized", text)
-            if scenario == "flow":
+            if scenario != "shell":
+                self.assertEqual(status, 0, text)
+            if scenario == "shell":
+                self.assertIn("[shell] sha256 verified:", text)
+                self.assertIn("[shell] load_resource_pack succeeded:", text)
+                self.assertIn("[shell] verified pack version=", text)
+                self.assertEqual([m["type"] for m in messages], ["join", "renderer"], text)
+                (OUTPUT / "shell-host.json").write_text(json.dumps(messages, indent=2) + "\n")
+            elif scenario == "flow":
                 self.assertIn("[offline] input-result: ok", text)
                 self.assertIn("[offline] input-result: access-denied", text)
                 if "--receiver-error" not in args:
@@ -182,9 +235,6 @@ class ControlContract(unittest.TestCase):
                 self.assertIn("Join rejected" if scenario == "rejection" else "Invalid seat route", text)
                 self.assertEqual(len(messages), 1)
         finally:
-            if process.returncode is None:
-                process.kill()
-                await process.wait()
             server.close()
             for writer in writers:
                 writer.close()
@@ -192,7 +242,6 @@ class ControlContract(unittest.TestCase):
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             await server.wait_closed()
-            user_data.cleanup()
         if errors:
             raise errors[0]
         return text
@@ -266,6 +315,56 @@ class ControlContract(unittest.TestCase):
 
     def test_rejects_cross_origin_seat_route(self):
         self.run_scenario("invalid-route")
+
+    def test_signed_manifest_metadata(self):
+        root = Path(__file__).resolve().parents[2]
+        package_json = root / "package.json"
+        if not package_json.is_file():
+            package_json = root / "frontend/package.json"
+        version = json.loads(package_json.read_text())["version"]
+        commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=root, text=True).strip()
+        dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=root)
+        pack_version = f"{version}+{commit}" + (".dirty" if dirty else "")
+        out = OUTPUT / "client-pack"
+        envelope = json.loads((out / "manifest.json").read_text())
+        self.assertEqual(set(envelope), {"format", "manifest", "signature", "publicKeyPem"})
+        self.assertEqual(envelope["format"], 2)
+        manifest = json.loads(base64.b64decode(envelope["manifest"], validate=True))
+        self.assertEqual(manifest["format"], 2)
+        self.assertEqual(manifest["game"], "sts2")
+        self.assertEqual(manifest["packId"], "couch-seat")
+        self.assertEqual(manifest["packVersion"], pack_version)
+        self.assertEqual(manifest["entry"], "res://packs/couch-seat/entry.tscn")
+        self.assertEqual(manifest["coreApi"], {"min": 1, "max": 1})
+        self.assertEqual(manifest["settings"], [])
+        self.assertEqual(manifest["publisher"], {"id": "couch-coop", "name": "Couch Co-op"})
+        self.assertIn("render-stream/19", manifest["renderStream"])
+        pack = (out / f'{manifest["sha256"]}.pck').read_bytes()
+        self.assertEqual(len(pack), manifest["size"])
+        self.assertEqual(hashlib.sha256(pack).hexdigest(), manifest["sha256"])
+
+    @unittest.skipUnless(ARGS.shell, "native shell build missing")
+    def test_signed_pack_mounts_in_shell(self):
+        asyncio.run(self.run_shell())
+
+    async def run_shell(self):
+        _, serve_pack, fingerprint = ARGS.shell
+        self.assertRegex(fingerprint, r"^[0-9a-f]{64}$")
+        with (OUTPUT / "shell-serve.log").open("wb") as log:
+            server = await asyncio.create_subprocess_exec(
+                sys.executable, serve_pack, "--directory", str(OUTPUT), "--port", "0",
+                stdout=asyncio.subprocess.PIPE, stderr=log,
+            )
+            try:
+                ready = (await asyncio.wait_for(server.stdout.readline(), 5)).decode().strip()
+                self.assertRegex(ready, r"^pack server: http://127\.0\.0\.1:[1-9][0-9]*$")
+                base = ready.removeprefix("pack server: ")
+                await self.scenario("shell", {}, [f"--pack-base={base}", f"--trust-fingerprint={fingerprint}"], "shell")
+            finally:
+                if server.returncode is None:
+                    with suppress(ProcessLookupError):
+                        server.terminate()
+                await server.wait()
 
 
 if __name__ == "__main__":
