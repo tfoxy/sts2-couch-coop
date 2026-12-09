@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createInputCapture, type InputCapture } from "@/mirror/inputCapture";
 import { createMapNodeTapRouter, type MirrorActionMessage } from "@/mirror/mapNodeTap";
-// M0: the map-point z-stack walk is the RENDERER's (mirrorRenderer.mapNodeAt / its DOM implementation). The router
+// The map-point z-stack walk is the RENDERER's (mirrorRenderer.mapNodeAt / its DOM implementation). The router
 // takes it as a collaborator, so these specs resolve with the same walk the live renderer hands it.
 import { mapPointElementIdAt } from "@/mirror/mirrorRenderer";
 import type { MirrorInputMessage } from "@/mirror/mirrorClient";

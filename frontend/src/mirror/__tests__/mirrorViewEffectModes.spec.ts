@@ -262,7 +262,7 @@ describe("MirrorView effect-mode wiring", () => {
   });
 });
 
-// The probe seam for the gsw effect-runtime counters (Phase-0 of the static-shader regression matrix).
+// The probe seam for the gsw effect-runtime counters.
 // Idiom of `__mirrorAtlasBakeStats`: a window global; but a FUNCTION here, because the runtimes are
 // created/disposed live — each call must read the CURRENT handles, and it must ALWAYS return an object
 // (probe scripts JSON.stringify it), with `null` per family while that runtime doesn't exist.

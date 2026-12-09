@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorNode } from "@/mirror/sceneTree";
 
-// Stage 3 (client side of the omission lockstep): the server's WireNodeDelta OMITS a value-type field iff it
+// The server's WireNodeDelta OMITS a value-type field iff it
 // equals the client's normalizeNode fallback default. This spec pins those defaults so a server-side omission and
 // the client-side refill can never disagree — if someone changes a default here, the corresponding server
 // omission (WireNodeDelta.FromNode) must change in lockstep or the wire misrenders.

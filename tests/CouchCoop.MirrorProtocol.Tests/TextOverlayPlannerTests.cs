@@ -2,7 +2,7 @@ using CouchCoop.MirrorProtocol.SceneModel;
 
 namespace CouchCoop.MirrorProtocol.Tests;
 
-// Unit tests for the Track-B text-overlay planner (pure eligibility + paint-order occlusion math). Covers: the
+// Unit tests for the text-overlay planner (pure eligibility + paint-order occlusion math). Covers: the
 // per-reason eligibility rejects, the paint-key model (a label is never blocked by its own descendants; a later
 // sibling blocks; the ancestor/descendant text tiebreak + key-ordered output), the occlusion gate (overlap /
 // non-overlap, unknown-bounds suffix bail, z-order-agnostic block, the reverse-pass "a demoted later label blocks an
@@ -52,7 +52,7 @@ internal static class TextOverlayPlannerTests
         DemotionConservativeSupersetOfReplan();
         DemotionConservativeSupersetWithTightBlocker();
 
-        // measured text extents (Track E)
+        // Measured text extents
         MeasuredBoxOverridesSlack();
         MissingMeasurementFallsBack();
         MeasuredBlockerSymmetric();
@@ -477,7 +477,7 @@ internal static class TextOverlayPlannerTests
         Check.That(demote.Contains("lbl"), "CollectDemotions demotes a superset of what a full re-Plan rejects");
     }
 
-    // ---- measured text extents (Track E) ------------------------------------------------------------------------
+    // ---- Measured text extents ------------------------------------------------------------------------
 
     private static void MeasuredBoxOverridesSlack()
     {
@@ -1103,8 +1103,7 @@ internal static class TextOverlayPlannerTests
         Check.That(!Contains(h2.PlanNow(factor: 1.5, options: Options()), "out"), "a label past the widened clip edge still rejects Clip");
     }
 
-    // A shader/material ANCESTOR no longer rejects under options (a canvas material never cascades to children) — the
-    // (a2) deck-count / TypePlaque fix.
+    // An ancestor shader does not reject deck counts or type plaques because canvas materials do not cascade.
     private static void CurrentAncestorShaderPromotes()
     {
         var h = new Harness();
@@ -1140,8 +1139,8 @@ internal static class TextOverlayPlannerTests
         Check.That(!Contains(plan, "lbl"), "the label's own shader still rejects under options");
     }
 
-    // A MEASURED candidate tolerates an AABB graze no deeper than GrazeTolerancePx (side-bearing/rounding — the
-    // (a1)/(e1) floor-number / hover-tip-title-vs-keyword-icon fix)…
+    // A measured candidate tolerates a graze no deeper than GrazeTolerancePx to account for side bearings
+    // and rounding, as with floor numbers or hover-tip titles next to keyword icons.
     private static void CurrentMeasuredGrazeToleratesShallowOverlap()
     {
         var h = new Harness();
@@ -1266,7 +1265,7 @@ internal static class TextOverlayPlannerTests
     // LIVE-captured geometry (design space, Half render, measurements ON) from the initial Neow ancient event:
     //   * last option "Silken Tress"  id=848088286006  measured candidate box [552,957 1382,1027]
     //   * name banner "NEOW"          id=841243181607  a full-SCREEN-box (1920x1080) single-line Left-aligned
-    //       MegaRichTextLabel. Its Track-E glyph measurement keeps the FULL box width → design box [40,951 1976,1050],
+    //       MegaRichTextLabel. Its glyph measurement keeps the FULL box width → design box [40,951 1976,1050],
     //       which spans the whole screen even though the drawn "NEOW" glyphs sit only in the bottom-LEFT corner
     //       (~[40,951 244,1050]). The banner is itself occluded (by an "Outline" decoration) → NOT promoted → it
     //       becomes an in-stage TEXT BLOCKER whose full-width box overlaps the last option and rejects it Occluded.
@@ -1377,8 +1376,8 @@ internal static class TextOverlayPlannerTests
         // to Plan/CollectDemotions as spreadWidthOf so the options clip-contains test can widen a stretched clip ancestor.
         public readonly Dictionary<string, double> SpreadWidth = new(System.StringComparer.Ordinal);
 
-        // Track E: client-supplied measured glyph AABBs (design space). Empty → Plan/CollectDemotions get null (the
-        // pre-Track-E rect+slack path), so every existing test is byte-identical.
+        // Client-supplied glyph AABBs in design space. With no measurements, Plan and CollectDemotions
+        // receive null and use the rect+slack fallback.
         public readonly Dictionary<string, DesignAabb> Measured = new(System.StringComparer.Ordinal);
 
 
@@ -1485,7 +1484,7 @@ internal static class TextOverlayPlannerTests
         // 0 when no override is set (byte-identical to the un-widened LocalRect.Width path).
         private double WidthOf(string id) => SpreadWidth.TryGetValue(id, out var w) ? w : 0;
 
-        // Null when no measurement is set (the pre-Track-E path), so the fallback tests exercise rect+slack exactly.
+        // Null when no measurement is set, so the fallback tests exercise rect+slack.
         private IReadOnlyDictionary<string, DesignAabb>? MeasuredArg => Measured.Count == 0 ? null : Measured;
 
         private static readonly HashSet<string> Empty = new(System.StringComparer.Ordinal);

@@ -38,11 +38,9 @@ vi.mock("@/inputModality", () => ({
   }
 }));
 
-// INP2 — the render-stream input channel. These specs pin the two things the increment owns: the mapping (every
-// pointer event goes through INP1's `clientToGame`, so a raised card's tap reaches its game centre, and a letterbox
-// bar maps to nothing) and the send path (the SAME coordinate-only MirrorInputMessage the old mirror's inputCapture
-// emits). The INP1 pointer-mapping maths itself is covered by GSW's own tests; here the stub client supplies the
-// mapped answer, which is exactly the seam the channel must not skip.
+// Every pointer event goes through `clientToGame`, so a tap reaches a raised card's game centre and a tap on
+// a letterbox bar maps to nothing. The channel sends the same coordinate-only MirrorInputMessage as the old
+// mirror's inputCapture. The stub supplies the mapped point to verify that the channel uses it.
 
 let stage: HTMLElement;
 let sent: MirrorInputMessage[];
@@ -778,7 +776,7 @@ describe("createStreamInput — mapping + send path", () => {
 });
 
 describe("createStreamInput — mapping cannot be skipped", () => {
-  it("sends the OVERRIDE-inverted game point for a tap on a raised item (the INP1 inverse)", () => {
+  it("sends the OVERRIDE-inverted game point for a tap on a raised item", () => {
     // A raised card: the drawn centre is (960, 540), but the game has it 119px lower — clientToGame inverts the
     // hit item's override. The channel must send the INVERTED point; sending the raw client point is the sabotage.
     makeInput({ map: (x, y) => ({ x, y: y + 119, item: 7 }), tapToFocus: () => false });
@@ -1314,7 +1312,7 @@ describe("createStreamInput — moves are mapped once per frame", () => {
         return { x, y, item: null };
       }
     });
-    // C4a: GSW maps at its own flush now (M1), and the capture's very FIRST frame also maps its first sample once
+    // GSW maps at its own flush. The capture's FIRST frame also maps its first sample once
     // (the first `relative` needs a base: docs/input.md "When `map` is called"). Every later frame maps one point.
     stage.dispatchEvent(pointerEvent("pointermove", { clientX: 0, clientY: 10 }));
     flushFrames();
@@ -1363,7 +1361,7 @@ describe("createStreamInput — moves are mapped once per frame", () => {
     expect(items).toEqual([7, 8]);
   });
 
-  it("a touch drag's lift hook runs once per frame with the frame's newest point (M1's per-record drag-move)", () => {
+  it("a touch drag's lift hook runs once per frame with the frame's newest point", () => {
     const held = heldController((item) => item === 7);
     makeInput({ map: (x, y) => ({ x, y, item: 7 }), heldCard: held.controller });
     stage.dispatchEvent(touch("pointerdown", { clientX: 640, clientY: 900 }));
@@ -1516,9 +1514,9 @@ describe("createStreamInput — held-card lift follows raiseHeldCard live", () =
   });
 });
 
-// C2 — the channel runs on godot-scene-web's pointer capture (mode "mouse"). These pin what that adds to the
-// pre-C2 contract above: chords as edges, buttons and wheel axes couch has no token for, the browser's own menu
-// events, the capture's release-on-blur, and couch never sending GSW's default long-press right click.
+// The channel runs on godot-scene-web's pointer capture (mode "mouse"). These cases cover chords as edges,
+// buttons and wheel axes couch has no token for, the browser's own menu events, the capture's release-on-blur,
+// and couch never sending GSW's default long-press right click.
 describe("createStreamInput — on the GSW pointer capture", () => {
   const mouse = (type: string, x: number, y: number, button: number, buttons: number) => {
     const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button, buttons });
@@ -1618,7 +1616,7 @@ describe("createStreamInput — on the GSW pointer capture", () => {
   });
 });
 
-describe("createStreamInput — pointer targets (C3)", () => {
+describe("createStreamInput — pointer targets", () => {
   const SCENE = "res://scenes/event.tscn";
   /** Option buttons 100 px wide side by side at x 0..99 (item 1), 100..199 (item 2); nothing past 200. */
   const resolveTarget: NonNullable<StreamInputReader["resolveTarget"]> = (clientX, clientY) => {

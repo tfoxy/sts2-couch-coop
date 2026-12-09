@@ -210,7 +210,7 @@ describe("the map-quill local pin", () => {
     expect(pinnedLocals.size()).toBe(0);
   });
 
-  it("is absent by default — the offline gate and every pre-R8 spec build the streamed matrix", () => {
+  it("is absent by default and leaves the streamed matrix unchanged", () => {
     const after = buildWith([MAP(), stroke("s", [3, 0, 0, 3, 7, 8])]);
     expect(firstPoints(after.list)).toEqual([[7, 8]]);
   });

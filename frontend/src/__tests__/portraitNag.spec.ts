@@ -10,7 +10,7 @@ import {
   type MediaQuerySeam
 } from "@/composables/usePortraitNag";
 
-// WS3 — inferring "your phone is rotation-locked" from time spent portrait, because no API reports it.
+// Inferring "your phone is rotation-locked" from time spent portrait, because no API reports it.
 
 const ANDROID_UA =
   "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
@@ -46,7 +46,7 @@ describe("portraitNagState", () => {
     expect(portraitNagState(base({ elapsedMs: AFTER_HINT }))).toEqual({ visible: true, showHint: true });
   });
 
-  it("never fires outside the game view, in landscape, once dismissed, or when WS2 locked the orientation", () => {
+  it("never fires outside the game view, in landscape, once dismissed, or when the orientation is locked", () => {
     expect(portraitNagState(base({ active: false })).visible).toBe(false);
     expect(portraitNagState(base({ portrait: false })).visible).toBe(false);
     expect(portraitNagState(base({ dismissed: true })).visible).toBe(false);
@@ -136,7 +136,7 @@ describe("PortraitNagOverlay", () => {
     wrapper.unmount();
   });
 
-  it("never appears when WS2's landscape lock was granted", async () => {
+  it("never appears when the landscape lock was granted", async () => {
     const { wrapper } = mountNag({ suppressed: true });
     vi.advanceTimersByTime(AFTER_HINT);
     await wrapper.vm.$nextTick();

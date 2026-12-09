@@ -352,7 +352,7 @@ describe("MirrorApp — Host performance seeding", () => {
   });
 
   // A host that reports nothing at all (pre-field, or no Godot on its probing path) must not be read as
-  // "everything off" — the client keeps its own defaults, which is exactly how it behaved before this round.
+  // "everything off" — the client keeps its own defaults, matching its behavior before the host reported freeze state.
   it("keeps the client defaults when the host reports no freeze state", async () => {
     app = mount(MirrorApp);
     await settle();

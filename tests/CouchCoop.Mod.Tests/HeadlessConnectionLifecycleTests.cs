@@ -54,8 +54,8 @@ internal static class HeadlessConnectionLifecycleTests
     /// <remarks>
     /// The shape seen live: the join completes, the browser is redirected, and the device
     /// cannot open the seat's port. The host's loopback probe of that seat SUCCEEDS, so nothing host-side is
-    /// wrong and the only cause left is the network path — which before this round reached the phone and never
-    /// the panel, where the row instead read <c>browser-transport-lost</c>. The settling delay is driven off an
+    /// wrong and the only cause left is the network path. The phone previously reported that cause while
+    /// the panel showed <c>browser-transport-lost</c>. The settling delay is driven off an
     /// injected clock; twenty seconds of wall time in a unit suite is not a test.
     /// </remarks>
     private static async Task AnUnreachedSeatNamesItsCauseOnTheHostRow()

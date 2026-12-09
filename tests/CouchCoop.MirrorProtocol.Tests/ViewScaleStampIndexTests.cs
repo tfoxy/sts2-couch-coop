@@ -16,7 +16,7 @@ namespace CouchCoop.MirrorProtocol.Tests;
 //   * the design→parent conversion goes through the WIRE parent global, so a NESTED stamp is unaffected by its
 //     stamped ancestor and a StaticBake clone (whose Godot parent chain is a throwaway viewport tree) folds the same
 //     numbers as the live view (ParentFrameUsesWireParent / NestedStampIgnoresAncestorStamp);
-//   * the two REAL rejects survive: the P4 parked-off-stage guard (unless a tween endpoint lands on-screen) and the
+//   * the two REAL rejects survive: the parked-off-stage guard (unless a tween endpoint lands on-screen) and the
 //     clip-ancestor containment rule.
 internal static class ViewScaleStampIndexTests
 {
@@ -161,7 +161,7 @@ internal static class ViewScaleStampIndexTests
         Check.Close(row.PivotY, row.Design.PivotY - 300, "[stamp-index] nested pivot Y uses the WIRE parent origin");
     }
 
-    // P4 closed-shop phantom guard: a group PARKED entirely off-stage (Visible, but at y≈−1000) must NOT be stamped —
+    // A closed-shop group PARKED entirely off-stage (Visible, but at y≈−1000) must NOT be stamped —
     // the on-screen clamp would otherwise drag the whole rug + empty slots back into view.
     private static void ParkedOffStageGroupIsRejected()
     {
@@ -191,9 +191,9 @@ internal static class ViewScaleStampIndexTests
             "[stamp-index] a CLOSE slide (endpoint also off-stage) still never stamps");
     }
 
-    // WS6 — the SHOP CLOSE defect. The producer suppresses per-frame transforms for a tween's window, so during the
-    // close slide the STREAMED box still holds the OPEN (on-stage) position while the consumer already folds the
-    // CLOSED (off-stage) endpoint as the node's transform. Measuring the streamed box then computed a stamp for the
+    // During the shop close tween, the producer suppresses per-frame transforms. The streamed box still holds
+    // the open (on-stage) position while the consumer already folds the closed (off-stage) endpoint as the node's
+    // transform. Measuring the streamed box then computed a stamp for the
     // open position and composed it onto the closed transform — dragging the panel's bottom edge back into view at
     // the top of the screen. The endpoint is now the EFFECTIVE box whenever a tween owns the group, so the shared
     // off-stage guard rejects the close slide, and a group tweening BETWEEN two on-stage positions is measured at the
@@ -271,12 +271,12 @@ internal static class ViewScaleStampIndexTests
             Node("opt2", "options", "NEventOptionButton", name: "Option2", rect: (0, 0, 960, 120), origin: (20, 150), texture: "res://opt.png"));
     }
 
-    // The CLOSED shop: SlotsContainer is Visible but parked at y ≈ −1000 (the P4 phantom shape).
+    // The CLOSED shop: SlotsContainer is Visible but parked at y ≈ −1000.
     private static (MirrorState, GlobalTransformIndex, SpreadIndex) ParkedShop() => Scene(
         Node("shop", null, "NMerchantInventory", file: MerchantInventory, name: "MerchantInventory", rect: (0, 0, W, H)),
         Node("slots", "shop", "Control", name: "SlotsContainer", rect: (0, 0, 1000, 400), origin: (400, -1400)));
 
-    // The OPEN shop: the same SlotsContainer settled on-stage (WS6 — the close slide starts from HERE).
+    // The close slide starts with the same SlotsContainer settled on-stage.
     private static (MirrorState, GlobalTransformIndex, SpreadIndex) OpenShop() => Scene(
         Node("shop", null, "NMerchantInventory", file: MerchantInventory, name: "MerchantInventory", rect: (0, 0, W, H)),
         Node("slots", "shop", "Control", name: "SlotsContainer", rect: (0, 0, 1000, 400), origin: (400, 300)));

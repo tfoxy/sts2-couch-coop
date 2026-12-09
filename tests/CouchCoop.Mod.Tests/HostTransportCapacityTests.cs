@@ -134,7 +134,7 @@ internal static class HostTransportCapacityTests
     }
 
     // Harmony maps a patch's parameters to the original's BY NAME, and throws at patch time when a name does not
-    // match — which would take the whole host transport down to stock. The value this round is about arrives
+    // match — which would take the whole host transport down to stock. The capacity value arrives
     // through exactly those names, so a game-side rename should fail here rather than in a player's session.
     private static void TheArgumentsWeConsumeStillCarryTheNamesHarmonyMatchesOn()
     {

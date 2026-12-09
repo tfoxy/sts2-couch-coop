@@ -3,7 +3,7 @@ using CouchCoop.MirrorProtocol.SceneModel;
 
 namespace CouchCoop.MirrorProtocol.Tests;
 
-// Unit tests for the Track-D/P static-bake planner (pure z-aware eligibility + prefix + carrier math). Covers: the
+// Unit tests for the static-bake planner (pure z-aware eligibility + prefix + carrier math). Covers: the
 // bottom-most eligible prefix of the EFFECTIVE-Z paint order, effZ composition through a chain, stable pre-order
 // tie-break, the per-node cut points (hard effect / static-shader gate / material-ref eligibility / dynamically-
 // excluded / cross-z show-behind / unknown-bounds / blend), the carrier gate (ancestor instability / dynamic / clip),
@@ -44,7 +44,7 @@ internal static class StaticBakePlannerTests
         KeyframeKeepsStabilityForIdenticalNodes();
         KeyframeResetsStabilityForChangedNodes();
 
-        // Track-P3 multi-region (bake static segments around same-bucket interleaved particles).
+        // Bake static segments around same-bucket interleaved particles.
         MultiRegionBakesSegmentsAroundParticles();
         MultiRegionPreservesPaintOrder();
         MultiRegionV2EquivalenceWhenNoParticleBoundary();
@@ -57,7 +57,7 @@ internal static class StaticBakePlannerTests
         SubMulInUpperSegmentStaysLive();
         SubMulStayBottomOnlyWhenAddBakes();
 
-        // Track-P3c band-scoped stability relax + per-region scoped invalidation.
+        // Relax the stability window by band and scope invalidation to each region.
         BandBucketUsesRelaxedStabilityWindow();
         RegionsTouchedByScopesToTheTouchedRegion();
         PositionStableZSurvivesUpperSlotRemoval();
@@ -737,7 +737,7 @@ internal static class StaticBakePlannerTests
             "the changed node re-stamped → the prefix ends at bg0 → not bakeable until re-settled");
     }
 
-    // ---- Track-P3 multi-region ----------------------------------------------------------------------------------
+    // ---- Multi-region baking ----------------------------------------------------------------------------------
 
     // A single z-bucket band with static runs separated by PARTICLES bakes each run into its own region, leaving the
     // particles LIVE (in the re-leveling set) so they composite between the region quads.
@@ -1112,7 +1112,7 @@ internal static class StaticBakePlannerTests
         Check.That(subLive, "the Sub painter is re-leveled live");
     }
 
-    // ---- Track-P3c band relax + scoped invalidation -----------------------------------------------------------------
+    // ---- Band stability and scoped invalidation -----------------------------------------------------------------
 
     // A background-bucket node (effZ == the bottom bucket) settles under the RELAXED window (~half); a gameplay-bucket
     // node touched at the same instant is still strict-unstable at the same frame count.

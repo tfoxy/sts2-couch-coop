@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorState } from "@/mirror/sceneTree";
 
-// Stage 4 (client side): applySceneDelta reconstructs orderedIds from a compact order patch. It rebuilds the
+// applySceneDelta reconstructs orderedIds from a compact order patch. It rebuilds the
 // structure from the PREVIOUS orderedIds + node map (the exact rebuildStructure rules), applies the dirty
 // parents/roots, and pre-order flattens. This spec pins the deterministic shapes AND fuzzes patch-apply against a
 // directly-built order over random tree mutations (the same diff the server computes).
@@ -45,7 +45,7 @@ function patchDelta(
   );
 }
 
-describe("order patch apply (Stage 4)", () => {
+describe("order patch apply", () => {
   it("reorders a parent's children", () => {
     const state = createMirrorState();
     full(state, ["R", "a", "b", "c"], { R: null, a: "R", b: "R", c: "R" });

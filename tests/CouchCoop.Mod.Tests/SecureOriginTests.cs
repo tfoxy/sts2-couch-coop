@@ -2,10 +2,8 @@ using System.Net;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Server;
 
-// WS6 (redesigned): the secure/installable origin, now a PER-ADAPTER row of the single select rather
-// than a checkbox. Everything here is pure — no sockets, no certificates, no Godot — because "what does
-// the phone scan when a secure row is picked, and may the player pick it at all" is the decision this
-// feature actually turns on, and it must be falsifiable without a game or a network.
+// The secure, installable origin is a per-adapter row in the picker. These tests check when the player
+// can pick a secure row and what the phone scans, without sockets, certificates, or Godot.
 //
 // The invariant under test throughout is that a secure row can NEVER quietly stand in for a working
 // plain row: every path that cannot produce a genuine https URL must answer "listed but disabled, and

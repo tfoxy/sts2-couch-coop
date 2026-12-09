@@ -1,6 +1,6 @@
 // THE SHARED POSE READ — the five legs both stage backends now take, pinned once.
 //
-// `raise/holderLocalY` is the number the whole focus ramp is a function of, and until this round it existed twice
+// `raise/holderLocalY` is the number the whole focus ramp is a function of, and it used to exist twice
 // (once in `mirrorRenderer`, once in `canvas/handRaise`) with a comment on each saying it was leg-for-leg with the
 // other. Two copies of a pose read, in the two backends that must draw the same hand, is the shape of the
 // hand-landing report. The legs are shared now, and each backend still decides WHICH endpoint counts as live.

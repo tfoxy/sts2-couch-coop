@@ -5,12 +5,12 @@
 // it, this file pins the algebra with no renderer, no DOM and no browser anywhere near it: plain nodes in, plain
 // numbers out.
 //
-// S1  the PRE-FILTER SHADOWING TRAP — the four scene roots deliberately absent from VIEW_SCALE_ROOT_FILES
-// S2  the leaf-detected resolves + the card-reward ancestry flag
-// S3  disabled readability scaling and an invisible node resolve to nothing
-// S4  the measure step: nominal card box, the P4 off-stage reject, noClamp
-// S5  the stamp matrix IS the forward map `viewScaleInverse` inverts
-// S6  the input registry's truth table: the four neighbour rules, the unknown-index KEEP, the group paint floor's
+//   * the PRE-FILTER SHADOWING TRAP — the four scene roots deliberately absent from VIEW_SCALE_ROOT_FILES
+//   * the leaf-detected resolves + the card-reward ancestry flag
+//   * disabled readability scaling and an invisible node resolve to nothing
+//   * the measure step: nominal card box, the off-stage reject, noClamp
+//   * the stamp matrix IS the forward map `viewScaleInverse` inverts
+//   * the input registry's truth table: the four neighbour rules, the unknown-index KEEP, the group paint floor's
 //     contiguity fallback and the item Z-rule lever
 
 import { describe, expect, it } from "vitest";
@@ -143,7 +143,7 @@ function env(scenes: Record<string, { file: string; relPath: string }>, over: Pa
   };
 }
 
-describe("S1 — the pre-filter shadowing trap (VIEW_SCALE_ROOT_FILES absences are deliberate)", () => {
+describe("the pre-filter shadowing trap (VIEW_SCALE_ROOT_FILES absences are deliberate)", () => {
   // The registration branch is an if/else CHAIN: a node that passes the cheap pre-filter takes the TABLE branch
   // even when the table then answers neutral. So a scene root whose rule really fires on a CHILD (or on a node-type
   // leaf) must NOT be in the root-file set, or its root would shadow the branch that actually stamps it.
@@ -248,7 +248,7 @@ describe("S1 — the pre-filter shadowing trap (VIEW_SCALE_ROOT_FILES absences a
   });
 });
 
-describe("S2 — the leaf-detected resolves and the card-reward ancestry flag", () => {
+describe("the leaf-detected resolves and the card-reward ancestry flag", () => {
   it("the card-reward screen ROOT is the 1.10 whole-screen GROUP, unclamped", () => {
     expect(resolveViewScaleForNode("s", mkNode("s"), CARD_REWARD_SCREEN_LEAF, false, env({}))).toMatchObject({
       scale: VIEW_SCALE_CARD_REWARD_GROUP,
@@ -288,7 +288,7 @@ describe("S2 — the leaf-detected resolves and the card-reward ancestry flag", 
   });
 });
 
-describe("S3 — the enablement and visibility gate", () => {
+describe("the enablement and visibility gate", () => {
   it("disabled readability scaling makes every node neutral", () => {
     const e = env({ slots: { file: MERCHANT_INVENTORY, relPath: "SlotsContainer" } }, { enabled: () => false });
     expect(resolveViewScaleForNode("slots", mkNode("slots", { name: "SlotsContainer" }), "Control", false, e)).toBeNull();
@@ -311,7 +311,7 @@ describe("S3 — the enablement and visibility gate", () => {
   });
 });
 
-describe("S4 — the measure step", () => {
+describe("the measure step", () => {
   const groupEntry = { scale: 1.1, isGroup: true, pivot: "center" as const, translateX: 0, translateY: 0, noClamp: true };
   const itemEntry = { scale: 1.25, isGroup: false, pivot: "center" as const, translateX: 0, translateY: 0, noClamp: false };
 
@@ -341,7 +341,7 @@ describe("S4 — the measure step", () => {
     expect(VIEW_SCALE_NOMINAL_CARD_H).toBe(338);
   });
 
-  it("the P4 off-stage reject: a box wholly off the design rect gets NO stamp", () => {
+  it("a box wholly off the design rect gets NO stamp", () => {
     // The closed shop parks its SlotsContainer at local y ≈ −1000 while still Visible. Without the reject the
     // stamp's own on-screen clamp would drag the parked panel back into view.
     const parked: TipAabb = { x: 100, y: -1200, w: 1747, h: 978 };
@@ -376,7 +376,7 @@ describe("S4 — the measure step", () => {
   });
 });
 
-describe("S5 — the stamp matrix IS the forward map the inverse inverts", () => {
+describe("the stamp matrix IS the forward map the inverse inverts", () => {
   const res = { pivotX: 700, pivotY: 400, offsetX: 12, offsetY: -5 };
   const k = 1.2;
 
@@ -420,7 +420,7 @@ describe("S5 — the stamp matrix IS the forward map the inverse inverts", () =>
   });
 });
 
-describe("S6 — the input registry truth table", () => {
+describe("the input registry truth table", () => {
   // A flat two-level tree: `root` → {`group`, `nb`, `under`, `backdrop`, `band`}, plus `group` → `inner`.
   const TREE: Record<string, string | null> = {
     root: null,

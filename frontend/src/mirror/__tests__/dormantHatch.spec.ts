@@ -647,7 +647,7 @@ describe("the strand guard against a PARTIALLY hatched subtree", () => {
 //   2. the drain loop's OWN re-arm (`scheduleHatchDrain(HATCH_STEP_MS)`, a 0ms continuation fired from inside the
 //      timer callback) must never be swallowed by that same coalescing — a hatch big enough to need many slices
 //      still has to drain to completion via the REAL timer chain, not stall after one.
-describe("the re-arm coalesce (WS-6)", () => {
+describe("the re-arm coalesce", () => {
   it("leaves the hatch timer alone across N successive reconciles while one is already pending", () => {
     vi.useFakeTimers();
     const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");

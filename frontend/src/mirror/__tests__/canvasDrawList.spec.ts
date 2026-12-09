@@ -875,7 +875,7 @@ describe("clip scopes", () => {
     expect(rich.count).toBe(0); // no clip, and the text itself is an overlay
   });
 
-  it("applies the R20 one-axis outset from the clip-axis table's scene identity", () => {
+  it("applies the one-axis outset from the clip-axis table's scene identity", () => {
     const { list } = build([
       mkNode("EventRoot", null, {
         nodeType: "Godot.Control",

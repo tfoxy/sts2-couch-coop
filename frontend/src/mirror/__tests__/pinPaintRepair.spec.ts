@@ -188,7 +188,7 @@ function transformOfEl(stage: HTMLElement, id: string): string {
   return el?.style.transform ?? "";
 }
 
-describe("R20 item 5 — a transform pin must not swallow the fade riding with it", () => {
+describe("a transform pin must not swallow the fade riding with it", () => {
   let clock = 0;
   let rafCbs: FrameRequestCallback[] = [];
   let stage: HTMLElement;

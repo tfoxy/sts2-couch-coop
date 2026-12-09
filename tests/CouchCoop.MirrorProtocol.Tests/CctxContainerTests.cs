@@ -3,8 +3,8 @@ using CouchCoop.MirrorProtocol.Assets;
 
 namespace CouchCoop.MirrorProtocol.Tests;
 
-// Track F2a: the CCTX host-precompressed-texture container header parse (pure C#, Godot-free). Mirrors the byte
-// layout the transcoder GDScript writes and the phone client reads before Image.CreateFromData.
+// The Godot-free CCTX header parser mirrors the byte layout the transcoder GDScript writes and the phone
+// client reads before Image.CreateFromData.
 internal static class CctxContainerTests
 {
     public static void Run()

@@ -193,8 +193,8 @@ function mount(nodes: Raw[]): { stage: HTMLElement; renderer: MirrorRenderer; st
   return { stage, renderer, state };
 }
 
-// The state every reclaim case starts from: the whole map was BUILT (it was open), then the screen closed. Per
-// Phase 1 the DOM survives that hide — it is the following full walk that hands it back.
+// The state every reclaim case starts from: the whole map was BUILT (it was open), then the screen closed. The DOM
+// survives that hide and is reclaimed by the following full walk.
 function builtThenHidden(): {
   stage: HTMLElement;
   renderer: MirrorRenderer;

@@ -622,8 +622,8 @@ describe("prefetch decoded-byte accounting", () => {
     expect(s.decodedBytes).toBe(4096 * 4096 * 4 + 1024 * 512 * 4);
   });
 
-  // `?atlasPrefetch=off` is the lever the device leg uses to ask this question (Leg S3), so the zero has to be a
-  // real measured zero rather than an absent field.
+  // `?atlasPrefetch=off` is used to measure the browser with prefetch disabled. The report must include
+  // a measured zero.
   it("reports zero bytes when the chain is switched off", () => {
     __setAtlasPrefetchParamForTest("off");
     prefetchMirrorImages();

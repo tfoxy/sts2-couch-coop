@@ -151,7 +151,7 @@ describe("parseGeoclipManifest (geoclip/1)", () => {
   });
 
   // …and the tolerance the check must not break. The parser defaults an ABSENT count to the array's own length, so
-  // every pre-Phase-4 artifact in the wild that never stated one keeps loading; a stringified count is a shape
+  // older manifests without a count keep loading; a stringified count is a shape
   // change rather than a value (`parseManifestPlacement`'s rule) and is likewise not treated as a declaration.
   it("still loads a manifest that declares NO frame count, and one whose count is not a number", () => {
     const absent = manifest();
@@ -468,7 +468,7 @@ describe("meta.placement", () => {
     expect(clip.placement).toEqual(PLACEMENT);
   });
 
-  it("is null when the manifest carries none (every pre-Phase-4 bake)", () => {
+  it("is null when the manifest omits placement", () => {
     expect(parseGeoclipManifest(manifest(), fileUrl).placement).toBeNull();
   });
 

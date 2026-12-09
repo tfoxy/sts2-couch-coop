@@ -265,7 +265,7 @@ describe("live-alpha backstop covers", () => {
     for (const on of [true, false]) {
       mirrorSettings.backstopOcclusion = on;
       mirrorWalkStats.reset();
-      // 0.851 composed (an UNMODULATED backstop): already a cover before this round, under any name.
+      // 0.851 composed (an UNMODULATED backstop): qualifies as a cover under any name.
       const h = mount(liveScene("SelectModeBackstop", "Hand", 0.851, 1));
       expect(mirrorWalkStats.occlusionTier, `generic cover, setting ${on}`).toBe(2);
       expect(mirrorWalkStats.occlusionBackstopCovers, `generic cover, setting ${on}`).toBe(0);

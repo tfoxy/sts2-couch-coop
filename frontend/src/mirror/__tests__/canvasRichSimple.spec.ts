@@ -90,7 +90,7 @@ describe("parseSimpleRich — what it accepts", () => {
     expect(r.ok && r.value.align).toBe("right");
   });
 
-  it("is the U1 label: alignment plus a colour run", () => {
+  it("draws a label with alignment and a colour run", () => {
     // The DescriptionLabel photographed escaping over the TopBar — the exact string, from the wire.
     const r = parse("[center]Gain 5 [gold]Block[/gold].[/center]");
     expect(r.ok).toBe(true);

@@ -83,7 +83,7 @@ function slideHint(endLocalY: number): Record<string, unknown> {
   return { targetId: "SlotsContainer", property: "position", durationMs: 300, trans: "Expo", ease: "Out", endTransform: [1, 0, 0, 1, 118, endLocalY] };
 }
 
-describe("WS-SHOP view-scale endpoint tween-stamp (web twin)", () => {
+describe("shop view-scale endpoint tween-stamp (web twin)", () => {
   let clock = 0;
 
   beforeEach(() => {
@@ -99,7 +99,7 @@ describe("WS-SHOP view-scale endpoint tween-stamp (web twin)", () => {
     vi.restoreAllMocks();
   });
 
-  it("a parked closed shop (no tween) stays un-scaled — the P4 phantom fix holds", () => {
+  it("a parked closed shop (no tween) stays un-scaled", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     fullLocal(state, [shopRoot(), slotsContainer(-1000)], ["shop", "SlotsContainer"]);
@@ -202,7 +202,7 @@ describe("the canvas arm measures the APPLIED pose (no endpoint substitution nee
     }).viewScaleStamps;
   }
 
-  it("a parked closed shop is not stamped — the P4 phantom fix holds here too", () => {
+  it("a parked closed shop is not stamped", () => {
     expect(canvasStamps(-1000).size).toBe(0);
   });
 

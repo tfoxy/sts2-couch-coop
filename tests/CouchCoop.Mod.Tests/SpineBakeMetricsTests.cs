@@ -157,7 +157,7 @@ internal static class SpineBakeMetricsTests
 
     private static void StillModeIsStillTheDefault()
     {
-        // Guard for "instrument only": this round measured the bake but must not have changed which bake runs.
+        // Measuring a bake must preserve the default bake policy.
         Assert(CouchCoopSpineClipProvider.SpineClipSizePolicy == "codec=webp&fps=15&q=85", "the shipped clip size policy is unchanged");
     }
 

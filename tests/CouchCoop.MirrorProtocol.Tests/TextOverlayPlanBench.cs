@@ -92,8 +92,8 @@ internal static class TextOverlayPlanBench
             $"[textovl-plan-bench] nodes={state.Nodes.Count} evaluated={planner.LastEvaluated} promoted={promoted} " +
             $"plan_ms p50={P(0.50):0.000} p95={P(0.95):0.000} p99={P(0.99):0.000} (iters={iters})");
 
-        // Track-Z: the same timing with the z-aware paint order ON (the production default) — the effZ lookups ride the
-        // paint-key path, so this bounds the z-relaxation's added walk cost on a real scene.
+        // Repeat the timing with the production z-aware paint order. The effZ lookups run along the paint-key
+        // path, so this bounds the added walk cost on a real scene.
         int promotedZ = 0;
         for (int i = 0; i < 50; i++)
         {

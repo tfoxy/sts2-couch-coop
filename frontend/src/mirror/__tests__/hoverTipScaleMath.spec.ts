@@ -202,7 +202,7 @@ describe("computeHoverTipScale — widened stage", () => {
   });
 });
 
-describe("boxFullyOutsideDesign — WS-shopfix P4 shop-phantom off-screen reject", () => {
+describe("boxFullyOutsideDesign — off-screen shop rejection", () => {
   // Twin of native DesignAabb.FullyOutside(width, height, margin=0), pinned to the exact shop-phantom scenario: the
   // closed shop's SlotsContainer is Visible==true but parked at local y≈−1000 — entirely above the viewport.
   it("rejects a box parked entirely above the viewport (y≈-1000)", () => {

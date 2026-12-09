@@ -5,13 +5,13 @@
 // nodeStyles' clip branch). What is pinned HERE is the thing none of those can see — that flipping the switch on
 // a LIVE renderer leaves nothing behind:
 //
-//   U1  OFF un-draws what was already stamped. Both scale passes write `el.style.transform` outside the style
+//   * OFF un-draws what was already stamped. Both scale passes write `el.style.transform` outside the style
 //       cache, and `applyStyleMap` only writes a property whose cached value CHANGED — so a walk cannot clean a
 //       stamped element and the flip has to restore the base itself. This is the regression that would otherwise
 //       ship as "turning it off does nothing until the tooltip moves".
-//   U2  OFF empties the view-scale INPUT registry, so the pointer stops being remapped off an enlarged item's halo.
-//   U3  ON again re-registers and re-stamps (the items are resolved inside the walk, so this needs a reconcile).
-//   U4  the TEXT half is the generated stylesheet, disabled and re-enabled in place.
+//   * OFF empties the view-scale INPUT registry, so the pointer stops being remapped off an enlarged item's halo.
+//   * ON again re-registers and re-stamps (the items are resolved inside the walk, so this needs a reconcile).
+//   * the TEXT half is the generated stylesheet, disabled and re-enabled in place.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -111,7 +111,7 @@ afterEach(() => {
   __resetTextScaleSheetForTest();
 });
 
-describe("U1 — OFF un-draws what is already stamped", () => {
+describe("OFF un-draws what is already stamped", () => {
   it("restores the view-scale item's and the tip root's base transform, with no walk in between", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
@@ -142,7 +142,7 @@ describe("U1 — OFF un-draws what is already stamped", () => {
   });
 });
 
-describe("U2 — OFF empties the pointer-side registry", () => {
+describe("OFF empties the pointer-side registry", () => {
   it("the view-scale input stamps go away, so no pointer is remapped off a halo", () => {
     const { renderer } = harness();
     const state = createMirrorState();
@@ -157,7 +157,7 @@ describe("U2 — OFF empties the pointer-side registry", () => {
   });
 });
 
-describe("U3 — ON again re-registers and re-stamps", () => {
+describe("ON again re-registers and re-stamps", () => {
   it("needs the walk (items are resolved inside `visit`), and then both stamps are back", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
@@ -177,7 +177,7 @@ describe("U3 — ON again re-registers and re-stamps", () => {
   });
 });
 
-describe("U4 — the TEXT half is the generated sheet", () => {
+describe("the TEXT half is the generated sheet", () => {
   it("disables and re-enables it in place, and answers `textScaleEnabled` accordingly", () => {
     const { renderer } = harness();
     installTextScaleSheet();

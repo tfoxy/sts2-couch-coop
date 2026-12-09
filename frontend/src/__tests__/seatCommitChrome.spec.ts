@@ -7,9 +7,8 @@ import { IOS_INSTALL_DISMISSED_STORAGE_KEY } from "@/join/joinModel";
 
 // The WHOLE chromeless path, wired end to end at the one event it hangs off: the seat tap.
 //
-// Everything else in WS1/WS2 is unit-tested in isolation (the gate, the lock policy, the overlay component); what
-// this file protects is the wiring, which is exactly what silently rots — a picker that stops emitting `join`
-// through the seat-commit handler would leave every one of those unit tests green and the feature dead.
+// The fullscreen gate, lock policy and install overlay each have unit tests. This file protects the wiring —
+// a picker that stops emitting `join` through the seat-commit handler would leave every unit test green.
 
 class MockWebSocket extends EventTarget {
   static OPEN = 1;
@@ -171,7 +170,7 @@ describe("MirrorApp — the seat tap is the chromeless trigger", () => {
     vi.restoreAllMocks();
   });
 
-  // WS2: the tap IS the user activation `requestFullscreen()` demands. Asking anywhere else is asking for a
+  // The tap IS the user activation `requestFullscreen()` demands. Asking anywhere else is asking for a
   // rejection.
   it("requests fullscreen from the seat tap, and still sends the join", async () => {
     setUserAgent(ANDROID_UA);
@@ -197,7 +196,7 @@ describe("MirrorApp — the seat tap is the chromeless trigger", () => {
     expect(app!.find('[data-testid="ios-install-overlay"]').exists()).toBe(true);
   });
 
-  it("shows no overlay on Android — WS2's fullscreen path covers that platform", async () => {
+  it("shows no overlay on Android — the fullscreen path covers that platform", async () => {
     setUserAgent(ANDROID_UA);
     await mountWithRoster();
     await seatRows().find((row) => row.text().includes("Alice"))!.trigger("click");

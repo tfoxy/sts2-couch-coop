@@ -488,7 +488,7 @@ describe("flight liveness — the counters name which link of the chain is missi
     // The trail's inner `Trails` group is a bare Node2D — the mirror gives a boxless node no element transform at
     // all, so there is nothing to animate. Pointing a hint at it is the cheapest way to reach the geometry failure,
     // and it is a real one: `nodeTransformForGlobal` returning null is what the keyframe builder gives up on.
-    // (The trail ROOT is deliberately NOT boxless any more — R14c makes it the comet's transform carrier.)
+    // The trail root needs a box because it carries the comet's transform.
     //
     // The stub is REQUIRED here: without it `noWaapi` is decided first and the keyframe builder is never reached,
     // which is itself the reason the six reasons are tested in order of where they short-circuit.
@@ -509,7 +509,7 @@ describe("flight liveness — the counters name which link of the chain is missi
     expect(mirrorWalkStats.flightsArmed).toBe(0);
   });
 
-  it("R13: discardFlightsArmed is the SUBSET, so a mixed batch splits", () => {
+  it("discardFlightsArmed is the SUBSET, so a mixed batch splits", () => {
     // A reshuffle plus a played card in the same delta: `flightsArmed` counts everything, the new counter counts
     // only the discards, and the shuffle count is the difference. That subtraction is how the batch log reads.
     harness();
@@ -523,7 +523,7 @@ describe("flight liveness — the counters name which link of the chain is missi
     expect(mirrorWalkStats.flightsArmed - mirrorWalkStats.discardFlightsArmed, "…so shuffles read as 1").toBe(1);
   });
 
-  it("R13: reset() zeroes the new counter with the rest of the flight block", () => {
+  it("reset() zeroes the new counter with the rest of the flight block", () => {
     arm(discardHint(), [cardNode()]);
     expect(mirrorWalkStats.discardFlightsArmed).toBe(1);
     mirrorWalkStats.reset();
@@ -615,7 +615,7 @@ describe("flight liveness — the counters name which link of the chain is missi
     expect(line).toContain("retired noRecord 0 / noEl 0 / pinExpired 0 / done 1");
   });
 
-  it("R13: …and the batch line reports a discard as a discard", () => {
+  it("reports a discard as a discard in the batch line", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     __setFlightLogForTest(true);
     arm(discardHint(), [cardNode()]);

@@ -304,7 +304,7 @@ internal sealed partial class BrowserServerRouteTests
         await AssertRosterObserverDrivesTheServerAsync(root.Path);
         // …and what a `session` envelope costs to build: one roster read, no snapshot, one read per fan-out.
         await RunSessionEnvelopeReadRoutesAsync();
-        // Stage-A static background: the /bg/ route belt and the session envelope's descriptor, on DEDICATED
+        // The /bg/ route and the session envelope's static-background descriptor run on dedicated
         // servers (the tracker's published slot is process-wide and the env valve is scoped per assert).
         await AssertStaticBackgroundRoutesAsync(root.Path);
         // …and the host-authority half: a gated seat viewer keeps the host's publish live and warm.
@@ -314,7 +314,7 @@ internal sealed partial class BrowserServerRouteTests
         AssertCharacterSelectBackgroundHide();
         await AssertStreamBackgroundDemandAsync(root.Path);
         await AssertStaticBackgroundEnvelopeAsync();
-        // S9/S10 perf report routes (same reason for a dedicated server: both recorders are process-wide).
+        // Performance report routes (same reason for a dedicated server: both recorders are process-wide).
         await AssertPerfReportRoutesAsync(root.Path);
         await AssertPortFallbackAsync(root.Path);
         await AssertHostUiServicesAsync(root.Path);
@@ -326,7 +326,7 @@ internal sealed partial class BrowserServerRouteTests
         await AssertHotReloadableServerHostSwapAsync(root.Path);
         // The WebSocket admission the listener really uses reads the lobby's cap without a state snapshot.
         AssertUpgradeAdmissionReadsNoStateSnapshot(root.Path);
-        // F1 host connectivity log, viewer channel. Dedicated server for the same reason as the neighbours
+        // Host connectivity log, viewer channel. Dedicated server for the same reason as the neighbours
         // above: the log is a process-global ring, so this leg resets it and must not share one with a
         // connection another assert left open.
         AssertQrGeneration();
@@ -609,10 +609,8 @@ internal sealed partial class BrowserServerRouteTests
     {
         var logs = new List<string>();
         var preferred = TestPorts.ReserveEphemeralPort();
-        // F1: the SERVER channel of the host connectivity log (B1/B3/B6). Asserted by CONTAINMENT rather
-        // than as an exact sequence — the secure-origin leg is a detached task that may add its own B4/B5
-        // line at an unpredictable moment, and pinning the order here would make this suite flaky on a
-        // machine with a different network shape.
+        // Check for the expected host connectivity entries by containment. The detached secure-origin task may
+        // write its entries at different times depending on the network.
         Uri? advertised = null;
         await using (var services = new CouchCoopHostUiServices(
                          new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime(), new RecordingSpirectlRuntime()), logs.Add),

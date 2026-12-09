@@ -5,7 +5,7 @@ using Spirectl.Sts2.Core.SceneInspection;
 using Spirectl.Sts2.Embedding;
 using static TestAssert.InvalidOperation;
 
-// Stage-A static background (the mirror's "Static background" setting): the /bg/ image producer and the
+// The mirror's "Static background" setting uses the /bg/ image producer and the
 // tracker's publish half. Covers the pure grammar (id parser, layer digest, cache-key/URL fan-out), the
 // provider belt (single-flight, composed→deterministic→literal fallback chain, memory-before-disk population,
 // headless disk-or-503 guard, the stale-digest cache-only rule) and the tracker's publish/change contract.
@@ -78,7 +78,7 @@ internal static class StaticBackgroundProviderTests
         Assert(parsed![0].IsShippedPolicy, "…and is recognized as the shipped policy");
         Assert(!new StaticBackgroundRenderMetrics.BenchCodec("png").IsShippedPolicy, "png is no longer the shipped policy");
 
-        // The metric key: served renders must keep the BARE size key they have always had, or every cross-round
+        // The metric key: served renders must keep the BARE size key they have always had, or every historical
         // comparison silently re-labels itself the moment the encoder changes.
         var served = new StaticBackgroundRenderMetrics.Sample(
             0, "underdocks", 2520, 1080, 300, 280_000, "discovery", true, Bench: false, Codec: shipped.Label);

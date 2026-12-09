@@ -14,7 +14,7 @@ import {
   type IosInstallOverlayEnv
 } from "@/join/joinModel";
 
-// The two presentational surfaces WS1 and WS4 add. Both take their decision inputs as props (defaulting to the
+// The install overlay and the browser advisory take their decision inputs as props (defaulting to the
 // live browser) precisely so these specs can drive them without redefining `navigator` / `matchMedia` globals.
 
 const IPHONE_17_UA =

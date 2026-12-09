@@ -150,7 +150,7 @@ describe("host access", () => {
     expect(seat.socket.sent[0]).toMatchObject({ type: "input", kind: "click" });
   });
 
-  // INP2: the new renderer controls the seat through the stream while the node-geometry scene is NOT watched
+  // The new renderer controls the seat through the stream while the node-geometry scene is NOT watched
   // (`sendWatch(false)`). Input is authorized by hostAccess.allowed, so it must still flow when watching is off.
   it("sends input while allowed even when the scene is not watched (the stream's input channel)", () => {
     const { client, socket } = connect();

@@ -170,13 +170,13 @@ function spineCanvases(stage: HTMLElement): number {
 
 beforeEach(() => {
   document.body.innerHTML = "";
-  // Stage C's current atlas placeholder is a page-crop div.
+  // The default atlas placeholder is a page-crop div.
   __resetAtlasCacheForTest();
   loadSpineClipMock.mockReset();
   loadSpineClipMock.mockReturnValue(new Promise<LoadedSpineClip>(() => {})); // never resolves — no async paint
 });
 
-describe("R10-PERF4 WS-3 item 3 — hidden subtree reveal", () => {
+describe("hidden subtree reveal", () => {
   it("keeps a hidden dialog out of the DOM while rendering its visible sibling", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
@@ -286,7 +286,7 @@ function matrixCount(transform: string): number {
   return (transform.match(/matrix\(/g) ?? []).length;
 }
 
-describe("R10-PERF4 WS-3 item 2 — the tip-scale pass runs once per geometry epoch", () => {
+describe("the tip-scale pass runs once per geometry epoch", () => {
   it("re-runs only when the tooltip actually moves; a cosmetic-only delta skips it", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();

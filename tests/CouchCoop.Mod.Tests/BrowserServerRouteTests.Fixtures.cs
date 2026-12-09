@@ -724,7 +724,7 @@ internal sealed partial class BrowserServerRouteTests
                     return BuildSpineClipResult(request);
                 }
 
-                // Stage-A static background: the /bg/ route's composed render (and its literal-scene fallback),
+                // The /bg/ route's composed static-background render (and its literal-scene fallback),
                 // plus the EVENT family's literal backdrop-scene render (/bg/events/<id>).
                 // The payload ECHOES the requested codec, exactly as the real extractor does — the /bg/ URL now
                 // carries no file extension, so Content-Type is the only thing that names the encoding and a fake

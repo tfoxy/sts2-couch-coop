@@ -5,13 +5,13 @@
 // stamped BEFORE its subtree is drawn, that the stamp cascades and composes with an enclosing view-scale stamp,
 // that `mGame` never moves, and that with no env the feature does not exist.
 //
-// T1  the stamp — a tip is enlarged 1.2x about the pivot its children's union chooses, and its children ride it
-// T2  the OWNER decides the side — the same tip grows the other way when it points at a creature
-// T3  nesting — a tip inside a view-scaled group carries group ∘ tip, and the owner-follow tracks the group
-// T4  the widescreen property — a tip child's own spread shift is scaled by k (the S9 property, for tips)
-// T5  off ⇒ byte-identical: no env, and `enabled() === false`, both reproduce a build without the feature
-// T6  input is untouched — `mGame` and the view-scale input registry are the same with the stamp and without
-// T7  the visual-owner resolve is the DOM's rule — the paint test AND the producer-order walk, both load-bearing
+//   * the stamp — a tip is enlarged 1.2x about the pivot its children's union chooses, and its children ride it
+//   * the OWNER decides the side — the same tip grows the other way when it points at a creature
+//   * nesting — a tip inside a view-scaled group carries group ∘ tip, and the owner-follow tracks the group
+//   * the widescreen property — a tip child's own spread shift is scaled by k
+//   * off ⇒ byte-identical: no env, and `enabled() === false`, both reproduce a build without the feature
+//   * input is untouched — `mGame` and the view-scale input registry are the same with the stamp and without
+//   * the visual-owner resolve is the DOM's rule — the paint test AND the producer-order walk, both load-bearing
 
 import { describe, expect, it } from "vitest";
 
@@ -124,8 +124,8 @@ function build(state: MirrorState, options: BuildOpts = {}) {
 }
 
 /**
- * EVERY DRAWN FLOAT of a build — each quad's matrix and box in paint order, plus the hit entries. What T5 means
- * by "byte-identical": not a count, the numbers themselves.
+ * EVERY DRAWN FLOAT of a build — each quad's matrix and box in paint order, plus the hit entries. Byte
+ * identity compares each number in those lists.
  */
 function dump(state: MirrorState, options: BuildOpts = {}) {
   const list = createDrawList<string>();
@@ -150,8 +150,7 @@ function dump(state: MirrorState, options: BuildOpts = {}) {
 /**
  * WHERE THE BUILD DREW A NODE, read back through `captureGlobals` — and it has to be that seam rather than the
  * hit entries `canvasViewScale.spec` reads, because a tooltip HAS no hit entry: every `HoverTip*` leaf is an ECHO
- * container (`mirrorRenderer.isHitTestExcluded`), so the walk never builds one. That is the same fact T6 states
- * as the input-safety property, so the two are consistent by construction rather than by coincidence.
+ * container (`mirrorRenderer.isHitTestExcluded`), so the walk never builds one. The input-safety tests pin that same exclusion.
  *
  * `drawn` is `gFinal` (the stamp folded in); `g` is `gSpread`, the pre-stamp placement the caller retains.
  */
@@ -230,7 +229,7 @@ function tipTree(over: { tip?: Partial<MirrorNode>; card?: Partial<MirrorNode>; 
   ];
 }
 
-describe("T1 — the stamp", () => {
+describe("the stamp", () => {
   it("enlarges the tip 1.2x about its children's union, and the children ride it", () => {
     const state = mkState(tipTree());
     const k = HOVER_TIP_SCALE;
@@ -264,7 +263,7 @@ describe("T1 — the stamp", () => {
   });
 });
 
-describe("T2 — the owner decides which side the enlargement grows toward", () => {
+describe("the owner decides which side the enlargement grows toward", () => {
   it("a CREATURE owner grows the tip LEFT (pivot at the union's right edge)", () => {
     const state = mkState(
       tipTree({
@@ -281,7 +280,7 @@ describe("T2 — the owner decides which side the enlargement grows toward", () 
     );
     const card = drawnAt(state, ["card"], { tipScaleEnv: tipEnv(state) }).drawn("card");
     expect(card[0]).toBeCloseTo(HOVER_TIP_SCALE, 9);
-    // T1's no-owner tip pinned the child's LEFT edge at 1040. A creature owner pivots at the union's RIGHT edge
+    // The tip with no owner pinned the child's LEFT edge at 1040. A creature owner pivots at the union's RIGHT edge
     // instead, so the same child is drawn further left — the side choice, observable in one number.
     expect(card[4]).toBeLessThan(1040);
   });
@@ -296,7 +295,7 @@ describe("T2 — the owner decides which side the enlargement grows toward", () 
   });
 });
 
-describe("T3 — nesting inside a view-scaled group", () => {
+describe("nesting inside a view-scaled group", () => {
   /** The shop container (a 1.10 GROUP) with a tip set inside it. */
   function shopTipState(): MirrorState {
     return mkState([
@@ -350,9 +349,9 @@ describe("T3 — nesting inside a view-scaled group", () => {
   });
 });
 
-describe("T4 — the widescreen property", () => {
+describe("the widescreen property", () => {
   it("a tip child's OWN spread shift is inside the scale, not added after it", () => {
-    // A WORLD sprite child claims its own field shift (canvasViewScale's S9 setup, as a tip child).
+    // A WORLD sprite child claims its own field shift, like the spread-shift case in canvasViewScale.
     const state = mkState(
       tipTree({
         card: {
@@ -373,7 +372,7 @@ describe("T4 — the widescreen property", () => {
     expect(dx).not.toBe(0); // the child really did claim a shift
 
     // The pivot is the union of the SHIFTED child box, so the child's drawn corner IS the pivot and the
-    // enlargement moves it by exactly 0. Folding the stamp into `gRaw` — the S9 failure, for tips — would leave
+    // enlargement moves it by exactly 0. Folding the stamp into `gRaw` would leave
     // it off by (k−1)·dx.
     expect(b.drawn("card")[4]).toBeCloseTo(1040 + dx, 6);
 
@@ -384,7 +383,7 @@ describe("T4 — the widescreen property", () => {
   });
 });
 
-describe("T5 — off ⇒ byte-identical", () => {
+describe("off ⇒ byte-identical", () => {
   it("no env at all: the walk never even asks a node's type leaf about a tip", () => {
     const state = mkState(tipTree());
     expect(dump(state)).toEqual(dump(state, { tipScaleEnv: null }));
@@ -408,7 +407,7 @@ describe("T5 — off ⇒ byte-identical", () => {
   });
 });
 
-describe("T6 — input is untouched", () => {
+describe("input is untouched", () => {
   it("the hit entries are identical with the stamp and without, and a tip contributes none", () => {
     const state = mkState(
       tipTree({
@@ -460,10 +459,10 @@ describe("T6 — input is untouched", () => {
   });
 });
 
-describe("T7 — the visual-owner resolve is the DOM's rule, legs and order", () => {
+describe("the visual-owner resolve is the DOM's rule, legs and order", () => {
   /**
    * A 0x0 `NHandCardHolder` owner with two descendants — the shape `wscrisp-hovertip` actually hovers, and the
-   * shape that produced this round's 12-px divergence:
+   * shape that produced a 12-px divergence:
    *   * an AURA `TextureRect`, bigger, `z_index` 5 (so this backend's z-sorted child order puts it FIRST) and
    *     fully transparent (`modulate` alpha 0);
    *   * the real `NCardHolderHitbox`, which is what the tip must be placed against.

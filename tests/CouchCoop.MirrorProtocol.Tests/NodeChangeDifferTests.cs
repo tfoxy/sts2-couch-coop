@@ -31,7 +31,7 @@ internal static class NodeChangeDifferTests
         KeyframeParticleAndSpineChangesAreHeavy();
     }
 
-    // ---- Track-A keyframe diff (ClassifyKeyframe) ----
+    // ---- Keyframe diff (ClassifyKeyframe) ----
 
     // Two content-identical nodes (a Reload re-send of an unchanged node) → None → the reconciler skips Apply entirely.
     private static void KeyframeIdenticalIsNone()

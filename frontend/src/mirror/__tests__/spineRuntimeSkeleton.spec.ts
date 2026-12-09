@@ -129,14 +129,14 @@ describe("mirror spine — a runtime-injected skeleton arriving after the anim",
     const { renderer } = harness();
     const state = createMirrorState();
 
-    // Phase 1 — anim known, skeleton path NOT yet: the still-first request falls through to the full clip; both 404.
+    // With the animation known and the skeleton path missing, the still-first request falls through to the full clip; both 404.
     full(state, [chestNode()], ["chest"]);
     renderer.reconcile(state);
     await flush();
     expect(loadSpineClipMock).toHaveBeenCalledTimes(2);
     expect(loadSpineClipMock).toHaveBeenLastCalledWith("/spines/scenes/rooms/treasure_room.tscn?node=ChestVisual&anim=animation");
 
-    // Phase 2 — the producer's late-static re-probe found the skeleton and re-shipped the STATIC spine block.
+    // The producer's late-static re-probe found the skeleton and re-shipped the STATIC spine block.
     // The anim is unchanged, so only the skeleton path makes this a new identity.
     full(state, [chestNode({}, { animations: ["animation", "shine_fade"], skelResPath: CHEST_SKEL })], ["chest"]);
     renderer.reconcile(state);

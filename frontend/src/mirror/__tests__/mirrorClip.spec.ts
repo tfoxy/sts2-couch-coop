@@ -62,7 +62,7 @@ describe("MirrorView clip groups", () => {
 // The two `clip_contents` regressions, proved through the REAL walk (the clip-axis table is
 // keyed on scene identity, which only `computeSceneInfo` can resolve, so a nodeStyle-level test cannot cover the
 // plumbing).
-describe("MirrorView clip_contents exceptions (R20)", () => {
+describe("MirrorView clip_contents exceptions", () => {
   it("clips the ancient event's ContentContainer on the VERTICAL axis only", () => {
     // The real shape (measured from a recorded ancient-event stream): the layout root carries the scene file, and
     // ContentContainer is a 1160x720 plain child at design (380,320) whose subtree this repo enlarges by 1.2.

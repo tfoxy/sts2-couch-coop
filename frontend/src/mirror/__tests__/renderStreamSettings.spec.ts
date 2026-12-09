@@ -273,7 +273,7 @@ describe("mirrorSettings — the renderer keys", () => {
     expect(Object.keys(STREAM_RENDER_OVERRIDES)).not.toContain("stretchEnabled");
     expect(Object.keys(STREAM_RENDER_OVERRIDES)).not.toContain("raiseHandCards");
     expect(Object.keys(STREAM_RENDER_OVERRIDES)).not.toContain("uiScaling");
-    expect(Object.keys(STREAM_RENDER_OVERRIDES)).not.toContain("tapToFocus"); // INP2: the input channel two-steps
+    expect(Object.keys(STREAM_RENDER_OVERRIDES)).not.toContain("tapToFocus"); // the input channel handles two-step taps
     expect(Object.keys(STREAM_RENDER_OVERRIDES)).not.toContain("raiseHeldCard"); // the held-card module
     expect(Object.keys(STREAM_RENDER_OVERRIDES)).not.toContain("unfocusOnRelease"); // the peek-release pair
     expect(Object.keys(STREAM_RENDER_OVERRIDES)).not.toContain("confirmTap"); // the confirm-tap module
@@ -541,7 +541,7 @@ describe("renderStreamAvailability", () => {
     expect(sessionRenderStreamEndpoint({ url: "ws://x/render-stream", resourceBase: "", token: null, protocol: 9 })).toBeNull();
   });
 
-  it("keeps the seat's WebTransport carrier, exactly as the seat serialises it (CAR7)", () => {
+  it("keeps the seat's WebTransport carrier, exactly as the seat serialises it", () => {
     // BrowserRenderStreamDto's JSON (C#, null members omitted): the client validates it and keeps `webTransport`, which
     // its `carrier: "auto"` default prefers on a secure-context page such as the host's own loopback http page.
     const hash = "c".repeat(64);
@@ -565,9 +565,9 @@ describe("renderStreamAvailability", () => {
     expect(coreBuildCause(null, true)).toBe("load-failed");
   });
 
-  // CAR7b: which LAN page can use which carrier. A page is (https?, secure context?, WebTransport?); the host offers
+  // Which LAN page can use which carrier. A page is (https?, secure context?, WebTransport?); the host offers
   // WebTransport (net module), wss (a host certificate naming the page's host), and plain ws only when it has no
-  // certificate at all. CAR9: every page runs the client, a plain-http LAN page included (godot-scene-web hashes the
+  // certificate at all. Every page runs the client, a plain-http LAN page included (godot-scene-web hashes the
   // core without crypto.subtle there), so the carrier alone decides.
   describe("the LAN carrier matrix", () => {
     const pages = {
@@ -602,7 +602,7 @@ describe("renderStreamAvailability", () => {
         pageLoopback: false, qaEndpoint: null, lanOffer: offers[offer], page: pages[page] })).toBeUndefined();
     });
 
-    it("streams a plain-http LAN page over the seat's ws, never WebTransport (CAR9)", () => {
+    it("streams a plain-http LAN page over the seat's ws, never WebTransport", () => {
       const token = "a".repeat(64);
       const ws = sessionRenderStreamEndpoint({ url: "ws://192.168.1.77:13366/render-stream",
         resourceBase: "http://192.168.1.77:13366", token, protocol: 16 })!;
@@ -656,7 +656,7 @@ describe("renderStreamAvailability", () => {
     it("parses the host session's offer, refusing what it does not understand", () => {
       expect(parseLanOffer({ webTransport: true, tls: false, ws: false })).toEqual({ webTransport: true, tls: false, ws: false });
       expect(parseLanOffer({ webTransport: false, tls: false, ws: true })).toEqual({ webTransport: false, tls: false, ws: true });
-      // A host from before CAR9 sends no `ws`: its `tls: false` meant plain ws.
+      // An older host omits `ws` and uses `tls: false` to indicate plain ws.
       expect(parseLanOffer({ webTransport: true, tls: false })).toEqual({ webTransport: true, tls: false, ws: true });
       expect(parseLanOffer({ webTransport: true, tls: true })).toEqual({ webTransport: true, tls: true, ws: false });
       expect(parseLanOffer({ webTransport: true, tls: true, ws: "no" })).toBeNull();

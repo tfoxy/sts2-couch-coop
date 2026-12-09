@@ -3,7 +3,7 @@ using System.Net;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 
-// WS6 follow-up live harness: the HOST -> SEAT secure handshake, across two REAL processes.
+// Live harness for the secure handshake between host and seat processes.
 //
 //   dotnet run --project tests/CouchCoop.Mod.Tests -- secure-seat-harness
 //

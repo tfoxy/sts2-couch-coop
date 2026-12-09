@@ -22,7 +22,7 @@ import {
   type MirrorState
 } from "@/mirror/sceneTree";
 
-// R14f — THE TRAIL FRAME, AND WHO OWNS IT.
+// THE TRAIL FRAME, AND WHO OWNS IT.
 //
 // A synthesized ribbon is a POINT HISTORY: each head sample is converted into some space at the instant it is taken
 // and then left there for up to 800ms. Nothing may change that space underneath the stored points — do it and every
@@ -36,7 +36,7 @@ import {
 //      of a point list. The fix is a LATCH: the space is taken once per history and `visit` places the node from it
 //      until the history drains.
 //
-//   2. TWO WRITERS. The R14c root drive set the same space from its own rule while the walk was still setting it
+//   2. TWO WRITERS. The root drive set the same space from its own rule while the walk was still setting it
 //      from the stream, and the walk's HEAD sampler (whose guard consulted the set of trail ROOTS, and so never
 //      fired for a stroke) went on appending the producer's answer for "where is the card" into a history the
 //      flight was already driving with its own. Now the latch is the single source of the space, and
@@ -61,8 +61,8 @@ const IDENTITY: Affine = [1, 0, 0, 1, 0, 0];
 
 // THE FIXTURE IS THE FROZEN-STROKE SHAPE, deliberately. `trailRootDrive.spec.ts` uses the arrangement in which
 // every level below the comet root counter-marches it, so the strokes compose to the world identity no matter what
-// the root does — which is precisely why its pixel-parity case could not see this round's bug. The r13-reshuffle-30
-// capture shows the other one: the two ribbons stream a transform ONCE, when the comet is instantiated, and never
+// the root does, which is why that pixel-parity case cannot catch this drift. The captured reshuffle shows a
+// different arrangement: the two ribbons stream a transform ONCE, when the comet is instantiated, and never
 // again, so their composed global IS the root's and rides it for the whole flight.
 function comet(x: number, y: number): Raw[] {
   return [
@@ -321,7 +321,7 @@ describe("trail frame coherence", () => {
 
   it("(a) a frozen stroke under a moving root keeps its laid-down points exactly where they were put", () => {
     // THE REGRESSION, in its purest form. Nothing here is driven — the walk is the only thing writing — and the
-    // wire is the r13 capture's shape: the comet root sweeps, the ribbon's own transform never comes again. Before
+    // wire has the captured reshuffle's shape: the comet root sweeps, the ribbon's own transform never comes again. Before
     // the latch, the stroke's composed global WAS the root's, so the ribbon's whole user space swept with the card
     // and every point already stored swept with it: the ribbon rode the card instead of trailing it, and each walk
     // visit re-interpreted the history in a new space.
@@ -375,8 +375,8 @@ describe("trail frame coherence", () => {
   });
 
   it("(c) a LATE arm never re-interprets the points the walk already laid down", () => {
-    // The producer streams the comet for a few deltas before the hint reaches the client (the r12 flight-liveness
-    // ordering). Those samples are already in the history when the drive takes over, so the drive must adopt the
+    // The producer streams the comet for a few deltas before the hint reaches the client. Those samples are
+    // already in the history when the drive takes over, so the drive must adopt the
     // space they are in rather than establishing the world identity as a second one.
     const stage = harness();
     const state = createMirrorState();
@@ -408,7 +408,7 @@ describe("trail frame coherence", () => {
     // Two samplers, one history: the flight's integrated pose and the producer's (frozen, or merely lagging) root
     // pose are two different answers to "where is the card", and interleaving them zig-zags the ribbon between
     // them. The walk's guard used to ask whether the STROKE was a trail ROOT, which is never true — so the only
-    // thing that ever hid the second sampler was the pin-skip the R14c drive happens to put over the whole comet
+    // thing that ever hid the second sampler was the pin-skip the root drive happens to put over the whole comet
     // subtree. The frame invariant keeps the flight as the sole sampler.
     const stage = harness();
     const state = createMirrorState();

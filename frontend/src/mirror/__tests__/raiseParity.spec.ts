@@ -2,7 +2,7 @@
 //
 // The readable-hand raise used to exist twice: `mirrorRenderer` decided it for the DOM stage and
 // `canvas/handRaise` decided it again for the canvas stage, with the same formula written out in both. A user
-// then reported that the canvas stage draws a creature's HP bar and powers HIGHER than the DOM stage does (U3b),
+// then reported that the canvas stage draws a creature's HP bar and powers HIGHER than the DOM stage does,
 // and no test in the repo could compare the two — each spec asserted its own backend against its own numbers.
 //
 // This file runs ONE scene through BOTH backends and asserts they agree:
@@ -283,7 +283,7 @@ describe("raise parity — the two backends decide the same raise", () => {
   });
 });
 
-describe("raise parity — the shift lands at the same height (U3b's mechanism)", () => {
+describe("raise parity — the shift lands at the same height", () => {
   // The creature is drawn at 2x: its HUD group's own shift is measured in CREATURE-LOCAL px, so on screen it must
   // move 2x that. The DOM does it for free (a CSS `translate` rides the ancestor scale); the canvas has to say so.
   const SCALE = 2;

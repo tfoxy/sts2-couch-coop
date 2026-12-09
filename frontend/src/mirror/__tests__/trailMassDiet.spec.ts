@@ -277,7 +277,7 @@ describe("trail mass diet — armed above the threshold", () => {
     expect(heavyPoints / 2, "the mass cap is 16 points").toBeLessThanOrEqual(16);
   });
 
-  it("spends those 16 points on the WHOLE arc (R14a decimation), not on its newest end", () => {
+  it("spends those 16 points on the WHOLE arc, not on its newest end", () => {
     // The budget bounds the point COUNT; the comet is still the length the card actually flew. Same flight, same
     // frame, so the dieted ribbon must span what the undieted one spans — the difference is sample density.
     const light = runShuffle(3, 40);
@@ -310,7 +310,7 @@ describe("trail mass diet — armed above the threshold", () => {
     void renderer;
   });
 
-  it("R13: the threshold does not read KINDS — six discards, and 3 + 3, arm it identically", () => {
+  it("the threshold does not read KINDS — six discards, and 3 + 3, arm it identically", () => {
     // Six cards is twelve strokes either way. The cost the diet exists to bound is how many ribbons are being
     // rebuilt per frame, which does not care what is on the other end of them.
     const allDiscards = runShuffle(6, 12, () => "discard");
@@ -384,7 +384,7 @@ describe("trail mass diet — armed above the threshold", () => {
   });
 });
 
-// ---- R14b — the brightness half of the collapse ---------------------------------------------------------------
+// ---- the brightness half of the collapse ---------------------------------------------------------------
 //
 // The bands are a 3-step midpoint decomposition of ONE cross-section alpha curve, so what a point on the centre
 // line ends up with is their SUM (0.784 × default_color for the outer trail). Dropping bands without their alpha
@@ -423,7 +423,7 @@ describe("trail mass diet — alpha compensation", () => {
   });
 });
 
-// ---- R14b — the threshold counts STROKES ----------------------------------------------------------------------
+// ---- the threshold counts STROKES ----------------------------------------------------------------------
 //
 // A stroke paints whether or not a flight hint ever arrived for it: `visit` samples its head from the streamed
 // parent transform, and the ribbon costs the same geometry build and the same writes either way. Keying the diet
@@ -541,7 +541,7 @@ describe("trail mass diet — the paint-rate cap", () => {
 // the one that is easy to get wrong — zeroed by `reset()`, because the PEAKs are high-water marks over a
 // measurement window and a stale one makes every later window read as if it were shuffling too.
 
-describe("R11 counters", () => {
+describe("flight and trail counters", () => {
   it("counts paints, path writes, peaks, diet frames and pool hits", () => {
     mirrorWalkStats.reset();
     runShuffle(8, 20);
@@ -620,7 +620,7 @@ describe("R11 counters", () => {
 // ONLY on paints that actually rewrite geometry. It is what lets the matrix read the band collapse and the point
 // cap as FILL rather than as call counts. Counter only — nothing in the render path reads it.
 
-describe("R15 counters — the trail re-raster fill proxy", () => {
+describe("trail re-raster fill counters", () => {
   it("accumulates painted ribbon area during a flight, and resets with the window", () => {
     mirrorWalkStats.reset();
     expect(mirrorWalkStats.trailPathBboxAreaSum, "nothing has painted yet").toBe(0);

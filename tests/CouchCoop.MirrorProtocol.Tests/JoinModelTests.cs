@@ -129,7 +129,7 @@ internal static class JoinModelTests
             null, "mp-character-select", false, false, false), false,
             "a roster assignment is not a multiplayer view grant");
 
-        // F3 — SEAT INTENT (`seatIntent`). The WEB client's `?name=Ann` URL: "I am a player waiting for a seat".
+        // SEAT INTENT (`seatIntent`). The WEB client's `?name=Ann` URL: "I am a player waiting for a seat".
         // Such a viewer is not a spectator — until the seat is granted it pulls NO scene bytes, on any screen a
         // param-less viewer would happily watch. The server never sees `?name=`, so this client-side answer is the
         // enforcement point; it is what rides the `watch` wire. The NATIVE client has no page URL and always

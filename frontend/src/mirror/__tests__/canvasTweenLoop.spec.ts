@@ -365,7 +365,7 @@ describe("canvas tween loop: pin catch-up", () => {
     expect([tx(settled), ty(settled)]).toEqual([1191, 1041]);
   });
 
-  it("DEFECT 2: the settle lands on the GAME's pose, not the stale endpoint", () => {
+  it("the settle lands on the GAME's pose, not the stale endpoint", () => {
     const { loop, poses } = harness();
     poses.set("h", translate(-200));
     loop.applyHints([transformHint("h", translate(-40), 884)], 0);
@@ -385,7 +385,7 @@ describe("canvas tween loop: pin catch-up", () => {
     expect(loop.activeCount()).toBe(0);
   });
 
-  it("DEFECT 1: a refocus streamed mid-unfocus wins the settle (the card ends FOCUSED)", () => {
+  it("a refocus streamed mid-unfocus wins the settle (the card ends FOCUSED)", () => {
     const { loop, poses } = harness();
     poses.set("h", translate(-200, -60));
     loop.applyHints([transformHint("h", translate(-140, 0), 400)], 0);
@@ -508,7 +508,7 @@ describe("canvas tween loop: hide-latch", () => {
     expect(loop.nextDeadline(220)).toBe(Infinity);
   });
 
-  it("WS-REST: the held-restore self-heals at 150ms and hands the clamped value back", () => {
+  it("the held-restore self-heals at 150ms and hands the clamped value back", () => {
     // The rest-site refocus defect: the re-show arrives as a PLAIN resting-alpha write with NO fade-in hint, so
     // it is value-identical to the pre-hide flash and gets clamped. With NO further delta to un-stick it, the
     // evaluator has to release on its own — and it has to give the caller the value it swallowed.

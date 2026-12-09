@@ -18,7 +18,7 @@ import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorNode } 
 import { resolveTextScaleDecls } from "@/mirror/textScaleClasses";
 import { fnv1a32 } from "@/mirror/textWrap";
 
-// M4's PURE half: the raster descriptor and the line breaker. Nothing here needs a canvas, which is the point of
+// The pure raster descriptor and line breaker. Nothing here needs a canvas, which is the point of
 // separating them — the rules are the part that can be wrong in a way a screenshot cannot show you.
 //
 // The measurement callback is a STUB with a known metric (every character is `CH` wide), so a wrap assertion is
@@ -495,7 +495,7 @@ describe("rasterScaleFor", () => {
     expect(scaled(1)).toBe(1);
   });
 
-  // --- THE MINIFICATION DEFECT, which is what this function got wrong for the whole of M4 ------------------
+  // --- THE MINIFICATION DEFECT ------------------
   //
   // The old contract was "never below 1", written for the magnify case and assuming a label is never drawn
   // SMALLER than its design size. On the live combat frame 46 of 56 text quads were, sitting at an on-screen
@@ -736,7 +736,7 @@ describe("layoutText — runs are absent unless spans reach the line", () => {
   });
 });
 
-// --- W3: GODOT'S OWN LINE BREAKING, END TO END -------------------------------------------------------------
+// --- GODOT'S OWN LINE BREAKING, END TO END -------------------------------------------------------------
 //
 // The mirror replicates Godot, not CSS. Until now the canvas path derived its wrap with a greedy space breaker
 // written to match the DOM stage's `pre-wrap`, and had to REFUSE every label whose wrap that breaker could not

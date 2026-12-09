@@ -8,9 +8,9 @@ import {
   type OrientationSeam
 } from "@/composables/useFullscreen";
 
-// WS2 — the automatic Android path: enter fullscreen off the seat tap, LOCK LANDSCAPE on every way in, release
-// on the way out, and put the page back after an INVOLUNTARY exit without ever fighting a player who left on
-// purpose. iPhone Safari has no element Fullscreen API, so the whole path is inert there by construction — the
+// On Android, the seat tap enters fullscreen. Every entry locks landscape and every exit releases it.
+// An INVOLUNTARY exit restores fullscreen without fighting a player who left on purpose.
+// iPhone Safari has no element Fullscreen API, so the whole path is inert there by construction —
 // `isSupported` gate below is what expresses that.
 
 function setFullscreenEnabled(value: boolean): void {
@@ -99,7 +99,7 @@ describe("useFullscreen — landscape lock", () => {
     stop();
   });
 
-  // A rejection is a platform saying "no" (Safari, desktop Firefox), not an error — and WS3's portrait nag is
+  // A rejection is a platform saying "no" (Safari, desktop Firefox), not an error — and the portrait nag is
   // the fallback for exactly that, which is why `isOrientationLocked` must stay FALSE rather than optimistic.
   it("treats a rejected lock as simply unlocked", async () => {
     setFullscreenEnabled(true);

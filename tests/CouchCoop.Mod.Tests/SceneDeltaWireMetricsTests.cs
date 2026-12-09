@@ -5,12 +5,12 @@ using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Server;
 using Spirectl.Sts2.Core.SceneInspection;
 
-// S9 — the per-frame scene-delta WIRE instrument. Three things must hold or the number is a lie:
+// The per-frame scene-delta WIRE instrument. Three things must hold or the number is a lie:
 //   1. it measures the bytes that were actually produced (wireBytes == the serialized message length),
 //   2. it is INERT when disarmed (the send path is the mirror's hot path; the instrument may not cost there
 //      and may not record ghost frames from another test/session),
-//   3. the ordered-id / order-patch byte attribution is EXACT (written through a real Utf8JsonWriter), because
-//      "how much of a frame is the order array" is the whole reason Stage 4 exists.
+//   3. the ordered-id / order-patch byte attribution is EXACT (written through a real Utf8JsonWriter), so
+//      the report can show how much of a frame stores draw order.
 // Plus the shared perf-report/1 envelope shape + the percentile contract every couch-coop report shares.
 // Pure (no socket, no live game); assert-or-throw harness style.
 internal static class SceneDeltaWireMetricsTests

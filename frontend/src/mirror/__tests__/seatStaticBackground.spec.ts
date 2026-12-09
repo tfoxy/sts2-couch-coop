@@ -97,7 +97,7 @@ function node(id: string, parentId: string | null, over: Record<string, unknown>
   };
 }
 
-// A scene with no bg root at all — the Stage-B steady state, where the descriptor is the only source.
+// A scene with no background root relies entirely on the descriptor.
 const PLAIN_FRAME = { type: "scene-delta", full: true, screenType: "run", upserts: [node("root", null)], orderedIds: ["root"] };
 // The Neow screen WITH its backdrop root on the wire: enough for the wire fallback to mint `/bg/events/neow?v=1`.
 const NEOW_WIRE_FRAME = {

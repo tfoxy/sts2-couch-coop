@@ -2,7 +2,7 @@ using CouchCoop.MirrorProtocol.SceneModel;
 
 namespace CouchCoop.MirrorProtocol.Tests;
 
-// Unit tests for the Q1 Tezcatara candle-fire math (EffectMath.FlameScaleY / FlameSkew / FlamePhaseMs) — the pure
+// Unit tests for the Tezcatara candle-fire math (EffectMath.FlameScaleY / FlameSkew / FlamePhaseMs) — the pure
 // port backing CosmeticAnimator's flame ticker. Pins the two sine tracks (scaleY ±8% ~1.7s, skew ±0.1rad ~2.6s)
 // and the per-flame FNV-1a phase hash, which is a byte-for-byte TWIN of the web `flamePhaseMs`
 // (frontend/src/mirror/animAttributes.ts) — the pinned values here equal the ones the web vitest asserts, so a

@@ -5,7 +5,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using CouchCoop.Mod.Server;
 
-// WS6 live harness. The unit suites prove the pure decisions and the TLS plumbing against a SELF-SIGNED
+// The unit suites prove the pure decisions and the TLS plumbing against a SELF-SIGNED
 // certificate, which is exactly the part a test can own. What no unit test can stand in for is the claim
 // this whole feature rests on: that a third-party published-private-key provider is CURRENTLY alive, that
 // its certificate is unrevoked and browser-trusted, and that its DNS wildcard really maps a dashed quad

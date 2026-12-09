@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using CouchCoop.Mod.Diagnostics;
 
-// S9 OFFLINE harness. The live recorder (SceneDeltaWireMetrics, armed on the send path) needs a running game;
+// Offline wire report harness. The live recorder (SceneDeltaWireMetrics, armed on the send path) needs a running game;
 // a RECORDED mirror stream does not — and the recording IS the serializer's output, byte for byte, from a real
 // combat. So replaying one through the same aggregator produces the real integration-level wire report with no
 // game in the loop, and the live route reports the identical envelope shape when a game is there.

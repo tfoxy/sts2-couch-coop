@@ -3,7 +3,7 @@ using Spirectl.Sts2.Core.SceneInspection;
 
 // Unit checks for the per-connection scene-delta coalescer: folding a sequence of incremental deltas into one
 // pending update, full-keyframe supersession, the upsert/remove interplay, the wire-diet per-id NeedsStatic /
-// IntentDirty bookkeeping (Stage 1), and the Stage 4 order-patch decision (full array first, patch thereafter).
+// IntentDirty bookkeeping and the order-patch decision (full array first, patch thereafter).
 // Pure (no socket / no live game); assert-or-throw harness style.
 internal static class SceneDeltaCoalescerTests
 {
@@ -25,8 +25,8 @@ internal static class SceneDeltaCoalescerTests
         ResetDropsPendingAndOrderBaseline();
     }
 
-    // Node parenthood for the structure-index stub (null = root). Includes a small multi-parent tree so the Stage 4
-    // >25%-dirty fallback (correct for the real hundreds-of-parents scene) doesn't trip on a single reorder.
+    // Node parenthood for the structure-index stub (null = root). Includes a small multi-parent tree so the
+    // >25%-dirty order-patch fallback (correct for the real hundreds-of-parents scene) doesn't trip on a single reorder.
     private static readonly Dictionary<string, string?> NodeParents = new(StringComparer.Ordinal)
     {
         ["R"] = null, ["a"] = "R", ["b"] = "R", ["c"] = "R",
@@ -60,7 +60,7 @@ internal static class SceneDeltaCoalescerTests
         () => Delta(full: true, upserts: [Node("KF")], ordered: ["KF"]);
 
     // Structure-index builder stub (the observer does this from its node map in production): a,b,c are children of
-    // R; everything else is a root. Both orders indexed the same way — the coalescer diffs them for Stage 4.
+    // R; everything else is a root. Both orders indexed the same way — the coalescer diffs them to build order patches.
     private static readonly Func<IReadOnlyList<string>, IReadOnlyList<string>, (SceneStructureIndex, SceneStructureIndex)> BuildIndexes =
         (oldOrder, newOrder) => (BuildIndex(oldOrder), BuildIndex(newOrder));
 
@@ -252,7 +252,7 @@ internal static class SceneDeltaCoalescerTests
         Assert(captured.Count == 0, "keyframe path never asks resolve to project pending ids");
     }
 
-    // Stage 4: the FIRST structural send after a keyframe has no baseline → full array; a subsequent reorder ships
+    // The first structural send after a keyframe has no baseline → full array; a subsequent reorder ships
     // a compact patch (and drops the full array from the raw delta).
     private static void FirstStructuralSendIsFullThenPatch()
     {

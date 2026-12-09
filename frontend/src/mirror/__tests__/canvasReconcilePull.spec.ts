@@ -13,7 +13,7 @@
 //     AND a reconcile is really pending; every other frame is the stage's own. The scheduler's side of that rule is
 //     `canvasFrameScheduler.spec`'s; this is the stage wiring it end to end.
 //
-// Part 3 pins the other thing MirrorView reports from that same render path: the first-frame receipt.
+// The tests also check the first-frame receipt MirrorView reports from the same render path.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
@@ -77,7 +77,7 @@ function stubRaf(): { pending: number; cancelled: number; flush: () => number } 
   };
 }
 
-// --- part 1: MirrorView's half -------------------------------------------------------------------------------
+// --- MirrorView's half -------------------------------------------------------------------------------
 
 // A renderer that records rather than renders. Only the methods MirrorView touches on the mount + render path are
 // spelled out; the rest of the interface is absent on purpose, so this fake cannot silently start covering for a
@@ -138,7 +138,7 @@ function fakeRenderer(log: FakePull): MirrorRenderer {
 }
 
 const factoryLog: FakePull = { captured: null, reconciles: 0, onReconcile: null };
-// Part 2's canvas stage: its GPU executor is the Rust/WASM engine, which jsdom cannot load.
+// The canvas stage uses the Rust/WASM GPU executor, which jsdom cannot load.
 vi.mock("@/mirror/renderer/stage/createRustDrawListExecutor", async () => ({
   createRustDrawListExecutor: (await import("./syncStageExecutor")).syncStageExecutor
 }));
@@ -155,7 +155,7 @@ vi.mock("@/mirror/rendererFactory", async (importOriginal) => {
 });
 // Parts 2 and 3 use the real factory, so the mock above must stand aside for it there.
 let viewUsesRealRenderer = false;
-/** Part 3: lets a test wrap the real renderer MirrorView builds (e.g. to defer its reconcile). */
+/** Lets a test wrap the real renderer MirrorView builds (e.g. to defer its reconcile). */
 let realRendererWrap: ((renderer: MirrorRenderer) => MirrorRenderer) | null = null;
 
 // --- shared scene fixtures ------------------------------------------------------------------------------------
@@ -331,7 +331,7 @@ describe("MirrorView's reconcile pull", () => {
   });
 });
 
-// --- part 2: the canvas stage's half --------------------------------------------------------------------------
+// --- The canvas stage's half --------------------------------------------------------------------------
 //
 // The public canvas stage (the Rust stage) with its GPU executor swapped for `syncStageExecutor`. A "build" is one
 // scene submission to the executor — an admission or a retained patch — which is what a wasted frame costs.
@@ -496,7 +496,7 @@ describe("the canvas stage's animation frame, against a pending reconcile", () =
   });
 });
 
-// --- part 3: the first-frame receipt, through a mounted MirrorView ------------------------------------------------
+// --- The first-frame receipt, through a mounted MirrorView ------------------------------------------------
 //
 // MirrorView tells the host, once per connection attempt, that the browser really displays the game
 // (`onFirstSceneFramePresented`). It reports from the reconcile that presented, after the frames that put it on

@@ -282,7 +282,7 @@ describe("the builder's spine-quad rule", () => {
 describe("an absent spine source is byte-identical", () => {
   it("produces the same list, float for float, as a build that has never heard of spine quads", () => {
     // The source-free property the offline draw-list gate depends on: it runs
-    // with no DOM, no decoded image and therefore no source, so it must see exactly the pre-A2 list.
+    // with no DOM, no decoded image and therefore no source, so it must see exactly the draw list without spine clips.
     const a = createDrawList<string>();
     const b = createDrawList<string>();
     build(coveredScene(), null);

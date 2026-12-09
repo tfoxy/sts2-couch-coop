@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorNode } from "@/mirror/sceneTree";
 
-// Stage 2 (client side): the slimmed wire ships colors as `{html:"#rrggbbaa"}` only, so normalizeColor / specColor
+// The wire ships colors as `{html:"#rrggbbaa"}` only, so normalizeColor / specColor
 // must DERIVE the linear channels from the hex (channels-first precedence keeps OLD full-channel recordings
 // byte-identical). Miss the particle path and ramps/baseColors render white. byte/255 is lossless at the
 // renderer's consumption precision (tint quantizes to ~0.02).
@@ -24,7 +24,7 @@ function nodeFrom(over: Record<string, unknown>): MirrorNode {
 
 const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(1e-6);
 
-describe("color channel derivation from html (Stage 2 wire slim)", () => {
+describe("color channel derivation from html", () => {
   it("derives modulate channels from html-only", () => {
     const n = nodeFrom({ modulate: { html: "#804020ff" } });
     near(n.modulate!.r, 0x80 / 255);

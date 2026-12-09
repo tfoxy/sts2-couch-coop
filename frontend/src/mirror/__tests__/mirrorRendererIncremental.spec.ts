@@ -4,7 +4,7 @@ import { createMirrorRenderer, mirrorWalkStats, type MirrorRenderer } from "@/mi
 import { affineMul, nodeMatrix, IDENTITY_AFFINE, type Affine } from "@/mirror/affine";
 import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorState } from "@/mirror/sceneTree";
 
-// Stage 3 — INCREMENTAL structural walks: an orderedIds-changed delta (reorder / add / remove / reparent) keeps
+// Incremental structural walks: an orderedIds-changed delta (reorder / add / remove / reparent) keeps
 // dirty pruning + the recurse-only fast path and reorders ONLY the parents whose child lists changed, instead of
 // falling back to a full un-pruned restyle walk. These specs drive the renderer through the wire deltas the
 // producer actually emits and assert DOM order, element identity, restyle counts, and the composed-matrix parity

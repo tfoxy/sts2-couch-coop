@@ -245,7 +245,7 @@ internal static class LanAddressRankingTests
         // than anything Apple-specific: with no default route anywhere (an isolated switch, or wifi with no
         // internet), the ethernet-typed bridge outranks the wifi NIC. The identical assertion already exists
         // for libvirt on Linux (DockerBridgeLosesToWifi). Pinned so the limitation is deliberate, not a
-        // surprise — fixing it means demoting ethernet-typed adapters by NAME, which this round refuses to do.
+        // surprise. Fixing it would require demoting ethernet-typed adapters by name.
         var gatewaylessWifi = MacNic("en0", "192.168.1.64", NetworkInterfaceType.Wireless80211, gateway: false);
         var bridge = MacNic("bridge100", "192.168.2.1", NetworkInterfaceType.Ethernet, gateway: false);
         Expect(LanAddressRanking.Best([gatewaylessWifi, bridge])?.InterfaceName == "bridge100",

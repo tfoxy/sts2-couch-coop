@@ -820,7 +820,7 @@ describe("Rust scene viewport", () => {
 
 // Executor-side fast switches cover a style-string WeakMap cache, a prefetch-skip for a repeated texture, the
 // GSW serializer's `fast` options + cached command index (feature-detected), and the wasm dedupe toggle.
-describe("rustFast WP3 executor switches", () => {
+describe("rustFast executor switches", () => {
   function mockInkContext(): void {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((function (this: HTMLCanvasElement) {
       return {
@@ -1642,7 +1642,7 @@ describe("rustGlBackend executor backend choice", () => {
   });
 });
 
-describe("rustFast WP1 bounded Bitmap text cache (rustTextEvict)", () => {
+describe("rustFast bounded Bitmap text cache (rustTextEvict)", () => {
   function mockInkContext(): void {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((function (this: HTMLCanvasElement) {
       return {

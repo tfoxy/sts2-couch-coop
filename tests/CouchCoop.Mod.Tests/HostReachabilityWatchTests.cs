@@ -1,7 +1,7 @@
 using CouchCoop.Mod.Connections;
 
-// WS4 macOS: the "bound but unreachable" observation. A host whose inbound connections are refused by the
-// macOS Local Network permission or by the application firewall binds, listens, and produces NOTHING — the
+// A host whose inbound connections are refused by the macOS Local Network permission or by the application
+// firewall binds, listens, and produces NOTHING — the
 // connection never reaches accept(), so there is no failure to report and no row to raise. This suite pins the
 // three things that decision has to get right:
 //

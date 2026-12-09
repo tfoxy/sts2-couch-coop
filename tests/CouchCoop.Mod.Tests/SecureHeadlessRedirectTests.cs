@@ -4,7 +4,7 @@ using System.Text;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 
-// WS6 follow-up: a JOINED seat over the secure origin.
+// Redirecting a joined seat over the secure origin.
 //
 // The bug this closes: a joined mirror seat is redirected to its OWN headless instance BY PORT, and the
 // client builds that redirect from the PAGE's scheme. On an https page that yields `wss://host:<port>` — so

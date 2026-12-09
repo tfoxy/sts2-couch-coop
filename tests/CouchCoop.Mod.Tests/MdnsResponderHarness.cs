@@ -1,7 +1,7 @@
 using System.Net;
 using CouchCoop.Mod.HostUi;
 
-// WS8 live harness. The mDNS responder can only really be judged against a real multicast stack (and, on
+// The mDNS responder can only really be judged against a real multicast stack (and, on
 // Linux, against a live avahi on the same port), which no unit test can stand in for. This runs JUST the
 // responder — no game, no browser server, no Godot — so it can be probed with a real resolver:
 //
@@ -14,7 +14,7 @@ using CouchCoop.Mod.HostUi;
 // [mode] pins publishing / selfcheck / off instead of taking the platform default. `selfcheck` is the macOS
 // default and the one leg no unit test can reach — it sends a REAL multicast query and reports whether anything
 // (Bonjour, on a Mac) answered for this machine's name. On a Mac, `selfcheck` should report Answered while
-// binding nothing; that is the whole verification for WS4's first item, and it needs a Mac to run.
+// binding nothing. This check requires macOS.
 internal static class MdnsResponderHarness
 {
     public const string Verb = "mdns-harness";

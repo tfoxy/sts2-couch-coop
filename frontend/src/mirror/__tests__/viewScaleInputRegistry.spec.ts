@@ -337,7 +337,7 @@ describe("buildViewScaleInputStamps — renderedBox (widened-design on-stage box
 // those bands was silently remapped: measured on the real page with a combat recording, a cursor jump of roughly
 // 67 design px at both 1920x1080 and 2520x1080. Native twin:
 // the EffectivelyVisible gate in ViewScaleStampIndex.Build.
-describe("buildViewScaleInputStamps — effective visibility (R10 WS-F)", () => {
+describe("buildViewScaleInputStamps — effective visibility", () => {
   it("publishes nothing for a stamp under a HIDDEN ancestor (the closed map screen behind combat)", () => {
     const { nodes, order } = mapScene();
     // Close the screen the way the game does: the ROOT's flag drops, the legend's own stays true.
@@ -374,7 +374,7 @@ describe("buildViewScaleInputStamps — effective visibility (R10 WS-F)", () => 
   });
 });
 
-// M2 — THE TWO BACKENDS FOLD THE SAME DELTA THE SAME WAY.
+// THE TWO BACKENDS FOLD THE SAME DELTA THE SAME WAY.
 //
 // The registry is now `viewScaleLayout.buildViewScaleInputRegistry`, called by both stages. The DOM backend feeds
 // it its records + `state.orderedIds`; the canvas backend feeds it the draw-list walk's stamps + its own z-sorted

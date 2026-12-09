@@ -18,7 +18,7 @@ internal static class HostDiscoveryResponderTests
     }
 
     /// <summary>
-    /// WS4 macOS: a second responder on the SAME wildcard port must bind rather than be refused.
+    /// On macOS, a second responder must be able to bind to the same wildcard port.
     /// </summary>
     /// <remarks>
     /// <para>

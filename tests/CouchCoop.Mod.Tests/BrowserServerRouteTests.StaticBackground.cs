@@ -8,7 +8,7 @@ using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
 {
-    // Stage-A static background: /bg/<id>?layers=<digest>&v=1 — 200 + image/png + immutable + X-Cache
+    // Static background route /bg/<id>?layers=<digest>&v=1 — 200 + image/png + immutable + X-Cache
     // (miss → memory → disk hit), 400 on malformed paths/digests, 404 on unknown ids / stale digests / valve-off,
     // and the current-digest render carrying the tracker's published layer set as the CompositionSelector.
     /// <summary>
@@ -823,7 +823,7 @@ internal sealed partial class BrowserServerRouteTests
         }
     }
 
-    // Stage-B walk skip: the UNANIMITY AGGREGATE end to end over real sockets — `?staticBg=1` parsed at accept,
+    // Walk-skip unanimity end to end over real sockets — `?staticBg=1` parsed at accept,
     // the `settings` message's live flips, disconnect re-evaluation and the valve — observed through the server's
     // internal (streaming, needed, skipDesired) seam. The tracker side is deliberately Godot-less here: the
     // desired-skip verdict latches (WalkSkipUnanimityTests proves that separately) but nothing is stamped, so the

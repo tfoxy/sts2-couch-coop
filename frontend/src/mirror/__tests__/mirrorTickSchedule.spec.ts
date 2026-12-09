@@ -234,7 +234,7 @@ function el(stage: HTMLElement, id: string): HTMLElement {
 
 // --- suite --------------------------------------------------------------------------------------------------
 
-describe("mirror animation-loop scheduling (WS-B)", () => {
+describe("mirror animation-loop scheduling", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
     clock = 0;
@@ -344,9 +344,7 @@ describe("mirror animation-loop scheduling (WS-B)", () => {
     single.renderer.dispose();
   });
 
-  // THE point of the compositor glyph path: on an idle screen whose only animator was the intent
-  // cycling, the loop is now fully parked. The A4 idle baseline measured the old path waking 30-37×/s and every
-  // wakeup forcing a full main frame (~7.1ms desktop / ~20.2ms at 6× CPU throttle).
+  // The compositor cycles the intent glyph, so it can keep animating while the renderer's tick loop is parked.
   it("an enemy-intent glyph adds ZERO tick wakeups (compositor path, default)", async () => {
     cappedQuality(30);
     const { stage, renderer } = harness();

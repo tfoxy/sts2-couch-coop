@@ -240,14 +240,14 @@ describe("shouldWatchHostStream", () => {
     expect(watch("mp-character-select", { seatIntent: true, directView: true })).toBe(true);
   });
 
-  it("leaves the param-less viewer exactly as it was (seat intent false = the pre-F3 answers)", () => {
+  it("streams the main menu and singleplayer run without seat intent", () => {
     expect(watch("main-menu", { seatIntent: false })).toBe(true);
     expect(watch("singleplayer-run", { seatIntent: false })).toBe(true);
     expect(watch("mp-run", { seatIntent: false })).toBe(false);
   });
 });
 
-// F3 — the "no seat here" predicate the `?name=` rules key off. It is not the negation of
+// The "no seat here" predicate the `?name=` rules key off. It is not the negation of
 // isMultiplayerMirrorMode: null is reserved for the pre-session state.
 describe("isNonJoinableMirrorMode", () => {
   it("is true for every screen the host says has no seat to claim", () => {

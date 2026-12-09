@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createMirrorRenderer, type MirrorRenderer } from "@/mirror/mirrorRenderer";
 import { applySceneDelta, createMirrorState, parseSceneDelta } from "@/mirror/sceneTree";
 
-// M0 — the five RENDERER-OWNED input seams, on the DOM backend. The three z-stack probes are the walks the input
+// The five RENDERER-OWNED input seams, on the DOM backend. The three z-stack probes are the walks the input
 // modules used to run inline (their own specs still pin the semantics end-to-end through inputCapture /
 // pointerMap / mapNodeTap); what is asserted here is that the renderer answers them, and the two eager-scroll
 // seams, which are new code: the write goes to the element the id has NOW, and the read is the BAKED translation.

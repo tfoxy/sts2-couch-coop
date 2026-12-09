@@ -442,7 +442,7 @@ describe("buildDrawList with the glyph path", () => {
   });
 });
 
-// --- the fidelity-floor census, `textGlyphs.belowFloorTrue` (R-A4) -----------------------------------------------
+// --- the fidelity-floor census, `textGlyphs.belowFloorTrue` -----------------------------------------------
 //
 // PUBLISH, THEN GATE. Nothing here refuses a run or moves a pixel; it counts the runs this build emitted at a
 // device ppem HarfBuzz's coverage shader approximates at, so that "does the glyph path

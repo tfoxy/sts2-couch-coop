@@ -52,7 +52,7 @@ internal static class HeadlessParticleFinishNudgeTests
         TheNudgedVfxAreNotExemptedOrDecorativelyFrozen();
     }
 
-    // --- Leg 1: pure decision seams ---------------------------------------------------------------------------
+    // --- Pure decision seams ---------------------------------------------------------------------------
 
     // Only a ONE-SHOT that is currently EMITTING owes its listeners a `finished`: a looping emitter never reports
     // finished at all, and an idle one-shot has either not started yet (the next scan catches it) or already
@@ -243,8 +243,8 @@ internal static class HeadlessParticleFinishNudgeTests
             "NLineBurstVfx still declares DeleteAfterComplete — the member that drives its removal");
 
         // The beast's stall path specifically: its death burst is started off a SPINE animation event, and headless
-        // freezes spine too, so no particle-level nudge can ever reach it. That is why leg 3 (the cap) is required,
-        // not optional. All three members are resolved by name at runtime, hence the rename guards.
+        // freezes spine too, so no particle-level nudge can ever reach it. The death-delay cap handles this case.
+        // All three members are resolved by name at runtime, hence the rename guards.
         var beast = ResolveGameType("NCeremonialBeastVfx")!;
         Assert(beast.GetField("_deathTask", Flags) is not null,
             "NCeremonialBeastVfx still declares `_deathTask` — the wait the death-delay cap bounds");
@@ -315,7 +315,7 @@ internal static class HeadlessParticleFinishNudgeTests
             "the restart nudge patches 4 targets (Restart + set_Emitting on each of Gpu/CpuParticles2D)");
     }
 
-    // Leg 3 is scoped to ONE type on purpose: today exactly one VFX can hold a creature's death animation open.
+    // The death-delay cap is scoped to one type on purpose: today exactly one VFX can hold a creature's death animation open.
     // A second `IDeathDelayer` would be a second unbounded wait this cap does not cover, so fail loudly here
     // rather than silently under-covering a live boss fight.
     private static void TheBeastIsTheOnlyDeathDelayer()

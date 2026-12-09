@@ -35,9 +35,9 @@ import { onTextureSizesResolved, __recordTextureSizeForTest, __resetTextureCache
 // mechanisms that replace a canvas with an ordinary painted element, and — the part that is easy to get subtly
 // wrong — the ASYNC EDGES around them:
 //
-//   1. atlas sprites paint a `background-image` DIV over the region's baked blob, falling back to the canvas
-//      whenever that blob isn't ready (first paint, and a region CHANGE that outruns its bake), swapping in through
-//      the targeted-restyle seam when it lands.
+//   1. atlas sprites paint a `background-image` DIV over the region's baked blob. They use a page-crop div while the
+//      blob is missing or undecoded (first paint, or a region change that outruns its bake). The targeted-restyle seam
+//      swaps in the blob after it decodes.
 //   2. a STILL (single-frame) spine clip paints an <img>; a DYNAMIC clip keeps the canvas, and a mode transition
 //      swaps the element cleanly (never leaving both attached).
 //
@@ -46,10 +46,8 @@ import { onTextureSizesResolved, __recordTextureSizeForTest, __resetTextureCache
 // driven through `__publishRegionBlobForTest` (the seam that stands in for a completed encode, mirroring
 // textureCache's `__recordTextureSizeForTest`).
 //
-// STAGE C (img-first sprites) updated the PLACEHOLDER half of item 1: while a region is unbaked/undecoded (or the
-// baker is suspended / the node went sticky) the sprite paints a PAGE-CROP DIV (`.mirror-atlas-page`,
-// regionBackgroundStyle over the atlas page) instead of the synchronous `<canvas>` — no composited layer at any
-// point of the sprite's life. Item 2 adds the blob decode gate at the swap commit point.
+// The page-crop div (`.mirror-atlas-page`, styled by regionBackgroundStyle) also paints while the baker is
+// suspended or the node is pinned to the placeholder. This path avoids a composited layer.
 const { loadSpineClipMock } = vi.hoisted(() => ({ loadSpineClipMock: vi.fn() }));
 vi.mock("@/mirror/spineClip", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/mirror/spineClip")>();
@@ -229,7 +227,7 @@ describe("atlas sprite paint mechanism", () => {
     renderer.reconcile(state);
 
     const icon = el(stage, "Icon");
-    // Stage C item 1: the placeholder is a page-crop div — NO canvas at any point of an unbaked sprite's life.
+    // The placeholder is a page-crop div — NO canvas at any point of an unbaked sprite's life.
     const page = icon.querySelector("div.mirror-atlas-page") as HTMLElement | null;
     expect(page, "the placeholder is a div").not.toBeNull();
     expect(icon.querySelector("canvas.mirror-atlas-canvas")).toBeNull();
@@ -323,7 +321,7 @@ describe("atlas sprite paint mechanism", () => {
     full(state, [ROOT, parent, { id: "Kid", parentId: "Icon", name: "Kid", nodeType: "Godot.Control", visible: true }]);
     renderer.reconcile(state);
 
-    // The placeholder (page-crop div under Stage C) carries the fit; the swapped-in blob div must reproduce it.
+    // The page-crop div carries the fit. The swapped-in blob div must reproduce it.
     const canvas = el(stage, "Icon").querySelector("div.mirror-atlas-page") as HTMLElement;
     const geometry = {
       width: canvas.style.width,
@@ -364,8 +362,8 @@ describe("atlas sprite paint mechanism", () => {
       __publishRegionBlobForTest(ATLAS, region, `blob:cycle-${i}`);
     }
     // The third revert tripped the limit: the node is pinned to the page-crop div even though the blob IS cached
-    // now — sticky governs the blob-swap CHURN under Stage C, not canvas-vs-div, so the degraded steady state is
-    // still a plain painted div (a region change from here is a background-position write on a stable element).
+    // now. The sprite stays on the page-crop div, and later region changes write background-position
+    // on that same element.
     update(state, [sprite("Icon", REGION_A)]);
     renderer.reconcile(state);
     const icon = el(stage, "Icon");
@@ -420,7 +418,7 @@ describe("atlas sprite paint mechanism", () => {
     expect(stage.querySelectorAll("canvas.mirror-atlas-canvas").length).toBe(0);
   });
 
-  it("WS-3 interplay: a hidden-ancestor node creates NEITHER element, and styles the default path on reveal", () => {
+  it("a hidden-ancestor node creates NEITHER element, and styles the default path on reveal", () => {
     __publishRegionBlobForTest(ATLAS, REGION_A, "blob:region-a");
     const { stage, renderer } = harness();
     const state = createMirrorState();
@@ -444,7 +442,7 @@ describe("atlas sprite paint mechanism", () => {
 // decode + upload path; for a card atlas (4032×4072) a card-draw trace measured 76-238ms of stalled frame
 // production with nothing on the main thread. So above the gate the placeholder goes back to a canvas — filled by
 // `drawImage` from the bitmap this process already holds, which is why "size known" (atlasBaker decoded it) is
-// exactly the condition the gate reads. Below the gate nothing moves: the map's atlases keep the Stage-C div.
+// exactly the condition the gate reads. Below the gate nothing moves: the map's atlases keep the page-crop div.
 // ---------------------------------------------------------------------------------------------------------------
 
 describe("page-crop placeholder size gate", () => {
@@ -471,7 +469,7 @@ describe("page-crop placeholder size gate", () => {
     expect(__textureWaitersForTest(ATLAS)).toEqual([]);
   });
 
-  it("a SMALL page keeps the Stage-C page-crop div exactly (the regression pin)", () => {
+  it("a small page keeps the page-crop div", () => {
     __setAtlasPageSizeForTest(ATLAS, SMALL);
     const { stage, renderer } = harness();
     const state = createMirrorState();
@@ -578,7 +576,7 @@ describe("page-crop placeholder size gate", () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// Stage C item 1 — the page-crop placeholder's late page-size rewrite
+// The page-crop placeholder's late page-size rewrite
 // ---------------------------------------------------------------------------------------------------------------
 
 describe("page-crop placeholder crop math", () => {
@@ -628,7 +626,7 @@ describe("page-crop placeholder crop math", () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// Stage C item 2 — the blob decode gate (swap ordering)
+// The blob decode gate (swap ordering)
 // ---------------------------------------------------------------------------------------------------------------
 
 describe("region blob decode gate", () => {

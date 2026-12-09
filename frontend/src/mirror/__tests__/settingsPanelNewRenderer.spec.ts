@@ -39,7 +39,7 @@ const VIEWER: Partial<MirrorSettings> = {
   latencyOverlay: true
 };
 
-// testid → how the row shows its value, for every FORCED row in Q4.
+// testid → how each forced row shows its value.
 const FORCED_ROWS: Array<[string, keyof typeof STREAM_RENDER_OVERRIDES, "select" | "checkbox"]> = [
   ["mirror-quality", "quality", "select"],
   ["mirror-backstop-occlusion", "backstopOcclusion", "checkbox"],
@@ -47,8 +47,8 @@ const FORCED_ROWS: Array<[string, keyof typeof STREAM_RENDER_OVERRIDES, "select"
   ["mirror-freeze-particles", "freezeParticles", "checkbox"]
 ];
 // Widescreen stretch is supported since PRES-A: under the new renderer it sets the width the seat is launched at.
-// Raise hand cards and Readability scaling are supported since TAG3: they run as render-stream extension modules.
-// Tap to focus is supported since INP2: the input channel implements the touch two-step. Raise held card, Un-focus
+// Raise hand cards and Readability scaling run as render-stream extension modules.
+// The input channel implements the two-step gesture for Tap to focus. Raise held card, Un-focus
 // on release and Confirm tap are supported since the held-card / confirm-tap modules landed (the input channel's
 // peek and confirm gestures).
 const SUPPORTED_ROWS = ["mirror-audio", "mirror-safe-area-padding", "mirror-stretch", "mirror-refresh-rate",
@@ -239,7 +239,7 @@ describe("SettingsPanel — Use new renderer (Beta)", () => {
         expect(box.checked, testid).toBe(forced);
       }
     }
-    // The Q4 values, spelled out once so a table edit is a visible spec edit.
+    // The forced values are explicit so a table edit is visible here.
     expect(el<HTMLSelectElement>("mirror-quality").value).toBe("high");
     expect(el<HTMLSelectElement>("mirror-shader-mode").value).toBe("dynamic");
     expect(el<HTMLSelectElement>("mirror-particle-mode").value).toBe("dynamic");

@@ -1230,7 +1230,7 @@ describe("eagerScroll — the scrollbar claims what the player is touching", () 
     );
   });
 
-  it("refuses a point that is not the strip AS PAINTED — same fall-through (R20's band, R21's residue)", () => {
+  it("falls through to content for a point outside the painted scrollbar strip", () => {
     const h = authorityHarness([withBar({ scrollbarRenderedBox: { ...barBox, minX: 2420, maxX: 2470 } })]);
     expect(h.engine.beginBarPan(1845, 800, { rawDesignX: 2400 })).toBeNull();
     expect(h.engine.beginPan(1845, 800, { ids: 0, blocked: false, source: "press", rawDesignX: 2400 })).toBe(

@@ -201,8 +201,7 @@ describe("MirrorApp seat notice", () => {
       "Ask whoever is hosting to allow Slay the Spire 2 through their firewall or security software, and check "
       + "you're on the host's Wi-Fi — not a guest network — with any VPN turned off."
     );
-    // The mistake this round exists to stop being repeated: the seat IS up and IS answering the host, so the
-    // copy must not suggest the game failed to start or stopped responding.
+    // The seat is running and answering the host, so the copy should describe the browser's connection.
     expect(summary()).toContain("is running");
     expect(`${summary()} ${action()}`).not.toMatch(/not responding|failed|couldn't start/i);
   });
@@ -278,7 +277,7 @@ describe("MirrorApp seat notice", () => {
     expect(notice().exists()).toBe(true);
 
     // The device finally got through, or the rule was removed. A message that stays up once it has stopped being
-    // true is worse than no message — it is the accusation this round exists to stop making wrongly.
+    // true would misreport the seat's state.
     hostSocket().emit({ type: "seat-notice", cause: "none" });
     await settle();
     expect(notice().exists()).toBe(false);

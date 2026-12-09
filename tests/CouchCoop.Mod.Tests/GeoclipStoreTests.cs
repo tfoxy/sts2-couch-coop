@@ -1299,7 +1299,7 @@ internal static class GeoclipStoreTests
 
     // WHERE THE BAKE LANDED vs WHERE WE ASKED FOR IT. The real producer nests its artifacts one level below the
     // output directory, so the provider has to adopt the directory the outcome NAMES rather than the staging root
-    // it handed over. This is the live defect W5 found: every on-demand request baked for seconds and then 404'd,
+    // it handed over. Previously, every on-demand request baked for seconds and then returned 404
     // because the adopt looked for `staging/manifest.json` and the manifest was at
     // `staging/<rig>--<node>--<anim>/manifest.json`. Both legal shapes are covered, plus the containment guard —
     // the manifest path comes from another assembly and it SELECTS the directory the store publishes.
@@ -1425,8 +1425,8 @@ internal static class GeoclipStoreTests
     /// retryability rule reads, so a test states one coherent story rather than a pair that could not co-occur.
     /// </summary>
     /// <param name="MeshesValidated">
-    /// Meshes the RID sweep validated. Below <paramref name="SlotsVisible"/> is the shortfall this round is
-    /// about; 0 is the older bridge that reports no counters at all.
+    /// Meshes the RID sweep validated. A count below <paramref name="SlotsVisible"/> indicates a shortfall.
+    /// An older bridge that reports no counters also yields zero.
     /// </param>
     /// <param name="SweepTruncated">A window hit its own candidate cap, so the sweep never finished its plan.</param>
     /// <param name="Complete">

@@ -1,6 +1,6 @@
 using CouchCoop.Mod.Server;
 
-// Stage 4 order-diff checks: SceneOrderDiff computes a compact order patch (dirty parents + roots) that
+// SceneOrderDiff computes a compact order patch (dirty parents + roots) that
 // reconstructs the exact new draw order from the last-sent structure, and falls back to the full array when the
 // churn is too big. Goldens for insert / remove / reorder / reparent / root changes, plus the self-check + fallback.
 // Pure; assert-or-throw.

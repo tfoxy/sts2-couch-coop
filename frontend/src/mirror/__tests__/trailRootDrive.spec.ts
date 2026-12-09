@@ -17,7 +17,7 @@ import {
   type MirrorState
 } from "@/mirror/sceneTree";
 
-// R14c — THE COMET ROOT AS A CLIENT-DRIVEN TRANSFORM CARRIER.
+// THE COMET ROOT AS A CLIENT-DRIVEN TRANSFORM CARRIER.
 //
 // The trail scene is `NCardTrailVfx` (root) → two inner `Node2D` groups → the two `NCardTrail` ribbon strokes on one
 // side and the spark emitters / card silhouettes on the other. The root follows the flying card every frame, which
@@ -212,7 +212,7 @@ describe("trailRootDrive — the comet root is a transform carrier (classificati
   });
 
   it("(a) carries the comet's matrix on its own element — and every descendant's composed geometry is unchanged", () => {
-    // THE PARITY CASE. Before this round the root had no box: its element carried no transform and each descendant
+    // THE PARITY CASE. Previously the root had no box: its element carried no transform and each descendant
     // was placed at its OWN global, re-based against the frame above the root. Now the root carries that matrix and
     // the descendants are re-based against IT. The product down the DOM chain — the only thing a pixel sees — must
     // be bit-for-bit the same, i.e. every node still composes to `nodeMatrix(its own global, its own box origin)`,

@@ -109,8 +109,8 @@ internal static class SeatReadyTimeoutTests
         }
     }
 
-    // The bug this round fixes, read from the panel: a seat that is merely slow must be narrated as loading and
-    // only then killed — and the "still loading" line must appear ONCE, not once per 250ms poll.
+    // The panel must describe a slow seat as loading before the deadline kills it. The "still loading" line
+    // must appear once across the 250ms polls.
     private static async Task ASlowSeatRunsToTheDeadlineAndIsKilled()
     {
         await WithReadyTimeout("2", async () =>

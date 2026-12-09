@@ -155,7 +155,7 @@ describe("mirror SpineSprite clip playback", () => {
     expect(() => renderer.dispose()).not.toThrow();
   });
 
-  // BELT (WS5): a clip whose host lane returned NO clipPlacement arrives with ClipLocal*=0 (the SPCL default).
+  // A clip whose host lane returned NO clipPlacement arrives with ClipLocal*=0 (the SPCL default).
   // `localWidth / canvasWidth` was then scale(0) — the clip painted as NOTHING, which is exactly how the
   // char-select background disappeared. A non-positive localWidth must fall back to scale 1 (visible, possibly
   // mis-sized) rather than an invisible element.
@@ -287,7 +287,7 @@ describe("mirror SpineSprite clip playback", () => {
   });
 });
 
-describe("spineClipUrl selectors (WS-spine)", () => {
+describe("spineClipUrl selectors", () => {
   const stub = (over: Partial<MirrorNode> = {}): MirrorNode =>
     ({
       spineSceneResPath: "res://scenes/x.tscn",

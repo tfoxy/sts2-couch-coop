@@ -13,7 +13,7 @@ namespace CouchCoop.MirrorProtocol.Tests;
 //     endpoint global composed against the parent's streamed global lands on-screen + yields a merchant-scale stamp.
 //   * COUCHCOOP_MIRROR_SHOP_PROBE_NDJSON → the existing closed-only audit-shop.ndjson. Asserts SlotsContainer resolves
 //     the group, is parked FULLY off-stage, and — with NO transform hint targeting it — the endpoint-stamp predicate
-//     stays FALSE (the P4 closed-shop phantom fix is preserved: a parked group with no tween never stamps).
+//     stays FALSE because a parked group with no tween never stamps.
 internal static class ShopOpenScaleReplayProbe
 {
     private const double DesignWidth = 1920;

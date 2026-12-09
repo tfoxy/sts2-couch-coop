@@ -149,7 +149,7 @@ if (args is [MdnsResponderHarness.Verb, ..])
     return;
 }
 
-// S9 offline report: `dotnet run --project tests/CouchCoop.Mod.Tests -- wire-report <recording.ndjson>` replays a
+// Offline wire report: `dotnet run --project tests/CouchCoop.Mod.Tests -- wire-report <recording.ndjson>` replays a
 // recorded mirror stream through the live wire recorder's aggregator and prints the shared perf-report/1
 // envelope. Like the mDNS harness this is a measurement path, not a suite — it runs alone and exits.
 if (args is [WireReportHarness.Verb, ..])
@@ -271,7 +271,7 @@ if (args is [StreamingSeatRoleTests.Verb, ..])
     return;
 }
 
-// `-- pointer-targets`: the C3 pointer-target placement alone (pure).
+// `-- pointer-targets`: pointer-target placement alone (pure).
 if (args is [PointerTargetPlacementTests.Verb, ..])
 {
     PointerTargetPlacementTests.Run();
@@ -844,8 +844,8 @@ if (args is ["decor-freeze", ..])
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- localization` runs the catalog suite ALONE, and it is
 // registered here rather than only in the normal sequence for a concrete reason: the sequence below does not
 // reach it on some machines, and while it was unreachable nine catalogs shipped with TRANSLATED placeholder
-// tokens ({nombre}, {名前}) that never resolve. Two changes in the same round then added a key each with no
-// gate at all. Catalog parity is cheap to check and expensive to get wrong in a language nobody here reads.
+// tokens ({nombre}, {名前}) that never resolve. Two changes then added keys that went unchecked.
+// Catalog parity is cheap to check and catches errors in languages contributors may not read.
 if (args is ["localization", ..])
 {
     CouchCoopLocalizationTests.Run();
@@ -957,8 +957,8 @@ if (args is ["seat-timeout", ..])
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- static-bg` runs the whole STATIC BACKGROUND family ALONE:
 // the /bg/ image producer, the event and room families, the tracker's mounted-layer probe, warm-at-publish, the
 // host-authority probe (scheduler fold + follow-up, frame normalization, the gated seat viewer's warm gate and
-// screen-event subscription over real sockets), and the Stage-B walk-skip unanimity. Same rationale as `host-guards` / `beta-targets` above, and it is not
-// optional here: all five of these are registered near the END of the normal sequence, which is long and which
+// screen-event subscription over real sockets), and walk-skip unanimity. Like `host-guards` and `beta-targets`,
+// this group is required. Its suites are registered late in the normal sequence, which
 // used to abort before reaching them (see the note above HeadlessAudioMuteTargetsTests). This verb
 // is what makes a static-background change cheap to verify on its own.
 if (args is ["static-bg", ..])
@@ -1291,7 +1291,7 @@ await RunGroupAsync(ConnectionControlRouteTests.RunAsync);
 await RunGroupAsync(HeadlessConnectionLifecycleTests.RunAsync);
 RunGroup(InputMappingTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunInputResultsAsync);
-// C3: the host's `when-missed` placement of pointer messages that name a target.
+// The host's `when-missed` placement of pointer messages that name a target.
 RunGroup(PointerTargetPlacementTests.Run);
 // …and the gamepad half of the same translation (`kind: "pad"`): token + edge onto spirectl's controller-input
 // action, and — the assertions that matter — nothing else. A pad press addresses no point on screen, so a
@@ -1302,7 +1302,7 @@ RunGroup(CouchCoopSceneObserverTests.Run);
 RunGroup(BrowserSceneDeltaMessageTests.Run);
 // A scene node with numbers JSON cannot carry costs that node, never the frame: sanitize, quarantine, re-queue.
 RunGroup(SceneDeltaQuarantineTests.Run);
-// S9/S10 perf instruments: the scene-delta wire recorder (exact bytes, inert when disarmed, order-byte
+// Performance instruments: the scene-delta wire recorder (exact bytes, inert when disarmed, order-byte
 // attribution) and the /bg render-time recorder, plus the shared perf-report/1 envelope both emit.
 RunGroup(SceneDeltaWireMetricsTests.Run);
 RunGroup(StaticBackgroundRenderMetricsTests.Run);
@@ -1448,11 +1448,11 @@ RunGroup(CouchCoopRosterObserverTests.Run);
 await RunGroupAsync(RunPresenceTests.RunAsync);
 // The browser join's read of the game (context, seat facts) and the seat wait's membership check, from the same facts.
 await RunGroupAsync(JoinFactsTests.RunAsync);
-// F1 host connectivity log: the ring, the player-facing copy (asserted literally — it is a QA contract
+// Host connectivity log: the ring, the player-facing copy (asserted literally — it is a QA contract
 // shared with the live probe) and the bbcode escaping that keeps a browser-typed display name from
 // re-styling the host's television. Runs FIRST of the log-touching suites and resets the process-global
 // ring on its way out, since the manager/server suites below append to the same one.
-// F2: the wire's screen.mirrorMode kind for each host screen — the ONE decision behind "does this phone get a
+// The wire's screen.mirrorMode kind for each host screen — the ONE decision behind "does this phone get a
 // join form, or does it just mirror?". Shares CouchCoopLobbyHostGateTests' snapshot builders, so it runs beside
 // it: the QR gate and the mirror kind are two readings of the same lobby shape.
 RunGroup(BrowserAssignmentClassifierTests.Run);
@@ -1471,7 +1471,7 @@ RunGroup(QrRasterTests.Run);
 // The Steam-offline modal's pure once-per-mount predicate, including the unmount re-arm and the fact that
 // the latch is a value with no storage behind it.
 RunGroup(HostTransportAlertTests.Run);
-// Stage-A static background: the /bg/ image producer (grammar, single-flight, fallback chain, headless guard)
+// The /bg/ static-background image producer (grammar, single-flight, fallback chain, headless guard)
 // and the tracker's publish/change contract. The route + envelope halves ride BrowserServerRouteTests below.
 RunGroup(SeatStillSourceTests.Run);
 RunGroup(SeatStillNodeTests.Run);
@@ -1488,7 +1488,7 @@ RunGroup(StaticBackgroundWarmPublishTests.Run);
 // …and the HOST-AUTHORITY halves: the probe scheduler's fold and bounded follow-up (the game-screen-event trigger
 // that keeps the host's publish live for seat viewers) and the host-aspect-safe frame normalization.
 RunGroup(StaticBackgroundHostProbeTests.Run);
-// Stage-B walk skip: the pure unanimity decision, the `?staticBg=` polarity, the settings-envelope wire twins,
+// Walk skip covers the pure unanimity decision, the `?staticBg=` polarity, the settings-envelope wire twins,
 // the tracker's Godot-less desired-skip latch and the retained-map re-admission shape. The live socket half
 // (accept parse, live flips, disconnects, valve) rides BrowserServerRouteTests below.
 RunGroup(WalkSkipUnanimityTests.Run);

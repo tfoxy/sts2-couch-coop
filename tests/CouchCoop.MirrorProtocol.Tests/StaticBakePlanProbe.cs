@@ -8,7 +8,7 @@ using CouchCoop.MirrorProtocol.SceneModel;
 
 namespace CouchCoop.MirrorProtocol.Tests;
 
-// Track-P static-bake planner probe + COVERAGE report. Point COUCHCOOP_STATICBAKE_PROBE_NDJSON at a recording (or a
+// Static-bake planner coverage probe. Point COUCHCOOP_STATICBAKE_PROBE_NDJSON at a recording (or a
 // comma-separated list, or a directory of *.ndjson); for each it replays every scene-delta to build the final
 // MirrorState, forces the whole scene stable (one keyframe drain + a run of frames → the drain-quiescence bypass),
 // feeds the REAL StaticBakePlanner the bottomOnly / addBlend sets (see the offline approximation note below), and

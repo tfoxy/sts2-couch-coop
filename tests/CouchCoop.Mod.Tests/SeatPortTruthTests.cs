@@ -472,7 +472,7 @@ internal static class SeatPortTruthTests
     }
 
     /// <summary>
-    /// The two iptables rules the live round runs, told apart by exactly one fact.
+    /// The two iptables rules used in live checks differ in one observable fact.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -534,8 +534,7 @@ internal static class SeatPortTruthTests
     /// Identical inputs on every other axis — a seat that reports it bound the expected port, a fresh heartbeat,
     /// and an HTTP probe that timed out at ~800 ms. A DROPPED packet never completes the handshake; a listener
     /// that is bound but WEDGED completes it out of the kernel backlog and fails only the read. Without the
-    /// second probe the wedged seat told the player to go and edit a firewall that was never involved, which is
-    /// the same wrong-component mistake this round exists to delete.
+    /// second probe the wedged seat told the player to go and edit a firewall that was never involved.
     /// </remarks>
     private static void AWedgedListenerIsNotAFirewall()
     {
@@ -667,7 +666,7 @@ internal static class SeatPortTruthTests
             "the evidence line says 'not reported' rather than printing a zero");
     }
 
-    // The currently-missing fact the live round depends on: WHY the probe failed. Without it "not responding" is
+    // Keep the probe failure reason. Without it "not responding" is
     // one unexplained signal, and no verdict may rest on one of those.
     private static void TheProbeFailureReasonSurvivesIntoTheMessage()
     {
@@ -750,8 +749,7 @@ internal static class SeatPortTruthTests
             "the control-channel cause's English copy matches its catalog entry word for word");
 
         // And it says nothing about the joining player's device or network: this cause is two processes on the
-        // host's own machine, and every one of those words would send someone to the wrong place. Asserted as
-        // an absence, because that is the mistake this round exists to stop repeating.
+        // host's own machine, and every one of those words would send someone to the wrong place.
         foreach (var word in new[] { "router", "Wi-Fi", "guest", "device" })
         {
             Assert(!blocked.Summary.Contains(word, StringComparison.OrdinalIgnoreCase)

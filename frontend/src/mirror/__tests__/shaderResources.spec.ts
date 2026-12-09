@@ -106,7 +106,7 @@ describe("static-surface image swap policy", () => {
     ] as const) {
       const policy = policyOf(option);
       // Our effect surfaces have no usable content key (a particle system, a SCREEN_UV vignette), so the only
-      // observable evidence of stability is "this surface's own draws have held still" — the Stage D window.
+      // observable evidence of stability is a quiet window in the surface's own draws.
       expect(policy.gate).toEqual({ kind: "quiet-window", quietMs: 1000 });
       // NEVER block. gsw's default disqualifies a surface for the life of its binding the first time its
       // content key churns, and `card_ripple` — our biggest frozen family — churns its key on `width`.
@@ -231,7 +231,7 @@ describe("static-surface image swap policy", () => {
   // on `width`, and the still pool is shared with the parked stills — so every one of these on the shader side
   // is either worthless or actively harmful, and "the shader policy is untouched" has to be a pin rather than a
   // reading of the diff.
-  describe("R17: the shader family's policy remains distinct", () => {
+  describe("the shader family's policy remains distinct", () => {
     it("carries no `keyedQuietMs`, no `stillCacheBytes` and no `primeUnseenKeys`", () => {
       const { shader } = policiesOf();
       expect(shader.gate).toEqual({ kind: "quiet-window", quietMs: 1000 });
@@ -313,12 +313,12 @@ describe("static-surface image swap policy", () => {
       expect(particleVeto()).toBe(false);
     });
 
-    // M2 ADDS A THIRD TERM, and it is a refusal that outranks both of the others: when the STAGE owns effect
+    // Stage ownership outranks the other two terms: when the STAGE owns effect
     // pixels, nothing may freeze at all. The
     // swap trades a readback for the removal of a compositor layer, and on that stage an effect host has no layer
     // to remove — it is `visibility: hidden` and its pixels are a quad in the draw list. Measured on the live
     // combat room in STATIC mode: 2 shader captures, 134.7 ms, both BLANK.
-    describe("M2: the canvas stage owns the pixels", () => {
+    describe("the canvas stage owns the pixels", () => {
       afterEach(() => {
         setStageOwnsEffectPixels(false);
       });
@@ -383,7 +383,7 @@ describe("resolveShaderSource", () => {
   });
 });
 
-// --- unrenderable effects, counted (S4/D4) ----------------------------------------------------------------------
+// --- unrenderable effects, counted ----------------------------------------------------------------------
 //
 // gsw falls back to a node's CSS/SVG paint for any shader or particle it cannot run, which is correct and
 // invisible — a shader that has never once rendered looks exactly like one with nothing to do. These pin the two
@@ -421,7 +421,7 @@ describe("unrenderable effects are counted, and still warn", () => {
 
   it("RE-EMITS the warn — supplying a reporter must not make the failure quieter", () => {
     // gsw's default sink is a deduped `console.warn`, and it routes to `onUnsupported` INSTEAD of it. Wiring a
-    // reporter that stays silent would have made this round's net effect "the failure got harder to notice".
+    // reporter that stays silent would hide the warning.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     noteUnsupportedRender({ kind: "shader", id: "res://shaders/wind_sway.gdshader", reason: "unsupported shader construct" });
     expect(warn).toHaveBeenCalledTimes(1);

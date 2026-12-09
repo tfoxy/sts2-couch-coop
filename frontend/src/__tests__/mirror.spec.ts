@@ -299,7 +299,7 @@ describe("sceneRootEpoch", () => {
     expect(state.sceneRootEpoch).toBe(epochAfterFull);
   });
 
-  it("does NOT bump when an orderPatch reorders unrelated nodes (the bug this round fixes)", () => {
+  it("does NOT bump when an orderPatch reorders unrelated nodes", () => {
     // This is exactly the shape the background trace flagged: a volatile upsert batch + an orderPatch, no
     // bg-relevant node anywhere. `orderedIds` still gets a NEW array reference (applyOrderPatch always
     // allocates), which is why the old orderedIds-identity cache re-scanned on every one of these.

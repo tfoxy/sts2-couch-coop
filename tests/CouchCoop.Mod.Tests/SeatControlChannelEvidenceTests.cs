@@ -236,9 +236,8 @@ internal static class SeatControlChannelEvidenceTests
     // ---- 6. which of the three silences this is --------------------------------------------------------------
 
     /// <summary>
-    /// The host's side of the same defect: ONE silence, three possible meanings, and until this round it was
-    /// always reported as the same one. Each arm is asserted on the evidence that licenses it, and the evidence
-    /// tail is asserted to be present in all of them — the verdict is an interpretation, and a report that
+    /// One silence can have three causes, which used to share one report. Each case checks the evidence for its
+    /// verdict and keeps the evidence in the report. The verdict is an interpretation, and a report that
     /// names the wrong cause has to remain re-readable.
     /// </summary>
     private static void TheSilentSeatDecisionRestsOnEvidenceRatherThanAssumption()

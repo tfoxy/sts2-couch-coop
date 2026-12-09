@@ -30,7 +30,7 @@ describe("FullscreenButton", () => {
     expect(wrapper.find('[data-testid="fullscreen-button"]').exists()).toBe(false);
   });
 
-  // WS1: an installed / home-screen app has no browser chrome LEFT to hide, so the toggle is an 80×80 hole in
+  // An installed / home-screen app has no browser chrome LEFT to hide, so the toggle is an 80×80 hole in
   // an already-chromeless UI. `fullscreenEnabled` does not catch that on its own — an installed Android PWA
   // still reports true — which is why the display-mode signals are checked separately.
   it("renders nothing when the page is already running standalone, even though fullscreen is supported", () => {

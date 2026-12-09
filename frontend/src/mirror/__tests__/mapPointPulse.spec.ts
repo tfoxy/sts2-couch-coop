@@ -18,7 +18,7 @@ beforeAll(() => {
   };
 });
 
-// A map point as the producer streams it with the R12b fold ON: the point root, then the pulsing icon container
+// A map point as the producer streams it with the pulse fold enabled: the point root, then the pulsing icon container
 // PINNED to its resting scale (basis = a pure rotation — the per-point random tilt survives) and carrying the
 // `pinnedLoopAnim` token, then the icon that rides the container. Numbers taken off a real recorded wire
 // (.sts2/ws-churn/fix-ON-map.ndjson) so the pivot algebra below is checked against the real thing.
@@ -110,7 +110,7 @@ describe("map-point pulse (producer-pinned loop replay)", () => {
     }
   });
 
-  it("composes with the baked matrix instead of rewriting `transform` (the WS-A geometry-epoch invariant)", () => {
+  it("composes with the baked matrix instead of rewriting `transform` (the geometry-epoch invariant)", () => {
     const pulsing = mount(MirrorView, { props: { state: mapState(MAP_POINT_PULSE_TOKEN), revision: 1 } });
     const still = mount(MirrorView, { props: { state: mapState(null), revision: 1 } });
 

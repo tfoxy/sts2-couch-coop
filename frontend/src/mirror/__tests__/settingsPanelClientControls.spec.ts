@@ -120,7 +120,7 @@ describe("SettingsPanel — quality row", () => {
   });
 });
 
-describe("SettingsPanel — latency overlay toggle (R9 item 11)", () => {
+describe("SettingsPanel — latency overlay toggle", () => {
   it("defaults off and saves the overlay setting when checked", async () => {
     expect(createMirrorSettings(quality(), "").latencyOverlay).toBe(false);
     const wrapper = mountPanel();

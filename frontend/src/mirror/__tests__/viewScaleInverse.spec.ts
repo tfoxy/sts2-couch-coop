@@ -64,7 +64,7 @@ describe("viewScaleInverse", () => {
     expect(remapViewScaleInverse(960, 660, [noOverlay]).y).not.toBeCloseTo(660, 3);
   });
 
-  it("gateEnabled=false ignores neighbours (every contained point remaps — pre-round-5 behaviour)", () => {
+  it("gateEnabled=false ignores neighbours (every contained point remaps)", () => {
     const overlay: ViewScaleAabb = { minX: 900, minY: 640, maxX: 1020, maxY: 700 };
     const s = ancientOptionStamp([overlay], true);
     expect(remapViewScaleInverse(960, 660, [s], false).y).toBeCloseTo(715.333, 2);

@@ -75,7 +75,7 @@ function composeGlobal(state: MirrorState, id: string): Affine {
 }
 
 describe("discard-select flash — transform-less reparent pass-through (web twin)", () => {
-  it("round-3 (transform present) pins the card at bottom-centre — the flash", () => {
+  it("a supplied transform pins the card at bottom-centre — the flash", () => {
     const state = createMirrorState();
     keyframe(state);
     expect(composeGlobal(state, "card")).toEqual([1, 0, 0, 1, 960, 888]); // in the hand

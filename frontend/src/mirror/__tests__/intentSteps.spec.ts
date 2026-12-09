@@ -31,8 +31,7 @@ import { __setStillDecoderForTest, type StillDecoder } from "@/mirror/stillDecod
 // COMPOSITOR-DRIVEN enemy-intent glyph cycling.
 //
 // The glyph used to be cycled by the renderer's deadline tick (one atlas blit per frame index change). That tick
-// is a MAIN-THREAD wakeup and every wakeup forces a full main frame, which the A4 idle baseline measured at
-// 30-37Hz / ~7.1ms per frame (desktop) and ~20.2ms (6× CPU throttle) on a settled combat screen. The frames are
+// wakes the MAIN THREAD and forces a full main frame even on a settled combat screen. The frames are
 // now pre-rendered once into a strip canvas that a `translate` + `steps(N)` animation cycles on the compositor,
 // and the record never joins `activeIntents` — so an idle screen parks the loop completely (asserted in
 // mirrorTickSchedule.spec: "an enemy-intent glyph adds ZERO tick wakeups").
@@ -434,7 +433,7 @@ describe("mirror renderer — intent glyph on the compositor", () => {
     renderer.reconcile(state);
 
     expect(view(stage)).toBeNull();
-    // Stage C: the static frame paints through the normal atlas mechanism — here the page-crop placeholder div
+    // The static frame paints through the normal atlas mechanism — here the page-crop placeholder div
     // (jsdom never bakes a region blob), never a strip.
     expect(stage.querySelector(".mirror-atlas-page")).not.toBeNull();
     expect(strip(stage)).toBeNull();
@@ -457,7 +456,7 @@ describe("mirror renderer — intent glyph on the compositor", () => {
 
 });
 
-// --- STAGE-C item 3: the strip as an <img> --------------------------------------------------------------------
+// --- The strip as an <img> --------------------------------------------------------------------
 //
 // THE DEFECT THIS BLOCK PINS (seen in a phone trace). The first
 // version of this path kept the frames as N separate blobs and swapped `img.src` between them from ONE shared
@@ -467,7 +466,7 @@ describe("mirror renderer — intent glyph on the compositor", () => {
 // screen where nothing had changed. That is the SAME class of wakeup the strip above deleted, put back in
 // JS. So the img path now shows ONE worker-baked strip image stepped by the SAME compositor animation, and these
 // specs assert exactly that: same CSS, same phase law, no interval, and the strip cached across the run.
-describe("intent glyph as a worker-baked strip <img> (Stage C)", () => {
+describe("intent glyph as a worker-baked strip <img>", () => {
   let unwire: (() => void) | null = null;
   afterEach(() => {
     unwire?.();

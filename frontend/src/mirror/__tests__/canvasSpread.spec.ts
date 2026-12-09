@@ -277,8 +277,7 @@ describe("canvas spread — the walk", () => {
 // The walk measures the squeeze field at a node's TRUE pose. A `transformOverride` says where the client is drawing
 // it this frame, and the two field branches are functions of the claimer's own rendered X — so on a widened stage
 // the pre-fix walk drew a flying card at `flightX + dx(pre-flight pose)`, an error of `(sampleX − frozenX)·(F − 1)`
-// that snapped away when the settle re-emit let the walk re-derive the shift. That is the user's U6a report, and it
-// is invisible at 16:9 because every dx is 0 there.
+// that snapped away when the settle re-emit let the walk re-derive the shift. At 16:9 every dx is 0.
 describe("canvas spread — the DRAWN-pose field claim", () => {
   /**
    * A card the way the wire streams one: a boxless HOLDER that claims the field for itself (mode 1) with the
@@ -365,9 +364,8 @@ describe("canvas spread — the DRAWN-pose field claim", () => {
 // A MOVED SUBTREE'S OWN CLAIMS
 // ---------------------------------------------------------------------------------------------------------------
 //
-// The block above proves the case its round was written for: a node CARRYING a transform override re-claims the
-// field where it is drawn, and its Control children RIDE that corrected claim. Both of those nodes are correct
-// today and were correct before this round.
+// The block above checks that a node carrying a transform override reclaims the field where it is drawn,
+// and its Control children ride that corrected claim.
 //
 // What neither of them is, is the card. A tween targets a zero-size HOLDER that paints nothing; the pixels belong
 // to descendants, and a descendant that is not a Control (a `Sprite2D`, a particle anchor — 44 of the 546 nodes in
@@ -586,7 +584,7 @@ describe("canvas readable-hand raise", () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// READABLE-HAND RAISE — THE LIVE TWEEN ENDPOINT (S1/D1)
+// READABLE-HAND RAISE — THE LIVE TWEEN ENDPOINT
 // ---------------------------------------------------------------------------------------------------------------
 //
 // The ramp is a function of ONE number: where a holder sits in its container. A tween-owned holder ships no

@@ -519,7 +519,7 @@ describe("nodeStyle degenerate plain nine-patch (event_button middle fill)", () 
 // The three width-BLIND reads on a nine-patch node. The element is laid out at `renderWidthOverride` on a
 // widened stage (nodeStyle's own `style.width`), so every read that asks "how wide is this element on screen" has to
 // use that, not the streamed 1920-space localRect.
-describe("nodeStyle nine-patch reads the RENDERED width (R19 6c)", () => {
+describe("nodeStyle nine-patch reads the RENDERED width", () => {
   const DELTA = 600; // the 2520 cap
   const withWidth = (node: MirrorNode, renderWidthOverride?: number): RenderItem => ({
     ...item(node),

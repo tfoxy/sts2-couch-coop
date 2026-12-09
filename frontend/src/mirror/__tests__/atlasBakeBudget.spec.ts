@@ -152,7 +152,7 @@ describe("atlas bake drain", () => {
     expect(convertCalls).toBe(started);
   });
 
-  it("STAGE-C intent frames ride the SAME one-at-a-time drain (N frames, one waiter node, serialized encodes)", async () => {
+  it("intent frames ride the SAME one-at-a-time drain (N frames, one waiter node, serialized encodes)", async () => {
     // The img-path intent glyph bakes each FRAME region through atlasRegionBlobUrl with the glyph node as the
     // waiter — exactly the shape below. The drain contract must hold unchanged: one encode in flight, ever.
     const frames = [0, 1, 2, 3].map((i) => ({ x: i * 48, y: 0, width: 48, height: 51 }));

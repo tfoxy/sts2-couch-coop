@@ -274,7 +274,7 @@ describe("mirrorRenderer.eagerScrollTargets", () => {
     expect(grid.scrollbarRenderedBox).toEqual({ minX: 2420, minY: 209.6, maxX: 2470, maxY: 951.6 });
   });
 
-  it("at 16:9 the rendered box IS the game box — the R20 bar gate is a provable no-op", () => {
+  it("at 16:9 the rendered box IS the game box — the scrollbar gate is a provable no-op", () => {
     const { renderer, state } = harness();
     keyframe(state, [...gridScene(0), ...scrollbar()]);
     renderer.reconcile(state);

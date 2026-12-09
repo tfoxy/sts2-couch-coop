@@ -14,8 +14,8 @@ import {
 // THREE-WAY LOCKSTEP (vitest side). The checked-in fixture tests/fixtures/wire/static-fields.json lists the wire
 // static-kept fields; the C# side (CouchCoopSceneObserverTests) asserts MergeVolatile keeps them and ToVolatile
 // drops them, and THIS spec asserts the client's mergeNode keeps the corresponding client field across a
-// volatile-only upsert. Drift on any side breaks a test. This is the exact contract Stage 1 relies on: the server
-// now ships lean volatile-only projections for re-inflated ids, so mergeNode's carry-forward MUST match the set.
+// volatile-only upsert. Drift on any side breaks a test. The server ships lean volatile-only
+// projections for re-inflated ids, so mergeNode's carry-forward MUST match the set.
 
 interface Fixture {
   wireStaticFields: string[];

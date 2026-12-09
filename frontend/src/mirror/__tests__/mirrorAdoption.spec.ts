@@ -192,7 +192,7 @@ describe("element adoption across a pooled-shell recycle", () => {
     const { stage, renderer, state } = build();
     const before = cardIds("a").map((id) => el(stage, id));
     expect(before.every((e) => e !== null)).toBe(true);
-    // Stage C: the unbaked sprite's paint layer is the page-crop placeholder div (jsdom never bakes a blob).
+    // The unbaked sprite's paint layer is the page-crop placeholder div (jsdom never bakes a blob).
     const canvasBefore = before[3]!.querySelector(".mirror-atlas-page");
     expect(canvasBefore).not.toBeNull();
 

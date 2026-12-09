@@ -171,8 +171,7 @@ function runSchedulerRaf(): void {
 }
 
 beforeEach(() => {
-  // The exception suite freezes DISPLAYED atlas canvases; Stage C's default placeholder is a page-crop div,
-  // so pin the canvas placeholder configuration to keep that machinery's vehicle.
+  // The exception suite needs displayed atlas canvases to test freezing, so select the canvas placeholder.
   loadSpineClipMock.mockReset();
   mirrorWalkStats.reset();
 });
@@ -767,7 +766,7 @@ describe("input-side invariance", () => {
 // backstopCover.spec.ts). What belongs HERE is that neither of them may weaken an occlusion-gating invariant: the generic cover
 // rules are unchanged for every node that isn't one of the three named backstops, and the input side stays
 // byte-identical while a cover is engaged AND canvases are de-promoted under it.
-describe("overlay-backstop exception (WS-B) against the WS-C invariants", () => {
+describe("overlay-backstop exception and occlusion invariants", () => {
   it("leaves the GENERIC cover verdicts alone (the exception is name-keyed, and nothing here is named)", () => {
     // Every other case in this file runs with the setting at its default ON, so the whole suite above is already
     // the regression gate; this states it outright for the one number the exception publishes.

@@ -42,7 +42,7 @@ internal static class GeoclipBakeMetricsTests
         Assert(phases[0].Phase == Sts2RenderPhaseProfile.Phase.BakeSweepProbe && phases[0].Ms == 812.5 && phases[0].Calls == 3,
             "a phase keeps its name, its summed ms and its call count");
 
-        // THE fact the round is graded on: which of those milliseconds held the Godot main thread.
+        // Attribute only the time that held the Godot main thread.
         Assert(phases.Single(p => p.Phase == Sts2RenderPhaseProfile.Phase.BakeColorRead).Blocking,
             "a readback is carried as blocking — it is the freeze a player sees");
         Assert(!phases.Single(p => p.Phase == Sts2RenderPhaseProfile.Phase.BakeProbeFrameWait).Blocking,

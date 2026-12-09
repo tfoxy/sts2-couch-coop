@@ -217,7 +217,7 @@ describe("createMirrorRenderer", () => {
     expect(renderer.isHandCard("nope")).toBe(false);
   });
 
-  it("stamps data-touch-id on the #9 shop card + treasure relic + the R20 card-removal coin (arm-first)", () => {
+  it("stamps data-touch-id on the shop card, treasure relic and card-removal coin (arm-first)", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     full(
@@ -261,7 +261,7 @@ describe("createMirrorRenderer", () => {
     expect(el(stage, "removalHitbox")!.hasAttribute("data-touch-block")).toBe(false);
   });
 
-  it("R8: an event-option node whose owning scene is proceed_button.tscn stamps data-touch-block (immediate press), not data-touch-id", () => {
+  it("an event-option node whose owning scene is proceed_button.tscn stamps data-touch-block (immediate press), not data-touch-id", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     full(
@@ -300,7 +300,7 @@ describe("createMirrorRenderer", () => {
     expect(el(stage, "proceedText")!.getAttribute("data-touch-block")).toBe("1");
   });
 
-  it("R8 lone-option leg: the only effectively-visible event option presses immediately (block), hidden siblings don't count", () => {
+  it("the only effectively-visible event option presses immediately (block), hidden siblings don't count", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     full(
@@ -386,7 +386,7 @@ describe("createMirrorRenderer", () => {
     expect(renderer.handChoiceActive()).toBe(false);
   });
 
-  it("stamps a card grid's SCROLLBAR (and its thumb) as a touch BLOCK (R11 WS-S §4)", () => {
+  it("stamps a card grid's SCROLLBAR (and its thumb) as a touch BLOCK", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     full(
@@ -422,7 +422,7 @@ describe("createMirrorRenderer", () => {
     expect(stage.querySelector('[data-node-id="handle"]')?.getAttribute("data-touch-block")).toBe("thumb");
   });
 
-  it("mapDrawingToolActive follows the tool button's GLOW texture, not its tint (R11 WS-M)", () => {
+  it("mapDrawingToolActive follows the tool button's GLOW texture, not its tint", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     void stage;
@@ -807,7 +807,7 @@ describe("createMirrorRenderer nested DOM tree", () => {
     expect(p.style.transform).toBe("matrix(1, 0, 0, 1, 100, 200)");
     expect(p.style.width).toBe("50px");
     expect(p.style.height).toBe("100px");
-    // The fit lives on the atlas SPRITE element itself (Stage C: the unbaked placeholder is a page-crop div —
+    // The fit lives on the atlas SPRITE element itself (the unbaked placeholder is a page-crop div —
     // same placement contract the canvas carried), which nests inside the self-paint wrapper (own-paint group).
     const canvas = p.querySelector(":scope > .mirror-clip-self > .mirror-atlas-page") as HTMLElement;
     expect(canvas).not.toBeNull();
@@ -843,7 +843,7 @@ describe("createMirrorRenderer nested DOM tree", () => {
     const selfLayer = p.querySelector(":scope > .mirror-clip-self") as HTMLElement;
     expect(selfLayer).not.toBeNull();
     expect(selfLayer.style.opacity).toBe("0.5"); // selfAlpha on the paint group…
-    // …which contains the sprite paint (the Stage-C page-crop placeholder div here — jsdom never bakes a blob).
+    // …which contains the sprite paint (the page-crop placeholder div here — jsdom never bakes a blob).
     expect(selfLayer.querySelector(":scope > .mirror-atlas-page")).not.toBeNull();
     expect(p.style.opacity).toBe("1"); // modulate.a (the cascading channel) untouched
     expect(composedOpacity(el(stage, "C")!, stage)).toBeCloseTo(1, 6); // children never inherit selfAlpha
@@ -952,7 +952,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
     expect(composedMatrix(el(stage, "pile")!, stage)[4]).toBeCloseTo(15, 4); // small 0/0 box keeps its corner
   });
 
-  it("R3-Q4: re-centers a full-frame card-PREVIEW container (+ backdrop + off-center preview card) on ½Δ, rigidly", () => {
+  it("re-centers a full-frame card-PREVIEW container (+ backdrop + off-center preview card) on ½Δ, rigidly", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     // A focused card's linked-card preview: a full-frame 0/1 NCardPreviewContainer under the scene frame holding a
@@ -975,7 +975,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
     expect(el(stage, "card")!.getAttribute("data-spread-mode")).toBeNull();
   });
 
-  it("R3-Q4: a NARROW preview container (Messy 1355) rides its parent's shift (not ½Δ) but still consumes", () => {
+  it("a NARROW preview container (Messy 1355) rides its parent's shift (not ½Δ) but still consumes", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     // NMessyCardPreviewContainer streams 1355×762 (confirmed from recordings) — narrower than the 1920 frame, so it
@@ -1032,7 +1032,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
     full(state, nodes, nodes.map((n) => n.id as string));
   }
 
-  it("WS-3: re-centers the map DrawingTools palette on ½Δ (matched to the centered map content), subtree rigid", () => {
+  it("re-centers the map DrawingTools palette on ½Δ (matched to the centered map content), subtree rigid", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     mapScreenTree(state);
@@ -1100,7 +1100,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
     full(state, nodes, nodes.map((n) => n.id as string));
   }
 
-  it("R19 6b: the menu focus ribbons ride the option column's ½Δ instead of stranding left", () => {
+  it("the menu focus ribbons ride the option column's ½Δ instead of stranding left", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     mainMenuTree(state);
@@ -1306,7 +1306,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
     expect(composedMatrix(el(stage, "tooltip")!, stage)[4]).toBeCloseTo(1700, 3);
   });
 
-  it("R5 H1: a floater under a shift-claiming ancestor rides ONLY the owner's Δ (no ParentDx double-count)", () => {
+  it("a floater under a shift-claiming ancestor rides ONLY the owner's Δ (no ParentDx double-count)", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     // The tips live under a positional-claimer world sprite (a shift-claiming ancestor → non-zero ParentDx). The
@@ -1327,7 +1327,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
     expect(composedMatrix(el(stage, "tipLabel")!, stage)[4]).toBeCloseTo(1710 + DELTA, 3);
   });
 
-  it("R5 H2: a floater on a 0×0 holder follows the holder's painting card child (not the holder origin)", () => {
+  it("a floater on a 0×0 holder follows the holder's painting card child (not the holder origin)", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     // A 0×0 NHandCardHolder (owner) whose pass-through claim rides its ORIGIN (1000), and a painting card child whose
@@ -1352,7 +1352,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
   // The corner piles + the leaf-detected treasure relic actually reach the DOM with the right stamp.
   // Vectors are the real design boxes (draw (15,985), discard (1826,985) — combat recording; a later recording adds the
   // exhaust pile at (1830,800), measured from a second recording).
-  it("R8/R9: the three combat piles render 1.25× pinned to their own screen edge", () => {
+  it("the three combat piles render 1.25× pinned to their own screen edge", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     const nodes = [
@@ -1401,7 +1401,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
   // The deck dialog's "View Upgrades" toggle reaches the DOM with its 1.35 bottom-left stamp. This is the
   // NAME pre-filter path end-to-end (VIEW_SCALE_CANDIDATE_NAMES → computeSceneInfo → the file-scoped entry): the node
   // has no sceneFilePath of its own, so a root-file-only pre-filter would silently never stamp it.
-  it("R9/R10: the deck dialog's View Upgrades toggle renders 1.35× pinned to its bottom-left corner", () => {
+  it("the deck dialog's View Upgrades toggle renders 1.35× pinned to its bottom-left corner", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     const nodes = [
@@ -1445,7 +1445,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
     expect(composedMatrixAll(el(stage, "ObtainedSorter")!, stage)[0]).toBeCloseTo(1, 6);
   });
 
-  it("WS6: the rewards PANEL renders 1.2× as one group and its rows ride that stamp (no per-row stamp)", () => {
+  it("the rewards PANEL renders 1.2× as one group and its rows ride that stamp (no per-row stamp)", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     // Geometry from a recorded rewards screen: RewardsScreen (root, rewards_screen.tscn) → Rewards (plain
@@ -1476,7 +1476,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
     expect(composedMatrixAll(el(stage, "RewardsScreen")!, stage)[0]).toBeCloseTo(1, 6);
   });
 
-  it("R8: the treasure relic HOLDER renders 1.25× from its bottom centre and its vote icons ride it", () => {
+  it("the treasure relic HOLDER renders 1.25× from its bottom centre and its vote icons ride it", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     const nodes = [
@@ -1593,7 +1593,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
   });
 
   it("clears the CACHED spread attributes (dx/paints/w/mode) when the stretch resets to factor 1 (forceTextures)", () => {
-    // Stage-1 record-cached idempotent attr writes must still CLEAR when the value goes to absent — the risk of
+    // Record-cached idempotent attr writes must still CLEAR when the value goes to absent — the risk of
     // caching is a stuck "already applied" that skips the removeAttribute. Exercise all four cache slots.
     const { stage, renderer } = harness();
     const state = createMirrorState();
@@ -1815,7 +1815,7 @@ describe("wide-screen anchor re-layout (setStretch)", () => {
     expect(panel.transform[5]).toBeCloseTo(100, 6); // 50 + 50
   });
 
-  it("endTurnBoxAt returns the end-turn scene's UNION game box for an inside point, null outside / wrong scene (R4 change 2)", () => {
+  it("endTurnBoxAt returns the end-turn scene's UNION game box for an inside point, null outside / wrong scene", () => {
     const { renderer } = harness();
     const state = createMirrorState();
     const nodes = [
@@ -2119,7 +2119,7 @@ describe("setHeldCard (touch card cosmetic lift)", () => {
     expect(el(stage, "card")!.style.translate).toBe("0px");
   });
 
-  it("peek raises the card immediately even when the finger is well below its box (issue 1)", () => {
+  it("peek raises the card immediately even when the finger is well below its box", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     sceneWithCard(state);
@@ -2156,7 +2156,7 @@ describe("setHeldCard (touch card cosmetic lift)", () => {
     expect(peekPx).toBeLessThan(dragPx);
   });
 
-  it("DROPS a dragged card back to rest when it's carried below the play-zone line after entering it (phase-5 issue 1)", () => {
+  it("DROPS a dragged card back to rest when it's carried below the play-zone line after entering it", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     sceneWithCard(state);
@@ -2214,7 +2214,7 @@ describe("setHeldCard (touch card cosmetic lift)", () => {
     full(state, nodes, nodes.map((n) => n.id as string));
   }
 
-  it("drops the drag lift when a targeting arrow appears, so the card sits static with the arrow tip at the finger (issue 2)", () => {
+  it("drops the drag lift when a targeting arrow appears, so the card sits static with the arrow tip at the finger", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     sceneWithCardAndArrow(state, false); // arrow hidden — not targeting
@@ -2244,7 +2244,7 @@ describe("setHeldCard (touch card cosmetic lift)", () => {
     expect(el(stage, "card")!.style.translate).not.toBe("0px"); // peek lifts unconditionally
   });
 
-  it("TRANSITIONS a card tooltip (NHoverTipSet) up with the card: at rest first, lifted on the next frame (issues 3 + phase-5)", () => {
+  it("TRANSITIONS a card tooltip (NHoverTipSet) up with the card: at rest first, lifted on the next frame", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
     sceneWithCard(state);
@@ -2358,7 +2358,7 @@ describe("isCardTouchTarget (touch peek gate)", () => {
   });
 });
 
-// --- mirrorWalkStats: the Stage-1 walk instrumentation seam (a benchmark reads this exact shape) --------------
+// --- mirrorWalkStats: the walk instrumentation seam (a benchmark reads this exact shape) --------------
 
 describe("mirrorWalkStats (walk instrumentation)", () => {
   it("counts a structural keyframe as a full walk and styles every visible node", () => {
@@ -2403,9 +2403,9 @@ describe("mirrorWalkStats (walk instrumentation)", () => {
   });
 });
 
-// --- Stage 2: the recurse-only fast path for clean nodes on a dirty path -------------------------------------
+// --- Recurse-only fast path for clean nodes on a dirty path -------------------------------------
 
-describe("Stage 2 recurse-only fast path", () => {
+describe("recurse-only fast path", () => {
   it("fast-paths a clean chain to reach a deep-child change (fastPathVisits 3, styledNodes 1) with parity intact", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();

@@ -251,7 +251,7 @@ describe("confirm tap — gesture", () => {
   let clock = 0;
 
   // The renderer's answers, stubbed: this block is about the GESTURE, and eligibility has its own block above.
-  // C2: classification is COORDINATE-authoritative — each eligible widget is a GAME-space box, and the capture's
+  // Classification is COORDINATE-authoritative — each eligible widget is a GAME-space box, and the capture's
   // `confirmTapAt` getter answers from these, exactly like mirrorRenderer.confirmTapAt answers from the true
   // hit boxes. The DOM stack (stubTouchStack) still resolves `top` for the ordinary two-step branches and the
   // blocking-button veto — the point of the model is that the two can now DISAGREE, like they do live.
@@ -963,7 +963,7 @@ describe("confirm tap — stacking (coverAbove)", () => {
   });
 });
 
-// --- 4. THE TRUE BOX (S3/D3) ------------------------------------------------------------------------------------
+// --- 4. THE TRUE BOX ------------------------------------------------------------------------------------
 //
 // `confirmTapAt` is handed an already-resolved GAME point, so the box it tests has to be the GAME's — which in
 // composing the slot's parent chain, because its streamed matrix is only its own link of it. Reading that matrix as

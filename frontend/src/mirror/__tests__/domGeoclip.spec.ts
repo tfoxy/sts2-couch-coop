@@ -418,7 +418,7 @@ describe("the DOM path mounts a geoclip that states its own placement without an
     });
   });
 
-  it("still waits for the baked clip when the manifest states nothing (every pre-Phase-4 bake)", async () => {
+  it("still waits for the baked clip when the manifest omits placement", async () => {
     probeGeoclipMock.mockResolvedValue(geoclip(4));
     uploadGeoclipMock.mockResolvedValue({ parts: new Map() } as GpuClip);
     createGeoclipNodeMock.mockReturnValue(fakeGeoclipNode());

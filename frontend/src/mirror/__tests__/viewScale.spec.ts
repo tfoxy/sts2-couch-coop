@@ -33,8 +33,8 @@ import {
 // Twin of the native ViewScaleTests / OwnerKindResolution: the same scene-file table + factors + anchors + owner-kind
 // mapping + clamp math, so both clients enlarge the same items the same way and grow tips the same way.
 
-describe("resolveViewScale — view-scale table (WS-G2)", () => {
-  it("WS6: the rewards PANEL (rewards_screen.tscn :: Rewards) is the reward-list GROUP; the per-ROW entry is gone", () => {
+describe("resolveViewScale — view-scale table", () => {
+  it("the rewards PANEL (rewards_screen.tscn :: Rewards) is the reward-list GROUP; the per-ROW entry is gone", () => {
     const r = resolveViewScale("res://scenes/screens/rewards_screen.tscn", "Rewards");
     expect(r.scale).toBe(VIEW_SCALE_REWARD_LIST);
     expect(r.isGroup).toBe(true);
@@ -57,7 +57,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(VIEW_SCALE_ROOT_FILES.has("res://scenes/rewards/reward_button.tscn")).toBe(false);
   });
 
-  it("R4-round4: the card-reward screen is NO LONGER a table entry / root file (leaf-detected in the walk)", () => {
+  it("the card-reward screen is NO LONGER a table entry / root file (leaf-detected in the walk)", () => {
     // The screen root no longer resolves a table scale (its group + per-card are detected by node-type leaf).
     const r = resolveViewScale("res://scenes/screens/card_selection/card_reward_selection_screen.tscn", "");
     expect(r.scale).toBe(1.0);
@@ -65,7 +65,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(VIEW_SCALE_ROOT_FILES.has("res://scenes/screens/card_selection/card_reward_selection_screen.tscn")).toBe(false);
   });
 
-  it("R4-round4: leaf-detected resolves — group 1.10 Center NoClamp, per-card 1.15 Center NoClamp", () => {
+  it("leaf-detected resolves — group 1.10 Center NoClamp, per-card 1.15 Center NoClamp", () => {
     expect(CARD_REWARD_GROUP_RESOLVED.scale).toBe(VIEW_SCALE_CARD_REWARD_GROUP);
     expect(VIEW_SCALE_CARD_REWARD_GROUP).toBeCloseTo(1.1, 6);
     expect(CARD_REWARD_GROUP_RESOLVED.isGroup).toBe(true);
@@ -83,7 +83,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     const r = resolveViewScale("res://scenes/merchant/merchant_inventory.tscn", "SlotsContainer");
     expect(r.scale).toBe(VIEW_SCALE_MERCHANT_GROUP);
     expect(r.isGroup).toBe(true);
-    // WS6: 1747×978 at 1.2 is 2096×1174 — larger than the 1920×1080 stage on BOTH axes, so clampAxis' "bigger than
+    // 1747×978 at 1.2 is 2096×1174 — larger than the 1920×1080 stage on BOTH axes, so clampAxis' "bigger than
     // the viewport ⇒ pin the min edge to 0" branch always fires. It could only crop the whole overflow off one side,
     // and it was the lever that dragged a CLOSING panel back on-stage off a stale measure. UNCLAMPED instead.
     expect(r.noClamp).toBe(true);
@@ -115,7 +115,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(viewScaleActive(dlg)).toBe(true); // translate-only is active even at scale 1
   });
 
-  it("R6: scales combat-event options DOWN from top, same shape as the regular layout", () => {
+  it("scales combat-event options DOWN from top, same shape as the regular layout", () => {
     // combat_event_layout.tscn root → "VBoxContainer/OptionsContainer" (verified from audit-event.ndjson) — suffix-matched.
     const cmb = resolveViewScale("res://scenes/events/combat_event_layout.tscn", "VBoxContainer/OptionsContainer");
     expect(cmb.scale).toBe(VIEW_SCALE_EVENT_OPTIONS);
@@ -131,7 +131,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
 
   // ---- Scale pack — must stay in lockstep with the native ViewScaleTests of the same names -------------
 
-  it("R8: enlarges NORMAL map points 1.5× about their own centre, unclamped; ancient/boss untouched", () => {
+  it("enlarges NORMAL map points 1.5× about their own centre, unclamped; ancient/boss untouched", () => {
     const r = resolveViewScale("res://scenes/ui/normal_map_point.tscn", "");
     expect(r.scale).toBe(VIEW_SCALE_MAP_POINT);
     expect(r.scale).toBe(1.5); // 56 → 84 design px
@@ -144,7 +144,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(resolveViewScale("res://scenes/ui/boss_map_point.tscn", "").scale).toBe(1.0);
   });
 
-  it("R8: scales the map legend 1.2× as a GROUP pinned at its bottom-right corner, unclamped", () => {
+  it("scales the map legend 1.2× as a GROUP pinned at its bottom-right corner, unclamped", () => {
     const r = resolveViewScale("res://scenes/screens/map/map_screen.tscn", "MapLegend");
     expect(r.scale).toBe(VIEW_SCALE_MAP_LEGEND);
     expect(r.isGroup).toBe(true);
@@ -159,7 +159,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
 
   // Twin of native ViewScaleTests.DrawingToolsMatchesCenterGroup. The map's draw/erase/clear palette is a plain
   // child of the map screen root (relPath "DrawingTools", a NinePatchRect) → 1.35 GROUP about its own CENTRE, unclamped.
-  it("WS-3: scales the map DrawingTools palette 1.35× as a GROUP about its own centre, unclamped", () => {
+  it("scales the map DrawingTools palette 1.35× as a GROUP about its own centre, unclamped", () => {
     const r = resolveViewScale("res://scenes/screens/map/map_screen.tscn", "DrawingTools");
     expect(r.scale).toBe(VIEW_SCALE_DRAWING_TOOLS);
     expect(r.scale).toBe(1.35);
@@ -190,7 +190,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(resolveViewScale("res://scenes/screens/deck_view_screen.tscn", "DrawingTools").scale).toBe(1.0);
   });
 
-  it("WS-3: the DrawingTools box scaled 1.35 about its centre lands wholly on-stage (so noClamp is safe)", () => {
+  it("the DrawingTools box scaled 1.35 about its centre lands wholly on-stage (so noClamp is safe)", () => {
     // Design box (56,972)-(264,1040) — recovered map_screen.tscn (anchors_preset 2, offsets 56/-108/264/-40 against
     // the 1080-tall canvas): 208×68, centre (160,1006).
     const s = computeAnchoredScaleStamp({ x: 56, y: 972, w: 208, h: 68 }, 1.35, 1920, 1080, "center", 0, 0, true)!;
@@ -208,7 +208,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(computeAnchoredScaleStamp({ x: 56, y: 972, w: 208, h: 68 }, 1.35, 1920, 1080, "center")).toEqual(s);
   });
 
-  it("R8: scales the two combat corner piles 1.25× inward from their own bottom corner", () => {
+  it("scales the two combat corner piles 1.25× inward from their own bottom corner", () => {
     const draw = resolveViewScale("res://scenes/combat/draw_pile.tscn", "");
     expect(draw.scale).toBe(VIEW_SCALE_PILE);
     expect(draw.pivot).toBe("bottomLeft");
@@ -226,7 +226,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
   // Twin of native ViewScaleTests.ExhaustPileMatchesMiddleRightEdgePivot. The third combat pile is the only
   // one that is NOT in a screen corner: its root box (1830,800)-(1910,880) is pinned to the RIGHT edge at mid height,
   // so it takes the new "middleRight" EDGE pivot (right edge pinned, vertical growth symmetric about the box centre).
-  it("R9: scales the exhaust pile 1.25× from its RIGHT EDGE (middleRight), not from a corner", () => {
+  it("scales the exhaust pile 1.25× from its RIGHT EDGE (middleRight), not from a corner", () => {
     const r = resolveViewScale("res://scenes/combat/exhaust_pile.tscn", "");
     expect(r.scale).toBe(VIEW_SCALE_PILE);
     expect(r.pivot).toBe("middleRight");
@@ -242,7 +242,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
   // Twin of native ViewScaleTests.DeckViewUpgradesMatchesBottomLeft. The deck dialog's "View Upgrades"
   // toggle is a MarginContainer (mouseFilter PASS) at (16,1012)-(212.5,1060), a direct child of the screen root
   // (measured from a recorded deck dialog) → 1.35 pinned at its BOTTOM-LEFT corner.
-  it("R9/R10: scales the deck dialog's View Upgrades toggle 1.35× from its bottom-left corner", () => {
+  it("scales the deck dialog's View Upgrades toggle 1.35× from its bottom-left corner", () => {
     const r = resolveViewScale("res://scenes/screens/deck_view_screen.tscn", "ViewUpgrades");
     expect(r.scale).toBe(VIEW_SCALE_VIEW_UPGRADES_DECK);
     // The deck dialog and the card-detail popup no longer share one factor — pin BOTH numbers here (and in
@@ -281,7 +281,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
   // Twin of native ViewScaleTests.CardDetailViewUpgradesMatchesBottomCenter. Same control as the deck
   // dialog's but a different name/shape (relPath "Upgrade", the NUpgradePreviewTickbox itself) and a different anchor:
   // its box (816.5,990)-(1103.5,1054) is horizontally CENTRED on the screen, so it takes bottomCenter.
-  it("R9/R10: scales the card-detail popup's View Upgrades toggle 1.40× from its bottom CENTRE", () => {
+  it("scales the card-detail popup's View Upgrades toggle 1.40× from its bottom CENTRE", () => {
     const r = resolveViewScale("res://scenes/screens/inspect_card_screen.tscn", "Upgrade");
     expect(r.scale).toBe(VIEW_SCALE_VIEW_UPGRADES_DETAIL);
     expect(r.scale).toBe(1.4);
@@ -312,7 +312,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(1054 + 1.4 * (990 - 1054)).toBeCloseTo(964.4, 6);
   });
 
-  it("R8/R9: registers the new ROOT files for the cheap walk pre-filter", () => {
+  it("registers the new ROOT files for the cheap walk pre-filter", () => {
     for (const f of [
       "res://scenes/ui/normal_map_point.tscn",
       "res://scenes/combat/draw_pile.tscn",
@@ -328,7 +328,7 @@ describe("resolveViewScale — view-scale table (WS-G2)", () => {
     expect(VIEW_SCALE_ROOT_FILES.has("res://scenes/screens/inspect_card_screen.tscn")).toBe(false);
   });
 
-  it("R8: the treasure relic is a LEAF-detected 1.25× bottom-centre stamp, never a table/file match", () => {
+  it("the treasure relic is a LEAF-detected 1.25× bottom-centre stamp, never a table/file match", () => {
     expect(TREASURE_RELIC_LEAF).toBe("NTreasureRoomRelicHolder");
     expect(TREASURE_RELIC_RESOLVED.scale).toBe(VIEW_SCALE_TREASURE_RELIC);
     expect(TREASURE_RELIC_RESOLVED.pivot).toBe("bottomCenter"); // the relic's feet stay on its pedestal
@@ -383,7 +383,7 @@ describe("computeCenterScaleStamp — #19 centre-pivot stamp", () => {
   });
 });
 
-describe("computeAnchoredScaleStamp — R7/R9 anchored + translate stamp", () => {
+describe("computeAnchoredScaleStamp — anchored + translate stamp", () => {
   const box = (x: number, y: number, w: number, h: number): TipAabb => ({ x, y, w, h });
 
   it("pins the top for topCenter and the bottom for bottomCenter (pivot X stays centre)", () => {
@@ -404,7 +404,7 @@ describe("computeAnchoredScaleStamp — R7/R9 anchored + translate stamp", () =>
 
   // The two CORNER pivots — the first whose pivot X is NOT the box centre. Same vectors as the native
   // HoverTipScaleMathTests.AnchoredStampCornerPivots* so both clients place a corner widget identically.
-  it("R8: bottomLeft/bottomRight pin the box's bottom corner (pivot X moves to the box edge)", () => {
+  it("bottomLeft/bottomRight pin the box's bottom corner (pivot X moves to the box edge)", () => {
     const draw = computeAnchoredScaleStamp(box(15, 985, 80, 80), 1.25, 1920, 1080, "bottomLeft")!;
     expect(draw.pivotX).toBe(15); // box LEFT edge
     expect(draw.pivotY).toBe(1065); // box BOTTOM edge
@@ -419,7 +419,7 @@ describe("computeAnchoredScaleStamp — R7/R9 anchored + translate stamp", () =>
   });
 
   // The EDGE pivot. Same vectors as native HoverTipScaleMathTests — the exhaust pile's real box.
-  it("R9: middleRight pins the box's RIGHT EDGE but keeps pivot Y at the box CENTRE", () => {
+  it("middleRight pins the box's RIGHT EDGE but keeps pivot Y at the box CENTRE", () => {
     const exhaust = box(1830, 800, 80, 80); // exhaust_pile.tscn root, 80×80 mid-right
     const mr = computeAnchoredScaleStamp(exhaust, 1.25, 1920, 1080, "middleRight")!;
     expect(mr.pivotX).toBe(1910); // box RIGHT edge — same as bottomRight
@@ -430,7 +430,7 @@ describe("computeAnchoredScaleStamp — R7/R9 anchored + translate stamp", () =>
     expect(computeAnchoredScaleStamp(exhaust, 1.25, 1920, 1080, "bottomRight")!.pivotY).toBe(880);
   });
 
-  it("R8: the pinned corner is the stamp's fixed point and the growth goes inward", () => {
+  it("the pinned corner is the stamp's fixed point and the growth goes inward", () => {
     const fwd = (s: { pivotX: number; pivotY: number; offsetX: number; offsetY: number }, k: number, x: number, y: number) => [
       s.pivotX + k * (x - s.pivotX) + s.offsetX,
       s.pivotY + k * (y - s.pivotY) + s.offsetY
@@ -451,7 +451,7 @@ describe("computeAnchoredScaleStamp — R7/R9 anchored + translate stamp", () =>
     expect(fwd(exhaust, 1.25, 1830, 840)).toEqual([1810, 840]); // grows LEFT; the vertical centre is fixed
   });
 
-  it("R8: the map legend's real box keeps both pinned edges with bottomRight + noClamp (a centre pivot drags it left)", () => {
+  it("the map legend's real box keeps both pinned edges with bottomRight + noClamp (a centre pivot drags it left)", () => {
     // MapLegend design box (1656,289)-(1996,743) from probe-map-visible.ndjson — its right edge is already past 1920.
     const legend = box(1656, 289, 340, 454);
     const centred = computeAnchoredScaleStamp(legend, 1.2, 1920, 1080, "center")!;
@@ -467,7 +467,7 @@ describe("computeAnchoredScaleStamp — R7/R9 anchored + translate stamp", () =>
     expect(743 + 1.2 * (289 - 743)).toBeCloseTo(198.2, 6);
   });
 
-  it("R9: the exhaust entry needs NO noClamp — the clamp is already a no-op on its real box", () => {
+  it("the exhaust entry needs NO noClamp — the clamp is already a no-op on its real box", () => {
     const exhaust = box(1830, 800, 80, 80);
     const clamped = computeAnchoredScaleStamp(exhaust, 1.25, 1920, 1080, "middleRight")!;
     const unclamped = computeAnchoredScaleStamp(exhaust, 1.25, 1920, 1080, "middleRight", 0, 0, true)!;
@@ -479,7 +479,7 @@ describe("computeAnchoredScaleStamp — R7/R9 anchored + translate stamp", () =>
     expect(low.offsetX).toBe(0); // pinned right edge grows inward → never an X correction
   });
 
-  it("R8/R9: the three *Center pivots keep pivot X at the box centre; middleRight keeps pivot Y at the centre", () => {
+  it("the three *Center pivots keep pivot X at the box centre; middleRight keeps pivot Y at the centre", () => {
     for (const p of ["center", "topCenter", "bottomCenter"] as const) {
       expect(computeAnchoredScaleStamp(box(600, 750, 800, 292), 1.2, 1920, 1080, p)!.pivotX).toBe(1000);
     }
@@ -491,7 +491,7 @@ describe("computeAnchoredScaleStamp — R7/R9 anchored + translate stamp", () =>
     expect(mr.pivotY).toBe(computeAnchoredScaleStamp(box(600, 750, 800, 292), 1.2, 1920, 1080, "center")!.pivotY);
   });
 
-  it("R4-round4 noClamp: a full-viewport box scaled >1 corner-pins when clamped, but stays centred when noClamp", () => {
+  it("a full-viewport box scaled >1 corner-pins when clamped, but stays centred when noClamp", () => {
     // The whole card-reward screen box (0,0,1920,1080) scaled 1.10 about centre overflows every edge.
     const clamped = computeAnchoredScaleStamp(box(0, 0, 1920, 1080), 1.1, 1920, 1080, "center")!;
     expect(clamped.offsetX !== 0 || clamped.offsetY !== 0).toBe(true); // corner-pin

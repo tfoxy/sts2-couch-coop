@@ -245,7 +245,7 @@ describe("Line2D map-quill strokes (web)", () => {
 
   // THE MAP-SCROLL PIN. A quill stroke's local matrix is the DrawViewport→screen fit and is constant for the
   // stroke's lifetime; scrolling the map moves the MapDrawing ANCESTOR, which nested DOM already carries. Latching
-  // it means a producer that (as it did before this round) re-emits a drifting local while the map scrolls cannot
+  // it means a producer that re-emits a drifting local while the map scrolls cannot
   // slide finished annotations off the map — the client simply never re-reads it.
   it("latches a quill stroke's local matrix and ignores later transform deltas", () => {
     const { stage, renderer } = harness();

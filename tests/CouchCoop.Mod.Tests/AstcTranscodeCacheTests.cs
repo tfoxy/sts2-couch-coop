@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using CouchCoop.Mod.Server;
 
-// Track T: the tiny-PNG transcode threshold on AstcTranscodeCache. Below MinSourceBytesForAstc (32768, mirrored in
+// The tiny-PNG transcode threshold on AstcTranscodeCache. Below MinSourceBytesForAstc (32768, mirrored in
 // scripts/transcode-texture-cache.mjs and scripts/replay-ws-server.mjs), the cache must never be consulted for a
 // read (even a stale cache still holding a tiny cctx entry from before this change must NOT be served) and must
 // never queue a pending-transcode entry (so the pending inbox stays clean). Pure filesystem, no Godot dependency —

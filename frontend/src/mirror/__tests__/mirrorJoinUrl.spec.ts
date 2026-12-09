@@ -8,7 +8,7 @@ import * as audioEngineModule from "@/audio/audioEngine";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
 import { RECONNECT_BASE_DELAY_MS } from "@/mirror/reconnectPolicy";
 
-// WS3 — the browser's join state lives in the page URL, and the page URL is NAVIGABLE.
+// The browser's join state lives in the page URL, and the page URL is NAVIGABLE.
 //
 // Three rules, all of them about a phone player being able to get back out of a seat:
 //   1. selecting a player PUSHES `?name=<seat>` (it used to replace, so Back skipped straight off the app);
@@ -128,7 +128,7 @@ describe("MirrorApp — join state in the page URL", () => {
   // What the HOST currently believes about this viewer's stream gate. The INITIAL value rides the connect query
   // (`watch=0` = gated, which is how MirrorApp opens every host socket), and every later flip rides a
   // `{"type":"watch","on":bool}` message — so the last such message, or the query when there is none, is the
-  // answer that is actually on the wire. This is the F3 enforcement point: the server never reads `?name=`, so
+  // answer that is actually on the wire. The server never reads `?name=`, so
   // "a named seat pulls no bytes" is only true if this stays false.
   const watchOnTheWire = (ws = latest()): boolean => {
     const flips = ws.sentOfType("watch");
@@ -880,8 +880,7 @@ describe("MirrorApp — join state in the page URL", () => {
     expect(window.location.search).toBe("?name=");
   });
 
-  // F3 — REWRITTEN (this case used to assert the opposite: that the marker was dropped with a REPLACE and the
-  // picker took over). A multiplayer roster with no host row is not proof that the session moved on under a stale
+  // A multiplayer roster with no host row is not proof that the session moved on under a stale
   // URL — far more often it is a roster that has not caught up with the lobby the host just entered. The empty
   // marker is the durable "I am the browser controlling the host", so a single host-less roster must not delete
   // it: deleting it cost the host player their own view for the rest of the session, recoverable only by knowing

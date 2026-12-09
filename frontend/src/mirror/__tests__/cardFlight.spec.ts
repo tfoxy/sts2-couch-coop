@@ -499,7 +499,7 @@ describe("cardFlight — renderer integration", () => {
     expect(state.pendingCardFlights, "the hint is one-shot").toHaveLength(0);
   });
 
-  it("R14c: drives the trail ROOT from the flight's pose, not from the producer's stream", () => {
+  it("drives the trail ROOT from the flight's pose, not from the producer's stream", () => {
     // The comet root is the trail scene's transform carrier, so the client owns it for the flight's duration: one
     // write places the whole comet (ribbons, sparks, silhouettes all hang off it) and the producer is free to stop
     // re-sending the root's pose. If this ever goes back to null, the comet is being placed from the wire again.
@@ -862,8 +862,8 @@ describe("cardFlight — the precomputed keyframes", () => {
 // shrinks as it goes instead of travelling full-size and popping at the end.
 //
 // The suites are ordered by what breaks if they fail: the snap (which the eye catches immediately), the turn, the
-// two scale channels, the keyframes the browser actually plays, and finally the SHUFFLE regression net — because
-// the one unacceptable outcome of this round is the flight that already shipped moving differently.
+// two scale channels, the keyframes the browser actually plays, and finally the regression tests that pin the existing
+// shuffle flight's motion.
 
 const discardHint = (overrides: Partial<MirrorCardFlightHint> = {}): MirrorCardFlightHint =>
   hint({ kind: "discard", rot0: 0, ...overrides });
@@ -1184,7 +1184,7 @@ describe("cardFlight — discard: the precomputed keyframes", () => {
 // compared against them exactly (`toBe`, not `toBeCloseTo`). If a discard branch ever leaks into the shuffle path
 // these fail on the first frame.
 
-describe("cardFlight — the shuffle is byte-identical to the pre-R13 math", () => {
+describe("cardFlight — the shuffle is byte-identical to the reference formulas", () => {
   const LOOK_AHEAD = 0.05;
 
   function refBezier(h: MirrorCardFlightHint, t: number): [number, number] {

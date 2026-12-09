@@ -649,7 +649,7 @@ describe("RenderStreamStage", () => {
     expect(clients[0].options.extensions?.map((extension) => extension.id)).toContain("couchcoop.heldCard");
   });
 
-  it("installs window.__renderStreamStats while mounted and removes it on unmount (CAR9 QA)", async () => {
+  it("installs window.__renderStreamStats while mounted and removes it on unmount", async () => {
     const seam = () => (window as unknown as { __renderStreamStats?: () => RenderStreamStats }).__renderStreamStats;
     mountStage();
     clients[0].carrier = "websocket";
@@ -976,7 +976,7 @@ describe("RenderStreamStage", () => {
     });
   });
 
-  it("opens the carrier ?rsCarrier= forces for the session (CAR9 QA)", () => {
+  it("opens the carrier ?rsCarrier= forces for the session", () => {
     mirrorSettings.renderStreamCarrier = "websocket";
     try {
       mountStage();
@@ -1040,7 +1040,7 @@ describe("RenderStreamStage", () => {
     expect(wrapper!.emitted("first-frame")).toHaveLength(1);
   });
 
-  // CAR9: the carrier the client opened is on the stage's DOM, for QA, and only while a session streams.
+  // The stage exposes the open carrier on its DOM while a session streams.
   it("names the open carrier in data-stream-carrier while streaming", async () => {
     mountStage();
     const frame = () => wrapper!.get('[data-testid="render-stream-stage"]').attributes("data-stream-carrier");
@@ -1148,8 +1148,8 @@ describe("RenderStreamStage", () => {
     await nextTick();
     expect(clients).toHaveLength(2);
     expect(clients[1].connects).toBe(1);
-    // A NEW canvas: the disposed client lost the old one's WebGL context for good, and a client on it drew nothing
-    // (MIR-4's real hidden page: the reconnect opened, then the stage stayed blank).
+    // The disposed client lost the old canvas's WebGL context.
+    // A fresh canvas lets the new client draw after reconnecting.
     expect(clients[1].options.canvas).not.toBe(clients[0].options.canvas);
     const canvases = wrapper!.findAll('[data-testid="render-stream-canvas"]');
     expect(canvases).toHaveLength(1);
@@ -1356,7 +1356,7 @@ describe("RenderStreamStage", () => {
     expect(layer().style.zIndex).toBe("1");
     expect(sent).toEqual([{ kind: "hover", coordX: 640, coordY: 360 }]); // the tap only focused
 
-    // C3: the click a browser synthesizes after that tap lands on the button that just appeared under the finger. It
+    // The click a browser synthesizes after that tap lands on the button that just appeared under the finger. It
     // started on the canvas, so it commits nothing; a press on the button itself does.
     await button().trigger("pointerup");
     await button().trigger("click");
@@ -1384,7 +1384,7 @@ describe("RenderStreamStage", () => {
     expect(clients[1].options.endpoint).toEqual(next);
   });
 
-  // C2: the pointer channel (streamInput.ts) sends through `props.sendInput` read live, so a new access generation's
+  // The pointer channel (streamInput.ts) sends through `props.sendInput` read live, so a new access generation's
   // sender gets the pointer too. It used to be handed over by value, which pinned the first generation's sender.
   describe("pointer", () => {
     const mouse = (canvas: Element, type: string, x: number, y: number, buttons: number) => {
@@ -1509,7 +1509,7 @@ describe("RenderStreamStage", () => {
     });
   });
 
-  // C1: the keyboard and gamepad ride the stream path too, through the same GSW captures + adapter as MirrorView
+  // The keyboard and gamepad ride the stream path too, through the same GSW captures + adapter as MirrorView
   // (keyPadInput.ts), created and disposed with the client.
   describe("keyboard and gamepad", () => {
     type PadFrame = { connected: boolean; mapping: string; buttons: number[]; axes: number[] };

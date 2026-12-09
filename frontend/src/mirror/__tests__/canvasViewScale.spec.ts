@@ -5,15 +5,15 @@
 // left-multiplies each descendant's spread-shifted global exactly the way CSS nesting does it on the DOM stage,
 // that `mGame` never moves, and that with no env the whole feature is byte-identical to not existing.
 //
-// S7   the cascade — a child of a stamped group renders at `mDesign · g_child`, and its `mGame` is untouched
-// S8   nesting — the card-reward 1.10 group ∘ the per-card 1.15 is 1.265 on the card
-// S9   THE WIDESCREEN PROPERTY — a descendant's OWN spread shift is scaled by k. Folding the stamp into `gRaw`
+//   * the cascade — a child of a stamped group renders at `mDesign · g_child`, and its `mGame` is untouched
+//   * nesting — the card-reward 1.10 group ∘ the per-card 1.15 is 1.265 on the card
+//   * S9, THE WIDESCREEN PROPERTY — a descendant's OWN spread shift is scaled by k. Folding the stamp into `gRaw`
 //      instead passes every 16:9 test and is wrong by `(k−1)·dx` on a widened stage; this is the test that says so
-// S10  a cosmetic offset scales by the INHERITED k only
-// S11  no env ⇒ byte-identical draw list and hit entries
-// S12  an ancestor-hidden item is STAMPED (the visual costs nothing) but never reaches the input registry
-// S13  the stamp is measured at the APPLIED pose — a transform override moves the item's box
-// S14  `capturedGlobals` still banks the PRE-scale placement
+//   * a cosmetic offset scales by the INHERITED k only
+//   * no env ⇒ byte-identical draw list and hit entries
+//   * an ancestor-hidden item is STAMPED (the visual costs nothing) but never reaches the input registry
+//   * the stamp is measured at the APPLIED pose — a transform override moves the item's box
+//   * `capturedGlobals` still banks the PRE-scale placement
 
 import { describe, expect, it } from "vitest";
 
@@ -185,7 +185,7 @@ function frameRoot(): MirrorNode {
 /**
  * `shopRoot` carries the scene file so its child's scene-relative path is exactly "SlotsContainer"; the container
  * itself is a 0/1-anchored SPAN so it hands its own widening down and its children can claim their own field
- * shifts (which is what S9 needs).
+ * shifts.
  */
 function shopTree(slotsOver: Partial<MirrorNode> = {}, extra: MirrorNode[] = []): MirrorNode[] {
   return [
@@ -212,7 +212,7 @@ function shopTree(slotsOver: Partial<MirrorNode> = {}, extra: MirrorNode[] = [])
   ];
 }
 
-describe("S7 — the cascade", () => {
+describe("the cascade", () => {
   it("a stamped GROUP scales itself and everything under it, and touches no mGame", () => {
     const state = mkState(
       shopTree({
@@ -274,7 +274,7 @@ describe("S7 — the cascade", () => {
   });
 });
 
-describe("S8 — nesting", () => {
+describe("nesting", () => {
   it("the card-reward 1.10 GROUP composed with the per-card 1.15 is 1.265 on the card", () => {
     const state = mkState([
       frameRoot(),
@@ -364,7 +364,7 @@ describe("S9 — THE WIDESCREEN PROPERTY: a descendant's own spread shift is sca
   });
 });
 
-describe("S10 — a cosmetic offset scales by the INHERITED k only", () => {
+describe("a cosmetic offset scales by the INHERITED k only", () => {
   function offsetTree() {
     return mkState([
       frameRoot(),
@@ -401,7 +401,7 @@ describe("S10 — a cosmetic offset scales by the INHERITED k only", () => {
     });
     // The DOM twin is `translate` composing BEFORE `transform`, i.e. outside the node's own prepended stamp.
     expect(entry(lifted, "SlotsContainer").mFinal[5] - entry(rest, "SlotsContainer").mFinal[5]).toBeCloseTo(-100, 6);
-    // …AND SO DOES THE CHILD — corrected in R7a, where this line used to expect `-100 x k`.
+    // The child inherits the same offset.
     //
     // A nested DOM child inherits its parent's whole USED transform, which is `translate · V · mDesign`: the
     // owner's translate is applied OUTSIDE the owner's own stamp, so a descendant moves by the offset itself and
@@ -420,7 +420,7 @@ describe("S10 — a cosmetic offset scales by the INHERITED k only", () => {
   });
 });
 
-describe("S11 — disabled ⇒ byte-identical", () => {
+describe("disabled ⇒ byte-identical", () => {
   function dump(result: ReturnType<typeof build>) {
     return {
       hits: result.hitEntries.map((e) => [e.nodeId, ...e.mFinal, ...e.mGame].join(",")),
@@ -455,7 +455,7 @@ describe("S11 — disabled ⇒ byte-identical", () => {
   });
 });
 
-describe("S12 — an ancestor-hidden item is stamped but never claims a pointer", () => {
+describe("an ancestor-hidden item is stamped but never claims a pointer", () => {
   it("the stamp index holds it (the visual costs nothing) and the input registry drops it", () => {
     // A screen is hidden by clearing the flag on its ROOT, so the item itself still reads visible:true.
     const state = mkState([
@@ -482,7 +482,7 @@ describe("S12 — an ancestor-hidden item is stamped but never claims a pointer"
   });
 });
 
-describe("S13 — the stamp is measured at the APPLIED pose", () => {
+describe("the stamp is measured at the APPLIED pose", () => {
   it("a transform override moves the item, and the stamp follows it", () => {
     const state = mkState([
       frameRoot(),
@@ -506,7 +506,7 @@ describe("S13 — the stamp is measured at the APPLIED pose", () => {
     expect(slid.viewScaleStamps.get("SlotsContainer")!.pivotX).toBe(900);
   });
 
-  it("an override that parks the item wholly off-stage gets NO stamp (the P4 phantom)", () => {
+  it("an override that parks the item wholly off-stage gets NO stamp", () => {
     const state = mkState([
       frameRoot(),
       mkNode("shopRoot", "root", { sceneFilePath: MERCHANT_INVENTORY, localRect: null }),
@@ -527,7 +527,7 @@ describe("S13 — the stamp is measured at the APPLIED pose", () => {
   });
 });
 
-describe("S14 — capturedGlobals stays PRE-scale", () => {
+describe("capturedGlobals stays PRE-scale", () => {
   it("the retained placement is the spread-shifted global, without the view-scale stamp", () => {
     const state = mkState(
       shopTree({
@@ -553,13 +553,13 @@ describe("S14 — capturedGlobals stays PRE-scale", () => {
   });
 });
 
-// S15 — THE STAMP IS MEASURED AT THE DRAWN POSE, offsets included.
+// The stamp is measured at the drawn pose, including offsets.
 //
 // `gSpread` is the node's PRE-offset pose, so before this a client-side scroll left the stamp stale in two ways:
 // `computeViewScaleStamp` answers null for a box fully outside the design stage, so an item scrolled INTO view
 // kept scale 1 until a wire delta landed, and the anchored clamp re-derived from the un-scrolled box on every
 // build. Measured on `perf5-map-scroll`: at a +300 px scroll, NINE map points gain the stamp they should have had.
-describe("S15 — a scrolled item is stamped where it is DRAWN", () => {
+describe("a scrolled item is stamped where it is DRAWN", () => {
   /**
    * A merchant group parked below the design frame. The SCROLLER is the scene root above it — the offset has to
    * ride an ancestor, exactly as an eager-scroll gesture offsets a container and not the item inside it.

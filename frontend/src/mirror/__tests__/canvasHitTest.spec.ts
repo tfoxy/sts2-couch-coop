@@ -81,7 +81,7 @@ describe("hit-surface eligibility", () => {
       wireNode("notAControl", null, { ...at(300, 0), mouseFilter: null }),
       wireNode("boxless", null, { mouseFilter: 0, localRect: null })
     ]);
-    // Wave 2b: an IGNORE node is still a surface. A combat hand card and all of its art are IGNORE, and the DOM
+    // An IGNORE node is still a surface. A combat hand card and all of its art are IGNORE, and the DOM
     // backend's z-stack is unfiltered too ("`.mirror-node` is `pointer-events: auto` for every node") — gating on
     // mouse_filter made the whole hand unresolvable to a tap. What still has no entry is a node with no BOX.
     expect(entries.map((e) => e.nodeId)).toEqual(["stop", "pass", "ignore", "notAControl"]);
@@ -415,7 +415,7 @@ describe("HitEntry contents", () => {
 
 // --- the view-scale halo ----------------------------------------------------------------------------------------
 //
-// M2: an enlarged item is DRAWN bigger, so its `mFinal` box is bigger — and the hit test runs against `mFinal`,
+// An enlarged item is DRAWN bigger, so its `mFinal` box is bigger — and the hit test runs against `mFinal`,
 // because the question a finger asks is "what did I touch on screen". Nothing in `hitTest.ts` had to change for
 // that; this is the test that says the two really did land together.
 describe("view-scale halo", () => {

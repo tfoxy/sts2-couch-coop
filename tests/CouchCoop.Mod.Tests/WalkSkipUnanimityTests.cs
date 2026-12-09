@@ -5,8 +5,7 @@ using CouchCoop.MirrorProtocol.Envelopes;
 using Spirectl.Sts2.Core.SceneInspection;
 using static TestAssert.InvalidOperation;
 
-// Stage-B walk skip (static background): the PURE halves of the "skip the combat bg subtree from the producer
-// walk" feature — the unanimity decision (skip ⇔ valve on AND somebody streams AND nobody streaming still needs
+// Pure tests for skipping the combat background subtree during the producer walk. They cover the unanimity decision (skip ⇔ valve on AND somebody streams AND nobody streaming still needs
 // the subtree), the required canonical `?staticBg=0|1` connect selector, the
 // settings-envelope wire twins (`staticBg` field both directions), the tracker's Godot-less desired-skip latch,
 // and the retained-map re-admission shape (unstamp ⇒ spirectl re-emits STATIC-BEARING upserts, which the couch

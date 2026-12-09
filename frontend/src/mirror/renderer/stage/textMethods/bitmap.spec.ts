@@ -36,7 +36,7 @@ function createEnv(calls: DrawCall[]): BitmapEnvironment {
 }
 
 // Stroke width 4 (strokeHalf 2) and a line pitch (40) well past the 18px font box (ascent 14 + descent 4), so
-// a wrong fallback would show up as a wrong y too — the regression this round fixed combined an x shift (the
+// a wrong fallback would show up as a wrong y too — the regression combined an x shift (the
 // missing `strokeHalf` inset) with a y shift (half-leading) on any label whose pitch exceeds its font box.
 function strokedRecord(baselinePx?: number): StageTextRecord {
   return {

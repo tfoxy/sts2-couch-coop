@@ -168,7 +168,7 @@ using (var stream = new StreamRenderer(assemblies, package,
     Console.WriteLine($"stream lane: {blocks} blocks, {nonSilent} non-silent, released on last subscriber");
 }
 
-// Replay an E8-shaped music sequence twice through independent private systems.
+// Replay the same music sequence twice through independent private systems.
 // The reference run is generated here, so this gate remains runnable without research recordings.
 byte[][] first = ReplayMusic();
 byte[][] second = ReplayMusic();

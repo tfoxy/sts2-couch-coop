@@ -7,7 +7,7 @@ using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
 {
-    // S9/S10 perf report routes. What is checkable WITHOUT a live game is everything except the wall time of a
+    // Performance report routes. What is checkable WITHOUT a live game is everything except the wall time of a
     // real Godot render: that the routes answer the shared perf-report/1 envelope, that arming the wire
     // recorder makes the live send path record real frames, that the /bg measurement route is opt-in, and —
     // the one that actually matters for a 1920-vs-2520 comparison — that the requested size reaches the
@@ -35,7 +35,7 @@ internal sealed partial class BrowserServerRouteTests
             Expect(unknown.StatusLine.Contains("404 NotFound", StringComparison.Ordinal), "an unknown perf report is a 404");
             Expect(unknown.Body.Contains("unknown-perf-report", StringComparison.Ordinal), "the unknown-report failure is structured");
 
-            // ---- S9: arm, serialize real deltas through the real send path, report ---------------------------
+            // ---- Wire report: arm, serialize real deltas through the real send path, report ---------------------------
             var armed = await GetAsync(baseUri, "/perf/scene-delta.json?arm=1&reset=1&scenario=route-test");
             Expect(armed.StatusLine.Contains("200 OK", StringComparison.Ordinal), "the scene-delta report answers 200");
             Expect(SceneDeltaWireMetrics.Enabled, "?arm=1 arms the wire recorder");
@@ -77,7 +77,7 @@ internal sealed partial class BrowserServerRouteTests
 
             Expect(!SceneDeltaWireMetrics.Enabled, "?arm=0 disarms the recorder again");
 
-            // ---- S10: the /bg render report + the opt-in size comparison --------------------------------------
+            // ---- The /bg render report + the opt-in size comparison --------------------------------------
             var benchOff = await GetAsync(baseUri, "/perf/bg-render.json?id=underdocks");
             Expect(benchOff.StatusLine.Contains("404 NotFound", StringComparison.Ordinal), "the bg render bench is OFF by default");
             Expect(benchOff.Body.Contains("bg-bench-disabled", StringComparison.Ordinal), "the disabled bench says how to enable itself");

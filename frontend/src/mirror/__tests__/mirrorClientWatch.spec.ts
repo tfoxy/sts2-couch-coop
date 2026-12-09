@@ -242,7 +242,7 @@ describe("buildMirrorWebSocketUrl", () => {
     expect(new URL(url).searchParams.get("view")).toBeNull();
   });
 
-  // Stage-B walk skip: the connect query tells the host from the first byte whether this viewer covers the static
+  // To support skipping the background walk, the connect query tells the host from the first byte whether this viewer covers the static
   // combat background, so a sole fresh viewer's keyframe can omit the live subtree.
   it("sets `staticBg=1` when the viewer shows the static background", () => {
     const on = buildMirrorWebSocketUrl({ href: "http://host:13337/", protocol: "http:" }, true, true);
@@ -299,7 +299,7 @@ describe("stream gate", () => {
     await Promise.resolve();
     expect(client.watching).toBe(true);
     expect(new URL(socket.url).searchParams.get("watch")).toBe("1");
-    // Stage-B: with no staticBg option, the derived URL carries its explicit false selector.
+    // With no staticBg option, the derived URL carries its explicit false selector.
     expect(new URL(socket.url).searchParams.get("staticBg")).toBe("0");
     // Every selector has a current, explicit false value when no option is supplied.
     expect(new URL(socket.url).searchParams.get("trailDrive")).toBe("0");

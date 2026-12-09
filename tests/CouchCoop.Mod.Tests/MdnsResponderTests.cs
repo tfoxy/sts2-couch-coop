@@ -2,7 +2,7 @@ using System.Net;
 using System.Text;
 using CouchCoop.Mod.HostUi;
 
-// WS8 in-process mDNS responder. The wire codec (MdnsWire) is pure, so everything byte-level is asserted here
+// The mDNS wire codec (MdnsWire) is pure, so everything byte-level is asserted here
 // without opening a socket: query parsing (including compression pointers and hostile packets), the
 // case-insensitive name match, the multicast/legacy-unicast/QU response shapes, and the TTL-0 goodbye.
 //
@@ -39,7 +39,7 @@ internal static class MdnsResponderTests
     }
 
     /// <summary>
-    /// WS4: macOS already runs Bonjour, which OWNS <c>&lt;host&gt;.local</c> — it probed for the name (RFC 6762
+    /// macOS already runs Bonjour, which OWNS <c>&lt;host&gt;.local</c> — it probed for the name (RFC 6762
     /// §8.1) and defends it (§9), and we do neither. Publishing beside it means writing cache-flush A records
     /// for somebody else's name, and any difference between the two answer sets is a conflict macOS resolves by
     /// renaming the computer in front of the user. So the platform default there is SelfCheckOnly.

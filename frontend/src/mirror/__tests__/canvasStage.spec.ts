@@ -96,7 +96,7 @@ function stubRaf(): { pending: number; flush: () => number } {
     queue.push(cb);
     return queue.length;
   });
-  // Real cancellation, because the M3 scheduler's contract includes what it does NOT cancel: a spec that could
+  // Real cancellation, because the scheduler's contract includes what it does NOT cancel: a spec that could
   // not tell a dropped rAF from a live one would pass whether or not the "never cancel a pending rAF" rule holds.
   vi.stubGlobal("cancelAnimationFrame", (handle: number) => {
     if (handle >= 1 && handle <= queue.length) {
@@ -118,8 +118,8 @@ function stubRaf(): { pending: number; flush: () => number } {
 }
 
 /**
- * A hand-driven `setTimeout`, so the M3 PARK is observable: which delay it was armed for, whether a re-arm
- * cancelled it, and what happens when it elapses. Nothing fires until a test calls `fire()`.
+ * A hand-driven `setTimeout` lets tests inspect the scheduler's delay, re-arm cancellation and expiry.
+ * Nothing fires until a test calls `fire()`.
  *
  * Only the two-argument `setTimeout(fn, ms)` shape the renderer uses is modelled; a cancelled entry is nulled in
  * place so the handles stay stable (the renderer holds one across a re-arm).
@@ -640,8 +640,8 @@ describe("the retained method table", () => {
     // Empty is not a placeholder here: every caller reads it as "the feature is off", which it is.
     expect(renderer!.raiseInputStamps()).toEqual([]);
     expect(renderer!.viewScaleInputStamps()).toEqual([]);
-    // …and a scene with nothing scrollable in it publishes no scroll targets, which is the same statement one
-    // wave later: the eager seam is live (see the eager-scroll block below), it just has nothing to offer here.
+    // …and a scene with nothing scrollable in it publishes no scroll targets, even with eager scrolling
+    // enabled (see the eager-scroll block below).
     expect(renderer!.eagerScrollTargets()).toEqual([]);
     expect(renderer!.__drainDormantHatchForTest()).toBe(false);
     expect(renderer!.__drainRevealStaggerForTest()).toBe(0);
@@ -815,7 +815,7 @@ describe("eager scroll targets", () => {
   });
 });
 
-// Wave 2b — the two confirm-tap rules the canvas backend was missing against `mirrorRenderer`'s. Both are
+// The canvas backend follows the same two confirm-tap rules as `mirrorRenderer`. Both are
 // classification, not paint: a phantom confirm button commits a click the feature promised never to send, and a
 // wrong stacking verdict either hides the button or floats it over a modal.
 describe("confirm tap", () => {

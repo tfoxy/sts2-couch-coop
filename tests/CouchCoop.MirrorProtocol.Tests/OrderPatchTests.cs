@@ -3,7 +3,7 @@ using CouchCoop.MirrorProtocol.SceneModel;
 namespace CouchCoop.MirrorProtocol.Tests;
 
 // Port of frontend/src/mirror/__tests__/orderPatch.spec.ts: the applier reconstructs orderedIds from a compact
-// Stage 4 order patch (rebuild structure from previous orderedIds + node map, apply dirty parents/roots, pre-order
+// Order patch (rebuild structure from previous orderedIds + node map, apply dirty parents/roots, pre-order
 // flatten). Deterministic shapes + a randomized cross-check (patch-apply == directly-built order) over random tree
 // mutations, using the SAME diff the server computes.
 internal static class OrderPatchTests

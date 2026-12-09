@@ -38,7 +38,7 @@ import {
 //     shown, the combat bg scene root is folded into `visit`'s `hidden`, so it is never built at all: no elements,
 //     no atlas/spine canvases, no gsw shader/particle bindings, nothing queued for the idle hatchery. Derived from
 //     the WIRE plus mirrorSettings, so the very first walk that sees a new room's root already holds it.
-//   * the SHOWN-SIGNAL suppression (Stage-A, component-owned) — `display:none` + gsw's effect-suspend stamp on a
+//   * the SHOWN-SIGNAL suppression (component-owned) — `display:none` + gsw's effect-suspend stamp on a
 //     root that exists anyway (the setting armed over a built subtree before the required full walk).
 //     still has one).
 //
@@ -573,7 +573,7 @@ describe("renderer suppression over an already-built root — root-only display:
   });
 });
 
-// AUG-14 DORMANCY DECLARATION. `display:none` alone hid the bg subtree from the VIEWER but not from gsw: every
+// `display:none` alone hid the bg subtree from the VIEWER but not from gsw: every
 // shader/particle binding under it stayed live (a full GL draw per tick, the animation loop alive for a
 // TIME-reading shader, a getBoundingClientRect for a screen-space one), and none of them could ever be disposed —
 // gsw's 30s sweep only reaches DORMANT bindings, and nothing was declaring dormancy. The suppressed root now also
@@ -1109,7 +1109,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     wrapper.unmount();
   });
 
-  it("the descriptor WINS when the wire carries no bg root at all (the Stage-B steady state)", async () => {
+  it("the descriptor WINS when the wire carries no bg root at all", async () => {
     const decoded: string[] = [];
     __setStillDecoderForTest((_url, ready) => {
       decoded.push(url);
@@ -1397,7 +1397,7 @@ describe("StaticBackground.vue — host-authoritative (seat view)", () => {
     wrapper.unmount();
   });
 
-  it.each(hostFamilies)("$name: the host descriptor shows when the wire carries no bg root (Stage-B)", async (family) => {
+  it.each(hostFamilies)("$name: the host descriptor shows when the wire carries no bg root", async (family) => {
     const decoded = recordingDecoder();
     const wrapper = mountSeatBg([], { scenePath: family.scenePath, url: family.url });
     await nextTick();

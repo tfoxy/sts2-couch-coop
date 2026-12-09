@@ -788,7 +788,7 @@ describe("cardTrail — renderer integration", () => {
   // itself is placed on the spread field (`renderedX = gameX · spreadFactor`), so the ribbon flew a different path
   // from the card it belongs to — diverging by `gameX·(F−1)`, up to 600 design px at the 2520 stage. The head now
   // rides the parent record's own applied `spreadDx`, i.e. exactly where the DOM put the card.
-  it("R10 WS-F: the ribbon rides the card's wide-screen spread shift (same path as the flying card)", () => {
+  it("the ribbon rides the card's wide-screen spread shift (same path as the flying card)", () => {
     const F = 2520 / 1920; // 1.3125 — the widest stretch
     const { stage, renderer } = harness();
     renderer.setStretch(F);
@@ -810,7 +810,7 @@ describe("cardTrail — renderer integration", () => {
     expect(Math.max(...xs)).toBeGreaterThan(760); // not the un-shifted path any more
   });
 
-  it("R10 WS-F: is byte-identical at 16:9 (every spread dx is 0)", () => {
+  it("is byte-identical at 16:9 (every spread dx is 0)", () => {
     const { stage, renderer } = harness();
     renderer.setStretch(1);
     const state = createMirrorState();
@@ -873,7 +873,7 @@ describe("cardTrail — renderer integration", () => {
 // stops, half of it a straight duplicate (visit painted the ribbon, then the same frame's tick painted it again
 // because a tail point had aged out). These pin the three levers: the coalesced repaint, the unchanged-value
 // skips, and the weak-tier length cap.
-describe("cardTrail — write diet (WS-P1)", () => {
+describe("cardTrail — write diet", () => {
   it("writes a gradient stop only when its value actually changed", () => {
     const { stage, renderer } = harness();
     const state = createMirrorState();
@@ -971,7 +971,7 @@ describe("cardTrail — write diet (WS-P1)", () => {
 // re-writing a value the element already had. Both cases below are ZERO visual change by construction: one value
 // is a constant of the authored profile, the other is an endpoint that simply did not move.
 
-describe("cardTrail — A0, the free writes", () => {
+describe("cardTrail — avoiding redundant writes", () => {
   it("writes each band's constant fill-opacity ONCE, at build time, not per paint", () => {
     // `band.alpha × profile.baseAlpha` has no term a repaint can change. It used to be written next to every `d`.
     const { stage, renderer } = harness();

@@ -321,7 +321,7 @@ describe("pushOutOfNearMiss", () => {
     expect(out).toBe(1099); // 1100 − 1 (left edge of the rotated game extent)
   });
 
-  // ---- legit-hit guard (r3/nearmiss) — the widescreen TopBar / rest-site un-tappable fix ----
+  // ---- legit-hit guard for the widescreen TopBar and rest-site controls ----
 
   it("(a) keeps a legit gear hit over the full-width TopBar bar (pre-fix pushed it to the band edge)", () => {
     const bar = iRect("topbar", 0, 0, 1920, 90, 0); // full-band bar, pinned, rendered [0,1920]

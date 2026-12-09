@@ -358,7 +358,7 @@ describe("trail surface diet — the threshold is SIX strokes", () => {
 });
 
 describe("trail surface diet — current path", () => {
-  it("three cards arm it: strokes de-blend and the comet shortens — the R16 contract amendment", () => {
+  it("three cards arm it: strokes de-blend and the comet shortens", () => {
     // The earlier contract said 1-3 cards look exactly as authored; the current one moves that window to 1-2 BY DECISION (the
     // measured lag onset IS three cards). This is the pin that makes the new boundary explicit: at 3 cards the
     // shipped default is ARMED — both strokes still paint (no `single`), but composite un-blended and shorter.

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import MirrorHostWaiting from "@/mirror/MirrorHostWaiting.vue";
 
-// F3 — the screen a `?name=<seat>` viewer sees while the host is somewhere with no seat to give (main menu,
+// The screen a `?name=<seat>` viewer sees while the host is somewhere with no seat to give (main menu,
 // singleplayer character select, singleplayer run). The COPY is asserted verbatim: it is the whole product of this
 // component, and it is what live QA and the user's own bug reports quote back.
 //

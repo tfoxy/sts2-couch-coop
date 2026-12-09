@@ -36,7 +36,7 @@ internal static class MirrorSeatRosterTests
         RunRosterStampsSeatsAndConnectedness();
         RosterCarriesEachSeatsCharacter();
 
-        // F1 host connectivity log: the SEAT-STATUS transitions this directory narrates onto the lobby panel.
+        // Host connectivity log: the SEAT-STATUS transitions this directory narrates onto the lobby panel.
         // Only two of them, and only for a seat this directory has seen before — see NarrateTransition.
     }
 

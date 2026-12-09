@@ -5,7 +5,7 @@ import SettingsPanel from "@/mirror/SettingsPanel.vue";
 import { DEFAULT_REFRESH_RATE, mirrorSettings } from "@/mirror/mirrorSettings";
 import type { MirrorLatency } from "@/mirror/mirrorClient";
 
-// C6 opt-in lever: the refresh-rate quick-pick chips in the settings panel. They must (a) never change the
+// The opt-in refresh-rate quick-pick chips in the settings panel. They must (a) never change the
 // default on their own — only on a tap — and (b) drive the SAME store field the slider + serverSettingsPayload
 // already use, so no server-wiring change is needed. The store is an app-wide singleton, so reset it per test.
 
@@ -21,7 +21,7 @@ function mountPanel() {
   return mount(SettingsPanel, { props: { latency } });
 }
 
-describe("SettingsPanel refresh-rate presets (C6 opt-in lever)", () => {
+describe("SettingsPanel opt-in refresh-rate presets", () => {
   beforeEach(() => {
     mirrorSettings.refreshRate = DEFAULT_REFRESH_RATE;
     mirrorSettings.panelOpen = true;

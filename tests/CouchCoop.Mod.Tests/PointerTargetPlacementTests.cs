@@ -3,7 +3,7 @@ using Godot;
 using Spirectl.Sts2.Core.Actions;
 using Spirectl.Sts2.Embedding;
 
-// GSW input plan row C3: the host's `retarget: "when-missed"` placement of couch pointer messages that name a target
+// The host's `retarget: "when-missed"` placement of couch pointer messages that name a target
 // (docs/input.md "Pointer targets" in godot-scene-web; the reference GDScript injector's gsw_input_targets.gd). Pure:
 // the nodes are fakes with a canvas transform, a Control size (or none) and liveness/visibility switches.
 internal static class PointerTargetPlacementTests

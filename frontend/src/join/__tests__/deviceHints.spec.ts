@@ -27,7 +27,7 @@ import {
   writeDismissedFlag
 } from "@/join/joinModel";
 
-// The per-DEVICE advice the join screens give (WS1's guided iOS install overlay, WS4's browser advisory) and
+// The per-DEVICE advice the join screens give (the guided iOS install overlay and the browser advisory) and
 // the dismissal plumbing behind both. All pure — the components under test elsewhere only render what these say.
 // Kept out of joinModel.spec.ts, which is about the join/roster/URL model proper.
 
@@ -61,7 +61,7 @@ describe("iOS version sniff", () => {
   });
 
   // The "Mac OS X" tail every iOS UA carries must not be mistaken for a version: those digits are macOS's, and
-  // reading 10 out of an iPhone 26 would silently drop the "Open as Web App" sentence the player needs.
+  // reading 10 out of an iOS 26 user agent would silently drop the "Open as Web App" sentence the player needs.
   it("returns null rather than a macOS version when there is no iOS version to read", () => {
     expect(iosMajorVersion(DESKTOP_UA)).toBeNull();
     expect(iosMajorVersion("Mozilla/5.0 (X11; Linux x86_64)")).toBeNull();
@@ -300,7 +300,7 @@ describe("?iosInstall=force repro lever", () => {
     __setIosInstallForceForTest(false);
   });
 
-  it("forces readDisplayEnv to a canonical iPhone-26 tab regardless of the real seams", () => {
+  it("forces readDisplayEnv to a canonical iPhone tab on iOS 26 regardless of the real seams", () => {
     __setIosInstallForceForTest(true);
     const seams = {
       navigator: { userAgent: DESKTOP_UA, standalone: true },

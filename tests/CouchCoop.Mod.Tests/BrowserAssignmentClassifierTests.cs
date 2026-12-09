@@ -2,7 +2,7 @@ using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Session;
 using CouchCoop.Mod.Contracts;
 
-// F2: the wire's mirror-screen discriminator — `screen.mirrorMode`, produced by
+// The wire's mirror-screen discriminator — `screen.mirrorMode`, produced by
 // BrowserAssignmentClassifier.MirrorModeFor and consumed by BOTH clients to decide whether a join form is shown
 // and whether the host's stream may be pulled at all.
 //

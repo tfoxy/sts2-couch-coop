@@ -337,9 +337,8 @@ describe("worker pool sizing", () => {
 
   // The per-worker share used to be written `Math.max(BUDGET_MIN_BYTES / POOL_MAX, budget / poolSize)`. That first
   // term is a RAISE, not a cap, and it was derived from a constant with nothing to do with it: when POOL_MAX went
-  // 4 → 2 last round the floor silently DOUBLED, 12MB → 24MB, in a diff that never mentioned it. It is a literal
-  // now. (24MB is what the old expression evaluates to today, so this pinned NO change in shipped behaviour — had
-  // POOL_MAX moved again first, it would have.)
+  // from 4 to 2, the floor doubled from 12MB to 24MB. The floor is now a literal to keep it independent of
+  // POOL_MAX.
   it("splits the budget into per-worker shares over a floor that is a literal, not POOL_MAX arithmetic", () => {
     const { KEEP_MIN_BYTES, BUDGET_MIN_BYTES, BUDGET_MAX_BYTES } = __atlasBakePoolTuningForTest;
     expect(KEEP_MIN_BYTES).toBe(24 * 1024 * 1024);
@@ -1274,7 +1273,7 @@ describe("degrading to the inline path", () => {
 //
 // Everything above drives the POOL with a fake worker. These drive the real worker module through the only seam it
 // has — `self.onmessage` in, `self.postMessage` out, the same one the browser uses — because the two residency
-// bugs this round fixes live on that side of the wire:
+// bugs occur inside the worker:
 //   * the LRU always keeps ONE page, so a page bigger than the worker's whole `keepBytes` share stays resident for
 //     the session however little work it has left (62.6MB per worker, against a 48MB pool budget on a 2GB phone),
 //   * and the eviction that bounds residency ran AFTER the new page was inserted, i.e. after its full-page
@@ -1701,7 +1700,7 @@ describe("the worker's own page residency", () => {
   // armed on every single region here, because at poolSize 1 the baker issues one bake per task and this pool's
   // queue is therefore EMPTY every time it hands the worker a job — `keepPage` is false on all 56 of them. That
   // version of the fix measures 56 loads for 8 pages (~33s of worker time at the 590ms/decode this device
-  // session measured). The delayed drop measures 8, which is the number last round fought to get.
+  // session measured). The delayed drop decodes each of the 8 pages once.
   it("pays for no redundant decode through the real pipeline, however oversized every page is", async () => {
     const { DROP_IDLE_MS } = await loadWorker();
     const workerHandler = scope.onmessage!; // the module installed itself here; the bridge below feeds it

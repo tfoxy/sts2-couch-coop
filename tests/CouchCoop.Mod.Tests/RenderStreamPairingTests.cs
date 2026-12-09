@@ -584,7 +584,7 @@ internal static class RenderStreamPairingTests
         Assert(unpinned == "{\"url\":\"https://h:1/render-stream\"}", $"no certificateHashes member when unpinned: {unpinned}");
     }
 
-    // ---- CAR7b: streaming the new renderer to the host's LAN pages ------------------------------------------------
+    // ---- Streaming the new renderer to the host's LAN pages -------------------------------------------------------
 
     private static readonly IPAddress LanAddress = IPAddress.Parse("192.168.1.77");
 

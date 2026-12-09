@@ -176,7 +176,7 @@ describe("trailPool — reuse", () => {
   });
 });
 
-describe("trailPool — R14b: a scaffold must not carry the mass diet's alpha to its next user", () => {
+describe("trailPool — a scaffold must not carry the mass diet's alpha to its next user", () => {
   it("hands a scaffold released while the diet was armed back at AUTHORED opacity", () => {
     // The diet's collapsed stack folds the dropped bands' alpha into the narrowest survivor, so a scaffold
     // released mid-reshuffle reaches the free list carrying alphas no unarmed trail should ever paint with. The

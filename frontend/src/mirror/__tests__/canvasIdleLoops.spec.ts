@@ -190,7 +190,7 @@ describe("the walk's idle-loop composition", () => {
     expect([entry.mFinal[4], entry.mFinal[5]]).toEqual([807, 109]);
   });
 
-  it("is absent by default — the offline gate and every pre-R4 spec build the same floats", () => {
+  it("is absent by default and leaves the draw-list floats unchanged", () => {
     expect(walk([HOLDER(), CHILD()], null).originOf("Holder")).toEqual([500, 300]);
   });
 });
@@ -200,7 +200,7 @@ describe("the walk's idle-loop composition", () => {
 describe("who owns a visible loop's cadence", () => {
   const spec = { periodMs: 2000, phaseMs: 0, anchor: "document" as const, visible: true };
 
-  it("publishes next-frame by default, which is what every pre-R4 caller gets", () => {
+  it("publishes next-frame by default", () => {
     const loop = createTweenLoop({ clockOriginMs: 0 });
     loop.applyPinnedLoop("n", spec, 1000);
     expect(loop.nextDeadline(1000)).toBe(1000);

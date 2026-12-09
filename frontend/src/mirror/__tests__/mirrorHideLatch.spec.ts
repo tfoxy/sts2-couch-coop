@@ -207,7 +207,7 @@ describe("mirror tween hide-latch (Feature 2)", () => {
   // fade-in hint (the fade-in tween was killed by the unfocus), so it looks value-identical to the pre-hide flash and
   // the latch clamps it to 0. With NO further delta to un-stick it, the rendererTick must release the latch at 150ms
   // and re-apply the streamed opacity.
-  it("WS-REST: restored at 150ms with no further write (held-restore self-heal)", () => {
+  it("restored at 150ms with no further write (held-restore self-heal)", () => {
     const { stage, renderer, state } = fadeThenSettle(1);
 
     // The hint-less refocus re-show: modulate.a restored to 1, still visible. Held at 0 (looks like the flash).

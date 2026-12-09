@@ -573,7 +573,7 @@ describe("detectedRenderQualityTier", () => {
   });
 });
 
-// ---- the STAGE's own pixel ratio (M0 single-canvas renderer) ----------------------------------------------------
+// ---- the STAGE's own pixel ratio (single-canvas renderer) ----------------------------------------------------
 //
 // The stage's backing store is `design px × stage scale × stagePixelRatio()`, and the rule this pins is that the
 // last factor is the DEVICE's, never the tier's: a quality tier may shrink an effect's offscreen target, but the

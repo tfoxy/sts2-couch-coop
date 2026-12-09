@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 using CouchCoop.Mod.Diagnostics;
 using CouchCoop.Mod.Server;
 
-// S10 — the /bg/ render-time instrument. The RENDER itself needs a live game (a Godot main-thread viewport
+// The /bg/ render-time instrument. The RENDER itself needs a live game (a Godot main-thread viewport
 // render), so what is checkable without one is everything around it: the per-size grouping that makes a
 // 1920-vs-2520 comparison readable, the size-list grammar the measurement route parses (a silently dropped
 // size would make the report claim a comparison it never ran), the always-on ring, and the shared envelope.
@@ -216,7 +216,7 @@ internal static class StaticBackgroundRenderMetricsTests
             "bg-render-codecs", StaticBackgroundRenderMetrics.Snapshot())))!.AsObject();
         var metrics = json["metrics"]!.AsObject();
 
-        // The SHIPPED policy keys as the bare size exactly as it always did, so cross-round comparisons line up
+        // The SHIPPED policy keys as the bare size exactly as it always did, so report comparisons line up
         // even though the shipped encoder itself moved (png -> jpg@0.9).
         Assert(metrics.ContainsKey("2520x1080"), $"the shipped policy ({shipped}) keeps the bare size key");
         Assert((double?)metrics["2520x1080"]!["outputBytes"]!["max"] == 280_000, "…and it is the shipped candidate's bytes there");
@@ -288,7 +288,7 @@ internal static class StaticBackgroundRenderMetricsTests
 
     private static void PolicySizeIsTheDefaultRenderSize()
     {
-        // Guard for "instrument only": this round parameterized the render size but must not have moved it.
+        // Parameterized benchmark sizes must preserve the default render size.
         Assert(CouchCoopStaticBackgroundProvider.RenderWidthPx == 2520 && CouchCoopStaticBackgroundProvider.RenderHeightPx == 1080,
             "the shipped /bg render policy is still 2520x1080");
         Assert(CouchCoopStaticBackgroundProvider.BuildCacheKey("crypt", null).Contains("w=2520&h=1080", StringComparison.Ordinal),

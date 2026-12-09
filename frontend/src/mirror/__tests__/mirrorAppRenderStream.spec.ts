@@ -1546,7 +1546,7 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     expect(seat.ofType("renderer")).toEqual([{ type: "renderer", rendererProtocol: 2, renderer: "mirror" }]);
   });
 
-  it("on a plain-http LAN page, asks for the stream over the seat's plain ws (CAR9)", async () => {
+  it("on a plain-http LAN page, asks for the stream over the seat's plain ws", async () => {
     const seat = await joinFromLanPage({ https: false, secureContext: false, webTransport: false },
       { relay: true, webTransport: true, tls: false, ws: true });
     expect(seat.ofType("renderer")).toEqual([{ type: "renderer", rendererProtocol: 2, renderer: "stream" }]);

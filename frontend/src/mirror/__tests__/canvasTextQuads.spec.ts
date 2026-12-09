@@ -15,12 +15,10 @@ import {
 } from "@/mirror/canvas/paintSpec";
 import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorState } from "@/mirror/sceneTree";
 
-// TEXT INTO THE CANVAS (M4).
+// TEXT INTO THE CANVAS.
 //
-// Probe P6 counted, per recording, the visible nodes painting LATER than a text node whose box they cover: 7% on
-// the map, 32-46% on combat/shop/reward, 70-73% on deck view and reshuffle. Those are all cases where the game
-// paints OVER a label and the DOM overlay — which sits above the entire canvas — paints it UNDER. A quad at the
-// node's own paint index does not have the problem, because "above" and "below" are command indices.
+// The DOM overlay sits above the canvas, so its labels can cover nodes that the game paints above them.
+// A text quad at the label's own paint index preserves the draw order.
 //
 // The two claims these specs carry are the GEOMETRY (the quad's matrix must be the DOM's composition, not a
 // re-derivation) and the OFF CONTRACT (absent a source, the list is byte-identical and the classification never
@@ -393,8 +391,7 @@ describe("the builder's text-quad seam", () => {
   });
 
   it("NEVER moves a classification — a text node is an overlay node on both settings", () => {
-    // This is what keeps the offline oracle's `canvas ∪ overlay` union identical whether the lever is on or off,
-    // and therefore why turning M4 on cannot move a single number in that gate.
+    // The offline oracle's `canvas ∪ overlay` union stays identical on both settings.
     const off = build(sceneWithLabels(), null);
     const on = build(sceneWithLabels(), { boxFor: () => box() });
     expect(on.stats.overlay).toBe(off.stats.overlay);
@@ -404,7 +401,7 @@ describe("the builder's text-quad seam", () => {
     );
   });
 
-  it("is BYTE-IDENTICAL with no source — the default page builds the pre-M4 list", () => {
+  it("builds a byte-identical draw list with an empty source or no source", () => {
     const withOut = build(sceneWithLabels(), null);
     const withNull = build(sceneWithLabels(), { boxFor: () => null });
     expect(withOut.stats.commands).toBe(withNull.stats.commands);
@@ -520,7 +517,7 @@ describe("the builder's text-quad seam", () => {
   });
 });
 
-describe("emitTextQuad on an atlas page (R6 P6-D2)", () => {
+describe("emitTextQuad on an atlas page", () => {
   it("samples the label's own SUB-RECT, and leaves the geometry alone", () => {
     // The whole of what packing changed downstream: a label used to own its texture, so its source rect started
     // at the origin. Now many labels share one page and only the origin moves — the quad's matrix, box and colour
