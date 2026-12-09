@@ -477,7 +477,7 @@ internal static class RenderStreamPairingTests
         Assert(env["GRC_ROOT_SIZE"] == "presentation:1920x1080", "a join's aspect never fixes the seat's launch width");
         Assert(env[StreamingSeatLaunch.MaxPresentationWidthEnvironmentVariable] == "2200",
             "the configured maximum remains available to the seat");
-        var connection = File.ReadAllText(Path.Combine(RepoRoot(), "src", "CouchCoop.Mod", "Server", "CouchCoopWebSocketConnection.cs"));
+        var connection = File.ReadAllText(Path.Combine(RepoRoot(), "src", "CouchCoop.Mod", "Server", "CouchCoopWebSocketConnection.Join.cs"));
         Assert(!connection.Contains("wantsStreamingSeat:", StringComparison.Ordinal)
                && !connection.Contains("streamingAspect:", StringComparison.Ordinal), "the join does not select a capture role or width");
     }
@@ -827,7 +827,7 @@ internal static class RenderStreamPairingTests
             }
         }
 
-        var connection = File.ReadAllText(Path.Combine(root, "src", "CouchCoop.Mod", "Server", "CouchCoopWebSocketConnection.cs"));
+        var connection = File.ReadAllText(Path.Combine(root, "src", "CouchCoop.Mod", "Server", "CouchCoopWebSocketConnection.Send.cs"));
         var at = connection.IndexOf("private BrowserEnvelope WithRenderStream(", StringComparison.Ordinal);
         Assert(at >= 0, "the connection attaches the descriptor in one place");
         var body = connection[at..connection.IndexOf("\n    }\n", at, StringComparison.Ordinal)];
