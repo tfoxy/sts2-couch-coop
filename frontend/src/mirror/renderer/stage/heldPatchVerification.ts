@@ -10,10 +10,15 @@ import type { DrawnSceneSnapshot } from "@/mirror/renderer/canvas/drawnSceneSnap
 import type { CanvasInteractionRuntime } from "@/mirror/renderer/canvas/interactionRuntime";
 import type { CanvasVisualState } from "@/mirror/renderer/canvas/visualState";
 import { isStaticBackgroundSuppressibleRoot, staticBgTargetPathOf } from "@/mirror/renderer/staticBackgroundPolicy";
-import type { MirrorDrawExecutor } from "./createStageMirrorRenderer";
 import { copyTransformOverrides } from "./heldOverrides";
 import type { RetainedStageComposition } from "./retainedComposition";
 import type { StageTextRecord } from "./stageTypes";
+
+/** The two executor reads verification needs, declared here so this module does not import its renderer back. */
+type VerificationExecutor = {
+  textureSize(texture: string): { width: number; height: number } | null;
+  verifyTextCommands?(records: readonly StageTextRecord[]): string[];
+};
 
 export type HeldPatchInputs = { overrides: Map<string, readonly number[]>; alphas: Map<string, AlphaOverride>;
   anims: Map<string, LocalAnim>; substitutes: Map<string, MirrorNode>; offsets: Map<string, CosmeticOffset> };
@@ -48,7 +53,7 @@ interface HeldVerificationBindings {
   readonly staticBackground: object | null;
   readonly handRaiseChrome: CanvasHandRaiseChrome | null;
   readonly handRaiseChromePainter: NonNullable<BuildDrawListOptions["handRaiseChrome"]>;
-  readonly executor: Pick<MirrorDrawExecutor, "textureSize" | "verifyTextCommands"> | null;
+  readonly executor: VerificationExecutor | null;
   readonly visual: CanvasVisualState;
   readonly list: DrawList<string>;
   readonly texts: StageTextRecord[];
