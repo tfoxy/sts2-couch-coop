@@ -8,9 +8,10 @@ raising are outside this spike.
 ## Build and offline tests
 
 Prerequisites: the non-mono Godot 4.5.1 editor installed through mise, Python 3, Node.js with
-TypeScript module support, and the repository's installed frontend dependencies. The Android shell
-spike and native receiver live under `render-stream/` in the sibling `../godot-scenewire` checkout.
-Set `COUCHCOOP_SCENEWIRE_ROOT` to use a different checkout:
+TypeScript module support, and the repository's installed frontend dependencies. The native receiver
+lives under `render-stream/` in the sibling `../godot-scenewire` checkout, and the shell app in the
+sibling `../godot-couch-client` checkout. Set `COUCHCOOP_SCENEWIRE_ROOT` to use a different
+Scenewire checkout:
 
 ```sh
 export COUCHCOOP_SCENEWIRE_ROOT=/path/to/godot-scenewire
@@ -47,16 +48,16 @@ node frontend/node_modules/vitest/vitest.mjs run --config client-pack/tests/vite
 Offline tests replace only the receiver view with a signal-driven fake; they do not prove live
 rendering, device input mapping or host admission. Logs and captures stay in ignored `build/`.
 
-## Run in the Scenewire shell
+## Run in the Couch Client shell
 
-Scenewire's shell and native receiver artifacts are built in Scenewire
-(`render-stream/scripts/build-android-shell.sh`). Serve this pack with Scenewire's static pack
-server, leaving its checkout untouched:
+The shell app is built in godot-couch-client (`scripts/build-android-shell.sh`, output in its
+`build/`). Serve this pack with its static pack server, leaving its checkout untouched:
 
 ```sh
+COUCH_CLIENT_ROOT="${COUCH_CLIENT_ROOT:-../godot-couch-client}"
 mkdir -p client-pack/build/serve/client-pack
 cp client-pack/build/manifest.json client-pack/build/*.pck client-pack/build/serve/client-pack/
-python3 "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/serve-android-pack.py" \
+python3 "$COUCH_CLIENT_ROOT/scripts/serve-pack.py" \
   --directory "$PWD/client-pack/build/serve" --port 8765
 ```
 
@@ -65,7 +66,7 @@ The shell fetches `/client-pack/manifest.json`, verifies the named pack's SHA-25
 
 ```sh
 GODOT_EDITOR="${COUCH_PACK_GODOT:-$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64}"
-"$GODOT_EDITOR" --path "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/android-shell/build/shell" -- \
+"$GODOT_EDITOR" --path "$COUCH_CLIENT_ROOT/build/shell" -- \
   --pack-base=http://127.0.0.1:8765 \
   --rs-env=COUCH_HOST_ORIGIN=http://127.0.0.1:13337 \
   '--rs-env=COUCH_PLAYER_NAME=Native client'
