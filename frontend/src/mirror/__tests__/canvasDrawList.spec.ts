@@ -659,6 +659,7 @@ describe("node classification", () => {
     ];
     const { list, result, classes } = build(nodes);
     expect(list.count).toBe(0);
+    expect(result.ranges.size).toBe(0);
     expect([...classes.values()]).toEqual(["overlay", "overlay", "overlay", "overlay"]);
     expect(result.overlayRecords.map((r) => r.kind)).toEqual(["text", "particles", "spine", "shader"]);
     expect(result.stats.overlayByKind).toMatchObject({ text: 1, particles: 1, spine: 1, shader: 1 });

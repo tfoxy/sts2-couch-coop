@@ -243,9 +243,7 @@ describe("canvas stage scope", () => {
     expect(source).not.toContain("bakedStillFor");
   });
 
-  // …and the module REFUSES to answer there, which became load-bearing when the stills started suppressing the
-  // live binding. On that stage `paintSpec.fxHostIsLive` IS "the builder returned a binding", so a suppression
-  // would delete the effect outright rather than substitute for it — the stage draws the gsw surface as a quad.
+  // DOM stills must defer to the stage when it owns effect rendering.
   it("covers nothing while the stage owns the effect pixels", () => {
     for (const mode of STILL_MODES) {
       mirrorSettings.shaderMode = mode;

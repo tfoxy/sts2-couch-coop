@@ -5,11 +5,8 @@
 // commands that paint it. It produces three things:
 //
 //   * the DRAW LIST itself (caller-owned; this module pushes into it and never creates one),
-//   * the OVERLAY RECORDS — the nodes a flat quad list cannot paint (text, WebGL shader surfaces, particle
-//     systems, Spine clips, card trails), handed to the DOM overlay. The `fxSource` gives the two gsw
-//     RUNTIME kinds a quad as well: the surface a runtime painted, uploaded as a texture and drawn at the node's
-//     own paint index. The classification does not move — the node is still an overlay node, it just also has
-//     pixels in the list — so the union oracle the offline gate asserts is untouched.
+//   * the OVERLAY RECORDS — text, WebGL shader surfaces, particle systems, Spine clips and card trails.
+//     These describe nodes that need handling beyond ordinary node paint.
 //   * the HIT ENTRIES — the input surfaces, built during THIS walk rather than a second one, so the two can never
 //     describe different geometry (`hitTest.ts`).
 //
@@ -126,11 +123,9 @@ import {
   type HiddenMemoRecording
 } from "@/mirror/canvas/hiddenSubtreeMemo";
 import {
-  FX_QUAD_KINDS,
   canvasBlend,
   classifyNode,
   createPaintScratch,
-  emitFxQuad,
   emitNodePaint,
   emitSpineQuad,
   emitTextGlyphs,
@@ -209,15 +204,6 @@ export interface DrawListStats {
   silent: number;
   overlayByKind: Record<OverlayKind, number>;
   /**
-   * EFFECT QUADS pushed this build — shader/particle surfaces drawn from the fx source at their own paint index.
-   *
-   * Always 0 without a {@link BuildDrawListOptions.fxSource}. It is deliberately
-   * NOT a subtraction from `overlayByKind`: an fx node is still an overlay node — it still has a host element
-   * carrying gsw's attributes, and the union oracle the offline gate asserts is unchanged. This counts the
-   * PIXELS that reached the list, which is the difference between "the surface is wired" and "the surface draws".
-   */
-  fxQuads: number;
-  /**
    * SPINE STILLS pushed as quads this build. Always 0 without
    * {@link BuildDrawListOptions.spineBoxes}; the offline gate and most unit builds pass no source at all.
    *
@@ -289,14 +275,6 @@ export interface DrawListBuild {
   handRaiseChromeCommand: number;
   handRaiseAnchorId: string | null;
   /**
-   * The nodes this build drew an EFFECT QUAD for. Empty without a {@link BuildDrawListOptions.fxSource}.
-   *
-   * The overlay's input, and the reason it is a set rather than a count: a host whose surface is in the draw list
-   * must stop compositing, while one without a quad must remain composited (unless covered) so an unavailable
-   * surface cannot hide an effect.
-   */
-  fxQuadIds: ReadonlySet<string>;
-  /**
    * Strict-stage semantic records that are explicitly proven to paint no
    * pixels (for example gsw's dormant transition binding). They occupy their
    * original overlay-stream position but intentionally emit no command.
@@ -305,8 +283,7 @@ export interface DrawListBuild {
   /**
    * The nodes this build drew a SPINE QUAD for. Empty without {@link BuildDrawListOptions.spineBoxes}.
    *
-   * The overlay's input, and a set for the same reason `fxQuadIds` is: a creature the list painted must stop
-   * compositing its `<img>`, and one it did NOT must keep it, or turning the flag on would lose a creature.
+   * Tracks ownership per creature so a drawn still can replace its overlay image.
    */
   spineQuadIds: ReadonlySet<string>;
   /**
@@ -322,9 +299,7 @@ export interface DrawListBuild {
   /**
    * The nodes this build drew a TEXT QUAD for. Empty without a {@link BuildDrawListOptions.textSource}.
    *
-   * The overlay's input, on `fxQuadIds`' rule rather than `trailQuadIds`': a label the list painted must stop
-   * compositing its element, and one it did NOT — a refusal, a pacing, a face that has not loaded — must keep it,
-   * or turning the flag on would blank a label. That is what makes every refusal on this path safe.
+   * Tracks ownership per label so a drawn label can replace its overlay element.
    */
   textQuadIds: ReadonlySet<string>;
   /** Exact executor commands emitted by either native-glyph or raster text paths. */
@@ -438,10 +413,7 @@ const IDENTITY_TINT = { r: 1, g: 1, b: 1 } as const;
  * cadence. A single builder drives a stage and the walk is synchronous, so it cannot be observed half-filled.
  */
 const streamedScratch: StreamedAlphas = { mod: 1, self: 1 };
-/** The default emit options — shared, so a build with no texture-size override allocates nothing per node. */
-/** …and the fx-quad set every build without an `fxSource` reports, so the flag-off path allocates none. */
-const NO_FX_QUAD_IDS: ReadonlySet<string> = new Set<string>();
-/** …and its spine twin. */
+/** Shared by builds without a Spine source. */
 const NO_SPINE_QUAD_IDS: ReadonlySet<string> = new Set<string>();
 /** …and its trail twin. */
 const NO_TRAIL_QUAD_IDS: ReadonlySet<string> = new Set<string>();
@@ -508,8 +480,6 @@ export function buildDrawList(
   const cosmeticOffsets = options.cosmeticOffsets ?? null;
   const capture = options.captureGlobals ?? null;
   const skipRoots = options.skipRoots ?? null;
-  const fxSource = options.fxSource ?? null;
-  const fxQuadIds: Set<string> = fxSource === null ? (NO_FX_QUAD_IDS as Set<string>) : new Set();
   const stageOwnedNoop = options.stageOwnedNoop ?? null;
   const stageOwnedNoopIds = new Set<string>();
   const spineSource = options.spineSource ?? null;
@@ -774,7 +744,6 @@ export function buildDrawList(
     skip: 0,
     silent: 0,
     overlayByKind,
-    fxQuads: 0,
     spineQuads: 0,
     trailQuads: 0,
     textQuads: 0,
@@ -1418,28 +1387,10 @@ export function buildDrawList(
           // intersection, so moving it can add or remove a crop the patcher has no way to recompute.
           overlayClipped.add(id);
         }
-        // The effect surface's own pixels, RIGHT HERE, at the node's paint index. Emitting from inside the
-        // walk is what makes the quad free of every problem the DOM overlay has with depth: it lands between the
-        // commands the game paints before and after this node, inside whatever clip scopes are open, and inside
-        // the node's own `NodeCommandRange` for the tier-3 patcher — none of which needed a line of new plumbing.
-        //
-        // NOT banked into the cover pass. `coverBoxes` feeds `OverlayRecord.coveredAbove`, whose only consumer is
-        // the HOIST RULE — which is inert for exactly these kinds once the flag is on (and which a follow-up
-        // retires outright). Banking them would change `coveredAbove` for the OTHER records under the flag and
-        // for nothing else, i.e. it would move a number no one reads.
         if (stageOwnedNoop?.(input, record) === true) {
           stageOwnedNoopIds.add(record.id);
-        } else if (fxSource !== null && FX_QUAD_KINDS.has(record.kind)) {
-          const screen = fxSource.emitScreen?.(input, record) ?? 0;
-          if (screen === "pending") {
-            // Strict admission owns the pending semantic record and prevents
-            // presentation; never substitute a DOM effect host.
-          } else if (screen > 0 || emitFxQuad(input, record, scratch, sink, fxSource) > 0) {
-            stats.fxQuads++;
-            fxQuadIds.add(record.id);
-          }
         }
-        // …and the SPINE twin (A2), SELECTIVE. A still is worth its VRAM only where the hoisted `<img>` is
+        // SPINE stills are SELECTIVE. A still is worth its VRAM only where the hoisted `<img>` is
         // actually wrong — where the game paints over the creature — so `wanted` gates on the PREVIOUS build's
         // cover answer (see `SpineQuadSource`). Every "no" on this path falls back to today's hoist, which is why
         // there is no state in which a creature disappears.
@@ -1658,7 +1609,6 @@ export function buildDrawList(
     clipRanges,
     handRaiseChromeCommand,
     handRaiseAnchorId,
-    fxQuadIds,
     stageOwnedNoopIds,
     spineQuadIds,
     trailQuadIds,

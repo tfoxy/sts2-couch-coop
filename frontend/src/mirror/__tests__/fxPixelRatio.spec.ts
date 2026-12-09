@@ -4,63 +4,13 @@ import {
   FX_PIXEL_RATIO_ATTR,
   FX_PIXEL_RATIO_MAX,
   FX_PIXEL_RATIO_STEP,
-  fxAxisScale,
   fxPixelRatioAttrValue
 } from "@/mirror/canvas/fxPixelRatio";
 
 // The number the mirror hands gsw so an fx surface's backing store can be sized for the device pixels it
 // really covers (`data-godot-shader-pixel-ratio`). Pure arithmetic.
 //
-// The scale follows the node's axes, and magnification rounds up to 1/8.
-
-const rotation = (deg: number): number[] => {
-  const r = (deg * Math.PI) / 180;
-  return [Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), 0, 0];
-};
-
-describe("fxAxisScale — AXIS, never the bounding box", () => {
-  it("is 1 for the identity", () => {
-    expect(fxAxisScale([1, 0, 0, 1, 0, 0])).toBe(1);
-  });
-
-  it("is the scale factor for a uniform scale, and translation-blind", () => {
-    expect(fxAxisScale([2, 0, 0, 2, 0, 0])).toBe(2);
-    expect(fxAxisScale([2, 0, 0, 2, 987, -654])).toBe(2);
-  });
-
-  it("is the MEAN of the two axes under a non-uniform scale", () => {
-    // A surface under scale(1, 1.5) is drawn at neither axis alone — the same rule, and the same arithmetic,
-    // the text raster uses for a run under a non-uniform scale.
-    expect(fxAxisScale([1, 0, 0, 1.5, 0, 0])).toBe(1.25);
-  });
-
-  it("IS EXACTLY 1 UNDER ANY ROTATION — the whole reason this is not a rect ratio", () => {
-    // THE BUG THIS PREVENTS. `getBoundingClientRect()` on a rotated square returns its axis-aligned bounding
-    // box, which is `|cos|+|sin|` wider than the square — sqrt(1.5) at 15 degrees, sqrt(2) at 45 — with not
-    // one extra device pixel underneath it. Measured on the live combat page: three sibling 220x220 particle
-    // surfaces, all at scale 1, rotated 15, 45 and 0 degrees, all three correctly backed at 147x147, and a
-    // rect-ratio measurement called two of them under-resolved and the identical third fine.
-    for (const deg of [0, 15, 30, 45, 90, 137, -45, 180]) {
-      expect(fxAxisScale(rotation(deg))).toBeCloseTo(1, 12);
-    }
-    // …and the AABB factors those same rotations really have, so the gap is on the record.
-    expect(Math.cos(Math.PI / 12) + Math.sin(Math.PI / 12)).toBeCloseTo(Math.sqrt(1.5), 6);
-    expect(Math.cos(Math.PI / 4) + Math.sin(Math.PI / 4)).toBeCloseTo(Math.SQRT2, 12);
-  });
-
-  it("composes rotation WITH scale — a turned, magnified surface still reports its magnification", () => {
-    const r = Math.PI / 4;
-    const k = 1.5;
-    expect(
-      fxAxisScale([k * Math.cos(r), k * Math.sin(r), -k * Math.sin(r), k * Math.cos(r), 0, 0])
-    ).toBeCloseTo(k, 12);
-  });
-
-  it("refuses a degenerate matrix rather than propagating NaN into an attribute", () => {
-    expect(fxAxisScale([Number.NaN, 0, 0, 1, 0, 0])).toBe(1);
-    expect(fxAxisScale([Number.POSITIVE_INFINITY, 0, 0, 1, 0, 0])).toBe(1);
-  });
-});
+// Magnification rounds up to 1/8.
 
 describe("fxPixelRatioAttrValue — magnification only, quantised UP to 1/8", () => {
   it("writes NOTHING at or below 1:1 — an absent attribute is gsw's byte-identical off-switch", () => {

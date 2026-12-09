@@ -9,23 +9,8 @@ import { MAX_SURFACE_PIXEL_RATIO } from "@godot-scene-web/html";
 // CSS transforms: a node under a `transform: scale(1.4)` ancestor lays out at its untransformed
 // width and gets a store sized for 1/1.4 of the device pixels it is magnified onto. Nothing gsw can
 // read off its own element says otherwise — the transform belongs to an ancestor it does not own,
-// and finding it would be a `getBoundingClientRect()` walk per surface per frame. The mirror already
-// composed that transform to place the quad, so it states it in
-// `data-godot-shader-pixel-ratio` (gsw's `SURFACE_PIXEL_RATIO_ATTR`) and gsw multiplies it in.
-//
-// FOUR RULES, and each one is a decision:
-//
-//   AXIS, NOT AABB. The magnification is the mean of the matrix's two COLUMN NORMS — the same
-//   `(hypot(m0,m1) + hypot(m2,m3)) / 2` the text raster uses (`paintSpec.ts`), and for the reason
-//   stated there: a surface under a non-uniform scale is drawn at neither axis alone. It is
-//   emphatically NOT `getBoundingClientRect().width / cssWidth`, which is the AXIS-ALIGNED BOUNDING
-//   BOX of the transformed quad and therefore `|cos θ| + |sin θ|` too wide for a ROTATED surface —
-//   up to √2 at 45°, with not one extra device pixel underneath it. Rotation is rigid: it changes
-//   where a surface's texels land, never how many of them the screen has room for. Measured on the
-//   live combat page: three sibling 220x220 particle surfaces, all at scale 1, rotated 15°, 45° and
-//   0°, whose AABB ratios are 1.2247, 1.4142 and 1.0000 — three different "magnifications" for three
-//   identically-sized surfaces. Sizing to those would have cost the 45° one twice its area for
-//   nothing.
+// and finding it would be a `getBoundingClientRect()` walk per surface per frame. gsw applies the
+// composed scale from `data-godot-shader-pixel-ratio` (`SURFACE_PIXEL_RATIO_ATTR`).
 //
 //   FIT SCALE EXCLUDED. The stage's own fit-to-screen factor reaches gsw already, as the
 //   `renderScale` the mirror passes it (`perDesignPx`, i.e. `stageScale × stagePixelRatio`), so
@@ -44,10 +29,6 @@ import { MAX_SURFACE_PIXEL_RATIO } from "@godot-scene-web/html";
 //   under-resolved. Rounding UP, never to nearest: rounding √2 down to 1.375 would leave the surface
 //   short of the pixels it covers, which is the bug.
 
-/** A 2x3 column-major affine, as `affine.ts` defines it. Duplicated as a structural type so this
- *  module stays importable by a test that has no renderer. */
-type Mat = readonly number[];
-
 /**
  * gsw's `SURFACE_PIXEL_RATIO_ATTR`, read off the SELF-LAYER by BOTH its fx runtimes (the shader one
  * in `updateBinding`, the particle one per reconcile). Spelled out here rather than imported for the
@@ -64,20 +45,6 @@ export const FX_PIXEL_RATIO_MAX = MAX_SURFACE_PIXEL_RATIO;
 
 /** The quantisation step the attribute is written in. */
 export const FX_PIXEL_RATIO_STEP = 1 / 8;
-
-/**
- * The mean-axis linear scale of an affine's 2x2 — how much bigger, on average over its two axes, a
- * shape drawn through it lands on screen. Rotation-invariant BY CONSTRUCTION, which is the whole
- * point (see the header).
- */
-export function fxAxisScale(m: Mat): number {
-  const sx = Math.hypot(m[0], m[1]);
-  const sy = Math.hypot(m[2], m[3]);
-  if (!Number.isFinite(sx) || !Number.isFinite(sy)) {
-    return 1;
-  }
-  return (sx + sy) / 2;
-}
 
 /**
  * The attribute string for a node drawn at `scale`, or NULL for a surface that needs none — i.e.

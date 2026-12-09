@@ -3,7 +3,6 @@ import { resolveSceneInfo, type HitMemo } from "@/mirror/canvas/hitTest";
 import type { HiddenSubtreeMemo } from "@/mirror/canvas/hiddenSubtreeMemo";
 import type { PaintOrderCache } from "@/mirror/canvas/paintOrder";
 import type {
-  FxQuadSource,
   GlyphFloorProbe,
   NodeClass,
   NodePaintInput,
@@ -328,17 +327,6 @@ export interface BuildDrawListOptions {
    */
   renderWidthOverrides?: ReadonlyMap<string, number> | null;
   /**
-   * THE EFFECT-SURFACE SOURCE (see {@link FxQuadSource}).
-   *
-   * ABSENT IS THE DEFAULT AND IT MUST STAY BYTE-IDENTICAL. Without one, the `overlay` branch pushes a record and
-   * nothing else. That keeps the offline draw-list gate (which has no GL, no gsw runtime and therefore no surfaces)
-   * producing its source-free list, float for float — the same contract `viewScaleEnv` has one option up.
-   *
-   * With one, a shader or particle record ALSO emits a quad at the node's own paint index (see
-   * `paintSpec.emitFxQuad`), which is the whole of the "effects into the canvas" path.
-   */
-  fxSource?: FxQuadSource | null;
-  /**
    * Strict single-canvas-only no-op admission. The caller must return true
    * only for a typed proof of zero pixels; it is never a fallback for an
    * unavailable effect producer.
@@ -347,16 +335,14 @@ export interface BuildDrawListOptions {
   /**
    * THE SPINE-STILL SOURCE — see {@link SpineQuadSource}.
    *
-   * ABSENT MUST STAY BYTE-IDENTICAL, exactly like `fxSource` one option up: without one the
-   * `overlay` branch pushes a record and nothing else, the cover pass keeps its "a 0x0 record has no extent, so
-   * no opinion" rule, and the offline gate — which has no DOM, no decoded image and therefore no source — builds
-   * the same list float for float.
+   * ABSENT MUST STAY BYTE-IDENTICAL: the `overlay` branch pushes only a record, and the cover pass ignores
+   * 0x0 records. The offline gate has no source and builds the same list float for float.
    */
   spineSource?: SpineQuadSource | null;
   /**
    * THE CARD-TRAIL SOURCE — the retired TS canvas renderer's trail integrator supplied one; no current caller does.
    *
-   * ABSENT IS BYTE-IDENTICAL, exactly like `fxSource` and `spineSource` above: without one the `overlay` branch
+   * ABSENT IS BYTE-IDENTICAL, just like `spineSource` above: without one the `overlay` branch
    * pushes a record and nothing else, which is what the offline draw-list gate builds (it has no renderer, so no
    * point histories and no source).
    */
@@ -364,13 +350,12 @@ export interface BuildDrawListOptions {
   /**
    * THE TEXT-RASTER SOURCE — see {@link TextQuadSource}.
    *
-   * ABSENT IS THE DEFAULT AND IT MUST STAY BYTE-IDENTICAL, the same contract the three sources above hold: without
+   * ABSENT IS THE DEFAULT AND IT MUST STAY BYTE-IDENTICAL, the same contract the other paint sources hold: without
    * one the `overlay` branch pushes a text record and nothing else, and the offline draw-list gate — which has no
    * 2D context, no font and therefore no raster — builds the same list float for float.
    *
    * CLASSIFICATION IS UNTOUCHED EITHER WAY. A text node stays `overlay` whether or not its pixels reach the list,
-   * exactly as a shader node does under the fx path, so the union oracle the offline gate checks is the same set on both
-   * settings. That is why turning this on cannot move a single number in that gate.
+   * so the union oracle the offline gate checks is the same set on both settings.
    */
   textSource?: TextQuadSource | null;
   /** Default-off same-context GPU label raster. Asked before analytic glyphs. */

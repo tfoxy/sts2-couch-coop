@@ -11,14 +11,8 @@
 // NODE CLASSIFICATION. Every node resolves to exactly one of:
 //   * `canvas`  — the draw list paints it (textures, atlas regions, nine-patches, solid fills, Range bars,
 //                 Line2D strokes);
-//   * `overlay` — the node is handed back as an {@link OverlayRecord} for the DOM overlay (text runs,
-//                 WebGL-shader surfaces, particle systems, Spine clips, card trails). These are the paints whose
-//                 pixels come from somewhere the flat list cannot reach: a glyph rasteriser, a gsw WebGL runtime,
-//                 a CPU particle simulation, a baked clip image, a synthesized ribbon.
-//                 A shader/particle record also gets a quad ({@link emitFxQuad}) drawn from the surface the gsw
-//                 runtime painted, uploaded as a texture by the stage. The node stays `overlay` — the union
-//                 oracle the offline gate asserts is untouched — it simply has pixels in the list as well as a host
-//                 in the DOM.
+//   * `overlay` — the node needs specialized paint and is recorded as an {@link OverlayRecord} (text runs,
+//                 WebGL-shader surfaces, particle systems, Spine clips, card trails).
 //   * `skip`    — invisible or non-painting (a pure transform group, a faded-out node, a `clip_children = Only`
 //                 stencil, an ancestor-hidden subtree).
 // `canvas ∪ overlay` is exactly the mirror's VISIBLE PAINTING SET, which is what the offline gate asserts against
@@ -31,12 +25,9 @@
 // caller owns the list and the scratch views, so this module — and `buildDrawList` above it — run unchanged under
 // bare Node in the offline gate, where the gsw package is not resolvable. `createPaintScratch` therefore restates
 // gsw's `createQuadView` / `createNinePatchView` / `createPolylineView` defaults; `canvasDrawList.spec.ts` pins the
-// two against each other field by field, so the restatement cannot drift. (`@godot-scene-web/html`'s
-// `SHADER_DORMANT_ATTR` IS a runtime import — one string constant, and one this module already pulls in
-// transitively through `shaderAttributes`; the gate's loader stub carries it by name.)
+// two against each other field by field, so the restatement cannot drift.
 
-import { SHADER_DORMANT_ATTR } from "@godot-scene-web/html";
-import type { BlendMode, GlyphsView, NinePatchView, PolylineView, QuadView } from "@godot-scene-web/canvas";
+import type { GlyphsView, NinePatchView, PolylineView, QuadView } from "@godot-scene-web/canvas";
 
 import { affineMul, nodeMatrix, type Affine } from "@/mirror/affine";
 import { isCardTrailNode, isCardTrailRootNode, type TrailStrip } from "@/mirror/cardTrail";
@@ -51,7 +42,6 @@ import {
   type RenderItem
 } from "@/mirror/nodeStyles";
 import { isLineEraser } from "@/mirror/renderer/sharedFlightPolicy";
-import { nodeParticleAttributes } from "@/mirror/particleAttributes";
 import {
   hsvFilterDefs,
   isShaderInputNode,
@@ -60,7 +50,6 @@ import {
   stretchModeToBackgroundSize
 } from "@/mirror/shaderAttributes";
 import type { MirrorColor, MirrorNode } from "@/mirror/sceneTree";
-import { fxAxisScale } from "@/mirror/canvas/fxPixelRatio";
 import { naturalSize } from "@/mirror/textureCache";
 import { effectiveMirrorQuality } from "@/mirror/mirrorSettings";
 import { emitTrailStripQuads } from "@/mirror/canvas/trailQuads";
@@ -79,7 +68,7 @@ export const TEXT_KEY_PREFIX = "text://";
 /** Which of the three buckets a node falls in. See the header. */
 export type NodeClass = "canvas" | "overlay" | "skip";
 
-/** Why an `overlay` node is not drawn — i.e. which DOM-overlay surface has to render it. */
+/** Which kind of specialized paint an `overlay` node needs. */
 export type OverlayKind = "text" | "shader" | "particles" | "spine" | "trail";
 
 /**
@@ -624,154 +613,6 @@ export function emitNodePaint(
   return pushed;
 }
 
-// --- effect surfaces as quads ----------------------------------------------------------------------------------------
-
-/** The two overlay kinds an fx quad can paint. `text`/`spine`/`trail` have no gsw surface to upload. */
-export const FX_QUAD_KINDS: ReadonlySet<OverlayKind> = new Set<OverlayKind>(["shader", "particles"]);
-
-/**
- * One effect surface, as the quad emitter needs it.
- *
- * SOURCE-OWNED AND UPDATED IN PLACE: `acquire` may return the same object for the same node every build. Read it,
- * do not keep it.
- *
- * `offsetX`/`offsetY` are the canvas's origin RELATIVE TO THE NODE'S BOX ORIGIN, in design units — negative for a
- * particle system's travel margin — so the quad's matrix is the record's placement transform composed with this
- * translation. `cssW`/`cssH` are the canvas's CSS box, which is the quad's destination size.
- */
-export interface FxSurface {
-  readonly key: string;
-  readonly offsetX: number;
-  readonly offsetY: number;
-  readonly cssW: number;
-  readonly cssH: number;
-  readonly blend: BlendMode;
-  /**
-   * The BACKING STORE of the texture behind {@link FxSurface.key} — the quad's source rect.
-   *
-   * On the view rather than fetched with a second call: a surface's texture is not always its own node's (twins
-   * share one frame), so `key` and these two have to come from the SAME place or a quad could sample a twin's
-   * texture through its own separately resolved size. It is the size of the pixels that are ON THE GPU, which is
-   * not always the live canvas's — a runtime that just resized its backing store has not re-uploaded yet.
-   */
-  readonly pageW: number;
-  readonly pageH: number;
-  /** Are these the pixels the runtime drew last, or an earlier upload still being caught up to? */
-  readonly stale: boolean;
-}
-
-/**
- * The half of an effect-surface source a draw-list build needs — NAME a node and get its surface.
- *
- * ONE method: the surface record carries both halves a quad needs — where the canvas sits and how it blends, and
- * the uploaded texture's PAGE SIZE (`pageW`/`pageH`), which is the source rect. That rect cannot be left at zero:
- * the executor reads a zero-span source as "stretch ONE TEXEL", not "the whole texture", so a quad without it
- * paints a flat smear of the surface's top-left pixel over the whole box. Taking it off the same record as the
- * key is also what keeps a shared texture coherent — since the frame-key sharing, a surface's texture is not
- * always its own node's, and resolving the two through separate lookups could pair one node's key with another's
- * size.
- *
- * Written out here so this module depends on one method and imports gsw's canvas package for types only.
- */
-export interface FxQuadSource {
-  acquire(nodeId: string, recW: number, recH: number, axisScale?: number): FxSurface | null;
-  /** A SCREEN_TEXTURE pass owns its painter index as a command, not a sampled quad. */
-  emitScreen?(input: NodePaintInput, record: OverlayRecord): number | "pending";
-}
-
-/**
- * Draw an effect surface as a QUAD at the node's own paint index — the whole point of the fx path.
- *
- * Until this existed, a shader or particle surface rode a DOM overlay ABOVE the entire stage canvas, so anything
- * the game painted over it would have been painted UNDER it instead; the retired TS canvas renderer's HOIST RULE therefore withheld
- * every covered surface, which on a combat screen is most of them. A quad has no such problem: "above" and "below" are
- * command indices, and this one is pushed from the walk's `overlay` branch, so it lands inside whatever clip scopes
- * are open and inside the node's own command range for free.
- *
- * CALLING `acquire` IS WHAT NAMES THE NODE, and the registry's park guards are built on that: a surface no build
- * names has its dirty bit dropped and stops asking for frames. So this is called for every non-declined fx record
- * even when it will push nothing (no pixels yet, a deferred first upload) — the naming is not conditional on the
- * quad.
- *
- * THE BOX IS THE CANVAS'S, NOT THE NODE'S. gsw places its own canvas: a shader's in PERCENT of the node's
- * self-layer, a particle emitter's in PX with a NEGATIVE travel margin (and a `GpuParticles2D`'s node box is 0x0,
- * so reading the node would produce an empty quad). `FxSurface` carries that box already resolved against the
- * record, so the matrix here is just the record's placement composed with the canvas's own origin.
- *
- * Returns 1 when a quad was pushed, else 0.
- */
-export function emitFxQuad(
-  input: NodePaintInput,
-  record: OverlayRecord,
-  scratch: PaintScratch,
-  sink: PaintSink,
-  fx: FxQuadSource
-): number {
-  if (!FX_QUAD_KINDS.has(record.kind)) {
-    return 0;
-  }
-  if (!fxHostIsLive(input.node, record.kind, input.nodes)) {
-    // The gsw runtime has DROPPED this binding (a dormant ripple, an ineligible material, a particle spec that
-    // went null or a hard-off tier). It will draw no more frames, so a quad here would paint that surface's last
-    // frame forever — a glow frozen on a card the game stopped glowing. Deliberately NOT acquired either: leaving
-    // the node un-named is what lets the registry drop its dirty bit and, eventually, evict its texture.
-    return 0;
-  }
-  // The MEAN-AXIS scale of the affine this quad is about to be drawn through, for the registry's resolution
-  // census (`FxSurfaceStats.underResolved`). Rotation-invariant on purpose: the census asks how many device
-  // pixels the surface covers along its OWN axes, and a rotated square covers no more of them than an
-  // unrotated one — only a wider bounding box, which is what the census used to measure and be wrong about.
-  const surface = fx.acquire(record.id, record.w, record.h, fxAxisScale(record.transform));
-  if (surface === null) {
-    return 0; // no pixels on the GPU yet — no quad at all, rather than a transparent one
-  }
-  if (!(surface.pageW > 0) || !(surface.pageH > 0)) {
-    return 0;
-  }
-  const view = scratch.quad;
-  setQuadMatrix(
-    view,
-    surface.offsetX === 0 && surface.offsetY === 0
-      ? record.transform
-      : affineMul(record.transform, [1, 0, 0, 1, surface.offsetX, surface.offsetY])
-  );
-  view.w = surface.cssW;
-  view.h = surface.cssH;
-  view.srcX = 0;
-  view.srcY = 0;
-  view.srcW = surface.pageW;
-  view.srcH = surface.pageH;
-  view.flipH = false;
-  view.flipV = false;
-  view.hasColorMatrix = false;
-  // PARTICLES ARE ALWAYS MIX, and this is where that is enforced: an additive particle system resolves its own
-  // accumulation buffer inside gsw and hands back premultiplied source-over pixels, so re-applying `add` here
-  // would double the emitter's own blend. The registry cannot make that call — it does not know a surface's KIND.
-  view.blend = (record.kind === "particles" ? 0 : surface.blend) as QuadView["blend"];
-
-  const alpha = clamp01(record.opacity);
-  view.a = alpha;
-  if (record.kind === "particles") {
-    // The DOM twin: `syncHostStyle` writes `opacity` AND the composed-tint `filter` on a particle host, so the
-    // surface's pixels are tinted once and faded once. Premultiplied, that is tint x alpha.
-    view.r = clampChannel(record.tintR) * alpha;
-    view.g = clampChannel(record.tintG) * alpha;
-    view.b = clampChannel(record.tintB) * alpha;
-  } else {
-    // NO TINT for a shader. `mergedNodeStyle`'s rule (and `syncHostStyle`'s): a WebGL host gets no `filter`,
-    // because gsw feeds the node's modulate into the shader itself through `data-godot-shader-modulate`. A CSS
-    // tint on top would double it, and so would one here.
-    //
-    // The shader surface uses unit node alpha. This quad applies the node's opacity once, matching CSS opacity
-    // in the DOM mirror.
-    view.r = alpha;
-    view.g = alpha;
-    view.b = alpha;
-  }
-  sink.quad(view, surface.key);
-  return 1;
-}
-
 // --- spine stills as quads -------------------------------------------------------------------------------------------
 
 /**
@@ -803,7 +644,7 @@ export interface SpineQuadBox {
  * `record.transform`, so the quad is that same composition with the same four numbers. The source rect is the
  * WHOLE still — a zero-span source would make the executor stretch one texel over the box.
  *
- * COLOUR is the particles branch of `emitFxQuad`: premultiplied `tint x alpha`, no colour matrix. A spine `<img>`
+ * COLOUR is premultiplied `tint x alpha`, with no colour matrix. A spine `<img>`
  * gets the composed tint as a CSS filter and `opacity` on its host, so the two arms fade and tint alike. The blend
  * is the node's own `CanvasItemMaterial` mode, which the hoisted element could not express at all.
  *
@@ -1346,8 +1187,7 @@ export function emitTextGlyphs(
  * The half of a card-trail integrator a draw-list build needs: the strip for one stroke, and the blend it
  * is drawn with.
  *
- * Written out here rather than imported for the reason `FxQuadSource` is: this module must stay free of anything
- * that touches the DOM or the scene, and a strip is a list of six-number matrices.
+ * This interface keeps the emitter independent of the runtime that integrates the trail.
  */
 export interface TrailQuadSource {
   stripFor(nodeId: string): TrailStrip | null;
@@ -1423,24 +1263,6 @@ export function emitTrailQuads(
     scratch.quad,
     sink
   );
-}
-
-/**
- * Is there still a LIVE gsw binding behind this node — i.e. will a runtime keep repainting the surface?
- *
- * The same two builders a DOM host is stamped from, asked the same way. Both are memoized per node/spec, so
- * this second call inside a build is a map hit rather than a rebuild.
- *
- * `SHADER_DORMANT_ATTR` is gsw's OWN park contract (a resting low-HP flash, a ripple below its epsilon, a settled
- * transition), which the mirror drives on both backends; a parked host draws nothing new, so the fx path treats it
- * exactly like a dropped binding.
- */
-export function fxHostIsLive(node: MirrorNode, kind: OverlayKind, nodes?: Map<string, MirrorNode>): boolean {
-  if (kind === "particles") {
-    return nodeParticleAttributes(node) !== null;
-  }
-  const binding = nodeShaderAttributes(node, nodes);
-  return binding !== null && binding.attributes[SHADER_DORMANT_ATTR] === undefined;
 }
 
 /**
