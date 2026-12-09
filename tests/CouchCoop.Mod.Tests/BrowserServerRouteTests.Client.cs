@@ -221,12 +221,12 @@ internal sealed partial class BrowserServerRouteTests
         return new HttpRawResponse(headerText.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty, headers, body);
     }
 
-    private static async Task<HttpRawResponse> GetRawAsync(Uri baseUri, string path)
+    private static async Task<HttpRawResponse> GetRawAsync(Uri baseUri, string path, string method = "GET")
     {
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, baseUri.Port);
         await using var stream = client.GetStream();
-        var request = Encoding.ASCII.GetBytes($"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{baseUri.Port}\r\nConnection: close\r\n\r\n");
+        var request = Encoding.ASCII.GetBytes($"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{baseUri.Port}\r\nConnection: close\r\n\r\n");
         await stream.WriteAsync(request);
 
         using var memory = new MemoryStream();

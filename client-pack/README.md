@@ -24,6 +24,13 @@ Scenewire. It exports `client-pack/build/manifest.json` and `client-pack/build/<
 that the pack contains no native binaries or test scripts. Receiver source hashes and the pack
 file listing are also saved under `build/`.
 
+Install `build/manifest.json` as `client-pack/manifest` beside the mod's `frontend/` directory, with
+the named `<sha256>.pck` in the same `client-pack/` directory. The extensionless filename keeps the
+game from treating the file as a mod manifest during its recursive scan for `.json` files. The host
+serves the files at `/client-pack/manifest.json` and `/client-pack/<sha256>.pck` on its browser port.
+These URLs are public. The manifest is revalidated on reuse, and the hash-named pack can be cached
+for a year. The native shell verifies the manifest signature and the pack hash.
+
 `test.sh` rebuilds, runs fake-host/headless-Godot tests, then runs the frontend parity test.
 The fake host checks both WebSocket URLs, join and renderer messages, the first-frame receipt,
 readiness/access/epoch gates, input results, direct window mounting without a SubViewport,

@@ -6,6 +6,9 @@ public sealed class StaticSpaFileProvider(string staticRoot)
     private readonly string _resolvedStaticRoot = ResolveExistingPath(Path.GetFullPath(staticRoot));
     private readonly string? _deployedStaticRoot = ResolveDeployedRoot(Path.GetFullPath(staticRoot));
 
+    internal string RootDirectory => _staticRoot;
+    internal string? DeployedRootDirectory => _deployedStaticRoot;
+
     /// <summary>
     /// Where the files of a link-farm install really live, or null when the install is not one.
     /// </summary>

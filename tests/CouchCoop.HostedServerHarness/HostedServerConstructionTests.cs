@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.WebSockets;
 using System.Reflection;
 using System.Text.Json;
@@ -53,6 +54,44 @@ internal static class HostedServerConstructionTests
 
         await AssertGameFreeSessionsAsync();
         Console.WriteLine("hosted server WebSocket sessions: 1 test, 3 assertions passed");
+
+        await AssertGameFreePackRoutesAsync();
+        Console.WriteLine("hosted server client pack: 1 test, 5 assertions passed");
+    }
+
+    private static async Task AssertGameFreePackRoutesAsync()
+    {
+        var packRoot = Directory.CreateTempSubdirectory("couchcoop-harness-pack-");
+        try
+        {
+            const string manifest = "{\"fixture\":true}";
+            var packName = new string('a', 64) + ".pck";
+            byte[] pack = [0, 128, 255];
+            var oldManifest = Path.Combine(packRoot.FullName, "manifest.json");
+            await File.WriteAllTextAsync(oldManifest, manifest);
+            await File.WriteAllBytesAsync(Path.Combine(packRoot.FullName, packName), pack);
+            await using var server = new CouchCoopBrowserServer(
+                new StaticSpaFileProvider(AppContext.BaseDirectory), new FakeAssetAdapter(),
+                preferredPort: 0, clientPackRoot: packRoot.FullName);
+            using var http = new HttpClient { BaseAddress = await server.StartAsync(), Timeout = TimeSpan.FromSeconds(5) };
+            using var oldName = await http.GetAsync("/client-pack/manifest.json");
+            if (oldName.StatusCode != HttpStatusCode.NotFound)
+                throw new InvalidOperationException("The JSON-suffixed manifest on disk must return 404.");
+            File.Delete(oldManifest);
+            await File.WriteAllTextAsync(Path.Combine(packRoot.FullName, "manifest"), manifest);
+            if (await http.GetStringAsync("/client-pack/manifest.json") != manifest)
+                throw new InvalidOperationException("Expected the manifest from the injected client pack directory.");
+            using var diskName = await http.GetAsync("/client-pack/manifest");
+            if (diskName.StatusCode != HttpStatusCode.NotFound)
+                throw new InvalidOperationException("The extensionless manifest URL must return 404.");
+            if (!(await http.GetByteArrayAsync("/client-pack/" + packName)).AsSpan().SequenceEqual(pack))
+                throw new InvalidOperationException("Expected the pack bytes from the injected client pack directory.");
+            AssertGodotNotLoaded();
+        }
+        finally
+        {
+            packRoot.Delete(recursive: true);
+        }
     }
 
     private static async Task AssertGameFreeSessionsAsync()

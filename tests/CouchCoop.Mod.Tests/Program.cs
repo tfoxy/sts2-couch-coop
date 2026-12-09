@@ -470,6 +470,12 @@ if (args is ["static-spa", ..])
     return;
 }
 
+if (args is ["client-pack", ..])
+{
+    await BrowserServerRouteTests.RunClientPackRoutesAsync();
+    return;
+}
+
 if (args is ["direct-ip-certificate-child", var certificateRoot])
 {
     await DirectIpCertificatesTests.RunChildAsync(certificateRoot);
@@ -1496,6 +1502,7 @@ var tests = new BrowserServerRouteTests();
 await RunGroupAsync(BrowserServerRouteTests.RunCouchPlayJoinRoutesAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunHostAccessRoutesAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunHostRenderSceneDemandAsync);
+await RunGroupAsync(BrowserServerRouteTests.RunClientPackRoutesAsync);
 await RunGroupAsync(tests.RunAsync, "BrowserServerRouteTests.RunAsync");
 await RunGroupAsync(SeatBrowserPipeTests.RunAsync);
 RunGroup(HostExitWaitTests.Run);
