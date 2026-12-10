@@ -26,4 +26,9 @@ if [ -f "$patch" ] && [ -f "$root/scripts/gen-dsh-config.py" ]; then
     python3 "$root/scripts/gen-dsh-config.py" "$root" </dev/null
   fi
 fi
+
+# Keep .agents/rules/ in sync where the installer already initialized .agents/.
+if { [ -d "$root/.agents/rules" ] || [ -f "$root/.agents/hooks.json" ]; } && [ -f "$root/scripts/gen-agents-dir.py" ]; then
+  python3 "$root/scripts/gen-agents-dir.py" --rules-only "$root" "${common%/*}" </dev/null
+fi
 exit 0

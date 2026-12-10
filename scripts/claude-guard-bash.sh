@@ -17,18 +17,32 @@
 set -uo pipefail
 
 payload="$(cat)"
-cmd="$(printf '%s' "$payload" | jq -r '.tool_input.command // ""')"
+is_agents_hook=false
+if printf '%s' "$payload" | jq -e '.toolCall != null' >/dev/null 2>&1; then
+  is_agents_hook=true
+  cmd="$(printf '%s' "$payload" | jq -r '.toolCall.args.CommandLine // ""')"
+else
+  cmd="$(printf '%s' "$payload" | jq -r '.tool_input.command // ""')"
+fi
 cwd="$(printf '%s' "$payload" | jq -r '.cwd // ""')"
-[ -n "$cmd" ] || exit 0
+if [ -z "$cmd" ]; then
+  exit 0
+fi
 
 deny() {
-  jq -n --arg r "$1" \
-    '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+  if $is_agents_hook; then
+    jq -n --arg r "$1" '{decision:"deny",reason:$r}'
+  else
+    jq -n --arg r "$1" \
+      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+  fi
   exit 0
 }
 warn() {
-  jq -n --arg c "$1" \
-    '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$c}}'
+  if ! $is_agents_hook; then
+    jq -n --arg c "$1" \
+      '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$c}}'
+  fi
   exit 0
 }
 has() { printf '%s' "$cmd" | grep -Eq "$1"; }

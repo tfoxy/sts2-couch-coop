@@ -114,6 +114,7 @@ eq "installer exits 0" 0 "$?"
 ok "no .codex writes without --user" test ! -e "$FAKEHOME_RO/.codex"
 ok "no .agents writes without --user" test ! -e "$FAKEHOME_RO/.agents"
 ok "no .dsh writes in the home without --user" test ! -e "$FAKEHOME_RO/.dsh"
+ok "no .gemini writes without --user" test ! -e "$FAKEHOME_RO/.gemini"
 
 echo "== Claude Code layout =="
 for f in "$WT"/agents/*.md; do
@@ -154,6 +155,27 @@ ok "the role tool is present"                  grep -q 'toolName: subagent_role'
 ok "a role body is inlined as the persona"     grep -q '# Fixture role' "$PATCH"
 ok "the shipped persona was replaced"          bash -c '! grep -q "You are a coding agent" "$1"' _ "$PATCH"
 ok "the DSH generator self-test passes"        python3 "$WT/scripts/test-gen-dsh-config.py"
+
+echo "== .agents config =="
+ok ".agents/agents/fixture-role.md exists"     test -f "$WT/.agents/agents/fixture-role.md"
+ok "…with subagent: true"                      grep -qxF 'subagent: true' "$WT/.agents/agents/fixture-role.md"
+ok "…with mainAgent: false"                    grep -qxF 'mainAgent: false' "$WT/.agents/agents/fixture-role.md"
+ok "…with rewritten links"                     grep -qF '[x](docs/x.md)' "$WT/.agents/agents/fixture-role.md"
+ok ".agents/skills.json exists"                test -f "$WT/.agents/skills.json"
+eq ".agents/skills.json points at .sibling-skills" ".agents/.sibling-skills" \
+  "$(jq -r '.entries[0].path' "$WT/.agents/skills.json")"
+ok "sibling skill spirectl mirrored"           test -f "$WT/.agents/.sibling-skills/spirectl/SKILL.md"
+ok "sibling skill godot-qa mirrored"           test -f "$WT/.agents/.sibling-skills/godot-qa/SKILL.md"
+ok "sibling skill scenewire-wgpu-renderer mirrored" \
+  test -f "$WT/.agents/.sibling-skills/scenewire-wgpu-renderer/SKILL.md"
+ok ".agents/plugins/repo-mcp includes project-user-only" \
+  jq -e '.mcpServers["project-user-only"].command == "project-user-cmd"' \
+  "$WT/.agents/plugins/repo-mcp/mcp_config.json"
+ok ".agents/plugins/repo-mcp includes main-only" \
+  jq -e '.mcpServers["main-only"].command == "main-cmd"' \
+  "$WT/.agents/plugins/repo-mcp/mcp_config.json"
+ok ".agents/hooks.json registers PreToolUse" \
+  jq -e '.["repo-guard"].PreToolUse[0].matcher == "run_command"' "$WT/.agents/hooks.json"
 
 echo "== dangling links =="
 ok "a dangling .claude/agents symlink is pruned" test ! -L "$WT/.claude/agents/deleted-agent.md"
@@ -470,6 +492,14 @@ ok "http server added with --url" \
   grep -qxF 'mcp add remote-thing --url https://example.invalid/mcp' "$STUB_LOG"
 ok "a server already in ~/.codex/config.toml is not re-added" \
   bash -c '! grep -q "already-there" "$1"' _ "$STUB_LOG"
+eq "~/.gemini/config/AGENTS.md -> ~/.claude/CLAUDE.md" "$FAKEHOME/.claude/CLAUDE.md" \
+  "$(readlink "$FAKEHOME/.gemini/config/AGENTS.md")"
+ok "~/.gemini/config/mcp_config.json has chrome-devtools" \
+  jq -e '.mcpServers["chrome-devtools"].command == "npx" and (.mcpServers["chrome-devtools"] | has("type") | not)' \
+  "$FAKEHOME/.gemini/config/mcp_config.json"
+ok "~/.gemini/config/mcp_config.json has remote-thing" \
+  jq -e '.mcpServers["remote-thing"].url == "https://example.invalid/mcp"' \
+  "$FAKEHOME/.gemini/config/mcp_config.json"
 
 echo "== private companion (hermetic: a scratch repo with its own private/) =="
 # Everything here runs in a scratch repository under $TMP, never against this checkout's real
@@ -548,6 +578,9 @@ ok "main: private agent reaches Codex"  test -f "$MINI/.codex/agents/priv-role.t
 ok "main: …with links rebased onto private/" grep -qF '](private/docs/x.md)' "$MINI/.codex/agents/priv-role.toml"
 ok "main: …and the public agent is not shadowed" grep -q '# Public role' "$MINI/.codex/agents/pub-role.toml"
 ok "main: private agent reaches DSH"   grep -qx '    - id: agentcfg-preset-priv-role' "$MINI/.dsh/profile.patch.yml"
+ok "main: private agent reaches .agents/agents" test -f "$MINI/.agents/agents/priv-role.md"
+ok "main: …with links rebased onto private/" grep -qF '](private/docs/x.md)' "$MINI/.agents/agents/priv-role.md"
+ok "main: private rules reach .agents/rules" grep -qxF '# Private rules' "$MINI/.agents/rules/private-agents.md"
 ok "main: the private dir and overlay stay untracked" \
   test -z "$(git -C "$MINI" status --porcelain --ignored=no -- private .codex-orchestration.toml)"
 
@@ -572,6 +605,10 @@ eq "worktree: override finds the shared rules next to the main checkout" \
   $'<!-- source: AGENTS.md -->\n<!-- source: private/AGENTS.md -->\n<!-- source: ../agent-rules/sts2-family.md -->' \
   "$(grep '^<!-- source:' "$MINIWT/AGENTS.override.md")"
 ok "worktree: override includes the shared rules" grep -qxF '# Shared rules' "$MINIWT/AGENTS.override.md"
+ok "worktree: .agents/rules/sts2-family.md includes the shared rules" \
+  grep -qxF '# Shared rules' "$MINIWT/.agents/rules/sts2-family.md"
+ok "worktree: .agents/rules/private-agents.md drops concatenated imports" \
+  bash -c '! grep -q "^@" "$1"' _ "$MINIWT/.agents/rules/private-agents.md"
 eq "worktree: override drops the concatenated imports" '@unrelated.md' \
   "$(grep '^@' "$MINIWT/AGENTS.override.md")"
 ok "worktree: shared rules are copied into the main checkout's companion" cmp -s "$SHARED" "$SHARED_COPY"
@@ -643,6 +680,9 @@ eq "main: install after private/ went away exits 0" 0 "$?"
 ok "main: the dangling private agent link is pruned" test ! -L "$MINI/.claude/agents/priv-role.md"
 ok "main: the dangling root overlay link is removed" test ! -L "$MINI/.codex-orchestration.toml"
 ok "main: its Codex agent is removed"                test ! -e "$MINI/.codex/agents/priv-role.toml"
+ok "main: its .agents agent is removed"              test ! -e "$MINI/.agents/agents/priv-role.md"
+ok "main: stale .agents/rules are removed"           test ! -e "$MINI/.agents/rules/private-agents.md"
+ok "worktree: stale .agents/rules/sts2-family removed" test ! -e "$MINIWT/.agents/rules/sts2-family.md"
 ok "main: the public agent is still linked"          test -e "$MINI/.claude/agents/pub-role.md"
 ok "worktree: no dangling private link is left"      test ! -L "$MINIWT/private"
 ok "main: the stale override is removed"             test ! -e "$OVERRIDE"
