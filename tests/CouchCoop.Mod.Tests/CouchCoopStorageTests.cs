@@ -107,7 +107,7 @@ internal static class CouchCoopStorageTests
 
     private static void DefaultSeatModServiceUsesStorageKey()
     {
-        WithPreferenceFile(SeatModSelectionStore.PathEnvironmentVariable, path =>
+        WithEnvironmentOverride(SeatModSelectionStore.PathEnvironmentVariable, null, () =>
         {
             var previous = CouchCoopStorage.Backend;
             var backend = new SeatModsBackend();
@@ -121,7 +121,6 @@ internal static class CouchCoopStorageTests
                     "default service writes the explicit choice to the injected store");
                 Assert(backend.Calls.SequenceEqual([("exists", Key.SeatMods), ("read", Key.SeatMods), ("write", Key.SeatMods)]),
                     "default service checks, reads, and writes using the seat mods key");
-                Assert(!File.Exists(path), "the injected backend receives the write even with a filesystem override");
             }
             finally { CouchCoopStorage.Backend = previous; }
         });

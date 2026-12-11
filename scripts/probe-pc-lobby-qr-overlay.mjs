@@ -20,20 +20,19 @@
 //  10. no CouchCoopQr* node ever reaches a passive client
 //  11. every claim above has a screenshot under .sts2/artifacts/pc-lobby-qr-overlay/
 //
-// Run standalone (a game must already be up):
-//   node scripts/probe-pc-lobby-qr-overlay.mjs
-// or through the scenario, which also deploys + restarts the game:
-//   sts2 --json test run tests/scenarios/pc-lobby-qr-overlay.sts2.yaml
+// See --help for running with an isolated preference file.
 
-import { mkdir, writeFile, rm, rename } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import * as nodeFs from "node:fs";
+import { mkdir, writeFile, rm } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { readEnviron } from "./lib/process-sampler.mjs";
+import { socketOwners } from "./lib/session-rig.mjs";
 import {
   NAMES, BUTTON_RECT, BUTTON_TEXT, CLOSE_BUTTON_TEXT, DIALOG_TITLE_TEXT,
   SCREEN_START_RUN_LOBBY, SCREEN_LOAD_RUN_LOBBY,
   FIXTURE_HOST_LOBBY, FIXTURE_LOAD_RUN_HOST_LOBBY, FIXTURE_MAIN_MENU,
-  ProbeError, assert, sleep,
+  ProbeError, assert, sleep, sts2Tolerant,
   acquireLiveLock, releaseLiveLock,
   sceneTree, sceneTreeWithProperties, nodesNamed, findNodePath, nodeDetails,
   globalRect, isVisible, textOf, rowLabelText,
@@ -651,107 +650,155 @@ async function assertMirrorExclusion() {
 }
 
 // =================================================================================================
-// The remembered selection (qr-prefs.json) is read PER DIALOG OPEN, and a persisted pick — including
-// a legacy checkbox-era `{"mode":"web"}` store, which the redesign deliberately migrates to the web
-// row — replaces the dialog's own default. The step-5 "default is a plain IPv4" assertion is only
-// meaningful on an ABSENT store, so the probe stashes the file for the run and puts it back after
-// (which also undoes the prefs the probe's own row switches persist mid-run).
+// The default-row check requires a fresh preference file. Verify the launch override on the process
+// serving this probe's bridge before opening the dialog, so its row switches use the scratch file.
 // =================================================================================================
-const qrPrefsPath = process.env.COUCHCOOP_QR_PREFS
-  ?? join(homedir(), ".local", "share", "SlayTheSpire2", "couch-coop", "qr-prefs.json");
-const qrPrefsStash = `${qrPrefsPath}.probe-stash`;
-let qrPrefsStashed = false;
+const QR_PREFS_ENV = "COUCHCOOP_QR_PREFS";
 
-async function stashQrPrefs() {
-  try {
-    await rename(qrPrefsPath, qrPrefsStash);
-    qrPrefsStashed = true;
-    record("qr-prefs-stashed", { path: qrPrefsPath, stash: qrPrefsStash });
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-    record("qr-prefs-stashed", { path: qrPrefsPath, note: "no pre-existing store; nothing to stash" });
-  }
+async function readBridgeHealth() {
+  const { value } = await sts2Tolerant(["game", "bridge-health", "--verbose"], { mode: "normal" });
+  return value?.health ?? value;
 }
 
-async function restoreQrPrefs() {
-  // The probe's own row switches wrote a fresh store; the player's original (or its absence) wins.
-  await rm(qrPrefsPath, { force: true });
-  if (qrPrefsStashed) {
-    await rename(qrPrefsStash, qrPrefsPath);
-    qrPrefsStashed = false;
+export async function verifyQrPrefs({
+  qrPrefsPath = process.env[QR_PREFS_ENV]?.trim() ?? "",
+  platform = process.platform,
+  procRoot = "/proc",
+  fs = nodeFs,
+  fetchBridgeHealth = readBridgeHealth
+} = {}) {
+  const refusal = `Cannot switch QR rows without verifying the host's ${QR_PREFS_ENV}.`;
+  assert(isAbsolute(qrPrefsPath), `${refusal} Set ${QR_PREFS_ENV} to an absolute path for a fresh scratch file.`);
+  assert(platform === "linux", `${refusal} This probe requires a local Linux bridge.`);
+
+  const health = await fetchBridgeHealth();
+  const endpoint = health?.endpoint;
+  const socketPath = endpoint?.socketPath ?? "";
+  const ownerError = `${refusal} The configured bridge must have one identifiable local socket owner.`;
+  assert(health?.connection?.status === "reachable" && health.liveBridge?.transportKind === "ipc"
+    && endpoint?.kind === "unix-socket" && isAbsolute(socketPath), ownerError);
+
+  let socketTable;
+  try {
+    socketTable = fs.readFileSync(join(procRoot, "net", "unix"), "utf8");
+  } catch {
+    throw new ProbeError(`${refusal} Could not read the local Unix socket table.`);
   }
+  const inodes = [];
+  for (const line of socketTable.split("\n")) {
+    // The socket path follows the seven fixed columns and can contain spaces.
+    const match = /^\s*\S+\s+\S+\s+\S+\s+([0-9a-f]+)\s+\S+\s+01\s+(\d+) ([^\n]*)$/i.exec(line);
+    if (!match) continue;
+    const [, flags, inodeText, path] = match;
+    const inode = Number(inodeText);
+    if ((Number.parseInt(flags, 16) & 0x10000) !== 0 && path === socketPath && inode > 0) inodes.push(inode);
+  }
+
+  const owners = [...socketOwners(inodes, { procRoot, fs }).values()];
+  const pids = new Set(owners.flatMap(rows => rows.map(row => row.pid)));
+  assert(owners.length > 0 && owners.every(rows => rows.length > 0) && pids.size === 1, ownerError);
+  const [pid] = pids;
+  assert(readEnviron(procRoot, pid, fs)?.get(QR_PREFS_ENV)?.trim() === qrPrefsPath,
+    `${refusal} Start the game and probe with the same absolute scratch path.`);
+
+  const existing = await fs.promises.lstat(qrPrefsPath).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  assert(!existing, `The QR probe requires a fresh ${QR_PREFS_ENV} file. Choose an unused scratch path.`);
+  return { path: qrPrefsPath, bridgePid: pid };
 }
 
 // =================================================================================================
 // main
 // =================================================================================================
-let lock = null;
-try {
-  await mkdir(artifactDir, { recursive: true });
-  // A failure.json left by an earlier run would otherwise be mistaken for this run's outcome.
-  await rm(new URL("failure.json", artifactDir), { force: true });
-  lock = await acquireLiveLock("pc-lobby-qr-probe");
-  record("live-lock", lock);
-  await stashQrPrefs();
+async function main() {
+  if (process.argv.includes("--help")) {
+    console.log(`Usage: node scripts/probe-pc-lobby-qr-overlay.mjs
 
-  await assertNegativeGate();
-  const startRun = await assertStartRunLobby();
-  await assertLoadRunLobby();
-  await assertMirrorExclusion();
+Set the same absolute ${QR_PREFS_ENV} scratch path when starting the local Linux host and the probe.
+The scenario deploys and restarts the host with the override from its environment.
 
-  const result = {
-    ok: true,
-    defaultHostOption: startRun.defaultOption,
-    defaultJoinUrl: startRun.defaultUrl,
-    assertions: {
-      liveLock: "ok",
-      negativeGateNonHostScreen: "ok",
-      buttonRectStartRunLobby: "ok",
-      buttonRectLoadRunLobby: "ok",
-      dialogOpensOnClick: "ok",
-      defaultOptionIsPlainIpv4: "ok",
-      mdnsRowIsLast: "ok",
-      hoverTipPairShown: "ok",
-      hoverTipTextMirrorExclusion: "ok",
-      optionSwitchChangesUrlAndQr: "ok",
-      dialogBlocksLobbyInput: "ok",
-      closeViaButton: "ok",
-      closeViaOutsideClick: "ok",
-      mirrorExclusion: "ok"
-    },
-    // Non-fatal, but tracked: >0 means the controller rebuilt the panel mid-session, which for a real
-    // player would close the dialog under their hands. See the "panel-reinstalled" evidence entries.
-    panelReinstallsObserved: panelReinstalls,
-    screenshots: screenshots.map(entry => entry.path)
-  };
-
-  const artifactPath = new URL("result.json", artifactDir);
-  await writeFile(artifactPath, `${JSON.stringify({ result, screenshots, evidence }, null, 2)}\n`);
-  console.log(JSON.stringify({
-    output: result,
-    artifacts: [
-      { path: fileURLToPath(artifactPath), kind: "json" },
-      ...screenshots.map(entry => ({ path: entry.path, kind: "screenshot" }))
-    ]
-  }));
-} catch (error) {
-  const failure = {
-    ok: false,
-    message: error instanceof ProbeError ? error.message : `${error?.name}: ${error?.message}`,
-    stack: error instanceof ProbeError ? undefined : error?.stack,
-    screenshots: screenshots.map(entry => entry.path),
-    evidence
-  };
-  try {
-    await writeFile(new URL("failure.json", artifactDir), `${JSON.stringify(failure, null, 2)}\n`);
-  } catch { /* artifact dir may not exist yet */ }
-  console.error(JSON.stringify(failure, null, 2));
-  process.exitCode = 1;
-} finally {
-  try {
-    await restoreQrPrefs();
-  } catch (error) {
-    console.error(`could not restore ${qrPrefsPath}: ${error?.message}`);
+  mkdir -p .sts2/artifacts/pc-lobby-qr-overlay
+  qr_dir=$(mktemp -d "$PWD/.sts2/artifacts/pc-lobby-qr-overlay/prefs.XXXXXXXX")
+  ${QR_PREFS_ENV}="$qr_dir/qr-prefs.json" sts2 --json test run tests/scenarios/pc-lobby-qr-overlay.sts2.yaml`);
+    return;
   }
-  await releaseLiveLock(lock);
+
+  let lock = null;
+  let qrPrefs = null;
+  try {
+    await mkdir(artifactDir, { recursive: true });
+    // A failure.json left by an earlier run would otherwise be mistaken for this run's outcome.
+    await rm(new URL("failure.json", artifactDir), { force: true });
+    lock = await acquireLiveLock("pc-lobby-qr-probe");
+    record("live-lock", lock);
+    qrPrefs = await verifyQrPrefs();
+    record("qr-prefs-verified", qrPrefs);
+
+    await assertNegativeGate();
+    const startRun = await assertStartRunLobby();
+    await assertLoadRunLobby();
+    await assertMirrorExclusion();
+
+    const result = {
+      ok: true,
+      defaultHostOption: startRun.defaultOption,
+      defaultJoinUrl: startRun.defaultUrl,
+      assertions: {
+        liveLock: "ok",
+        negativeGateNonHostScreen: "ok",
+        buttonRectStartRunLobby: "ok",
+        buttonRectLoadRunLobby: "ok",
+        dialogOpensOnClick: "ok",
+        defaultOptionIsPlainIpv4: "ok",
+        mdnsRowIsLast: "ok",
+        hoverTipPairShown: "ok",
+        hoverTipTextMirrorExclusion: "ok",
+        optionSwitchChangesUrlAndQr: "ok",
+        dialogBlocksLobbyInput: "ok",
+        closeViaButton: "ok",
+        closeViaOutsideClick: "ok",
+        mirrorExclusion: "ok"
+      },
+      // Non-fatal, but tracked: >0 means the controller rebuilt the panel mid-session, which for a real
+      // player would close the dialog under their hands. See the "panel-reinstalled" evidence entries.
+      panelReinstallsObserved: panelReinstalls,
+      screenshots: screenshots.map(entry => entry.path)
+    };
+
+    const artifactPath = new URL("result.json", artifactDir);
+    await writeFile(artifactPath, `${JSON.stringify({ result, screenshots, evidence }, null, 2)}\n`);
+    console.log(JSON.stringify({
+      output: result,
+      artifacts: [
+        { path: fileURLToPath(artifactPath), kind: "json" },
+        ...screenshots.map(entry => ({ path: entry.path, kind: "screenshot" }))
+      ]
+    }));
+  } catch (error) {
+    const failure = {
+      ok: false,
+      message: error instanceof ProbeError ? error.message : `${error?.name}: ${error?.message}`,
+      stack: error instanceof ProbeError ? undefined : error?.stack,
+      screenshots: screenshots.map(entry => entry.path),
+      evidence
+    };
+    try {
+      await writeFile(new URL("failure.json", artifactDir), `${JSON.stringify(failure, null, 2)}\n`);
+    } catch { /* artifact dir may not exist yet */ }
+    console.error(JSON.stringify(failure, null, 2));
+    process.exitCode = 1;
+  } finally {
+    if (qrPrefs) {
+      try {
+        await rm(qrPrefs.path, { force: true });
+      } catch (error) {
+        console.error(`could not remove the QR probe preference file: ${error?.message}`);
+      }
+    }
+    await releaseLiveLock(lock);
+  }
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();

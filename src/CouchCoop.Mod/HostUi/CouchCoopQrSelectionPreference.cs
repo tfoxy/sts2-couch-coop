@@ -46,7 +46,7 @@ public static class CouchCoopQrSelectionPreference
     private static readonly string[] KnownMethods = ["ipv4", "direct-https", "web", "secure", "mdns", "override"];
 
     /// <summary>Read the remembered pick. Any failure or unknown content answers <see langword="null"/>.</summary>
-    public static QrSelectionMemory? Read() => Read(CouchCoopStorage.Backend);
+    public static QrSelectionMemory? Read() => Read(CouchCoopStorage.ForKey(Key));
 
     /// <summary>Persist the pick. Best-effort: a store we cannot write costs the player one re-pick.</summary>
     public static void Write(QrHostOption option)
@@ -55,7 +55,7 @@ public static class CouchCoopQrSelectionPreference
         Write(new QrSelectionMemory(option.MethodToken, option.Adapter?.Address.ToString()));
     }
 
-    public static void Write(QrSelectionMemory memory) => Write(CouchCoopStorage.Backend, memory);
+    public static void Write(QrSelectionMemory memory) => Write(CouchCoopStorage.ForKey(Key), memory);
 
     internal static QrSelectionMemory? TryRead(string? path)
         => Read(CouchCoopStorage.FileBackend.ForPath(path));
@@ -68,7 +68,7 @@ public static class CouchCoopQrSelectionPreference
         try
         {
             if (!backend.Exists(Key)) return null;
-            using var document = CouchCoopStorage.ReadJson(backend, Key);
+            using var document = backend.ReadJson(Key);
             if (document is null) return null;
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {

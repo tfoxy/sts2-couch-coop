@@ -15,6 +15,7 @@ internal static class CouchCoopStorage
     internal interface IBackend
     {
         string? ReadText(Key key);
+        JsonDocument? ReadJson(Key key) => ReadText(key) is { } text ? JsonDocument.Parse(text) : null;
         bool WriteText(Key key, string text);
         bool Exists(Key key);
     }
@@ -22,11 +23,26 @@ internal static class CouchCoopStorage
     internal static FileBackend Legacy { get; } = new();
     internal static IBackend Backend { get; set; } = Legacy;
 
-    internal static JsonDocument? ReadJson(IBackend backend, Key key)
+    internal static IBackend ForKey(Key key)
     {
-        // The stream parser preserves the handling of BOMs and malformed bytes in legacy files.
-        if (backend is FileBackend file) return file.ReadJson(key);
-        return backend.ReadText(key) is { } text ? JsonDocument.Parse(text) : null;
+        var backend = Backend;
+        return backend != Legacy && PathOverride(Location(key).Variable) is not null ? Legacy : backend;
+    }
+
+    internal static string FileName(Key key) => Location(key).FileName;
+
+    private static (string FileName, string Variable) Location(Key key) => key switch
+    {
+        Key.CouchPlay => ("couch-play.json", CouchPlayPathEnvironmentVariable),
+        Key.QrSelection => ("qr-prefs.json", QrSelectionPathEnvironmentVariable),
+        Key.SeatMods => ("seat-mods.json", SeatModsPathEnvironmentVariable),
+        _ => throw new ArgumentOutOfRangeException(nameof(key)),
+    };
+
+    private static string? PathOverride(string variable)
+    {
+        var configured = Environment.GetEnvironmentVariable(variable);
+        return string.IsNullOrWhiteSpace(configured) ? null : configured.Trim();
     }
 
     internal sealed class FileBackend : IBackend
@@ -61,7 +77,8 @@ internal static class CouchCoopStorage
             return reader.ReadToEnd();
         }
 
-        internal JsonDocument? ReadJson(Key key)
+        // The stream parser preserves the handling of BOMs and malformed bytes in legacy files.
+        public JsonDocument? ReadJson(Key key)
         {
             using var stream = OpenRead(key);
             return stream is null ? null : JsonDocument.Parse(stream);
@@ -86,15 +103,8 @@ internal static class CouchCoopStorage
 
         private static string? ResolveDefaultPath(Key key, Func<string> localApplicationData)
         {
-            var (fileName, variable) = key switch
-            {
-                Key.CouchPlay => ("couch-play.json", CouchPlayPathEnvironmentVariable),
-                Key.QrSelection => ("qr-prefs.json", QrSelectionPathEnvironmentVariable),
-                Key.SeatMods => ("seat-mods.json", SeatModsPathEnvironmentVariable),
-                _ => throw new ArgumentOutOfRangeException(nameof(key)),
-            };
-            var configured = Environment.GetEnvironmentVariable(variable);
-            if (!string.IsNullOrWhiteSpace(configured)) return configured.Trim();
+            var (fileName, variable) = Location(key);
+            if (PathOverride(variable) is { } configured) return configured;
             try
             {
                 var local = localApplicationData();

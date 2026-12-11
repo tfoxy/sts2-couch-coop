@@ -1,10 +1,14 @@
 name: pc-lobby-qr-overlay
 description: >-
   Validates the in-game CouchCoop QR host panel on the PC host lobby: the "Couch Co-Op QR Code"
-  button at its contract rect on BOTH lobby screens, the host-select dialog it opens (mDNS default,
+  button at its contract rect on BOTH lobby screens, the host-select dialog it opens (plain IPv4 default,
   option switch re-renders the QR), that the open dialog blocks lobby input without removing semantic
   actions, both close paths, and that no CouchCoopQr* node ever reaches a mirror client.
 
+# Run with a fresh preference file so the restarted host and probe inherit the same override.
+#   mkdir -p .sts2/artifacts/pc-lobby-qr-overlay
+#   qr_dir=$(mktemp -d "$PWD/.sts2/artifacts/pc-lobby-qr-overlay/prefs.XXXXXXXX")
+#   COUCHCOOP_QR_PREFS="$qr_dir/qr-prefs.json" sts2 --json test run tests/scenarios/pc-lobby-qr-overlay.sts2.yaml
 steps:
   # Builds via game.deployBuildCommand into <repo>/dist/couchcoop, deploys that into the game's mods
   # dir, then restarts and verifies the bridge -- so the probe always runs against the current tree.

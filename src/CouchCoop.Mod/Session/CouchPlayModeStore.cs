@@ -41,7 +41,7 @@ public static class CouchPlayModeStore
     {
         try
         {
-            using var document = CouchCoopStorage.ReadJson(CouchCoopStorage.Backend, Key);
+            using var document = CouchCoopStorage.ForKey(Key).ReadJson(Key);
             if (document is null) return CouchPlayMode.Off;
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("mode", out var value)
@@ -74,7 +74,7 @@ public static class CouchPlayModeStore
             });
             writer.WriteEndObject();
             writer.Flush();
-            return CouchCoopStorage.Backend.WriteText(Key, Encoding.UTF8.GetString(buffer.WrittenSpan));
+            return CouchCoopStorage.ForKey(Key).WriteText(Key, Encoding.UTF8.GetString(buffer.WrittenSpan));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

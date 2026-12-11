@@ -33,10 +33,10 @@ internal static class SeatModSelectionStore
     private const string ExplicitlyDisabledProperty = "explicitlyDisabled";
 
     /// <summary>Read the explicit set. Any failure or unknown content answers an empty set.</summary>
-    internal static IReadOnlySet<string> Read() => Read(CouchCoopStorage.Backend);
+    internal static IReadOnlySet<string> Read() => Read(CouchCoopStorage.ForKey(Key));
 
     /// <summary>Persist the explicit set. Best-effort: a store we cannot write costs the host one re-pick.</summary>
-    internal static void Write(IReadOnlyCollection<string> ids) => Write(CouchCoopStorage.Backend, ids);
+    internal static void Write(IReadOnlyCollection<string> ids) => Write(CouchCoopStorage.ForKey(Key), ids);
 
     internal static IReadOnlySet<string> TryRead(string? path)
         => Read(CouchCoopStorage.FileBackend.ForPath(path));
@@ -50,7 +50,7 @@ internal static class SeatModSelectionStore
         try
         {
             if (!backend.Exists(Key)) return empty;
-            using var document = CouchCoopStorage.ReadJson(backend, Key);
+            using var document = backend.ReadJson(Key);
             if (document is null) return empty;
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty(ExplicitlyDisabledProperty, out var list)

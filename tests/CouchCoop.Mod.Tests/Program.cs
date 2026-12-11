@@ -683,6 +683,7 @@ if (args is ["couch-play-mode", ..])
 if (args is ["couch-storage", ..])
 {
     CouchCoopStorageTests.Run();
+    CouchCoopModStorageTests.Run();
     return;
 }
 
@@ -1010,11 +1011,17 @@ if (args is ["beta-targets", ..])
 {
     var failures = new List<string>();
     void Leg(string name, Action body)
+        => LegWithResult(name, () =>
+        {
+            body();
+            return "ok";
+        });
+
+    void LegWithResult(string name, Func<string> body)
     {
         try
         {
-            body();
-            Console.WriteLine($"  {name}: ok");
+            Console.WriteLine($"  {name}: {body()}");
         }
         catch (Exception exception)
         {
@@ -1038,6 +1045,8 @@ if (args is ["beta-targets", ..])
     Leg(nameof(RenderStreamHoverTipOwnerTests), RenderStreamHoverTipOwnerTests.Run);
     Leg(nameof(NetTransportPatchTargetsTests), NetTransportPatchTargetsTests.Run);
     Leg("CouchCoopGameHotkeysTests.HotkeyShape", CouchCoopGameHotkeysTests.TargetsResolve);
+    LegWithResult("ModStorageAdapter", () => CouchCoopModStorage.Shared.IsAvailable
+        ? "ok" : "skipped (type absent on this build)");
     Leg("HostTransportCapacityTests.HostCallTargets", HostTransportCapacityTests.HostCallTargetsResolve);
     Leg("SavedRunLoadLobbyIdentityTests.PeerCleanupRoutes", SavedRunLoadLobbyIdentityTests.PeerCleanupRoutes);
     Leg(nameof(HeadlessAudioMuteTargetsTests), HeadlessAudioMuteTargetsTests.Run);
@@ -1191,6 +1200,7 @@ RunGroup(SeatModSelectionTests.Run);
 // The host-only mode preference, including safe defaults and persistence notifications.
 RunGroup(CouchPlayModeTests.Run);
 RunGroup(CouchCoopStorageTests.Run);
+RunGroup(CouchCoopModStorageTests.Run);
 // Workshop single-payload round: which implementation lane the loader picks for the running game build, and
 // when it refuses. Pure temp directories, no game — up here with the other pure suites, and also reachable
 // alone as `-- lanes`.
