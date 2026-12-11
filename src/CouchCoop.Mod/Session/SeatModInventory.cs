@@ -20,8 +20,7 @@ internal sealed record SeatLoadedMod(string Id, string? Source, string? Name, st
 /// never a required one.
 /// </summary>
 /// <remarks>
-/// Nothing supplies one today: the default is <see cref="NoSeatLoadedMods"/>, and the disk path is the whole
-/// production path — it finds every manifest on its own. What a live source would add is certainty about WHICH
+/// Production uses <see cref="NoSeatLoadedMods"/>. What a live source adds is certainty about WHICH
 /// copy's manifest applies when a mod's directory is known outright rather than searched for. Wire one with
 /// <see cref="SeatModSelectionService.UseLoadedMods"/>.
 /// </remarks>
@@ -38,14 +37,13 @@ internal sealed class NoSeatLoadedMods : ISeatLoadedModSource
     public IReadOnlyList<SeatLoadedMod> ReadLoadedMods() => [];
 }
 
-/// <summary>One mod manifest found on disk: a JSON object with a string <c>id</c>.</summary>
+/// <summary>One mod manifest, from disk or reported by the game.</summary>
 /// <param name="AffectsGameplay">
 /// True unless the manifest says <c>"affects_gameplay": false</c> in so many words — and true as well when its
 /// dependency list is present but unreadable.
 /// </param>
 /// <param name="Source">
-/// Which <c>mod_list</c> source the manifest's location implies (<see cref="CouchCoopModBuildIdentity.ModSourceOf"/>),
-/// or <see langword="null"/> when its path has neither shape.
+/// The <c>mod_list</c> source, or <see langword="null"/> when unknown.
 /// </param>
 internal sealed record SeatModManifest(
     string Id,
@@ -477,6 +475,12 @@ internal static class SeatModInventory
             loaded = [];
         }
 
+        return Build(hostRows, ReadManifests(roots, loaded), loaded);
+    }
+
+    internal static IReadOnlyList<SeatModManifest> ReadManifests(
+        SeatModInventoryRoots roots, IReadOnlyList<SeatLoadedMod> loaded)
+    {
         var manifests = new List<SeatModManifest>();
         var scanned = new HashSet<string>(StringComparer.Ordinal);
         foreach (var mod in loaded)
@@ -494,7 +498,7 @@ internal static class SeatModInventory
             foreach (var mod in ChildDirectories(modsDir)) ScanInto(mod, manifests, scanned);
         }
 
-        return Build(hostRows, manifests, loaded);
+        return manifests;
     }
 
     /// <summary>The host's rows, from the profile <see cref="PickHostRows"/> chooses.</summary>

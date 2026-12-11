@@ -703,6 +703,12 @@ if (args is ["seat-mods", ..])
     return;
 }
 
+if (args is ["seat-mod-source", ..])
+{
+    SeatModSourceParityTests.Run();
+    return;
+}
+
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- lanes` runs the LOADER's lane selection ALONE: which
 // `lanes/<floor version>/` directory one Workshop payload picks for the running game, and when it refuses to
 // pick at all. Pure — temp directories, fabricated release_info.json files, no game and no Steam — because the
@@ -1197,6 +1203,7 @@ RunGroup(SeatModBuildTests.Run);
 // parser. Pure strings and temp directories, so it sits up here with the rest. Also reachable alone as
 // `-- seat-mods`.
 RunGroup(SeatModSelectionTests.Run);
+RunGroup(SeatModSourceParityTests.Run);
 // The host-only mode preference, including safe defaults and persistence notifications.
 RunGroup(CouchPlayModeTests.Run);
 RunGroup(CouchCoopStorageTests.Run);
