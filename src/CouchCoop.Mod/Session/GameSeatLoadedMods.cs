@@ -16,7 +16,10 @@ internal sealed record GameSeatModInput(
 /// <summary>A main-thread snapshot of the startup mod list, safe to read off-thread.</summary>
 internal sealed class GameSeatLoadedMods : ISeatLoadedModSource
 {
-    private static int _parityScheduled;
+    private static int _captureScheduled;
+    private static volatile GameSeatLoadedMods? _startupSnapshot;
+
+    internal static GameSeatLoadedMods? StartupSnapshot => _startupSnapshot;
 
     private GameSeatLoadedMods(List<SeatModManifest> discovered, List<SeatLoadedMod> loaded)
     {
@@ -62,142 +65,33 @@ internal sealed class GameSeatLoadedMods : ISeatLoadedModSource
         return new GameSeatLoadedMods(discovered, loaded);
     }
 
-    internal static void ScheduleParityCheck()
+    internal static void ScheduleCapture()
     {
-        if (Interlocked.Exchange(ref _parityScheduled, 1) != 0) return;
+        if (Interlocked.Exchange(ref _captureScheduled, 1) != 0) return;
 
         try
         {
-            // Wait for startup loading to finish before copying any game state.
+            // Wait for startup loading to finish before copying the discovered mods.
             GameDeferred.Post(() =>
             {
                 try
                 {
-                    var snapshot = Capture();
-                    _ = Task.Run(snapshot.LogParity);
+                    _startupSnapshot = Capture();
                 }
                 catch (Exception exception)
                 {
-                    LogUnavailable("snapshot", exception);
+                    LogUnavailable(exception);
                 }
             });
         }
         catch (Exception exception)
         {
-            LogUnavailable("schedule", exception);
+            LogUnavailable(exception);
         }
     }
 
-    private void LogParity()
-    {
-        try
-        {
-            CouchCoopLog.Info(DescribeParity(SeatModInventory.ResolveRoots()));
-        }
-        catch (Exception exception)
-        {
-            LogUnavailable("compare", exception);
-        }
-    }
-
-    private static void LogUnavailable(string stage, Exception exception)
-        => CouchCoopLog.Info($"seat-mod-source inventory=diff(unavailable) manifests unavailable"
-            + $" stage={stage} error={exception.GetType().Name}: {exception.Message.ReplaceLineEndings(" ")}");
-
-    internal string DescribeParity(SeatModInventoryRoots roots)
-    {
-        var walked = SeatModInventory.ReadManifests(roots, []);
-        var rows = string.IsNullOrWhiteSpace(roots.HostUserDir) ? null : SeatModInventory.ReadHostRows(roots.HostUserDir);
-        var inventory = rows is null ? "diff(host_mod_list_unavailable)" : CompareInventory(rows, walked, Discovered);
-        var differences = ManifestDifferences(walked, Discovered).ToList();
-        var details = differences.GroupBy(difference => (difference.Kind, difference.Source))
-            .OrderBy(group => group.Key.Kind, StringComparer.Ordinal)
-            .ThenBy(group => group.Key.Source, StringComparer.Ordinal)
-            .Select(group => $" {group.Key.Kind}/{group.Key.Source}({group.Count()})=["
-                + string.Join(",", group.Select(difference => difference.Detail)) + "]");
-
-        return ($"seat-mod-source inventory={inventory} manifests discovered={Discovered.Count} walked={walked.Count}"
-            + $" discovered_only={differences.Count(d => d.Kind == "discovered_only")}"
-            + $" walked_only={differences.Count(d => d.Kind == "walked_only")}"
-            + $" field_diffs={differences.Count(d => d.Kind == "field_diffs")}" + string.Concat(details))
-            .ReplaceLineEndings(" ");
-    }
-
-    private static string CompareInventory(
-        IReadOnlyList<SeatModListRow> rows, IReadOnlyList<SeatModManifest> walked, IReadOnlyList<SeatModManifest> discovered)
-    {
-        var production = SeatModInventory.Build(rows, walked, []);
-        var candidate = SeatModInventory.Build(rows, discovered, []);
-        var differences = new List<string>();
-        var productionIds = production.Mods.Select(mod => mod.Id);
-        var candidateIds = candidate.Mods.Select(mod => mod.Id);
-        if (!productionIds.SequenceEqual(candidateIds, SeatModSelectionPlan.IdComparer)) differences.Add("mods/order");
-        if (!production.Rows.SequenceEqual(candidate.Rows)) differences.Add("rows/order");
-
-        var walkedById = production.Mods.ToDictionary(mod => mod.Id, SeatModSelectionPlan.IdComparer);
-        var discoveredById = candidate.Mods.ToDictionary(mod => mod.Id, SeatModSelectionPlan.IdComparer);
-        foreach (var id in productionIds.Union(candidateIds, SeatModSelectionPlan.IdComparer))
-        {
-            if (!walkedById.TryGetValue(id, out var disk)) differences.Add($"{id}/{discoveredById[id].Source}:discovered_only");
-            else if (!discoveredById.TryGetValue(id, out var game)) differences.Add($"{id}/{disk.Source}:walked_only");
-            else
-            {
-                var fields = ChangedFields(disk.Name, game.Name, disk.AffectsGameplay, game.AffectsGameplay,
-                    disk.DependencyIds, game.DependencyIds);
-                if (disk.Source != game.Source) fields.Add("source");
-                if (fields.Count > 0) differences.Add($"{id}/{disk.Source}:{string.Join('+', fields)}");
-            }
-        }
-
-        return differences.Count == 0 ? "ok" : $"diff({string.Join(',', differences)})";
-    }
-
-    private static IEnumerable<(string Kind, string Source, string Detail)> ManifestDifferences(
-        IReadOnlyList<SeatModManifest> walked, IReadOnlyList<SeatModManifest> discovered)
-    {
-        var walkedByKey = walked.OrderBy(manifest => manifest.Path, StringComparer.Ordinal).ToLookup(ManifestKey);
-        var discoveredByKey = discovered.ToLookup(ManifestKey);
-        foreach (var key in discoveredByKey.Select(group => group.Key).Union(walkedByKey.Select(group => group.Key)))
-        {
-            var unmatchedDisk = new List<SeatModManifest>();
-            var unmatchedGame = discoveredByKey[key].ToList();
-            // The discovered list has no manifest filenames, so consume equal pairs before reporting differences.
-            foreach (var disk in walkedByKey[key])
-            {
-                var matchIndex = unmatchedGame.FindIndex(game => ChangedFields(disk, game).Count == 0);
-                if (matchIndex >= 0) unmatchedGame.RemoveAt(matchIndex);
-                else unmatchedDisk.Add(disk);
-            }
-
-            var label = $"{key.Row.Id}@{key.Directory}";
-            for (var i = 0; i < Math.Max(unmatchedDisk.Count, unmatchedGame.Count); i++)
-            {
-                if (i >= unmatchedDisk.Count) yield return ("discovered_only", key.Row.Source, label);
-                else if (i >= unmatchedGame.Count) yield return ("walked_only", key.Row.Source, label);
-                else
-                {
-                    var fields = ChangedFields(unmatchedDisk[i], unmatchedGame[i]);
-                    yield return ("field_diffs", key.Row.Source, $"{label}:{string.Join('+', fields)}");
-                }
-            }
-        }
-    }
-
-    private static (SeatModRowKey Row, string Directory) ManifestKey(SeatModManifest manifest)
-        => (new SeatModRowKey(manifest.Id, manifest.Source ?? "unknown"), NormalizeDirectory(Path.GetDirectoryName(manifest.Path)!));
+    private static void LogUnavailable(Exception exception)
+        => CouchCoopLog.Stderr($"seat mod snapshot unavailable: {exception.GetType().Name}: {exception.Message}");
 
     private static string NormalizeDirectory(string directory) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-
-    private static List<string> ChangedFields(SeatModManifest disk, SeatModManifest game)
-        => ChangedFields(disk.Name, game.Name, disk.AffectsGameplay, game.AffectsGameplay, disk.DependencyIds, game.DependencyIds);
-
-    private static List<string> ChangedFields(string? diskName, string? gameName, bool diskGameplay, bool gameGameplay,
-        IReadOnlyList<string> diskDependencies, IReadOnlyList<string> gameDependencies)
-    {
-        var fields = new List<string>();
-        if (diskName != gameName) fields.Add("name");
-        if (diskGameplay != gameGameplay) fields.Add("affectsGameplay");
-        if (!diskDependencies.SequenceEqual(gameDependencies, SeatModSelectionPlan.IdComparer)) fields.Add("dependencies");
-        return fields;
-    }
 }

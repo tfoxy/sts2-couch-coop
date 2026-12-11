@@ -1,9 +1,6 @@
-using System.Globalization;
 using System.IO;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using CouchCoop.Mod.Connections;
-using Spirectl.Sts2.Live;
 
 namespace CouchCoop.Mod.Session;
 
@@ -29,7 +26,7 @@ internal interface ISeatLoadedModSource
     IReadOnlyList<SeatLoadedMod> ReadLoadedMods();
 }
 
-/// <summary>The default: no live account of loaded mods, so the inventory reads the disk alone.</summary>
+/// <summary>The default: match discovered manifests by the host rows and their sources.</summary>
 internal sealed class NoSeatLoadedMods : ISeatLoadedModSource
 {
     internal static NoSeatLoadedMods Instance { get; } = new();
@@ -37,7 +34,7 @@ internal sealed class NoSeatLoadedMods : ISeatLoadedModSource
     public IReadOnlyList<SeatLoadedMod> ReadLoadedMods() => [];
 }
 
-/// <summary>One mod manifest, from disk or reported by the game.</summary>
+/// <summary>One mod manifest discovered by the game.</summary>
 /// <param name="AffectsGameplay">
 /// True unless the manifest says <c>"affects_gameplay": false</c> in so many words — and true as well when its
 /// dependency list is present but unreadable.
@@ -52,28 +49,6 @@ internal sealed record SeatModManifest(
     IReadOnlyList<string> DependencyIds,
     string Path,
     string? Source);
-
-/// <summary>Where the disk half of the inventory looks.</summary>
-/// <param name="HostUserDir">The host's game user dir, whose profiles hold the <c>mod_list</c>.</param>
-/// <param name="WorkshopContentDirs">
-/// This game's Steam Workshop content dirs (<c>…/workshop/content/&lt;appid&gt;</c>), each holding one directory
-/// per subscribed item.
-/// </param>
-/// <param name="LocalModsDirs">The install's local <c>mods</c> dirs, each holding one directory per mod.</param>
-internal sealed record SeatModInventoryRoots(
-    string? HostUserDir,
-    IReadOnlyList<string> WorkshopContentDirs,
-    IReadOnlyList<string> LocalModsDirs)
-{
-    /// <summary>
-    /// Why each way of finding a Workshop content dir found none, one entry per way tried. Only meaningful when
-    /// <see cref="WorkshopContentDirs"/> is empty — that is when every Workshop mod drops out of the panel.
-    /// </summary>
-    public IReadOnlyList<string> WorkshopMisses { get; init; } = [];
-
-    /// <summary>Why each place a local <c>mods</c> dir was looked for had none. Meaningful when none was found.</summary>
-    public IReadOnlyList<string> LocalMisses { get; init; } = [];
-}
 
 /// <summary>
 /// The host's mods as seat selection sees them: one descriptor per id for the panel, and the (id, source) rows
@@ -121,150 +96,16 @@ internal sealed class SeatModInventorySnapshot
 /// governed by the copy pin alone (<see cref="HeadlessSeatModSelection"/>).
 /// </para>
 /// <para>
-/// THE MANIFESTS are found on disk, under this game's Workshop content dir and the install's local
-/// <c>mods</c> dir, by a bounded search: any <c>*.json</c> at most two levels into a mod's directory that is a
-/// JSON object with a string <c>id</c>. Two levels because a manifest is not always at an item's root (a
-/// Workshop item can hold its mod one directory down), and bounded because a mod directory can hold a great deal
-/// of JSON that is not a manifest. The game install and the user dir are not assumed to be anywhere near each
-/// other — they can be on different drives — and Workshop content is not assumed to be under the install.
+/// The inventory uses the manifest of every mod the game discovered, wherever the game found it.
 /// </para>
 /// <para>
-/// FAIL SAFE, in one direction only. A row whose manifest cannot be found or read is recorded as affecting
-/// gameplay, so it is never offered. Several manifests for one row, or one mod installed from two sources,
-/// collapse to ONE descriptor whose gameplay flag is the OR and whose dependencies are the union — every
-/// ambiguity resolves towards "leave it on". What that does not cover: an unknown mod's dependencies are
-/// unknown, so a library it needs could still be offered. Switching such a library off leaves the seat without
-/// a mod the host runs — which, for a gameplay mod, the game's own mod comparison at join is expected to refuse
-/// (see <c>ModManifestGameplayRelevanceTests</c>): a loud failure the host can undo, not a quiet desync. Locking
-/// every row behind one unreadable manifest was the alternative, and it would make the panel useless on exactly
-/// the machine whose layout this search did not anticipate.
-/// </para>
-/// <para>
-/// PURE CORE, IO EDGE: <see cref="ParseManifest"/> and <see cref="Build"/> take strings and records, so the
-/// whole decision is testable from fixture text; <see cref="Read"/> and <see cref="ResolveRoots()"/> are the
-/// only members that touch the filesystem.
+/// A row without a matching manifest is treated as gameplay-affecting. Several manifests for one row,
+/// or one mod installed from two sources, produce one descriptor with the combined gameplay flag and
+/// dependencies.
 /// </para>
 /// </remarks>
 internal static class SeatModInventory
 {
-    // How deep into one mod's directory a manifest may sit: the directory itself (1) or one directory down (2).
-    private const int ManifestSearchDepth = 2;
-
-    // A manifest is a few hundred bytes. The caps keep a mod that ships large or numerous JSON data files from
-    // turning an inventory read into a crawl; a manifest they skip leaves its row unknown, which is fail-safe.
-    private const long MaxManifestBytes = 64 * 1024;
-    private const int MaxJsonFilesPerMod = 256;
-
-    // How far up from the install root (or the executable) to look for the Steam library it sits in. Inside a
-    // macOS bundle the install root is `<library>/common/<game>/<name>.app/Contents/Resources`, four levels
-    // under `common`.
-    private const int LibrarySearchDepth = 8;
-
-    private static readonly JsonDocumentOptions ManifestParseOptions = new()
-    {
-        // Lenient on purpose: a manifest this reader cannot parse is a row that cannot be offered, and the
-        // cost of reading a sloppy one is nothing.
-        AllowTrailingCommas = true,
-        CommentHandling = JsonCommentHandling.Skip,
-    };
-
-    private static readonly EnumerationOptions OneLevel = new()
-    {
-        RecurseSubdirectories = false,
-        IgnoreInaccessible = true,
-        MatchCasing = MatchCasing.CaseInsensitive,
-    };
-
-    private static readonly Regex InstallDirPattern = new(
-        "\"installdir\"\\s+\"(?<dir>[^\"]*)\"",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    // ---------------------------------------------------------------------------------------------------------
-    // Pure core.
-    // ---------------------------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// Read one JSON file as a mod manifest, or <see langword="null"/> when it is not one (not JSON, not an
-    /// object, or no string <c>id</c>).
-    /// </summary>
-    /// <remarks>
-    /// A leading byte-order mark is tolerated: real manifests ship with one, and a BOM read as "unreadable" would
-    /// — under the fail-safe — lock exactly the mod a host needs to switch off.
-    /// </remarks>
-    internal static SeatModManifest? ParseManifest(string json, string path)
-    {
-        ArgumentNullException.ThrowIfNull(json);
-        try
-        {
-            using var document = JsonDocument.Parse(json.TrimStart('\uFEFF'), ManifestParseOptions);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !root.TryGetProperty("id", out var idElement)
-                || idElement.ValueKind != JsonValueKind.String
-                || idElement.GetString() is not { } rawId
-                || string.IsNullOrWhiteSpace(rawId))
-            {
-                return null;
-            }
-
-            var id = rawId.Trim();
-            var name = root.TryGetProperty("name", out var nameElement)
-                && nameElement.ValueKind == JsonValueKind.String
-                && !string.IsNullOrWhiteSpace(nameElement.GetString())
-                    ? nameElement.GetString()!.Trim()
-                    : null;
-
-            // Only an explicit false counts. A missing flag, or one of the wrong type, is not a declaration.
-            var affectsGameplay = !(root.TryGetProperty("affects_gameplay", out var flag)
-                && flag.ValueKind == JsonValueKind.False);
-
-            var dependencies = new List<string>();
-            var dependenciesReadable = true;
-            if (root.TryGetProperty("dependencies", out var list) && list.ValueKind != JsonValueKind.Null)
-            {
-                if (list.ValueKind != JsonValueKind.Array)
-                {
-                    dependenciesReadable = false;
-                }
-                else
-                {
-                    foreach (var entry in list.EnumerateArray())
-                    {
-                        // Entries are objects with an `id`; a bare string is accepted as the same thing.
-                        var dependency = entry.ValueKind switch
-                        {
-                            JsonValueKind.Object when entry.TryGetProperty("id", out var depId)
-                                && depId.ValueKind == JsonValueKind.String => depId.GetString(),
-                            JsonValueKind.String => entry.GetString(),
-                            _ => null,
-                        };
-                        if (string.IsNullOrWhiteSpace(dependency))
-                        {
-                            dependenciesReadable = false;
-                            continue;
-                        }
-
-                        dependencies.Add(dependency.Trim());
-                    }
-                }
-            }
-
-            // A dependency list that is there but cannot be read is a set of dependencies nobody can vouch for,
-            // so the manifest stops vouching for its own harmlessness too.
-            return new SeatModManifest(
-                id,
-                name,
-                affectsGameplay || !dependenciesReadable,
-                dependencies,
-                path,
-                CouchCoopModBuildIdentity.ModSourceOf(path));
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
     /// <summary>
     /// The <c>mod_list</c> spelling of a source a live reporter gave as <paramref name="reported"/>, falling back
     /// to classifying <paramref name="path"/> by shape. <see langword="null"/> when neither says.
@@ -311,7 +152,7 @@ internal static class SeatModInventory
             if (seenRows.Add(row.Key)) enabled.Add(row);
         }
 
-        // Stable, so "the first name found" means the same file on every read.
+        // Stable, so the first manifest name is consistent across reads.
         var orderedManifests = manifests.OrderBy(m => m.Path, StringComparer.Ordinal).ToList();
 
         var mods = new List<SeatModDescriptor>();
@@ -397,71 +238,13 @@ internal static class SeatModInventory
         return best;
     }
 
-    /// <summary>
-    /// The <c>…/workshop/content/&lt;appid&gt;</c> directory <paramref name="path"/> sits in, by path shape, or
-    /// <see langword="null"/>. For CouchCoop's own assembly when it is the Workshop copy, this names the exact
-    /// content dir its siblings are subscribed into — the appid included, with nothing to look up.
-    /// </summary>
-    internal static string? WorkshopContentDirOf(string? path)
+    /// <summary>Read the inventory once both startup inputs are available.</summary>
+    internal static SeatModInventorySnapshot? Read(
+        IReadOnlyList<SeatModListRow>? hostRows,
+        IReadOnlyList<SeatModManifest>? discovered,
+        ISeatLoadedModSource loadedSource)
     {
-        var directory = DirectoryOf(path);
-        for (var depth = 0; depth < 16 && !string.IsNullOrEmpty(directory); depth++)
-        {
-            var parent = Path.GetDirectoryName(directory);
-            var grandparent = string.IsNullOrEmpty(parent) ? null : Path.GetDirectoryName(parent);
-            if (!string.IsNullOrEmpty(grandparent)
-                && NameIs(parent!, "content")
-                && NameIs(grandparent, "workshop"))
-            {
-                return directory;
-            }
-
-            directory = parent;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// The local <c>mods</c> directory <paramref name="path"/> sits in, or <see langword="null"/> when the path
-    /// is not a local copy's (<see cref="CouchCoopModBuildIdentity.ModSourceOf"/>).
-    /// </summary>
-    internal static string? LocalModsDirOf(string? path)
-    {
-        if (CouchCoopModBuildIdentity.ModSourceOf(path) != CouchCoopModBuildIdentity.LocalModSource) return null;
-        var directory = DirectoryOf(path);
-        for (var depth = 0; depth < 16 && !string.IsNullOrEmpty(directory); depth++)
-        {
-            if (NameIs(directory, "mods")) return directory;
-            directory = Path.GetDirectoryName(directory);
-        }
-
-        return null;
-    }
-
-    /// <summary>The <c>installdir</c> a Steam app manifest (<c>appmanifest_&lt;appid&gt;.acf</c>) names.</summary>
-    internal static string? InstallDirOfAppManifest(string acfText)
-    {
-        var match = InstallDirPattern.Match(acfText ?? string.Empty);
-        return match.Success && match.Groups["dir"].Value.Length > 0 ? match.Groups["dir"].Value : null;
-    }
-
-    // ---------------------------------------------------------------------------------------------------------
-    // IO edge.
-    // ---------------------------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// Read the inventory from disk. <see langword="null"/> when the host's mod list itself could not be read —
-    /// distinct from an empty inventory, so a caller that caches can decline to cache a failure.
-    /// </summary>
-    internal static SeatModInventorySnapshot? Read(SeatModInventoryRoots roots, ISeatLoadedModSource loadedSource)
-    {
-        ArgumentNullException.ThrowIfNull(roots);
-        ArgumentNullException.ThrowIfNull(loadedSource);
-        if (string.IsNullOrWhiteSpace(roots.HostUserDir)) return null;
-
-        var hostRows = ReadHostRows(roots.HostUserDir);
-        if (hostRows is null) return null;
+        if (hostRows is null || discovered is null) return null;
 
         IReadOnlyList<SeatLoadedMod> loaded;
         try
@@ -470,35 +253,11 @@ internal static class SeatModInventory
         }
         catch (Exception exception)
         {
-            // A live reader is an optional sharpening; one that fails leaves the disk path to do the whole job.
             CouchCoopLog.Stderr($"seat mod inventory: loaded-mod read failed: {exception.GetType().Name}: {exception.Message}");
             loaded = [];
         }
 
-        return Build(hostRows, ReadManifests(roots, loaded), loaded);
-    }
-
-    internal static IReadOnlyList<SeatModManifest> ReadManifests(
-        SeatModInventoryRoots roots, IReadOnlyList<SeatLoadedMod> loaded)
-    {
-        var manifests = new List<SeatModManifest>();
-        var scanned = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var mod in loaded)
-        {
-            if (!string.IsNullOrWhiteSpace(mod.Path)) ScanInto(mod.Path, manifests, scanned);
-        }
-
-        foreach (var content in roots.WorkshopContentDirs)
-        {
-            foreach (var item in ChildDirectories(content)) ScanInto(item, manifests, scanned);
-        }
-
-        foreach (var modsDir in roots.LocalModsDirs)
-        {
-            foreach (var mod in ChildDirectories(modsDir)) ScanInto(mod, manifests, scanned);
-        }
-
-        return manifests;
+        return Build(hostRows, discovered, loaded);
     }
 
     /// <summary>The host's rows, from the profile <see cref="PickHostRows"/> chooses.</summary>
@@ -525,311 +284,6 @@ internal static class SeatModInventory
         }
 
         return PickHostRows(candidates);
-    }
-
-    /// <summary>Every manifest at most <see cref="ManifestSearchDepth"/> levels into <paramref name="modDirectory"/>.</summary>
-    /// <remarks>
-    /// Directory links ARE followed here, unlike in the seeder's walks: a local mod deployed as a link to a build
-    /// directory is still a mod the game loads, and the fixed depth is what rules out an endless descent.
-    /// </remarks>
-    internal static IReadOnlyList<SeatModManifest> ScanModDirectory(string modDirectory)
-    {
-        var found = new List<SeatModManifest>();
-        var budget = MaxJsonFilesPerMod;
-        ScanLevel(modDirectory, 1, found, ref budget);
-        return found;
-    }
-
-    private static void ScanLevel(string directory, int depth, List<SeatModManifest> found, ref int budget)
-    {
-        try
-        {
-            foreach (var file in Directory.EnumerateFiles(directory, "*.json", OneLevel))
-            {
-                if (budget-- <= 0) return;
-                try
-                {
-                    if (new FileInfo(file).Length > MaxManifestBytes) continue;
-                    // ReadAllText rather than a byte parse: it strips a UTF-8 byte-order mark, which real
-                    // manifests carry and a byte-level JSON parse rejects.
-                    if (ParseManifest(File.ReadAllText(file), file) is { } manifest) found.Add(manifest);
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                }
-            }
-
-            if (depth >= ManifestSearchDepth) return;
-            foreach (var child in Directory.EnumerateDirectories(directory, "*", OneLevel))
-            {
-                ScanLevel(child, depth + 1, found, ref budget);
-                if (budget <= 0) return;
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-        }
-    }
-
-    /// <summary>Where this host's mods are: its user dir, and every mods root the disk search walks.</summary>
-    /// <remarks>
-    /// Says what it found ONCE per process (<see cref="DescribeRoots"/>), at INFO: a root that cannot be resolved
-    /// silently drops every mod under it from the panel, and the one place that shows is a support log. Once,
-    /// because the facts it resolves from do not change while the game runs; the inventory is re-read only
-    /// after a failed read, and a line per retry would say nothing new.
-    /// </remarks>
-    internal static SeatModInventoryRoots ResolveRoots()
-    {
-        var roots = ResolveRoots(
-            HeadlessUserDirSeeder.ResolveHostUserDir(),
-            CouchCoopModBuildIdentity.AssemblyPath,
-            SafeInstallRoot(),
-            SafeProcessDirectory());
-        if (Interlocked.Exchange(ref _rootsDescribed, 1) == 0)
-        {
-            var line = DescribeRoots(roots);
-            CouchCoopLog.Stderr(line);
-            CouchCoopLog.Info(line);
-        }
-
-        return roots;
-    }
-
-    private static int _rootsDescribed;
-
-    /// <summary>
-    /// One line naming every root the inventory resolved, and — for a kind of root it found none of — why each
-    /// way of finding one came up empty.
-    /// </summary>
-    internal static string DescribeRoots(SeatModInventoryRoots roots)
-    {
-        ArgumentNullException.ThrowIfNull(roots);
-        var userDir = string.IsNullOrWhiteSpace(roots.HostUserDir)
-            ? "unresolved, so the host's mod list cannot be read and nothing is listed"
-            : roots.HostUserDir;
-        var workshop = roots.WorkshopContentDirs.Count > 0
-            ? $"[{string.Join(", ", roots.WorkshopContentDirs)}]"
-            : $"none ({Reasons(roots.WorkshopMisses)}) — Workshop mods cannot be listed";
-        var local = roots.LocalModsDirs.Count > 0
-            ? $"[{string.Join(", ", roots.LocalModsDirs)}]"
-            : $"none ({Reasons(roots.LocalMisses)})";
-        return $"seat mod inventory roots: user dir={userDir}; workshop content={workshop}; local mods={local}";
-
-        static string Reasons(IReadOnlyList<string> misses)
-            => misses.Count == 0 ? "no reason recorded" : string.Join("; ", misses);
-    }
-
-    /// <summary>
-    /// The roots, from the four facts that locate them. Each fact is optional and every root found is used, so a
-    /// fact that is missing or wrong on one machine costs a root only when nothing else names it.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// WORKSHOP: first from CouchCoop's own path when it is the Workshop copy — which names the content dir
-    /// exactly, appid and all, and is the shape every real player has. Then from the Steam library the install
-    /// sits in (<c>&lt;library&gt;/common/&lt;game&gt;</c>), where Workshop content for the game lives at
-    /// <c>&lt;library&gt;/workshop/content/&lt;appid&gt;</c>. That second rung is what finds Workshop mods for a
-    /// host running a LOCAL CouchCoop (a developer deploy, or a player who installed it by hand) — a Workshop
-    /// path is then nowhere in sight.
-    /// </para>
-    /// <para>
-    /// LOCAL: the <c>mods</c> dir CouchCoop's own local copy sits in, and a <c>mods</c> dir beside the install root
-    /// and beside the executable (the same place, except inside a macOS bundle and a symlinked install).
-    /// </para>
-    /// <para>
-    /// Each way that finds nothing records why, in <see cref="SeatModInventoryRoots.WorkshopMisses"/> and
-    /// <see cref="SeatModInventoryRoots.LocalMisses"/>, for <see cref="DescribeRoots"/>. Recording is all it does:
-    /// the roots are the same with or without it.
-    /// </para>
-    /// </remarks>
-    internal static SeatModInventoryRoots ResolveRoots(
-        string? hostUserDir,
-        string? ownAssemblyPath,
-        string? installRoot,
-        string? processDirectory)
-    {
-        var workshop = new List<string>();
-        var local = new List<string>();
-        var workshopMisses = new List<string>();
-        var localMisses = new List<string>();
-
-        var ownWorkshop = WorkshopContentDirOf(ownAssemblyPath);
-        if (string.IsNullOrWhiteSpace(ownAssemblyPath))
-            workshopMisses.Add("CouchCoop's own path is unknown");
-        else if (ownWorkshop is null)
-            workshopMisses.Add($"CouchCoop is not the Workshop copy ({ownAssemblyPath})");
-        else if (!AddExisting(workshop, ownWorkshop))
-            workshopMisses.Add($"{ownWorkshop} does not exist");
-        AddExisting(local, LocalModsDirOf(ownAssemblyPath));
-
-        foreach (var (start, fact) in new[] { (installRoot, "the install root"), (processDirectory, "the executable's directory") })
-        {
-            if (string.IsNullOrWhiteSpace(start))
-            {
-                workshopMisses.Add($"{fact} is unknown");
-                continue;
-            }
-
-            if (SteamLibraryOf(start) is { } library)
-            {
-                var appIds = AppIdCandidates(library.SteamApps, library.InstallDirName, installRoot).ToList();
-                var found = false;
-                foreach (var appId in appIds)
-                {
-                    found |= AddExisting(workshop, Path.Combine(library.SteamApps, "workshop", "content", appId));
-                }
-
-                if (!found)
-                {
-                    var contentRoot = Path.Combine(library.SteamApps, "workshop", "content");
-                    workshopMisses.Add(
-                        $"no Workshop content dir in the Steam library {start} sits in "
-                        + $"({contentRoot}{Path.DirectorySeparatorChar}<{string.Join("|", appIds)}> does not exist)");
-                }
-            }
-            else
-            {
-                workshopMisses.Add(
-                    $"{start} is not inside a Steam library (no steamapps{Path.DirectorySeparatorChar}common"
-                    + $"{Path.DirectorySeparatorChar}<game> within {LibrarySearchDepth} levels above it)");
-            }
-
-            if (!AddExisting(local, Path.Combine(start, "mods")))
-                localMisses.Add($"no mods dir in {start}");
-        }
-
-        return new SeatModInventoryRoots(hostUserDir, workshop, local)
-        {
-            // Distinct: the install root and the executable's directory are usually the same place.
-            WorkshopMisses = workshopMisses.Distinct(StringComparer.Ordinal).ToList(),
-            LocalMisses = localMisses.Distinct(StringComparer.Ordinal).ToList(),
-        };
-    }
-
-    // The Steam library `start` sits in: the nearest ancestor-or-self whose parent is named `common`. That
-    // ancestor is the game's install dir, and the parent's parent is the library's `steamapps`.
-    private static (string SteamApps, string InstallDirName)? SteamLibraryOf(string start)
-    {
-        var directory = Path.TrimEndingDirectorySeparator(start);
-        for (var depth = 0; depth < LibrarySearchDepth && !string.IsNullOrEmpty(directory); depth++)
-        {
-            var parent = Path.GetDirectoryName(directory);
-            if (!string.IsNullOrEmpty(parent) && NameIs(parent, "common")
-                && Path.GetDirectoryName(parent) is { Length: > 0 } steamApps)
-            {
-                return (steamApps, Path.GetFileName(directory));
-            }
-
-            directory = parent;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Which app ids to try under a library's Workshop content dir, best first.
-    /// </summary>
-    /// <remarks>
-    /// The install says it in <c>appmanifest_&lt;appid&gt;.acf</c>, the file Steam keeps for every installed
-    /// app, whose <c>installdir</c> names the game's directory — present on every Steam install. A
-    /// <c>steam_appid.txt</c> in the install is read next, but it is NOT shipped by the game (the <c>sts2</c> CLI
-    /// writes it so a directly launched binary can start Steam), so it cannot be the rung a player depends on.
-    /// Last, the game's public app id (<see cref="Sts2GameBuildIdentity.SteamAppId"/>), which is only ever the
-    /// answer when the library's own records are unreadable. Every candidate must exist on disk to be used.
-    /// </remarks>
-    private static IEnumerable<string> AppIdCandidates(string steamApps, string installDirName, string? installRoot)
-    {
-        var ids = new List<string>();
-        try
-        {
-            foreach (var manifest in Directory.EnumerateFiles(steamApps, "appmanifest_*.acf", OneLevel))
-            {
-                var name = Path.GetFileNameWithoutExtension(manifest);
-                var appId = name["appmanifest_".Length..];
-                if (appId.Length == 0 || !appId.All(char.IsAsciiDigit)) continue;
-                try
-                {
-                    if (string.Equals(
-                            InstallDirOfAppManifest(File.ReadAllText(manifest)),
-                            installDirName,
-                            StringComparison.OrdinalIgnoreCase))
-                    {
-                        ids.Add(appId);
-                    }
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                }
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-        }
-
-        if (!string.IsNullOrWhiteSpace(installRoot))
-        {
-            try
-            {
-                var appIdFile = Path.Combine(installRoot, "steam_appid.txt");
-                if (File.Exists(appIdFile)
-                    && File.ReadAllText(appIdFile).Trim() is { Length: > 0 } text
-                    && text.All(char.IsAsciiDigit))
-                {
-                    ids.Add(text);
-                }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-            }
-        }
-
-        ids.Add(Sts2GameBuildIdentity.SteamAppId.ToString(CultureInfo.InvariantCulture));
-        return ids.Distinct(StringComparer.Ordinal);
-    }
-
-    private static void ScanInto(string modDirectory, List<SeatModManifest> manifests, HashSet<string> scanned)
-    {
-        string key;
-        try
-        {
-            key = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modDirectory));
-        }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return;
-        }
-
-        if (!scanned.Add(key)) return;
-        manifests.AddRange(ScanModDirectory(key));
-    }
-
-    private static IEnumerable<string> ChildDirectories(string directory)
-    {
-        try
-        {
-            return Directory.Exists(directory) ? Directory.EnumerateDirectories(directory, "*", OneLevel).ToList() : [];
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return [];
-        }
-    }
-
-    // Whether `directory` exists — and so is in `into`, added now or already there.
-    private static bool AddExisting(List<string> into, string? directory)
-    {
-        if (string.IsNullOrWhiteSpace(directory)) return false;
-        try
-        {
-            if (!Directory.Exists(directory)) return false;
-            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-            if (!into.Contains(full, StringComparer.Ordinal)) into.Add(full);
-            return true;
-        }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
-        {
-            return false;
-        }
     }
 
     private static SeatLoadedMod? LoadedMatch(SeatModListRow row, IReadOnlyList<SeatLoadedMod> loaded, int copies)
@@ -874,45 +328,5 @@ internal static class SeatModInventory
         return path.Length > trimmed.Length
             && path.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase)
             && path[trimmed.Length] is '/' or '\\';
-    }
-
-    private static bool NameIs(string directory, string name)
-        => string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(directory)), name, StringComparison.OrdinalIgnoreCase);
-
-    private static string? DirectoryOf(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        try
-        {
-            return Path.GetDirectoryName(path);
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-    }
-
-    private static string? SafeInstallRoot()
-    {
-        try
-        {
-            return Sts2GameBuildIdentity.TryResolveInstallRoot();
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            return null;
-        }
-    }
-
-    private static string? SafeProcessDirectory()
-    {
-        try
-        {
-            return DirectoryOf(Environment.ProcessPath);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            return null;
-        }
     }
 }

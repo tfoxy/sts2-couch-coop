@@ -689,7 +689,7 @@ if (args is ["couch-storage", ..])
 
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- seat-mods` runs HOST-CHOSEN seat mod selection ALONE: which
 // mods a host may switch off for its seats (never a gameplay mod, never a library a gameplay mod needs), the
-// cascade and what re-enabling brings back, the inventory read from the host's mod_list and the manifests on disk
+// cascade and what re-enabling brings back, the inventory from the host's mod_list and discovered manifests
 // (failing safe on anything unreadable), the explicit-choice store, and the settings.save rewrite that lands the
 // result in both of a seat's profiles beside the couchcoop copy pin. Pure — strings and temp directories, no
 // game, no engine — so it stands alone like `seat-build` above, and it also runs in the full sequence below. Its
@@ -698,6 +698,7 @@ if (args is ["couch-storage", ..])
 if (args is ["seat-mods", ..])
 {
     SeatModSelectionTests.Run();
+    GameSeatLoadedModsTests.Run();
     SeatModBuildTests.Run();
     Console.WriteLine("seat mods: ok");
     return;
@@ -705,7 +706,7 @@ if (args is ["seat-mods", ..])
 
 if (args is ["seat-mod-source", ..])
 {
-    SeatModSourceParityTests.Run();
+    GameSeatLoadedModsTests.Run();
     return;
 }
 
@@ -1203,7 +1204,7 @@ RunGroup(SeatModBuildTests.Run);
 // parser. Pure strings and temp directories, so it sits up here with the rest. Also reachable alone as
 // `-- seat-mods`.
 RunGroup(SeatModSelectionTests.Run);
-RunGroup(SeatModSourceParityTests.Run);
+RunGroup(GameSeatLoadedModsTests.Run);
 // The host-only mode preference, including safe defaults and persistence notifications.
 RunGroup(CouchPlayModeTests.Run);
 RunGroup(CouchCoopStorageTests.Run);

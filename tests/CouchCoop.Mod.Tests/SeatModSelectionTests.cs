@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Session;
@@ -10,7 +9,7 @@ using CouchCoop.Mod.Session;
 // gameplay-affecting depends, because a seat running a different gameplay mod set than its host is a
 // desynchronised run. Five layers, all pure or temp-directory, no game and no engine:
 //   1. the rule itself (SeatModSelectionPlan): who may be switched off, what goes with it, what comes back;
-//   2. the inventory (SeatModInventory): host mod_list rows × manifests on disk → one descriptor per id,
+//   2. the inventory (SeatModInventory): host mod_list rows × discovered manifests → one descriptor per id,
 //      failing SAFE (anything unreadable is treated as gameplay-affecting, so it is never offered);
 //   3. the store (SeatModSelectionStore): the explicit choices only, empty on anything unreadable;
 //   4. the rewrite (SeatModList + HeadlessSeatModSelection): the rows land disabled in every profile a seat
@@ -40,17 +39,13 @@ internal static class SeatModSelectionTests
         DisableableIsStablyOrderedByName();
 
         // 2. The inventory.
-        ManifestParsingAcceptsRealShapesIncludingABom();
-        ManifestParsingFailsSafe();
         UnreadableManifestMakesARowGameplayAffecting();
         DualSourceCollapsesToOneDescriptorAndKeepsBothRows();
         ManifestFromTheOtherSourceIsNeverBorrowed();
         CouchCoopAndDisabledRowsAreNotInventoried();
         LoadedModSeamPrefersTheCopyTheGameLoaded();
         SourceSpellingsAreReconciledInOnePlace();
-        InventoryReadsARealShapedDiskLayoutFromALocalDeploy();
-        WorkshopRootIsFoundFromAWorkshopCopyAlone();
-        UnresolvedWorkshopRootIsNamedWithWhy();
+        InventoryReadsDiscoveredModsOutsideASteamLibrary();
         HostModListIsTheMostRecentlyWrittenProfile();
 
         // 3. The store.
@@ -279,70 +274,6 @@ internal static class SeatModSelectionTests
     // 2. The inventory.
     // ---------------------------------------------------------------------------------------------
 
-    private const string MintyManifest = """
-        {
-          "id": "MintySpire2",
-          "name": "Minty Spire 2",
-          "version": "v1.2.0",
-          "has_pck": true,
-          "has_dll": true,
-          "dependencies": [
-            {
-              "id": "BaseLib",
-              "min_version": "3.4.5"
-            }
-          ],
-          "affects_gameplay": false
-        }
-        """;
-
-    private static void ManifestParsingAcceptsRealShapesIncludingABom()
-    {
-        const string workshopPath = "/lib/steamapps/workshop/content/2868840/3737336234/MintySpire2/MintySpire2.json";
-
-        // Real manifests ship with a UTF-8 byte-order mark. Under the fail-safe, one read as unreadable would
-        // lock the very mod a host needs to switch off.
-        var withBom = SeatModInventory.ParseManifest("\uFEFF" + MintyManifest, workshopPath);
-        Assert(withBom is not null && withBom.Id == "MintySpire2", "a manifest with a BOM is read");
-        Assert(withBom!.AffectsGameplay == false, "affects_gameplay: false is honoured");
-        Assert(withBom.DependencyIds.SequenceEqual(["BaseLib"]), "object-shaped dependency entries yield their ids");
-        Assert(withBom.Name == "Minty Spire 2", "the display name is read");
-        Assert(withBom.Source == Workshop, "the manifest's source comes from its path shape");
-
-        var bareStrings = SeatModInventory.ParseManifest(
-            """{"id": "X", "affects_gameplay": false, "dependencies": ["BaseLib", {"id": "Other"}],}""",
-            "/games/sts2/mods/x/x.json");
-        Assert(bareStrings is not null && bareStrings.DependencyIds.SequenceEqual(["BaseLib", "Other"]),
-            "bare-string dependency entries are accepted beside objects, and a trailing comma is tolerated");
-        Assert(bareStrings!.Source == Local, "a local mods/ path is the local source");
-        Assert(bareStrings.Name is null, "a manifest with no name falls back later, not here");
-
-        var noDependencies = SeatModInventory.ParseManifest("""{"id": "godotexplorer", "affects_gameplay": false}""", "/g/mods/ge/mod_manifest.json");
-        Assert(noDependencies is not null && noDependencies.DependencyIds.Count == 0 && !noDependencies.AffectsGameplay,
-            "a manifest that declares no dependencies has none");
-    }
-
-    private static void ManifestParsingFailsSafe()
-    {
-        const string path = "/g/mods/m/m.json";
-        Assert(SeatModInventory.ParseManifest("""{"id": "M"}""", path)!.AffectsGameplay,
-            "a manifest that does not declare affects_gameplay is treated as affecting it");
-        Assert(SeatModInventory.ParseManifest("""{"id": "M", "affects_gameplay": "false"}""", path)!.AffectsGameplay,
-            "only a JSON false counts — the string \"false\" is not a declaration");
-        Assert(SeatModInventory.ParseManifest("""{"id": "M", "affects_gameplay": false, "dependencies": "BaseLib"}""", path)!.AffectsGameplay,
-            "a dependency list that is present but unreadable voids the manifest's own claim of harmlessness");
-        Assert(SeatModInventory.ParseManifest("""{"id": "M", "affects_gameplay": false, "dependencies": [42]}""", path)!.AffectsGameplay,
-            "so does a dependency entry of an unknown shape");
-
-        Assert(SeatModInventory.ParseManifest("""{"name": "no id"}""", path) is null, "a JSON object with no id is not a manifest");
-        Assert(SeatModInventory.ParseManifest("""{"id": 7}""", path) is null, "a non-string id is not a manifest");
-        Assert(SeatModInventory.ParseManifest("""["id"]""", path) is null, "an array is not a manifest");
-        Assert(SeatModInventory.ParseManifest("{ not json", path) is null, "invalid JSON is not a manifest (and does not throw)");
-    }
-
-    private static SeatModManifest Manifest(string json, string path)
-        => SeatModInventory.ParseManifest(json, path) ?? throw new Exception($"fixture did not parse: {path}");
-
     private static void UnreadableManifestMakesARowGameplayAffecting()
     {
         var rows = new[]
@@ -350,10 +281,8 @@ internal static class SeatModSelectionTests
             new SeatModListRow("MintySpire2", Workshop, true),
             new SeatModListRow("Mystery", Workshop, true),
         };
-        var manifests = new[]
-        {
-            Manifest(MintyManifest, "/lib/workshop/content/2868840/1/MintySpire2/MintySpire2.json"),
-        };
+        var manifests = GameSeatLoadedMods.Map(
+            [new("MintySpire2", "Minty Spire 2", "SteamWorkshop", "/workshop/1/MintySpire2", "Loaded", false, ["BaseLib"])]).Discovered;
         var snapshot = SeatModInventory.Build(rows, manifests, []);
         var mystery = snapshot.Mods.Single(m => m.Id == "Mystery");
         Assert(mystery.AffectsGameplay, "a row whose manifest cannot be found is recorded as gameplay-affecting");
@@ -372,25 +301,16 @@ internal static class SeatModSelectionTests
             new SeatModListRow("BaseLib", Local, true),
             new SeatModListRow("BaseLib", Workshop, true),
         };
-        var manifests = new[]
-        {
-            Manifest("""{"id": "BaseLib", "name": "BaseLib", "affects_gameplay": false, "dependencies": []}""",
-                "/games/sts2/mods/BaseLib/BaseLib.json"),
-            Manifest("""{"id": "BaseLib", "affects_gameplay": true, "dependencies": [{"id": "Extra"}]}""",
-                "/lib/workshop/content/2868840/3737335127/BaseLib/BaseLib.json"),
-        };
-        var snapshot = SeatModInventory.Build(rows, manifests, []);
+        var local = new GameSeatModInput("BaseLib", "BaseLib", "ModsDirectory", "/games/sts2/mods/BaseLib", "Loaded", false);
+        var workshop = new GameSeatModInput("BaseLib", null, "SteamWorkshop", "/workshop/1/BaseLib", "DisabledDuplicate", true, ["Extra"]);
+        var snapshot = SeatModInventory.Build(rows, GameSeatLoadedMods.Map([local, workshop]).Discovered, []);
         Assert(snapshot.Mods.Count == 1, "the same id from two sources is ONE descriptor");
         Assert(snapshot.Mods[0].AffectsGameplay, "its gameplay flag is the OR of both copies");
         Assert(snapshot.Mods[0].DependencyIds.SequenceEqual(["Extra"]), "its dependencies are the union");
         Assert(snapshot.RowsFor(["baselib"]).SequenceEqual([new SeatModRowKey("BaseLib", Local), new SeatModRowKey("BaseLib", Workshop)]),
             "and it stays TWO rows, so switching it off reaches whichever copy a seat would load");
 
-        var harmless = SeatModInventory.Build(rows,
-        [
-            Manifest("""{"id": "BaseLib", "affects_gameplay": false}""", "/games/sts2/mods/BaseLib/BaseLib.json"),
-            Manifest("""{"id": "BaseLib", "affects_gameplay": false}""", "/lib/workshop/content/2868840/9/BaseLib.json"),
-        ], []);
+        var harmless = SeatModInventory.Build(rows, GameSeatLoadedMods.Map([local, workshop with { AffectsGameplay = false }]).Discovered, []);
         Assert(!harmless.Mods.Single().AffectsGameplay, "two harmless copies stay harmless");
     }
 
@@ -398,13 +318,13 @@ internal static class SeatModSelectionTests
     {
         // Only the Workshop copy's manifest was found. The local copy may be another version entirely.
         var rows = new[] { new SeatModListRow("Tool", Local, true), new SeatModListRow("Tool", Workshop, true) };
-        var snapshot = SeatModInventory.Build(rows,
-            [Manifest("""{"id": "Tool", "affects_gameplay": false}""", "/lib/workshop/content/2868840/5/Tool.json")], []);
+        var tool = new GameSeatModInput("Tool", null, "SteamWorkshop", "/workshop/5", "Loaded", false);
+        var snapshot = SeatModInventory.Build(rows, GameSeatLoadedMods.Map([tool]).Discovered, []);
         Assert(snapshot.Mods.Single().AffectsGameplay,
             "a copy whose own manifest is missing makes the id gameplay-affecting, even beside a harmless twin");
 
         var unclassified = SeatModInventory.Build([new SeatModListRow("Tool", Local, true)],
-            [Manifest("""{"id": "Tool", "affects_gameplay": false}""", "/somewhere/else/Tool.json")], []);
+            GameSeatLoadedMods.Map([tool with { Source = "None", Directory = "/somewhere/else" }]).Discovered, []);
         Assert(!unclassified.Mods.Single().AffectsGameplay,
             "a manifest whose location has neither shape can still describe a row nothing else describes");
     }
@@ -418,13 +338,12 @@ internal static class SeatModSelectionTests
             new SeatModListRow("OldMod", Workshop, false),
             new SeatModListRow("intentgraph2", Workshop, true),
         };
-        var manifests = new[]
-        {
-            Manifest("""{"id": "couchcoop", "affects_gameplay": false}""", "/g/mods/couchcoop/couchcoop.json"),
-            Manifest("""{"id": "OldMod", "affects_gameplay": false}""", "/lib/workshop/content/2868840/7/OldMod.json"),
-            Manifest("""{"id": "intentgraph2", "name": "Intent Graph", "affects_gameplay": false}""",
-                "/lib/workshop/content/2868840/3747528152/intentgraph2.json"),
-        };
+        var manifests = GameSeatLoadedMods.Map(
+        [
+            new("couchcoop", null, "ModsDirectory", "/g/mods/couchcoop", "Loaded", false),
+            new("OldMod", null, "SteamWorkshop", "/workshop/7", "Disabled", false),
+            new("intentgraph2", "Intent Graph", "SteamWorkshop", "/workshop/8", "Loaded", false),
+        ]).Discovered;
         var snapshot = SeatModInventory.Build(rows, manifests, []);
         Assert(snapshot.Mods.Select(m => m.Id).SequenceEqual(["intentgraph2"]),
             "couchcoop is never offered (in any case), and a row the host itself has disabled is not the host's to take away");
@@ -434,19 +353,18 @@ internal static class SeatModSelectionTests
 
     private static void LoadedModSeamPrefersTheCopyTheGameLoaded()
     {
-        // Two Workshop items claim the same id (seen for real with two CouchCoop items). One says harmless, one
-        // does not. With no live account the OR wins; with one, the loaded copy's manifest is the one read.
+        // Two Workshop items claim the same id. With no live account the OR wins; with one, the loaded copy's
+        // manifest is the one read.
         var rows = new[] { new SeatModListRow("Dup", Workshop, true) };
-        var manifests = new[]
-        {
-            Manifest("""{"id": "Dup", "affects_gameplay": false}""", "/lib/workshop/content/2868840/111/Dup.json"),
-            Manifest("""{"id": "Dup", "affects_gameplay": true}""", "/lib/workshop/content/2868840/222/Dup.json"),
-        };
-        Assert(SeatModInventory.Build(rows, manifests, []).Mods.Single().AffectsGameplay,
+        var game = GameSeatLoadedMods.Map(
+        [
+            new("Dup", "Duplicate", "SteamWorkshop", "/workshop/111", "Loaded", false),
+            new("Dup", null, "SteamWorkshop", "/workshop/222", "DisabledDuplicate", true),
+        ]);
+        Assert(SeatModInventory.Read(rows, game.Discovered, NoSeatLoadedMods.Instance)!.Mods.Single().AffectsGameplay,
             "with no loaded-mod source (the default) an ambiguous id resolves to gameplay-affecting");
 
-        var loaded = new[] { new SeatLoadedMod("dup", "SteamWorkshop", "Duplicate", "/lib/workshop/content/2868840/111") };
-        var sharp = SeatModInventory.Build(rows, manifests, loaded).Mods.Single();
+        var sharp = SeatModInventory.Read(rows, game.Discovered, game)!.Mods.Single();
         Assert(!sharp.AffectsGameplay, "the copy the game says it loaded decides");
         Assert(sharp.Name == "Duplicate", "and names it");
     }
@@ -461,202 +379,71 @@ internal static class SeatModSelectionTests
         Assert(SeatModInventory.NormalizeSource(null, "/nowhere/x") is null, "neither says: unknown");
     }
 
-    // A fake Steam library and a separate fake user dir, mirroring the maintainer's box: a LOCAL-deploy
-    // CouchCoop with Workshop third-party mods. The app id in the library's appmanifest is deliberately not the
-    // real one, so finding the Workshop items proves the id came from the install and not from a constant.
-    private sealed class DiskFixture : IDisposable
+    private static void InventoryReadsDiscoveredModsOutsideASteamLibrary()
     {
-        public const string AppId = "1234567";
-        private readonly TempDir _root = new();
-
-        public DiskFixture()
-        {
-            SteamApps = Path.Combine(_root.Path, "E-drive", "SteamLibrary", "steamapps");
-            Install = Path.Combine(SteamApps, "common", "Slay the Spire 2");
-            Content = Path.Combine(SteamApps, "workshop", "content", AppId);
-            HostUserDir = Path.Combine(_root.Path, "C-drive", "Users", "p", "AppData", "Roaming", "SlayTheSpire2");
-
-            Directory.CreateDirectory(Install);
-            File.WriteAllText(Path.Combine(SteamApps, $"appmanifest_{AppId}.acf"),
-                "\"AppState\"\n{\n\t\"appid\"\t\t\"" + AppId + "\"\n\t\"installdir\"\t\t\"Slay the Spire 2\"\n}\n");
-            File.WriteAllText(Path.Combine(SteamApps, "appmanifest_99.acf"), "\"AppState\"\n{\n\t\"installdir\"\t\t\"Other Game\"\n}\n");
-            // Another app's Workshop content in the same library must never be read.
-            Write(Path.Combine(SteamApps, "workshop", "content", "99", "1", "Trap.json"), """{"id": "MintySpire2", "affects_gameplay": true}""");
-
-            // BaseLib: one directory below the item root.
-            Write(Path.Combine(Content, "3737335127", "BaseLib", "BaseLib.json"),
-                """{"id": "BaseLib", "name": "BaseLib", "dependencies": [], "affects_gameplay": false}""");
-            // Minty: with a real UTF-8 BOM on disk.
-            var mintyPath = Path.Combine(Content, "3737336234", "MintySpire2", "MintySpire2.json");
-            Directory.CreateDirectory(Path.GetDirectoryName(mintyPath)!);
-            File.WriteAllBytes(mintyPath, [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(MintyManifest)]);
-            // Intent Graph: AT the item root, beside other files.
-            Write(Path.Combine(Content, "3747528152", "intentgraph2.json"),
-                """{"id": "intentgraph2", "name": "Intent Graph", "dependencies": [], "affects_gameplay": false}""");
-            File.WriteAllText(Path.Combine(Content, "3747528152", "IntentGraph.dll"), "not a manifest");
-            // A gameplay mod that needs BaseLib.
-            Write(Path.Combine(Content, "3747508091", "Downfall.json"),
-                """{"id": "Downfall", "name": "Downfall", "dependencies": [{"id": "BaseLib", "min_version": "3.4.7"}], "affects_gameplay": true}""");
-            // A manifest three levels down: past the bounded search, so its row stays unknown (fail-safe).
-            Write(Path.Combine(Content, "3800000000", "a", "b", "Deep.json"), """{"id": "Deep", "affects_gameplay": false}""");
-            // A local mod in the install.
-            Write(Path.Combine(Install, "mods", "godotexplorer", "mod_manifest.json"),
-                """{"id": "godotexplorer", "name": "Godot Explorer", "affects_gameplay": false}""");
-            Write(Path.Combine(Install, "mods", "couchcoop", "couchcoop.json"), """{"id": "couchcoop", "affects_gameplay": false}""");
-        }
-
-        public string SteamApps { get; }
-        public string Install { get; }
-        public string Content { get; }
-        public string HostUserDir { get; }
-
-        public string Profile(string root, string name, string modListJson, DateTime writtenUtc)
-        {
-            var path = Path.Combine(HostUserDir, root, name, "settings.save");
-            Write(path, $$$"""{"language": "eng", "mod_settings": {"mod_list": {{{modListJson}}}, "mods_enabled": true}}""");
-            File.SetLastWriteTimeUtc(path, writtenUtc);
-            return path;
-        }
-
-        public static void Write(string path, string text)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, text);
-        }
-
-        public void Dispose() => _root.Dispose();
-    }
-
-    private const string HostModList = """
+        SeatModListRow[] rows =
         [
-          {"id": "godotexplorer", "is_enabled": true, "source": "mods_directory"},
-          {"id": "couchcoop", "is_enabled": true, "source": "mods_directory"},
-          {"id": "couchcoop", "is_enabled": true, "source": "steam_workshop"},
-          {"id": "BaseLib", "is_enabled": true, "source": "steam_workshop"},
-          {"id": "MintySpire2", "is_enabled": true, "source": "steam_workshop"},
-          {"id": "intentgraph2", "is_enabled": true, "source": "steam_workshop"},
-          {"id": "Downfall", "is_enabled": true, "source": "steam_workshop"},
-          {"id": "Deep", "is_enabled": true, "source": "steam_workshop"},
-          {"id": "OldMod", "is_enabled": false, "source": "steam_workshop"}
-        ]
-        """;
+            new("godotexplorer", Local, true),
+            new("couchcoop", Local, true),
+            new("couchcoop", Workshop, true),
+            new("BaseLib", Workshop, true),
+            new("MintySpire2", Workshop, true),
+            new("intentgraph2", Workshop, true),
+            new("Downfall", Workshop, true),
+            new("Deep", Workshop, true),
+            new("Missing", Workshop, true),
+            new("OldMod", Workshop, false),
+        ];
+        var game = GameSeatLoadedMods.Map(
+        [
+            new("BaseLib", "BaseLib", "SteamWorkshop", "/workshop/1/BaseLib", "Loaded", false),
+            new("MintySpire2", "Minty Spire 2", "SteamWorkshop", "/workshop/2/MintySpire2", "Loaded", false, ["BaseLib"]),
+            new("intentgraph2", "Intent Graph", "SteamWorkshop", "/workshop/3", "Loaded", false),
+            new("Downfall", "Downfall", "SteamWorkshop", "/workshop/4", "Loaded", true, ["BaseLib"]),
+            new("Deep", null, "SteamWorkshop", "/workshop/3800000000/a/b", "Loaded", false),
+            new("godotexplorer", "Godot Explorer", "ModsDirectory", "/farm/game/mods/godotexplorer", "Loaded", false),
+            new("couchcoop", null, "ModsDirectory", "/farm/game/mods/couchcoop", "Loaded", false),
+        ]);
 
-    private static void InventoryReadsARealShapedDiskLayoutFromALocalDeploy()
-    {
-        using var disk = new DiskFixture();
-        disk.Profile("steam", "76561198000000000", HostModList, new DateTime(2026, 9, 22, 12, 0, 0, DateTimeKind.Utc));
-
-        var roots = SeatModInventory.ResolveRoots(
-            disk.HostUserDir,
-            ownAssemblyPath: Path.Combine(disk.Install, "mods", "couchcoop", "CouchCoop.Mod.dll"),
-            installRoot: disk.Install,
-            processDirectory: disk.Install);
-        Assert(roots.WorkshopContentDirs.SequenceEqual([disk.Content]),
-            "a LOCAL CouchCoop still finds the Workshop content dir, through the library the install sits in — and "
-            + "only this game's, by the app id the library's own appmanifest gives");
-        Assert(roots.LocalModsDirs.SequenceEqual([Path.Combine(disk.Install, "mods")]), "the install's mods dir, once");
-
-        var snapshot = SeatModInventory.Read(roots, NoSeatLoadedMods.Instance);
+        var snapshot = SeatModInventory.Read(rows, game.Discovered, NoSeatLoadedMods.Instance);
         Assert(snapshot is not null, "the inventory reads");
         var mods = snapshot!.Mods.ToDictionary(m => m.Id);
-        Assert(mods.Keys.SequenceEqual(["godotexplorer", "BaseLib", "MintySpire2", "intentgraph2", "Downfall", "Deep"]),
+        Assert(mods.Keys.SequenceEqual(["godotexplorer", "BaseLib", "MintySpire2", "intentgraph2", "Downfall", "Deep", "Missing"]),
             $"one descriptor per enabled non-CouchCoop row, in mod_list order (got {string.Join(",", mods.Keys)})");
         Assert(!mods["MintySpire2"].AffectsGameplay && mods["MintySpire2"].DependencyIds.SequenceEqual(["BaseLib"]),
-            "the BOM'd Minty manifest was read — not failed safe into a lock");
+            "the discovered Minty manifest supplies its gameplay flag and dependency");
         Assert(mods["MintySpire2"].Name == "Minty Spire 2", "with its display name");
-        Assert(!mods["BaseLib"].AffectsGameplay, "a manifest one level below the item root is found");
-        Assert(!mods["intentgraph2"].AffectsGameplay, "a manifest at the item root is found");
+        Assert(!mods["BaseLib"].AffectsGameplay, "the nested Workshop mod is found");
+        Assert(!mods["intentgraph2"].AffectsGameplay, "the Workshop mod at the item root is found");
         Assert(!mods["godotexplorer"].AffectsGameplay && mods["godotexplorer"].Source == Local, "a local mod is found");
         Assert(mods["Downfall"].AffectsGameplay, "a gameplay mod reads as one");
-        Assert(mods["Deep"].AffectsGameplay, "a manifest past the bounded search leaves its row unknown, hence gameplay");
+        Assert(!mods["Deep"].AffectsGameplay, "the manifest two folders below the Workshop item supplies its gameplay flag");
+        Assert(mods["Missing"].AffectsGameplay, "a row with no discovered manifest is treated as gameplay-affecting");
 
         Assert(SeatModSelectionPlan.Disableable(snapshot.Mods).Select(m => m.Id)
-                .SequenceEqual(["godotexplorer", "intentgraph2", "MintySpire2"]),
-            "offered: the harmless leaves, by name");
+                .SequenceEqual(["Deep", "godotexplorer", "intentgraph2", "MintySpire2"]),
+            "offered: the harmless leaves, including the deeply nested Workshop mod, by name");
         Assert(!SeatModSelectionPlan.CanDisable(snapshot.Mods, "BaseLib", out var blockedBy) && blockedBy?.Id == "Downfall",
             "BaseLib is locked, and the lock names Downfall");
-
-        Assert(SeatModInventory.DescribeRoots(roots) ==
-                $"seat mod inventory roots: user dir={disk.HostUserDir}; workshop content=[{disk.Content}]; "
-                + $"local mods=[{Path.Combine(disk.Install, "mods")}]",
-            $"the roots line names what was resolved, and no reasons when nothing is missing (got '{SeatModInventory.DescribeRoots(roots)}')");
-    }
-
-    // A LOCAL CouchCoop finds Workshop mods only through the Steam library its install sits in. When that cannot be
-    // resolved, every Workshop mod drops out of the panel — so the roots line must say which way failed and why.
-    private static void UnresolvedWorkshopRootIsNamedWithWhy()
-    {
-        using var root = new TempDir();
-        // The shape of a QA farm: a game copy outside any Steam library, with a local CouchCoop in it.
-        var farm = Path.Combine(root.Path, "farm", "game");
-        var ownAssembly = Path.Combine(farm, "mods", "couchcoop", "CouchCoop.Mod.dll");
-        DiskFixture.Write(ownAssembly, "not a dll");
-        var userDir = Path.Combine(root.Path, "user", "SlayTheSpire2");
-
-        var roots = SeatModInventory.ResolveRoots(userDir, ownAssembly, installRoot: farm, processDirectory: farm);
-        Assert(roots.WorkshopContentDirs.Count == 0, "no Workshop content dir can be found");
-        Assert(roots.LocalModsDirs.SequenceEqual([Path.Combine(farm, "mods")]), "the local mods dir still is");
-        Assert(roots.WorkshopMisses.SequenceEqual(
-            [
-                $"CouchCoop is not the Workshop copy ({ownAssembly})",
-                $"{farm} is not inside a Steam library (no steamapps{Path.DirectorySeparatorChar}common"
-                    + $"{Path.DirectorySeparatorChar}<game> within 8 levels above it)",
-            ]),
-            $"each way that found nothing says why, once even when the install root and the executable's directory "
-            + $"are the same place (got {string.Join(" | ", roots.WorkshopMisses)})");
-
-        var line = SeatModInventory.DescribeRoots(roots);
-        Assert(line == $"seat mod inventory roots: user dir={userDir}; workshop content=none ({roots.WorkshopMisses[0]}; "
-                + $"{roots.WorkshopMisses[1]}) — Workshop mods cannot be listed; local mods=[{Path.Combine(farm, "mods")}]",
-            $"the line names what resolved, what did not, and why (got '{line}')");
-
-        // A library that IS found but holds no Workshop content for this game says that instead.
-        using var disk = new DiskFixture();
-        Directory.Delete(disk.Content, recursive: true);
-        var noContent = SeatModInventory.ResolveRoots(
-            disk.HostUserDir,
-            Path.Combine(disk.Install, "mods", "couchcoop", "CouchCoop.Mod.dll"),
-            installRoot: disk.Install,
-            processDirectory: null);
-        Assert(noContent.WorkshopContentDirs.Count == 0, "no content dir for this game's app ids");
-        Assert(noContent.WorkshopMisses.Any(miss =>
-                miss.StartsWith($"no Workshop content dir in the Steam library {disk.Install} sits in (", StringComparison.Ordinal)
-                && miss.Contains(DiskFixture.AppId, StringComparison.Ordinal)),
-            $"the library rung names the library and the app ids it tried (got {string.Join(" | ", noContent.WorkshopMisses)})");
-        Assert(noContent.WorkshopMisses.Contains("the executable's directory is unknown"), "and an unknown fact says so");
-
-        Assert(SeatModInventory.DescribeRoots(new SeatModInventoryRoots(null, [], [])).StartsWith(
-                "seat mod inventory roots: user dir=unresolved, so the host's mod list cannot be read", StringComparison.Ordinal),
-            "an unresolved user dir is named as the reason nothing is listed");
-    }
-
-    private static void WorkshopRootIsFoundFromAWorkshopCopyAlone()
-    {
-        // A real player: CouchCoop itself is a Workshop item, and nothing else is known.
-        using var disk = new DiskFixture();
-        var ownAssembly = Path.Combine(disk.Content, "3802305221", "lanes", "0.107", "CouchCoop.Mod.dll");
-        var roots = SeatModInventory.ResolveRoots(disk.HostUserDir, ownAssembly, installRoot: null, processDirectory: null);
-        Assert(roots.WorkshopContentDirs.SequenceEqual([disk.Content]),
-            "the Workshop copy's own path names its content dir, app id included");
-        Assert(roots.LocalModsDirs.Count == 0, "and implies no local mods dir");
-        Assert(SeatModInventory.WorkshopContentDirOf("/somewhere/CouchCoop.Mod.dll") is null, "no shape, no dir");
-        Assert(SeatModInventory.InstallDirOfAppManifest("\"installdir\"\t\t\"Slay the Spire 2\"") == "Slay the Spire 2",
-            "an appmanifest's installdir is read");
     }
 
     private static void HostModListIsTheMostRecentlyWrittenProfile()
     {
-        using var disk = new DiskFixture();
+        using var root = new TempDir();
         var older = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         var newer = new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc);
-        disk.Profile("steam", "76561198000000001", """[{"id": "SecondAccountMod", "is_enabled": true, "source": "steam_workshop"}]""", older);
-        disk.Profile("steam", "76561198000000002", """[{"id": "intentgraph2", "is_enabled": true, "source": "steam_workshop"}]""", newer);
+        var secondAccount = Path.Combine(root.Path, "steam", "76561198000000001", "settings.save");
+        var runningAccount = Path.Combine(root.Path, "steam", "76561198000000002", "settings.save");
+        WriteFile(secondAccount, Settings("""[{"id": "SecondAccountMod", "is_enabled": true, "source": "steam_workshop"}]"""));
+        WriteFile(runningAccount, Settings("""[{"id": "intentgraph2", "is_enabled": true, "source": "steam_workshop"}]"""));
+        File.SetLastWriteTimeUtc(secondAccount, older);
+        File.SetLastWriteTimeUtc(runningAccount, newer);
         // The newest file of all, but with no usable list: it is skipped, not preferred.
-        var offline = Path.Combine(disk.HostUserDir, "default", "1", "settings.save");
-        DiskFixture.Write(offline, """{"mod_settings": null}""");
+        var offline = Path.Combine(root.Path, "default", "1", "settings.save");
+        WriteFile(offline, """{"mod_settings": null}""");
         File.SetLastWriteTimeUtc(offline, newer.AddDays(1));
 
-        var rows = SeatModInventory.ReadHostRows(disk.HostUserDir);
+        var rows = SeatModInventory.ReadHostRows(root.Path);
         Assert(rows is not null && rows.Select(r => r.Id).SequenceEqual(["intentgraph2"]),
             "the running profile's list is the most recently written one that has a list");
 
@@ -668,8 +455,14 @@ internal static class SeatModSelectionTests
             "a tie goes to the earlier candidate (steam profiles are offered first)");
 
         using var empty = new TempDir();
-        Assert(SeatModInventory.Read(new SeatModInventoryRoots(empty.Path, [], []), NoSeatLoadedMods.Instance) is null,
+        Assert(SeatModInventory.Read(SeatModInventory.ReadHostRows(empty.Path), [], NoSeatLoadedMods.Instance) is null,
             "a user dir with no mod list is 'could not read', not an empty inventory");
+    }
+
+    private static void WriteFile(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1059,8 +852,8 @@ internal static class SeatModSelectionTests
         var offline = Path.Combine(root.Path, "default", "1", "settings.save");
         foreach (var (keep, disable) in new[] { (Workshop, Local), (Local, Workshop) })
         {
-            DiskFixture.Write(steam, RewrittenHostSettings);
-            DiskFixture.Write(offline, RewrittenHostSettings);
+            WriteFile(steam, RewrittenHostSettings);
+            WriteFile(offline, RewrittenHostSettings);
             SeatModPinOutcome? outcome = null;
             var (errorChannel, _) = CaptureSeatLog(() => outcome = HeadlessSeatModSelection.ApplyToSeat(
                 root.Path, disable, [new SeatModRowKey("couchcoop", keep)], 7));
@@ -1092,8 +885,8 @@ internal static class SeatModSelectionTests
               {"id": "couchcoop", "is_enabled": false, "source": 2}
             ]
             """);
-        DiskFixture.Write(steam, refused);
-        DiskFixture.Write(offline, refused);
+        WriteFile(steam, refused);
+        WriteFile(offline, refused);
         foreach (IReadOnlyCollection<SeatModRowKey>? chosen in new IReadOnlyCollection<SeatModRowKey>?[] { null, [] })
         {
             SeatModPinOutcome? outcome = null;
@@ -1122,7 +915,7 @@ internal static class SeatModSelectionTests
                 Row("couchcoop", keep, true),
                 Row("couchcoop", disable, false),
                 Row("couchcoop", "other", false)));
-            DiskFixture.Write(file, settings);
+            WriteFile(file, settings);
             SeatModPinOutcome? outcome = null;
             var (errorChannel, _) = CaptureSeatLog(() => outcome = HeadlessSeatModSelection.ApplyToSeat(
                 root.Path, disable, [], 9));
@@ -1137,7 +930,7 @@ internal static class SeatModSelectionTests
     {
         using var root = new TempDir();
         var file = Path.Combine(root.Path, "steam", "1", "settings.save");
-        DiskFixture.Write(file, RewrittenHostSettings);
+        WriteFile(file, RewrittenHostSettings);
         foreach (var source in new string?[] { null, "unknown", "STEAM_WORKSHOP", "" })
         {
             Assert(HeadlessSeatModSelection.Pin(RewrittenHostSettings, source) is null,
@@ -1165,8 +958,8 @@ internal static class SeatModSelectionTests
             ]
             """);
         var steamProfile = Path.Combine(hostUserDir, "steam", "76561198000000000", "settings.save");
-        DiskFixture.Write(steamProfile, hostSettings);
-        DiskFixture.Write(Path.Combine(hostUserDir, "default", "1", "settings.save"), hostSettings);
+        WriteFile(steamProfile, hostSettings);
+        WriteFile(Path.Combine(hostUserDir, "default", "1", "settings.save"), hostSettings);
 
         HeadlessUserDirPrepareResult? result = null;
         var (errorChannel, stderr) = CaptureSeatLog(() => result = HeadlessUserDirSeeder.Prepare(
@@ -1222,13 +1015,13 @@ internal static class SeatModSelectionTests
         using var root = new TempDir();
         var slotUserDir = Path.Combine(root.Path, "slot-2", "SlayTheSpire2");
         var steam = Path.Combine(slotUserDir, "steam", "76561198000000000", "settings.save");
-        DiskFixture.Write(steam, Settings(Rows(
+        WriteFile(steam, Settings(Rows(
             Row("couchcoop", Local, true),
             Row("couchcoop", Workshop, true),
             Row("MintySpire2", Workshop, true))));
         var offline = Path.Combine(slotUserDir, "default", "1", "settings.save");
         const string Unmodded = """{"language": "eng", "fps_limit": 60}""";
-        DiskFixture.Write(offline, Unmodded);
+        WriteFile(offline, Unmodded);
         SeatModRowKey[] chosen = [new("MintySpire2", Workshop)];
 
         SeatModPinOutcome? outcome = null;
@@ -1252,7 +1045,7 @@ internal static class SeatModSelectionTests
 
         // An EMPTY list is the other deliberate refusal (the profile's first modded launch): also nothing to pin.
         var empty = Settings("[]");
-        DiskFixture.Write(offline, empty);
+        WriteFile(offline, empty);
         (errorChannel, stderr) = CaptureSeatLog(
             () => outcome = HeadlessSeatModSelection.ApplyToSeat(slotUserDir, Workshop, chosen, 3));
         Assert(outcome is { Profiles: 2, Applied: 1, NothingToPin: 1, FellShort: false } && errorChannel.Count == 0,
@@ -1275,14 +1068,14 @@ internal static class SeatModSelectionTests
     {
         using var root = new TempDir();
         var slotUserDir = Path.Combine(root.Path, "slot-4", "SlayTheSpire2");
-        DiskFixture.Write(Path.Combine(slotUserDir, "steam", "76561198000000001", "settings.save"), Settings(Rows(
+        WriteFile(Path.Combine(slotUserDir, "steam", "76561198000000001", "settings.save"), Settings(Rows(
             Row("couchcoop", Local, true),
             Row("MintySpire2", Workshop, true))));
         // A list the rewrite declines to add a row to: it does not write `source` as a string.
-        DiskFixture.Write(Path.Combine(slotUserDir, "steam", "76561198000000002", "settings.save"),
+        WriteFile(Path.Combine(slotUserDir, "steam", "76561198000000002", "settings.save"),
             Settings("""[{"id": "godotexplorer", "is_enabled": true, "source": 1}]"""));
         var offline = Path.Combine(slotUserDir, "default", "1", "settings.save");
-        DiskFixture.Write(offline, """{"language": "eng"}""");
+        WriteFile(offline, """{"language": "eng"}""");
         SeatModRowKey[] chosen = [new("MintySpire2", Workshop)];
 
         SeatModPinOutcome? outcome = null;
@@ -1302,7 +1095,7 @@ internal static class SeatModSelectionTests
             "the skip line it points at is there");
 
         // A profile that cannot be parsed at all is a miss too: nobody can say it had no list.
-        DiskFixture.Write(offline, "{ not json");
+        WriteFile(offline, "{ not json");
         (errorChannel, _) = CaptureSeatLog(
             () => outcome = HeadlessSeatModSelection.ApplyToSeat(slotUserDir, Workshop, chosen, 6));
         Assert(outcome is { Profiles: 3, Applied: 1, NothingToPin: 0, Missed: 2, FellShort: true },
@@ -1352,7 +1145,7 @@ internal static class SeatModSelectionTests
     {
         using var root = new TempDir();
         var xdg = Path.Combine(root.Path, "xdg");
-        DiskFixture.Write(Path.Combine(xdg, "SlayTheSpire2", "steam", "1", "settings.save"), Settings("""
+        WriteFile(Path.Combine(xdg, "SlayTheSpire2", "steam", "1", "settings.save"), Settings("""
             [{"id": "couchcoop", "is_enabled": true, "source": "steam_workshop"}]
             """));
 

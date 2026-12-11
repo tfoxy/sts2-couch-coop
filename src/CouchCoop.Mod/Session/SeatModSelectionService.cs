@@ -28,13 +28,13 @@ internal interface ISeatModSelectionSource
     void WriteExplicitlyDisabled(IReadOnlyCollection<string> ids);
 }
 
-/// <summary>The host's own seat mod selection: the disk inventory, the explicit-choice store, and the rule.</summary>
+/// <summary>The host's own seat mod selection: the startup inventory, the explicit-choice store, and the rule.</summary>
 /// <remarks>
 /// <para>
 /// THE INVENTORY IS READ ONCE PER PROCESS. The set of mods a game runs is fixed when it starts — subscribing or
 /// unsubscribing takes effect at the next launch — while the QR dialog asks for the inventory every time it
-/// opens and every seat spawn asks again. Only a successful read is kept: one that could not find the host's mod
-/// list at all is retried on the next ask, so a transient failure does not hide the panel for the whole session.
+/// opens and every seat spawn asks again. Only a successful read is kept, so a read made before the startup
+/// snapshot arrives can succeed on the next ask.
 /// </para>
 /// <para>
 /// THE STORE IS READ EVERY TIME, because it is the thing that changes: the host edits it from the panel, and the
@@ -57,7 +57,14 @@ internal sealed class SeatModSelectionService : ISeatModSelectionSource
 
     internal SeatModSelectionService()
     {
-        _readInventory = loaded => SeatModInventory.Read(SeatModInventory.ResolveRoots(), loaded);
+        _readInventory = loaded =>
+        {
+            var startupMods = GameSeatLoadedMods.StartupSnapshot;
+            if (startupMods is null || HeadlessUserDirSeeder.ResolveHostUserDir() is not { Length: > 0 } hostUserDir)
+                return null;
+
+            return SeatModInventory.Read(SeatModInventory.ReadHostRows(hostUserDir), startupMods.Discovered, loaded);
+        };
     }
 
     /// <param name="readInventory">
@@ -74,7 +81,7 @@ internal sealed class SeatModSelectionService : ISeatModSelectionSource
     }
 
     /// <summary>
-    /// Supply the game's own account of which mods it loaded. Optional — the disk read is complete without it.
+    /// Supply the game's own account of which mods it loaded. Optional. The discovered manifests are available independently.
     /// Drops the cached inventory so the next read uses it.
     /// </summary>
     internal void UseLoadedMods(ISeatLoadedModSource source)
