@@ -194,6 +194,7 @@ internal static class RenderStreamCaptureQuitTests
         public int Clients => throw new InvalidOperationException("Quit must not read client counts.");
         public int Arm(IReadOnlyDictionary<string, string> options) => throw new InvalidOperationException("Quit must not arm.");
         public IDisposable Subscribe(RenderStreamCaptureSignals signals) => throw new InvalidOperationException("Quit uses one-shot signals.");
+        public int SetPresentation(int width, int height) => throw new InvalidOperationException("Quit never resizes capture.");
 
         public string State()
         {

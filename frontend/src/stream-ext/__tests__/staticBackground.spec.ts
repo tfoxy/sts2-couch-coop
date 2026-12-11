@@ -33,7 +33,7 @@ function fixture(items: ItemMeta[], parents: Record<number, number> = { 3: 2, 2:
   const host = new ExtensionHost([]);
   const overrides = host.overrides;
   const requestRedraw = vi.fn();
-  const session: ExtensionSession = { sessionId: "s", streamId: "s", itemMeta: null, requestRedraw,
+  const session: ExtensionSession = { sessionId: "s", streamId: "s", presentation: null, itemMeta: null, requestRedraw,
     mouseFilter: vi.fn(), pickOrder: vi.fn() };
   const frame: ExtensionFrame = { seq: 1, now: 0, query, overrides, requestRedraw };
   const extension = createStaticBackgroundExtension();

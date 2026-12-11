@@ -100,7 +100,8 @@ public sealed record BrowserInputRequestEnvelope(
     // Decimal Godot instance id; when present it is authoritative over scene/path.
     string? TargetInstance = null,
     long? PresentationEpoch = null,
-    bool? Ack = null)
+    bool? Ack = null,
+    long? PresentationRevision = null)
 {
     // Stamped at receipt. A peer cannot revive input admitted before host access was revoked.
     [System.Text.Json.Serialization.JsonIgnore]

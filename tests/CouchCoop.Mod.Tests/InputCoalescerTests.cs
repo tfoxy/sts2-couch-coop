@@ -23,6 +23,12 @@ internal static class InputCoalescerTests
             Assert(!epochs.WouldCoalesce(sample with { PresentationEpoch = 2 }), "presentation epochs cannot merge");
             epochs.Enqueue(sample with { PresentationEpoch = 2 });
             Assert(epochs.Count == 2, "displayed epochs stay distinct");
+            var revisions = new InputCoalescer();
+            revisions.Enqueue(sample with { PresentationEpoch = 1, PresentationRevision = 1 });
+            Assert(!revisions.WouldCoalesce(sample with { PresentationEpoch = 1, PresentationRevision = 2 }),
+                "different revisions of the same epoch cannot merge");
+            revisions.Enqueue(sample with { PresentationEpoch = 1, PresentationRevision = 2 });
+            Assert(revisions.Count == 2, "old input cannot be merged into the current revision");
         }
         // Coalesced wheel runs.
         AdjacentSameDirectionWheelTicksMerge();

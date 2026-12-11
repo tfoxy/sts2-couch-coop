@@ -240,6 +240,8 @@ export interface BrowserStaticBackgroundDescriptor {
 export interface BrowserRendererState {
   state: "mirror" | "arming" | "disarming" | "armed" | "failed";
   presentationEpoch?: number;
+  presentationRevision?: number;
+  streamSessionId?: string | null;
   presentationReady?: boolean;
   presentationWidth?: number;
   presentationHeight?: number;
@@ -255,12 +257,15 @@ function normalizeRendererState(raw: unknown): BrowserRendererState | undefined 
   }
   if (value.reason !== undefined && typeof value.reason !== "string") return undefined;
   if (value.restoreComplete !== undefined && typeof value.restoreComplete !== "boolean") return undefined;
-  for (const key of ["presentationEpoch", "presentationWidth", "presentationHeight"] as const) {
+  for (const key of ["presentationEpoch", "presentationRevision", "presentationWidth", "presentationHeight"] as const) {
     if (value[key] !== undefined && (!Number.isSafeInteger(value[key]) || (value[key] as number) < 0)) return undefined;
   }
   if (value.presentationReady !== undefined && typeof value.presentationReady !== "boolean") return undefined;
+  if (value.streamSessionId != null && typeof value.streamSessionId !== "string") return undefined;
   return { state: value.state,
     ...(typeof value.presentationEpoch === "number" ? { presentationEpoch: value.presentationEpoch } : {}),
+    ...(typeof value.presentationRevision === "number" ? { presentationRevision: value.presentationRevision } : {}),
+    ...(value.streamSessionId !== undefined ? { streamSessionId: value.streamSessionId } : {}),
     ...(typeof value.presentationReady === "boolean" ? { presentationReady: value.presentationReady } : {}),
     ...(typeof value.presentationWidth === "number" ? { presentationWidth: value.presentationWidth } : {}),
     ...(typeof value.presentationHeight === "number" ? { presentationHeight: value.presentationHeight } : {}),

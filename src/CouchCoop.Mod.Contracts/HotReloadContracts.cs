@@ -40,6 +40,8 @@ public interface IHotRendererSwapHost
 
     // Completion follows presentation and visual-suspender restoration, independently of early fallback state.
     bool MirrorRestoreComplete => true;
+    long PresentationRevision => 0;
+    string? StreamSessionId => null;
     bool WantsRenderStream(string pageId);
     void RequestRenderer(string pageId, bool wantsStream, double? aspect);
     void ReleaseRenderer(string pageId);
@@ -80,6 +82,14 @@ public sealed record HotReloadShutdownContext(
 public interface IHotPresentationHost
 {
     (long Epoch, bool Ready, int Width, int Height) PresentationStatus { get; }
+    (long Epoch, bool Ready, int Width, int Height, long Revision) PresentationStatusWithRevision
+    {
+        get
+        {
+            var (epoch, ready, width, height) = PresentationStatus;
+            return (epoch, ready, width, height, (this as IHotRendererSwapHost)?.PresentationRevision ?? 0);
+        }
+    }
     void ClaimPresentationPage(string pageId, string owner);
     void UpdatePresentationPage(string pageId, string owner, bool watch, bool? stream, double? aspect);
     void ReleasePresentationPage(string pageId, string owner);

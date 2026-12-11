@@ -104,6 +104,21 @@ function expectMatrix(actual: Affine2D | undefined, expected: readonly number[])
 }
 
 describe("stream hover-tip layout", () => {
+  it("reclamps tips at the new session's width on its first draw", () => {
+    const boxes = [{ x: 1730, y: 400, w: 180, h: 120 }];
+    const f = layout(boxes);
+    f.draw();
+    const narrow = f.matrix();
+
+    f.module.extension.onSession!({ sessionId: "S2", streamId: "s", presentation: [2340, 1080], itemMeta: null,
+      requestRedraw: f.frame.requestRedraw, mouseFilter() {}, pickOrder() {} });
+    f.draw();
+    const wide = layout(boxes, null, "", 2340);
+    wide.draw();
+    expect(f.matrix()).toEqual(wide.matrix());
+    expect(f.matrix()).not.toEqual(narrow);
+  });
+
   it.each([
     ["NHandCardHolder.cs", 800, 900, 52],
     ["NCardRewardCardHolder.cs", 800, 900, 52],

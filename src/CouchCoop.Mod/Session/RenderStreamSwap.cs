@@ -32,14 +32,16 @@ internal sealed class RenderStreamSwap : IDisposable
     private readonly Action<Action> _deferSignal;
     private readonly Action<Action> _deferPresentation;
     private readonly int _maxWidth;
-    private sealed record Page(bool Stream, bool Watch, double? Aspect, long Order, bool Connected = true, long ReleasedOrder = 0);
+    private sealed record Page(bool? Stream, bool Watch, double? Aspect, long Order, bool Connected = true, long ReleasedOrder = 0);
     private long _requestOrder;
     private long _releaseOrder;
     private readonly Dictionary<string, Page> _pages = new(StringComparer.Ordinal);
     private bool _dormant;
     private int _armedWidth = 1920;
-    private long _presentationRevision;
+    private int? _pendingResizeWidth;
+    private long _settleGeneration;
     internal long PresentationEpoch { get; private set; }
+    internal long PresentationRevision { get; private set; }
     internal bool PresentationReady { get; private set; } = true;
     internal int PresentationWidth { get; private set; } = 1920;
     private Phase _phase;
@@ -49,12 +51,13 @@ internal sealed class RenderStreamSwap : IDisposable
     private int _armGeneration;
     private bool _disposed;
 
-    internal string[] WantingPages => _pages.Where(p => p.Value.Stream && p.Value.Connected).Select(p => p.Key).ToArray();
+    internal string[] WantingPages => _pages.Where(p => p.Value.Stream == true && p.Value.Connected).Select(p => p.Key).ToArray();
 
     internal bool MirrorRestoreComplete { get; private set; } = true;
     internal string State { get; private set; } = "mirror";
     internal string? Reason { get; private set; }
     internal RenderStreamSnapshot? Snapshot { get; private set; }
+    internal string? StreamSessionId => Snapshot?.SessionId;
 
     internal RenderStreamSwap(
         IRenderStreamCapture capture,
@@ -90,14 +93,15 @@ internal sealed class RenderStreamSwap : IDisposable
     internal void Request(string pageId, bool wantsStream, double? aspect = null)
         => UpdatePage(pageId, wantsStream, true, aspect, explicitRequest: true);
 
-    internal void UpdatePage(string pageId, bool wantsStream, bool watching, double? aspect, bool explicitRequest = false)
+    internal void UpdatePage(string pageId, bool? wantsStream, bool watching, double? aspect, bool explicitRequest = false)
     {
         if (_disposed) return;
         _pages.TryGetValue(pageId, out var prior);
-        var order = wantsStream && prior?.Stream != true ? ++_requestOrder : prior?.Order ?? 0;
-        _pages[pageId] = new(wantsStream, watching, aspect, order);
+        var stream = wantsStream ?? prior?.Stream;
+        var order = stream == true && prior?.Stream != true ? ++_requestOrder : prior?.Order ?? 0;
+        _pages[pageId] = new(stream, watching, wantsStream is null ? prior?.Aspect : aspect, order);
         if (explicitRequest || watching) _dormant = false;
-        Recompute(explicitMirror: explicitRequest && !wantsStream);
+        Recompute(explicitMirror: explicitRequest && wantsStream == false);
     }
 
     internal void Release(string pageId)
@@ -113,11 +117,11 @@ internal sealed class RenderStreamSwap : IDisposable
         Recompute();
     }
 
-    private bool HasStream => _pages.Values.Any(p => p.Stream && p.Connected);
-    // Share the squarest connected viewer's width, with a 16:9 floor. Mirror watchers require that floor;
-    // stream aspect changes re-arm capture so every viewer receives the same presentation.
-    private int TargetWidth => _pages.Values.Any(p => !p.Stream && p.Watch && p.Connected)
-        ? 1920 : _pages.Values.Where(p => p.Stream && p.Connected)
+    private bool HasStream => _pages.Values.Any(p => p.Stream == true && p.Connected);
+    private bool HasMirrorWatcher => _pages.Values.Any(p => p.Stream == false && p.Watch && p.Connected);
+    // Share the squarest connected stream viewer's width. Mirror watchers require 16:9.
+    private int TargetWidth => HasMirrorWatcher
+        ? 1920 : _pages.Values.Where(p => p.Stream == true && p.Connected)
             .Select(p => StreamingSeatLaunch.PresentationWidth(p.Aspect, _maxWidth)).DefaultIfEmpty(1920).Min();
 
     private void Recompute(bool explicitMirror = false)
@@ -125,8 +129,13 @@ internal sealed class RenderStreamSwap : IDisposable
         if (_phase == Phase.Disarming) { _onChanged(); return; }
         if (_phase is Phase.Arming or Phase.Armed)
         {
-            if (!HasStream && !_pages.Values.Any(p => !p.Stream && p.Watch && p.Connected) && !explicitMirror) { _onChanged(); return; }
-            if (TargetWidth != _armedWidth || (explicitMirror && !HasStream)) Disarm("mirror");
+            var width = TargetWidth;
+            if (HasStream)
+            {
+                if (_phase == Phase.Armed && _pendingResizeWidth is null && width != _armedWidth) Resize(width);
+                else _onChanged();
+            }
+            else if (explicitMirror || (HasMirrorWatcher && width != _armedWidth)) Disarm("mirror");
             else _onChanged();
             return;
         }
@@ -138,7 +147,13 @@ internal sealed class RenderStreamSwap : IDisposable
     private void BeginTransition()
     {
         PresentationEpoch++;
-        _presentationRevision++;
+        BeginPresentationChange();
+    }
+
+    private void BeginPresentationChange()
+    {
+        PresentationRevision++;
+        _settleGeneration++;
         PresentationReady = false;
         MirrorRestoreComplete = false;
         _onChanged();
@@ -157,13 +172,17 @@ internal sealed class RenderStreamSwap : IDisposable
     private void InvalidatePresentation()
     {
         if (_disposed) return;
-        if (PresentationReady) BeginTransition();
-        else _presentationRevision++;
+        if (_phase == Phase.Armed)
+        {
+            if (_pendingResizeWidth is null) BeginPresentationChange();
+        }
+        else if (PresentationReady) BeginTransition();
+        else _settleGeneration++;
     }
 
     private void ReassertedPresentation(bool success)
     {
-        if (_disposed || _phase == Phase.Disarming) return;
+        if (_disposed || _phase == Phase.Disarming || _pendingResizeWidth is not null) return;
         if (success) Settle(PresentationWidth);
         else
         {
@@ -176,10 +195,10 @@ internal sealed class RenderStreamSwap : IDisposable
     {
         PresentationWidth = width;
         var epoch = PresentationEpoch;
-        var revision = ++_presentationRevision;
+        var generation = ++_settleGeneration;
         _deferPresentation(() =>
         {
-            if (_disposed || epoch != PresentationEpoch || revision != _presentationRevision
+            if (_disposed || epoch != PresentationEpoch || generation != _settleGeneration
                 || PresentationWidth != width || _phase == Phase.Disarming) return;
             PresentationReady = true;
             MirrorRestoreComplete = width == 1920;
@@ -220,7 +239,8 @@ internal sealed class RenderStreamSwap : IDisposable
             }
         }
         _signals ??= _capture.Subscribe(new RenderStreamCaptureSignals(
-            Armed, () => DeferSignal(Disarmed), reason => DeferSignal(() => ArmFailed(reason)),
+            Armed, (size, sessionId) => DeferSignal(() => PresentationChanged(size, sessionId)),
+            () => DeferSignal(Disarmed), reason => DeferSignal(() => ArmFailed(reason)),
             StreamEnded, _ => CancelGrace(), (_, _) => ClientLeft()));
         if (PresentationReady) BeginTransition();
         _setSuspenderEnabled(false);
@@ -246,8 +266,52 @@ internal sealed class RenderStreamSwap : IDisposable
         _phase = Phase.Armed;
         _setStreamSpinesArmed(true);
         Snapshot = snapshot;
-        Change("armed");
+        State = "armed";
+        Reason = null;
         if (_capture.Clients == 0) StartGrace();
+        Recompute();
+    }
+
+    private void Resize(int width)
+    {
+        _pendingResizeWidth = width;
+        BeginPresentationChange();
+        // Headless capture must lower the window minimum before shrinking. Observe mode reads the
+        // logical viewport, so a windowed host has to apply the presentation first.
+        var result = 0;
+        var applied = _windowedHost
+            ? ApplyPresentation(width) && (result = _capture.SetPresentation(width, 1080)) == 0
+            : (result = _capture.SetPresentation(width, 1080)) == 0 && ApplyPresentation(width);
+        if (applied) return;
+        _log(result != 0
+            ? $"render-capture set_presentation refused: {result.ToString(CultureInfo.InvariantCulture)}"
+            : $"render-capture presentation unavailable at width {width.ToString(CultureInfo.InvariantCulture)}");
+        Disarm("mirror");
+    }
+
+    private void PresentationChanged(string rootSize, string? sessionId)
+    {
+        if (_phase != Phase.Armed || _pendingResizeWidth is null) return;
+        var separator = rootSize.IndexOf('x');
+        if (separator < 0 || !int.TryParse(rootSize.AsSpan(0, separator), NumberStyles.None, CultureInfo.InvariantCulture, out var width)
+            || width < StreamingSeatLaunch.PresentationBaseWidth)
+        {
+            _log("render-capture returned an invalid presentation size");
+            Disarm("mirror");
+            return;
+        }
+        _pendingResizeWidth = null;
+        _armedWidth = width;
+        if (Snapshot is { } snapshot)
+            Snapshot = snapshot with { RootSize = rootSize, SessionId = sessionId ?? snapshot.SessionId };
+        var target = TargetWidth;
+        if (target != width)
+        {
+            if (HasStream) { Resize(target); return; }
+            if (HasMirrorWatcher) { Disarm("mirror"); return; }
+        }
+        Settle(width);
+        _onChanged();
     }
 
     private void ArmFailed(string reason)
@@ -276,6 +340,7 @@ internal sealed class RenderStreamSwap : IDisposable
     private void Disarm(string reason, string? failure = null)
     {
         CancelGrace();
+        _pendingResizeWidth = null;
         BeginTransition();
         _setStreamSpinesArmed(false);
         _phase = Phase.Disarming;
@@ -295,6 +360,7 @@ internal sealed class RenderStreamSwap : IDisposable
         if (_disposed || _phase == Phase.Mirror) return;
         var rearm = _phase == Phase.Disarming && HasStream && !_dormant;
         CancelGrace();
+        _pendingResizeWidth = null;
         _setStreamSpinesArmed(false);
         _phase = Phase.Mirror;
         Snapshot = null;

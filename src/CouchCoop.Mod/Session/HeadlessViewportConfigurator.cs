@@ -141,16 +141,15 @@ public static class HeadlessViewportConfigurator
 
         internal bool TrySetStreamWidth(int width)
         {
-            if (width > 1920 || IsWindowed)
-            {
-                if (IsWindowed && canPauseAuto?.Invoke() == false) return false;
-                _streamWidth = width;
-                _streamOwnsPresentation = true;
-                var success = Apply(true, width);
-                onOwnershipChanged?.Invoke(true);
-                return success;
-            }
-            return TryRestoreMirror();
+            if (IsWindowed && canPauseAuto?.Invoke() == false) return false;
+            var wide = width > 1920;
+            _streamWidth = width;
+            _streamOwnsPresentation = true;
+            // The resize can run native placement synchronously, so restore before returning to base width.
+            if (!wide) onOwnershipChanged?.Invoke(false);
+            var success = Apply(true, width);
+            if (wide) onOwnershipChanged?.Invoke(true);
+            return success;
         }
 
         internal bool TryRestoreMirror()

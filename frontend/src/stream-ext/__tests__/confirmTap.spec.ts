@@ -107,7 +107,7 @@ describe("confirmTap — identity + button state", () => {
   it("handles show, hide and id-scoped commit controls without latching a worker relic vote", () => {
     const { extension, controller } = createConfirmTapExtension();
     const requestRedraw = vi.fn();
-    extension.onSession!({ sessionId: "s", streamId: "s", itemMeta: null, requestRedraw, mouseFilter: vi.fn(), pickOrder: vi.fn() });
+    extension.onSession!({ sessionId: "s", streamId: "s", presentation: null, itemMeta: null, requestRedraw, mouseFilter: vi.fn(), pickOrder: vi.fn() });
     extension.onItemMeta!(batch([meta(1, [RS_GROUP_TREASURE_RELIC])]));
     extension.beforeDraw!(frame(fakeQuery({})));
 

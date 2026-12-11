@@ -103,6 +103,10 @@ export function endpointCarrierUsable(endpoint: RenderStreamEndpoint, page: Rend
   return /^wss:/i.test(endpoint.url) || !page.https;
 }
 
+export function renderStreamConnectionKey(endpoint: RenderStreamEndpoint | null): string | null {
+  return endpoint && JSON.stringify([endpoint.url, endpoint.resourceBase, endpoint.token, endpoint.protocol, endpoint.webTransport]);
+}
+
 export interface RenderStreamAvailabilityInputs {
   hostUnavailableReason?: string | null;
   coreProblem: RenderStreamCoreProblem | null;

@@ -74,7 +74,7 @@ describe("heldCard — identity + override", () => {
     const q = fakeQuery({ 12: 11, 11: 10 });
     const overrides = new FakeOverrides();
     const requestRedraw = vi.fn();
-    extension.onSession!({ sessionId: "s", streamId: "s", itemMeta: null, requestRedraw, mouseFilter: vi.fn(), pickOrder: vi.fn() });
+    extension.onSession!({ sessionId: "s", streamId: "s", presentation: null, itemMeta: null, requestRedraw, mouseFilter: vi.fn(), pickOrder: vi.fn() });
     extension.onItemMeta!(batch([meta(10, [RS_GROUP_HAND_HOLDER])]));
     extension.beforeDraw!(frame(1, overrides, q));
 
@@ -199,7 +199,7 @@ describe("heldCard — identity + override", () => {
     const query = fakeQuery({ 12: 11, 11: 10, 10: 9, 9: null });
     const overrides = new FakeOverrides();
     let redraws = 0;
-    extension.onSession!({ sessionId: "s", streamId: "t", itemMeta: null, requestRedraw: () => { redraws++; }, mouseFilter: () => {}, pickOrder: () => {} });
+    extension.onSession!({ sessionId: "s", streamId: "t", presentation: null, itemMeta: null, requestRedraw: () => { redraws++; }, mouseFilter: () => {}, pickOrder: () => {} });
     extension.onItemMeta!(batch([meta(10, [RS_GROUP_HAND_HOLDER])]));
     extension.beforeDraw!(frame(1, overrides, query));
 

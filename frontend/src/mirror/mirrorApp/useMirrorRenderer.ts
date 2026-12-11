@@ -13,6 +13,7 @@ import {
   streamSeatAspect,
   parseLanOffer,
   renderStreamAvailability,
+  renderStreamConnectionKey,
   renderStreamContext,
   sessionRenderStreamEndpoint,
   stopRenderStream,
@@ -139,13 +140,12 @@ export function useMirrorRenderer(options: {
     return availability.available ? availability.endpoint : null;
   });
   // Only the displayed endpoint owns first-frame history; a QA override ignores session descriptor changes.
-  watch(() => JSON.stringify(renderStreamEndpoint.value), () => {
+  watch(() => renderStreamConnectionKey(renderStreamEndpoint.value), () => {
     renderStreamContext.firstFrame = false;
     if (renderStreamEndpoint.value !== null) holdMirrorForStream.value = hasScene();
   }, { flush: "sync" });
   const rendererRequests = new WeakMap<MirrorClient, {
     renderer: "stream" | "mirror"; retry: number; descriptorReceived: boolean; lastSentWidth: number;
-    widthRequestPending: { endpoint: string; epoch: number | undefined } | null;
   }>();
   const rendererRequestRevision = ref(0);
   // An end and rendererState arrive on independent sockets. Keep demand until a current presentation or the
@@ -199,13 +199,6 @@ export function useMirrorRenderer(options: {
       }
       if (next !== null && request?.renderer === "stream") {
         request.descriptorReceived = true;
-        // Queued copies of the old session cannot acknowledge a width change, even one back to its old width.
-        const widthRequest = request.widthRequestPending;
-        const replaced = widthRequest && (JSON.stringify(next) !== widthRequest.endpoint
-          || state?.presentationEpoch !== widthRequest.epoch);
-        if (replaced && !transitioning && (next.presentation?.[0] ?? 1920) === request.lastSentWidth) {
-          request.widthRequestPending = null;
-        }
       }
       if (state?.state === "failed" && mirrorSettings.renderer === "stream") {
         onRenderStreamFailed(state.reason ?? t("settings.newRendererFailed"));
@@ -265,7 +258,7 @@ export function useMirrorRenderer(options: {
     // connection and request can later be withdrawn. An initial descriptor may already acknowledge the page;
     // subsequent attempts must receive a new session rather than inherit their predecessor's descriptor.
     const aspect = renderer === "stream" ? streamSeatAspect(mirrorSettings) : undefined;
-    rendererRequests.set(client, { renderer, retry, widthRequestPending: null, lastSentWidth: streamSeatWidth(aspect),
+    rendererRequests.set(client, { renderer, retry, lastSentWidth: streamSeatWidth(aspect),
       descriptorReceived: renderer === "stream" && previous === undefined
         && sessionRenderStreamEndpoint(client.session.renderStream) !== null });
     rendererRequestRevision.value++;
@@ -294,12 +287,7 @@ export function useMirrorRenderer(options: {
     surface: mirrorSurface,
     settings: mirrorSettings,
     aspect: () => streamSeatAspect(mirrorSettings),
-    send: (aspect) => {
-      const request = rendererRequests.get(options.activeClient);
-      if (request) request.widthRequestPending = { endpoint: JSON.stringify(renderStreamContext.sessionEndpoint),
-        epoch: viewRendererState.value?.presentationEpoch };
-      options.activeClient.sendRenderer("stream", aspect);
-    }
+    send: (aspect) => { options.activeClient.sendRenderer("stream", aspect); }
   });
 
   // Capability can arrive after the first connected session. Only an admitted, changed request spends a slot.

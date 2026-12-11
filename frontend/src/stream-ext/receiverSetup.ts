@@ -58,10 +58,12 @@ export function buildReceiverExtensions(options: ReceiverExtensionsOptions): Str
     ? options.raiseHandCards : () => options.settings[key];
   const install = (key: "raiseHandCards" | "uiScaling" | "raiseHeldCard" | "confirmTap") =>
     options.interactive === true || options.settings[key];
+  const viewScale = install("uiScaling") ? createViewScaleExtension({ designWidth: options.designWidth }) : null;
+  const hoverTips = viewScale ? createHoverTipsModule({ designWidth: options.designWidth }) : null;
   if (install("raiseHandCards")) extensions.push(settingGated(createRaisedHandExtension(), options.gate(enabled("raiseHandCards"))));
   if (options.replaceHeldCard) extensions.push(options.replaceHeldCard);
-  if (install("uiScaling")) {
-    extensions.push(settingGated(createViewScaleExtension({ designWidth: options.designWidth }), options.gate(enabled("uiScaling"))));
+  if (viewScale) {
+    extensions.push(settingGated(viewScale, options.gate(enabled("uiScaling"))));
     extensions.push(settingGated(createClipAxisExtension(), options.gate(enabled("uiScaling"))));
   }
   if (!options.replaceHeldCard && install("raiseHeldCard")) {
@@ -74,8 +76,8 @@ export function buildReceiverExtensions(options: ReceiverExtensionsOptions): Str
       options.gate(() => options.settings.streamClientDecor && options.settings.streamIntentsFrozen)));
   }
   // Measure owners after every module that can move them on this frame.
-  if (install("uiScaling")) {
-    extensions.push(settingGated(createHoverTipsModule({ designWidth: options.designWidth }).extension, options.gate(enabled("uiScaling"))));
+  if (hoverTips) {
+    extensions.push(settingGated(hoverTips.extension, options.gate(enabled("uiScaling"))));
     // Label anchors must see every ancestor's override for this frame.
     extensions.push(settingGated(createTextScaleExtension(options.installTextScaleDebug), options.gate(enabled("uiScaling"))));
   }
@@ -137,7 +139,7 @@ export const setup: RenderStreamWorkerSetup<ReceiverInit> = (init) => {
       {
         id: RECEIVER_SETTINGS_ID,
         onControl(patch) {
-          Object.assign(settings, patch);
+          Object.assign(settings, patch as Partial<ReceiverSettings>);
           for (const update of listeners) update();
         }
       },

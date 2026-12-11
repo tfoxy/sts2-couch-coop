@@ -47,7 +47,7 @@ function fixture(frameOfSeq?: (seq: number) => number | undefined) {
   };
   const requestRedraw = vi.fn();
   const session: ExtensionSession = {
-    sessionId: "s", streamId: "s", itemMeta: null, requestRedraw,
+    sessionId: "s", streamId: "s", presentation: null, itemMeta: null, requestRedraw,
     mouseFilter: vi.fn(), pickOrder: vi.fn()
   };
   for (const extension of built.extensions) {

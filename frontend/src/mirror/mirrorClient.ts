@@ -62,6 +62,7 @@ export interface MirrorInputMessage {
   // `pressed` edge, and nothing else — no coordinate, because a pad press is not a place on the stage. The host
   // names the game's own abstract controller input from the token, so the seat enters native controller mode.
   presentationEpoch?: number;
+  presentationRevision?: number;
   kind: "hover" | "click" | "key" | "pad";
   button?: "left" | "right" | "middle" | "wheel-up" | "wheel-down";
   coordX?: number;
@@ -658,7 +659,9 @@ export function connectMirrorClient(options: {
     // mirror only controlled while it pulled the node-geometry scene, but the new renderer controls the
     // same seat through the stream while `watch` is off, and a receive-only page has no `sendInput` wired.
     if (!client.hostAccess.allowed || socket.readyState !== WebSocketCtor.OPEN
-      || (presentationEpoch !== null && (!presentationReady || message.presentationEpoch !== presentationEpoch))) {
+      || (presentationEpoch !== null && (!presentationReady || message.presentationEpoch !== presentationEpoch))
+      || (message.presentationRevision !== undefined
+        && message.presentationRevision !== client.session?.rendererState?.presentationRevision)) {
       return null;
     }
     inputSequence += 1;

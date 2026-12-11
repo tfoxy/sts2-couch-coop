@@ -214,6 +214,58 @@ afterEach(() => {
 });
 
 describe("MirrorApp — the new renderer's stream branch", () => {
+  it("sends input from a wider QA override with the control presentation stamps", async () => {
+    streamAvailable();
+    const url = "ws://127.0.0.1:14861/render-stream";
+    window.history.replaceState(null, "", `/?renderer=stream&renderStream=${encodeURIComponent(url)}`);
+    const { renderer, renderStreamUrl } = createMirrorSettings();
+    Object.assign(mirrorSettings, { renderer, renderStreamUrl, keyboard: true });
+    const rendererState = {
+      state: "mirror", presentationEpoch: 1, presentationRevision: 2, presentationReady: true,
+      presentationWidth: 1920, presentationHeight: 1080, streamSessionId: "seat-1"
+    };
+    const seat = await joinSeat({ rendererState });
+    const client = fake.clients.at(-1)!;
+    expect(client.options.endpoint.url).toBe(url);
+    const pressKey = () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyQ" }));
+      window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyQ" }));
+    };
+    pressKey();
+    expect(seat.ofType("input")).toEqual([]);
+
+    client.options.onPresentation?.([2340, 1080], "qa-1");
+    fail({ kind: "streaming", firstFrame: true });
+    await settle();
+    expect(renderStreamContext.firstFrame).toBe(true);
+    pressKey();
+    expect(seat.ofType("input")).toMatchObject([
+      { kind: "key", pressed: true, presentationEpoch: 1, presentationRevision: 2 },
+      { kind: "key", pressed: false, presentationEpoch: 1, presentationRevision: 2 }
+    ]);
+
+    seat.sent.length = 0;
+    const updatePresentation = (ready: boolean) => {
+      seat.emit(sessionMessage({
+        session: { joined: true, name: "Alice", status: "assigned", playerId: "p:1003", connectionCount: 1 },
+        ...HEADLESS_FREEZES, rendererState: { ...rendererState, presentationRevision: 3, presentationReady: ready }
+      }));
+    };
+    updatePresentation(false);
+    await settle();
+    pressKey();
+    expect(seat.ofType("input")).toEqual([]);
+
+    updatePresentation(true);
+    await settle();
+    pressKey();
+    expect(seat.ofType("input")).toMatchObject([
+      { kind: "key", pressed: true, presentationEpoch: 1, presentationRevision: 3 },
+      { kind: "key", pressed: false, presentationEpoch: 1, presentationRevision: 3 }
+    ]);
+    expect(fake.clients.at(-1)).toBe(client);
+  });
+
   it("keeps client backgrounds off the host and updates both sockets when the mode changes", async () => {
     streamAvailable();
     Object.assign(mirrorSettings, { renderer: "stream", streamStaticBg: true, streamStaticBgMode: "client" });
@@ -2099,8 +2151,10 @@ describe("MirrorApp — switching renderers with a mirror on screen", () => {
       mirrorSettings.safeAreaPaddingEnabled = false;
       disconnect = vi.fn();
       vi.stubGlobal("ResizeObserver", class {
-        constructor(callback: () => void) { resize = callback; }
-        observe(): void {}
+        constructor(readonly callback: () => void) {}
+        observe(target: Element): void {
+          if (target.matches(".mirror-surface")) resize = this.callback;
+        }
         unobserve(): void {}
         disconnect = disconnect;
       });
@@ -2116,6 +2170,148 @@ describe("MirrorApp — switching renderers with a mirror on screen", () => {
       mirrorSettings.renderer = "stream";
       return joinSeat();
     }
+
+    const presentation = (revision: number, width = 1920, ready = true, streamSessionId = `S${revision}`) => seatSession({
+      renderStream: { ...descriptor, presentation: [width, 1080] },
+      rendererState: { state: "armed", presentationEpoch: 1, presentationRevision: revision,
+        presentationReady: ready, presentationWidth: width, presentationHeight: 1080, streamSessionId }
+    });
+    const pressKey = () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyQ" }));
+      window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyQ" }));
+    };
+
+    it.each(["control", "draw"] as const)("keeps the stream visible through a resize with %s arriving first", async (first) => {
+      const seat = await showMirror();
+      await startStream(seat);
+      seat.emit(presentation(1));
+      await settle();
+      const client = fake.clients.at(-1)!;
+      fail({ kind: "streaming", firstFrame: true });
+      client.options.onPresentation?.([1920, 1080], "S1");
+      await settle();
+      const clientCount = fake.clients.length;
+      const stage = app!.getComponent((await realStageImport()).default);
+      const canvas = stage.get("canvas").element;
+      const resets = stage.emitted("frame-reset")?.length;
+      const box = stage.get<HTMLElement>(".render-stream-box").element;
+      const aspect = () => Number(box.style.getPropertyValue("--render-stream-aspect"));
+      const expectVisible = () => {
+        expect(renderStreamContext.firstFrame).toBe(true);
+        expect(renderStreamContext.stopped).toBeNull();
+        expect(app!.get('[data-testid="mirror-stream-shell"]').classes()).not.toContain("mirror-stream-pending");
+        expect(stage.find('[data-testid="render-stream-status"]').exists()).toBe(false);
+        expect(stage.get("canvas").element).toBe(canvas);
+        expect(stage.emitted("frame-reset")).toHaveLength(resets!);
+        expect(stage.emitted("first-frame")).toHaveLength(1);
+        expect(fake.clients).toHaveLength(clientCount);
+        expect(client.disposed).toBe(false);
+      };
+      pressKey();
+      expect(seat.ofType("input").at(-1)).toMatchObject({ presentationEpoch: 1, presentationRevision: 1 });
+      seat.sent.length = 0;
+
+      const draw = () => client.options.onPresentation?.([2340, 1080], "S2");
+      const control = () => seat.emit(presentation(2, 2340));
+      if (first === "control") {
+        seat.emit(presentation(2, 1920, false));
+        await settle();
+        pressKey();
+        expect(seat.ofType("input")).toEqual([]);
+        control();
+      } else draw();
+      client.options.onStatus?.({ kind: "connecting" });
+      await settle();
+      expectVisible();
+      expect(aspect()).toBe((first === "control" ? 1920 : 2340) / 1080);
+      expect(stage.get<HTMLCanvasElement>("canvas").element.width).toBe(1920);
+      pressKey();
+      expect(seat.ofType("input")).toEqual([]);
+
+      if (first === "control") draw();
+      else control();
+      client.options.onStatus?.({ kind: "streaming", firstFrame: false });
+      await settle();
+      expectVisible();
+      expect(aspect()).toBe(2340 / 1080);
+      pressKey();
+      expect(seat.ofType("input")).toMatchObject([
+        { kind: "key", pressed: true, presentationEpoch: 1, presentationRevision: 2 },
+        { kind: "key", pressed: false, presentationEpoch: 1, presentationRevision: 2 }
+      ]);
+    });
+
+    it.each([
+      { revision: 3, sessionId: "S3", replacement: true },
+      { revision: 2, sessionId: "S1", replacement: false }
+    ])("resumes input at the same width when session $sessionId is drawn and ready", async ({ revision, sessionId, replacement }) => {
+      const seat = await showMirror();
+      await startStream(seat);
+      seat.emit(presentation(1));
+      await settle();
+      const client = fake.clients.at(-1)!;
+      fail({ kind: "streaming", firstFrame: true });
+      client.options.onPresentation?.([1920, 1080], "S1");
+      await settle();
+      pressKey();
+      expect(seat.ofType("input").at(-1)).toMatchObject({ presentationRevision: 1 });
+      seat.sent.length = 0;
+
+      if (replacement) {
+        seat.emit(presentation(2, 2340));
+        await settle();
+      }
+      seat.emit(presentation(revision, 1920, false, sessionId));
+      await settle();
+      pressKey();
+      expect(seat.ofType("input")).toEqual([]);
+
+      seat.emit(presentation(revision, 1920, true, sessionId));
+      await settle();
+      if (replacement) {
+        pressKey();
+        expect(seat.ofType("input")).toEqual([]);
+        client.options.onPresentation?.([1920, 1080], sessionId);
+        await settle();
+      }
+
+      pressKey();
+      expect(seat.ofType("input")).toMatchObject([
+        { kind: "key", pressed: true, presentationRevision: revision },
+        { kind: "key", pressed: false, presentationRevision: revision }
+      ]);
+      expect(fake.clients.at(-1)).toBe(client);
+      expect(renderStreamContext.firstFrame).toBe(true);
+    });
+
+    it.each([
+      { startWidth: 1440, endWidth: 800, sendsResize: false },
+      { startWidth: 2340, endWidth: 2520, sendsResize: true }
+    ])("keeps input at the same revision when the shared seat stays at 1920 (%j)", async ({ startWidth, endWidth, sendsResize }) => {
+      mirrorSettings.stretchEnabled = true;
+      vi.stubGlobal("innerWidth", startWidth);
+      const seat = await widthRequest();
+      seat.emit(presentation(1));
+      await settle();
+      fail({ kind: "streaming", firstFrame: true });
+      fake.clients.at(-1)!.options.onPresentation?.([1920, 1080], "S1");
+      await settle();
+      seat.sent.length = 0;
+
+      vi.useFakeTimers();
+      vi.stubGlobal("innerWidth", endWidth);
+      resize();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(seat.ofType("renderer")).toEqual(sendsResize
+        ? [{ type: "renderer", rendererProtocol: 2, renderer: "stream", aspect: endWidth / 1080 }]
+        : []);
+      pressKey();
+      expect(seat.ofType("input")).toMatchObject([
+        { kind: "key", pressed: true, presentationEpoch: 1, presentationRevision: 1 },
+        { kind: "key", pressed: false, presentationEpoch: 1, presentationRevision: 1 }
+      ]);
+      expect(renderStreamContext.firstFrame).toBe(true);
+    });
 
     it("sends one width update for a stretch toggle without resetting first-frame history", async () => {
       const seat = await widthRequest();
@@ -2187,7 +2383,7 @@ describe("MirrorApp — switching renderers with a mirror on screen", () => {
       seat.emit(seatSession(replacement));
       await settle();
       expect(fake.clients).toHaveLength(3);
-      expect(fake.clients[2].options.endpoint.presentation).toEqual([1920, 1080]);
+      expect(fake.clients[2].options.canvas).toMatchObject({ width: 1920, height: 1080 });
       expect(renderStreamContext.firstFrame).toBe(false);
       fail({ kind: "streaming", firstFrame: true });
       await settle();
@@ -2465,7 +2661,7 @@ describe("MirrorApp — switching renderers with a mirror on screen", () => {
         presentationWidth: 1920, presentationHeight: 1080 } }));
     await settle();
     expect(fake.clients).toHaveLength(3);
-    expect(fake.clients[2].options.endpoint.presentation).toEqual([1920, 1080]);
+    expect(fake.clients[2].options.canvas).toMatchObject({ width: 1920, height: 1080 });
     fail({ kind: "streaming", firstFrame: true });
     await settle();
     expect(renderStreamContext.firstFrame).toBe(true);

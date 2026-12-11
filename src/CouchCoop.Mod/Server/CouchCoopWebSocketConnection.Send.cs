@@ -17,10 +17,16 @@ public sealed partial class CouchCoopWebSocketConnection
         if (!string.Equals(envelope.Type, "session", StringComparison.Ordinal)) return envelope;
         if (!_isHeadlessClient) envelope = WithRenderStreamLan(envelope);
         if (!IsSelfRenderStreamPage) return envelope with { RenderStream = null, RendererState = null };
+        // Read the input fence before the descriptor so an older snapshot cannot carry a newer revision.
+        var presentation = Presentation;
+        BrowserRendererStateDto RendererState(string state, string? reason, bool restored, string? streamSessionId = null)
+            => new(state, reason, restored, presentation.Epoch, presentation.Ready, presentation.Width, presentation.Height,
+                presentation.Revision, streamSessionId);
         if (_rendererPageReason is { } pageReason)
             return envelope with { RenderStream = null,
                 RendererState = RendererState("failed", pageReason, _rendererSwapHost?.MirrorRestoreComplete ?? true) };
         if (_rendererSwapHost is not { } swap) return envelope with { RendererState = _fallbackRendererState };
+        var captureSessionId = swap.StreamSessionId;
         var status = swap.RendererStatus;
         var relay = swap as IHotRenderStreamRelayHost;
         var descriptor = swap.WantsRenderStream(RendererPageId)
@@ -37,14 +43,8 @@ public sealed partial class CouchCoopWebSocketConnection
         return envelope with
         {
             RenderStream = descriptor,
-            RendererState = RendererState(status.State, status.Reason, swap.MirrorRestoreComplete),
+            RendererState = RendererState(status.State, status.Reason, swap.MirrorRestoreComplete, captureSessionId),
         };
-    }
-
-    private BrowserRendererStateDto RendererState(string state, string? reason, bool restored)
-    {
-        var p = Presentation;
-        return new(state, reason, restored, p.Epoch, p.Ready, p.Width, p.Height);
     }
 
     // On the HOST, every session carries the LAN streaming offer while a capture is configured. Before a join
@@ -69,7 +69,7 @@ public sealed partial class CouchCoopWebSocketConnection
 
     private async Task SendBytesAsync(byte[] bytes, CancellationToken cancellationToken,
         long? sceneGeneration = null, long? sceneWatchEpoch = null, BrowserEnvelope? sessionEnvelope = null, bool accessUpdate = false, bool sceneFull = false,
-        long? scenePresentationEpoch = null)
+        long scenePresentationEpoch = 0, long scenePresentationRevision = 0)
     {
         var socket = _socket;
         if (socket is null || socket.State != WebSocketState.Open)
@@ -80,10 +80,14 @@ public sealed partial class CouchCoopWebSocketConnection
         await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (sceneGeneration is { } generation
-                && (!WantsSceneStream || generation != _streamAccessGeneration || sceneWatchEpoch != _streamWatchEpoch
-                    || !AllowsSceneWork(generation, sceneWatchEpoch ?? -1)
-                    || HasSelfRenderStream && scenePresentationEpoch is { } epoch && epoch != Presentation.Epoch)) return;
+            var watchEpoch = sceneWatchEpoch ?? -1;
+            if (sceneGeneration is { } generation)
+            {
+                lock (_sceneLock)
+                {
+                    if (!AllowsSceneFrame(generation, watchEpoch, scenePresentationEpoch, scenePresentationRevision)) return;
+                }
+            }
             if (sessionEnvelope is not null || accessUpdate)
             {
                 var state = AccessState;
@@ -114,10 +118,18 @@ public sealed partial class CouchCoopWebSocketConnection
                         await socket.SendAsync(bytes.AsMemory(offset, count), WebSocketMessageType.Text, flags, deadline.Token).ConfigureAwait(false);
                     }
                 }
+                if (sceneFull && sceneGeneration is { } fullGeneration)
+                {
+                    lock (_sceneLock)
+                    {
+                        if (AllowsSceneFrame(fullGeneration, watchEpoch, scenePresentationEpoch, scenePresentationRevision))
+                        {
+                            Interlocked.Exchange(ref _fullPresentationEpoch, scenePresentationEpoch);
+                            Interlocked.Exchange(ref _fullPresentationRevision, scenePresentationRevision);
+                        }
+                    }
+                }
             }
-            if (sceneFull && sceneGeneration is { } fullGeneration && AllowsSceneWork(fullGeneration, sceneWatchEpoch ?? -1)
-                && (scenePresentationEpoch is null || scenePresentationEpoch == Presentation.Epoch))
-                Interlocked.Exchange(ref _fullPresentationEpoch, scenePresentationEpoch ?? ScenePresentationEpoch(fullGeneration));
         }
         finally
         {

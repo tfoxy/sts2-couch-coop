@@ -41,6 +41,8 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
     public BrowserActionResultEnvelope? Execute(BrowserInputRequestEnvelope request)
         => Execute(request, SeatLatProbe.Current);
 
+    internal void ResetPointerBinding() => _placement?.Reset();
+
     internal BrowserActionResultEnvelope? Execute(BrowserInputRequestEnvelope request, SeatLatProbe? probe)
     {
         if (probe is null || request.RequestId is not { Length: > 0 } id) return ExecuteCore(request, null);

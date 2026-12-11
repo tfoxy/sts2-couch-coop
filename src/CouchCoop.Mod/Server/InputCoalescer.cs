@@ -44,6 +44,7 @@ internal sealed class InputCoalescer
 
     private static bool CanReplaceHover(BrowserInputRequestEnvelope tail, BrowserInputRequestEnvelope next)
         => IsHover(next) && IsHover(tail) && tail.PresentationEpoch == next.PresentationEpoch
+            && tail.PresentationRevision == next.PresentationRevision
             && tail.AccessGeneration == next.AccessGeneration && tail.WatchEpoch == next.WatchEpoch;
 
     // WHEEL RUN MERGE. A wheel notch is a QUANTITY, not an edge: N consecutive same-direction ticks at the
@@ -62,7 +63,9 @@ internal sealed class InputCoalescer
         out BrowserInputRequestEnvelope merged)
     {
         merged = next;
-        if (tail.PresentationEpoch != next.PresentationEpoch || tail.AccessGeneration != next.AccessGeneration || tail.WatchEpoch != next.WatchEpoch || !IsFullWheelClick(tail) || !IsFullWheelClick(next))
+        if (tail.PresentationEpoch != next.PresentationEpoch || tail.PresentationRevision != next.PresentationRevision
+            || tail.AccessGeneration != next.AccessGeneration || tail.WatchEpoch != next.WatchEpoch
+            || !IsFullWheelClick(tail) || !IsFullWheelClick(next))
         {
             return false;
         }

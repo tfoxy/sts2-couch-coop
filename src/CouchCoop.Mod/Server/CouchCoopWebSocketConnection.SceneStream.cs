@@ -47,6 +47,12 @@ public sealed partial class CouchCoopWebSocketConnection
         }
     }
 
+    private void ResetDeliveredScene()
+    {
+        Interlocked.Exchange(ref _fullPresentationEpoch, -1);
+        Interlocked.Exchange(ref _fullPresentationRevision, -1);
+    }
+
     /// <summary>
     /// Turn this connection's scene stream on or off (the stream watch gate). Idempotent.
     /// <para>
@@ -82,6 +88,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 }
 
                 _sceneStreaming = false;
+                ResetDeliveredScene();
                 _sceneReady = false;
                 _scenePending = false;
                 _sceneCoalescer.Reset();
@@ -91,8 +98,11 @@ public sealed partial class CouchCoopWebSocketConnection
             return;
         }
 
+        long presentationEpoch;
+        long presentationRevision;
         lock (_sceneLock)
         {
+            var presentation = Presentation;
             if (SuppressHostMirrorScene) return;
             if (MirrorRestorePending)
             {
@@ -106,7 +116,8 @@ public sealed partial class CouchCoopWebSocketConnection
                 return;
             }
 
-            _streamPresentationEpoch = Presentation.Epoch;
+            _streamPresentationEpoch = presentationEpoch = HasSelfRenderStream ? presentation.Epoch : 0;
+            _streamPresentationRevision = presentationRevision = HasSelfRenderStream ? presentation.Revision : 0;
             _sceneCoalescer.Reset();
             _scenePending = false;
             // A gate-off mid-flight can strand the single send credit; re-grant it so the re-enabled stream
@@ -120,21 +131,21 @@ public sealed partial class CouchCoopWebSocketConnection
 
         SyncStreamingRegistration();
 
-        var presentationEpoch = ScenePresentationEpoch(generation);
         var keyframe = _getSceneObserver()?.BuildKeyframe();
         if (keyframe is not null)
         {
-            await SendSceneKeyframeAsync(keyframe, generation, watchEpoch, presentationEpoch).ConfigureAwait(false);
+            await SendSceneKeyframeAsync(keyframe, generation, watchEpoch, presentationEpoch, presentationRevision).ConfigureAwait(false);
         }
 
-        EnableScenePump();
+        EnableScenePump(generation, watchEpoch, presentationEpoch, presentationRevision);
     }
 
     // Send a connect / watch:on keyframe through the quarantining serializer. A node that cannot be serialized costs
     // only itself: the rest of the tree is sent, and the node is re-queued into the (just reset) coalescer, so the
     // pump that EnableScenePump releases next resolves it again. Before this, one such node made the keyframe throw,
     // and EnableScenePump never ran, so a viewer reconnecting while it existed got no stream at all.
-    private async Task SendSceneKeyframeAsync(RuntimeSceneDelta keyframe, long generation, long watchEpoch, long presentationEpoch)
+    private async Task SendSceneKeyframeAsync(RuntimeSceneDelta keyframe, long generation, long watchEpoch, long presentationEpoch,
+        long presentationRevision)
     {
         var result = SceneDeltaSafeSerializer.Serialize(keyframe, presentationEpoch: presentationEpoch);
         ReportSceneSerializeFaults(result, keyframe: true);
@@ -142,8 +153,7 @@ public sealed partial class CouchCoopWebSocketConnection
         {
             lock (_sceneLock)
             {
-                if (_sceneStreaming && AllowsSceneWork(generation, watchEpoch) && _streamAccessGeneration == generation
-                    && (!HasSelfRenderStream || presentationEpoch == Presentation.Epoch))
+                if (AllowsSceneFrame(generation, watchEpoch, presentationEpoch, presentationRevision))
                 {
                     _sceneCoalescer.Requeue(result.Requeue);
                     _scenePending = true;
@@ -153,7 +163,8 @@ public sealed partial class CouchCoopWebSocketConnection
 
         if (result.Bytes is not null)
         {
-            await SendBytesAsync(result.Bytes, CancellationToken.None, sceneGeneration: generation, sceneWatchEpoch: watchEpoch, sceneFull: keyframe.Full, scenePresentationEpoch: presentationEpoch).ConfigureAwait(false);
+            await SendBytesAsync(result.Bytes, CancellationToken.None, sceneGeneration: generation, sceneWatchEpoch: watchEpoch,
+                sceneFull: keyframe.Full, scenePresentationEpoch: presentationEpoch, scenePresentationRevision: presentationRevision).ConfigureAwait(false);
         }
     }
 
@@ -187,12 +198,12 @@ public sealed partial class CouchCoopWebSocketConnection
 
     // Allow the coalescing drain to run; called AFTER the Full keyframe is sent (on connect and on every gate
     // re-enable). Kicks the drain if deltas accumulated meanwhile.
-    private void EnableScenePump()
+    private void EnableScenePump(long generation, long watchEpoch, long presentationEpoch, long presentationRevision)
     {
         var startPump = false;
         lock (_sceneLock)
         {
-            if (!_sceneStreaming)
+            if (!AllowsSceneFrame(generation, watchEpoch, presentationEpoch, presentationRevision))
             {
                 return; // gated off again while the keyframe was in flight — leave the pump shut
             }
@@ -237,6 +248,7 @@ public sealed partial class CouchCoopWebSocketConnection
         long generation = -1;
         long watchEpoch = -1;
         long presentationEpoch = -1;
+        long presentationRevision = -1;
         try
         {
             while (true)
@@ -246,7 +258,8 @@ public sealed partial class CouchCoopWebSocketConnection
                 {
                     generation = _streamAccessGeneration;
                     watchEpoch = _streamWatchEpoch;
-                    presentationEpoch = ScenePresentationEpoch(generation);
+                    presentationEpoch = _streamPresentationEpoch;
+                    presentationRevision = _streamPresentationRevision;
                     // Stop when the stream is gated off, nothing is pending, OR the client hasn't acked the last
                     // frame (flow control) — an ack (or the self-heal timeout) re-kicks the pump.
                     if (!WantsSceneStream || !_sceneReady || !_scenePending || !_sceneCredit)
@@ -284,9 +297,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 {
                     lock (_sceneLock)
                     {
-                        if (!AllowsSceneWork(generation, watchEpoch) || generation != _streamAccessGeneration
-                            || watchEpoch != _streamWatchEpoch
-                            || HasSelfRenderStream && presentationEpoch != Presentation.Epoch) continue;
+                        if (!AllowsSceneFrame(generation, watchEpoch, presentationEpoch, presentationRevision)) continue;
                         // Deltas folded while this frame was serializing are new work; a re-queue alone is not.
                         var foldedMeanwhile = _scenePending;
                         if (result.HasRequeue)
@@ -328,11 +339,11 @@ public sealed partial class CouchCoopWebSocketConnection
                     continue;
                 }
 
-                await SendBytesAsync(bytes, CancellationToken.None, sceneGeneration: generation, sceneWatchEpoch: watchEpoch, sceneFull: toSend.Delta.Full, scenePresentationEpoch: presentationEpoch).ConfigureAwait(false);
+                await SendBytesAsync(bytes, CancellationToken.None, sceneGeneration: generation, sceneWatchEpoch: watchEpoch,
+                    sceneFull: toSend.Delta.Full, scenePresentationEpoch: presentationEpoch, scenePresentationRevision: presentationRevision).ConfigureAwait(false);
                 lock (_sceneLock)
                 {
-                    if (generation == _streamAccessGeneration && watchEpoch == _streamWatchEpoch
-                        && (!HasSelfRenderStream || presentationEpoch == Presentation.Epoch))
+                    if (AllowsSceneFrame(generation, watchEpoch, presentationEpoch, presentationRevision))
                         _sceneDrainFaults = 0;
                 }
             }
@@ -358,9 +369,7 @@ public sealed partial class CouchCoopWebSocketConnection
             lock (_sceneLock)
             {
                 _scenePumpRunning = false;
-                if (_sceneStreaming && AllowsSceneWork(generation, watchEpoch)
-                    && generation == _streamAccessGeneration && watchEpoch == _streamWatchEpoch
-                    && (!HasSelfRenderStream || presentationEpoch == Presentation.Epoch))
+                if (AllowsSceneFrame(generation, watchEpoch, presentationEpoch, presentationRevision))
                 {
                     _sceneCredit = true;
                     _sceneCoalescer.RequestKeyframe();

@@ -12,12 +12,16 @@ internal static class RenderStreamSwapTests
             IdleTrimRetainsItsGates,
             MissingTrimSymbolLatchesOffBothPaths,
             MixedRendererJoinOrders,
-            MirrorWatchIntentResizesBeforeAdmission,
+            PendingPageDoesNotResizeUntilItChoosesMirror,
             HiddenAndDisconnectedMirrorReleaseConstraint,
             SquarestStreamAndNewestTargetWin,
             StandardStreamConstrainsWideViewer,
             NullAspectConstrainsArmedSeat,
-            AspectUpdateRearmsAtNewWidth,
+            AspectUpdateResizesInPlace,
+            ArmedInvalidationDoesNotChangeEpoch,
+            ResizeDuringArmingWaitsForCapture,
+            ResizeRefusalRearms,
+            FailedResizeApplyRearms,
             QuantizedAspectUpdateKeepsCapture,
             GracePreservesPageFacts,
             DisconnectedPreferencesAreBounded,
@@ -47,7 +51,7 @@ internal static class RenderStreamSwapTests
             WindowedHostQuitCannotAttachAgain,
             WindowedHostQuitDuringDisarmCannotRearmOrDetach,
             WindowedHostObservesAndRestoresPresentation,
-            WindowedHostAspectRearmKeepsPlayerSettings,
+            WindowedHostAspectResizeKeepsPlayerSettings,
             WindowedHostArmFailureRestoresPresentation,
             WindowedHostMissingAutoHooksKeepsMirror,
             WindowedHostDisposalRestoresPresentation,
@@ -448,21 +452,22 @@ internal static class RenderStreamSwapTests
             "failed arm restores player settings without window writes");
     }
 
-    private static void WindowedHostAspectRearmKeepsPlayerSettings()
+    private static void WindowedHostAspectResizeKeepsPlayerSettings()
     {
         using var f = new Fixture(windowedHost: true);
         f.Swap.Request("page", true, 21.0 / 9);
         f.Capture.EmitArmed(Snapshot("wide"));
+        f.Capture.BeforeSetPresentation = () => Assert(f.Window!.ContentScaleSize == new Godot.Vector2I(2160, 1080),
+            "observe-mode capture sees the resized logical viewport");
         f.Swap.Request("page", true, 2);
-        f.Capture.EmitDisarmed();
-        Assert(f.Capture.ArmCalls == 2 && f.Capture.Options!["GRC_ROOT_SIZE"] == "observe"
-            && f.Window!.ContentScaleSize == new Godot.Vector2I(2160, 1080),
-            "aspect rearm keeps observe mode and applies the new logical width");
+        f.Capture.EmitPresentationChanged(2160);
+        Assert(f.Capture.ArmCalls == 1 && f.Capture.DisarmCalls == 0 && f.Capture.Options!["GRC_ROOT_SIZE"] == "observe"
+            && f.Swap.PresentationWidth == 2160, "windowed resize keeps the same observe-mode arm");
         f.Swap.Request("page", false);
         f.Capture.EmitDisarmed();
         Assert(f.Window!.ContentScaleSize == new Godot.Vector2I(1680, 1080)
             && f.Window.ContentScaleAspect == Godot.Window.ContentScaleAspectEnum.Expand && f.Window.SizeWrites == 0,
-            "the second teardown restores the original player settings without resizing the window");
+            "teardown restores the original player settings without resizing the window");
     }
 
     private static void FailedArmNeverArmsSpineFreeze()
@@ -484,27 +489,32 @@ internal static class RenderStreamSwapTests
             if (!mirrorFirst)
             {
                 f.Swap.UpdatePage("old", false, true, null);
-                Assert(!f.Swap.PresentationReady && f.Swap.State == "disarming", "late mirror closes admission before teardown");
-                f.Capture.EmitDisarmed();
-                f.Capture.EmitArmed(Snapshot("mixed"));
+                Assert(!f.Swap.PresentationReady && f.Swap.State == "armed", "late mirror closes admission during resize");
+                f.Capture.EmitPresentationChanged(1920);
             }
-            Assert(f.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:1920x1080", "either join order uses shared mirror dimensions");
+            Assert(f.Swap.PresentationWidth == 1920 && f.Capture.DisarmCalls == 0, "either join order uses shared mirror dimensions");
             Assert(f.Swap.State == "armed" && f.Swap.PresentationReady && f.Swap.MirrorRestoreComplete,
                 "capture remains armed while the mirror is ready at base dimensions");
         }
     }
 
-    private static void MirrorWatchIntentResizesBeforeAdmission()
+    private static void PendingPageDoesNotResizeUntilItChoosesMirror()
     {
         using var f = new Fixture();
         f.Swap.Request("wide", true, 3);
         f.Capture.EmitArmed(Snapshot("wide"));
         var epoch = f.Swap.PresentationEpoch;
-        f.Swap.UpdatePage("returning", false, true, null);
-        Assert(f.Swap.PresentationEpoch > epoch && !f.Swap.PresentationReady, "watch intent immediately fences wide scenes and input");
-        f.Swap.Request("wide", true, 2.2);
-        f.Capture.EmitDisarmed();
-        Assert(f.Capture.ArmCalls == 2 && f.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:1920x1080", "held mirror demand wins during teardown");
+        f.Swap.UpdatePage("returning", null, true, null);
+        Assert(f.Swap.PresentationReady && f.Capture.PresentationSizes.Count == 0 && f.Capture.DisarmCalls == 0,
+            "watch intent without a renderer choice leaves the stream alone");
+        f.Swap.Request("returning", false);
+        Assert(f.Swap.PresentationEpoch == epoch && !f.Swap.PresentationReady
+            && f.Capture.PresentationSizes.SequenceEqual([(1920, 1080)]) && f.Capture.DisarmCalls == 0,
+            "an explicit mirror choice fences input and requests base width");
+        f.Swap.UpdatePage("returning", null, true, null);
+        f.Capture.EmitPresentationChanged(1920);
+        Assert(f.Swap.PresentationReady && f.Swap.PresentationWidth == 1920 && f.Capture.PresentationSizes.Count == 1,
+            "a watch-only update retains the previous mirror choice");
     }
 
     private static void HiddenAndDisconnectedMirrorReleaseConstraint()
@@ -517,9 +527,8 @@ internal static class RenderStreamSwapTests
             f.Capture.EmitArmed(Snapshot("base"));
             if (disconnect) f.Swap.Release("old");
             else f.Swap.UpdatePage("old", false, false, null);
-            Assert(f.Swap.State == "disarming", "withdrawn watch intent recomputes effective dimensions");
-            f.Capture.EmitDisarmed();
-            Assert(f.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:2520x1080", "remaining stream recovers its aspect");
+            Assert(f.Swap.State == "armed" && f.Capture.PresentationSizes.SequenceEqual([(2520, 1080)]),
+                "withdrawn watch intent lets the remaining stream recover its aspect");
         }
     }
 
@@ -529,14 +538,18 @@ internal static class RenderStreamSwapTests
         f.Swap.Request("first", true, 2);
         f.Capture.EmitArmed(Snapshot("first"));
         f.Swap.Request("second", true, 3);
-        Assert(f.Capture.DisarmCalls == 0, "wider requester cannot override the squarest");
+        Assert(f.Capture.PresentationSizes.Count == 0, "wider requester cannot override the squarest");
         f.Swap.Release("first");
-        Assert(f.Swap.State == "disarming", "squarest disconnect recomputes");
         f.Swap.Request("second", true, 2.2);
         f.Swap.Request("second", true, 2.3);
-        f.Capture.EmitDisarmed();
-        Assert(f.Capture.DisarmCalls == 1 && f.Capture.ArmCalls == 2
-            && f.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:2484x1080", "one teardown applies only the latest target");
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(2520, 1080)]), "resize requests wait for the in-flight width");
+        f.Capture.EmitPresentationChanged(2520);
+        Assert(!f.Swap.PresentationReady && f.Swap.Snapshot?.RootSize == "2520x1080"
+            && f.Capture.PresentationSizes.SequenceEqual([(2520, 1080), (2484, 1080)]),
+            "settling the first resize applies only the latest target");
+        f.Capture.EmitPresentationChanged(2484);
+        Assert(f.Swap.PresentationReady && f.Swap.PresentationWidth == 2484 && f.Capture.DisarmCalls == 0,
+            "input resumes at the final width on the same arm");
     }
 
     private static void StandardStreamConstrainsWideViewer()
@@ -544,13 +557,12 @@ internal static class RenderStreamSwapTests
         using var f = new Fixture();
         f.Swap.Request("wide", true, 2);
         f.Swap.Request("standard", true, 16.0 / 9);
-        f.Capture.EmitDisarmed();
         f.Capture.EmitArmed(Snapshot("shared"));
-        Assert(f.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:1920x1080", "squarest stream constrains the shared arm");
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(1920, 1080)]), "squarest stream constrains the shared arm");
+        f.Capture.EmitPresentationChanged(1920);
         f.Swap.Release("standard");
-        Assert(f.Swap.State == "disarming", "departing squarest stream starts teardown");
-        f.Capture.EmitDisarmed();
-        Assert(f.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:2160x1080", "remaining wide stream supplies the next arm");
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(1920, 1080), (2160, 1080)]) && f.Capture.DisarmCalls == 0,
+            "departing squarest stream restores the remaining viewer's width");
     }
 
     private static void NullAspectConstrainsArmedSeat()
@@ -559,20 +571,110 @@ internal static class RenderStreamSwapTests
         f.Swap.Request("wide", true, 2340.0 / 1080);
         f.Capture.EmitArmed(Snapshot("wide"));
         f.Swap.Request("unstretched", true);
-        Assert(f.Capture.DisarmCalls == 1 && f.Swap.State == "disarming", "null aspect narrows an armed seat");
-        f.Capture.EmitDisarmed();
-        Assert(f.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:1920x1080", "stretch off counts as standard aspect");
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(1920, 1080)]) && f.Capture.DisarmCalls == 0,
+            "stretch off narrows the armed seat to the standard aspect");
     }
 
-    private static void AspectUpdateRearmsAtNewWidth()
+    private static void AspectUpdateResizesInPlace()
+    {
+        var frames = new Queue<Action>();
+        using var f = new Fixture(deferPresentation: frames.Enqueue);
+        f.Arm("initial-session");
+        frames.Dequeue()();
+        var snapshot = f.Swap.Snapshot!;
+        var epoch = f.Swap.PresentationEpoch;
+        var revision = f.Swap.PresentationRevision;
+        Assert(f.Swap.StreamSessionId == "initial-session", "arming publishes the capture session ID");
+        foreach (var (prior, width, sessionId) in new[] { (1920, 2520, "wide-session"), (2520, 1920, "base-session") })
+        {
+            f.Capture.BeforeSetPresentation = () => Assert(f.Presentation.StreamWidth == prior,
+                "headless capture updates its minimum before the viewport changes");
+            f.Swap.Request("page", true, width / 1080.0);
+            revision++;
+            Assert(!f.Swap.PresentationReady && f.Swap.PresentationRevision == revision
+                && f.Swap.PresentationEpoch == epoch, "a resize immediately fences input on the same epoch");
+            InvokeViewportHook(f.Swap, "InvalidatePresentation");
+            InvokeViewportHook(f.Swap, "ReassertedPresentation", true);
+            Assert(f.Swap.PresentationRevision == revision && f.Swap.PresentationEpoch == epoch && frames.Count == 0
+                && !f.Swap.PresentationReady, "viewport feedback waits for the capture signal");
+            f.Capture.EmitPresentationChanged(width, sessionId);
+            Assert(!f.Swap.PresentationReady && f.Swap.StreamSessionId == sessionId
+                && f.Swap.Snapshot == (snapshot with { RootSize = $"{width}x1080", SessionId = sessionId }),
+                "the capture signal updates the root size and session ID even when returning to the starting width");
+            frames.Dequeue()();
+            Assert(f.Swap.PresentationReady && f.Swap.PresentationWidth == width && f.Swap.PresentationRevision == revision
+                && f.Presentation.StreamOwnsPresentation && f.Presentation.StreamWidth == width,
+                "the settled resize keeps the same revision and presentation owner");
+        }
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(2520, 1080), (1920, 1080)])
+            && f.Capture.ArmCalls == 1 && f.Capture.DisarmCalls == 0, "both width changes resize the same arm");
+        f.Swap.Request("page", false);
+        Assert(f.Swap.StreamSessionId is null, "disarming clears the stream session ID");
+        f.Capture.EmitDisarmed();
+        Assert(!f.Presentation.StreamOwnsPresentation, "teardown releases ownership after shrinking to base width");
+    }
+
+    private static void ArmedInvalidationDoesNotChangeEpoch()
     {
         using var f = new Fixture();
-        f.Swap.Request("page", true, 2340.0 / 1080);
-        f.Capture.EmitArmed(Snapshot("wide"));
-        f.Swap.UpdatePage("page", true, true, 21.0 / 9);
-        Assert(f.Capture.DisarmCalls == 1 && f.Capture.ArmCalls == 1, "aspect update waits for teardown");
+        f.Arm("initial-session");
+        var epoch = f.Swap.PresentationEpoch;
+        var revision = f.Swap.PresentationRevision;
+        InvokeViewportHook(f.Swap, "InvalidatePresentation");
+        Assert(f.Swap.PresentationEpoch == epoch && f.Swap.PresentationRevision == revision + 1 && !f.Swap.PresentationReady,
+            "invalidation of an armed viewport fences input without changing the epoch");
+        InvokeViewportHook(f.Swap, "ReassertedPresentation", true);
+        Assert(f.Swap.PresentationReady && f.Swap.PresentationRevision == revision + 1
+            && f.Swap.StreamSessionId == "initial-session", "the reassertion settles the revision and keeps the capture session");
+        f.Swap.Request("page", true, 21.0 / 9);
+        f.Capture.EmitPresentationChanged(2520);
+        Assert(f.Swap.StreamSessionId == "initial-session", "a resize signal without a session ID preserves the known ID");
+    }
+
+    private static void InvokeViewportHook(RenderStreamSwap swap, string method, params object[] args)
+        => typeof(RenderStreamSwap).GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(swap, args);
+
+    private static void ResizeDuringArmingWaitsForCapture()
+    {
+        using var f = new Fixture();
+        f.Swap.Request("page", true);
+        f.Swap.Request("page", true, 2);
+        f.Swap.Request("page", true, 3);
+        Assert(f.Swap.State == "arming" && f.Capture.PresentationSizes.Count == 0 && f.Capture.DisarmCalls == 0,
+            "negotiation while arming queues the desired width");
+        f.Capture.EmitArmed(Snapshot("first"));
+        Assert(f.Swap.State == "armed" && f.Capture.PresentationSizes.SequenceEqual([(2520, 1080)]) && !f.Swap.PresentationReady,
+            "arming completion resizes directly to the latest width");
+    }
+
+    private static void ResizeRefusalRearms()
+    {
+        using var f = new Fixture();
+        f.Arm();
+        f.Capture.SetPresentationResult = -1;
+        f.Swap.Request("page", true, 3);
+        Assert(f.Swap.State == "disarming" && f.Capture.DisarmReason == "mirror"
+            && f.Logs.Any(line => line.Contains("set_presentation refused: -1")), "older captures fall back to disarm with a logged result");
         f.Capture.EmitDisarmed();
-        Assert(f.Capture.ArmCalls == 2 && f.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:2520x1080", "aspect update re-arms at the new width");
+        Assert(f.Capture.ArmCalls == 2 && f.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:2520x1080",
+            "fallback re-arms at the requested width");
+    }
+
+    private static void FailedResizeApplyRearms()
+    {
+        var canApply = true;
+        using var f = new Fixture(canApply: _ => canApply);
+        f.Arm();
+        canApply = false;
+        f.Swap.Request("page", true, 3);
+        f.Capture.EmitPresentationChanged(2520);
+        Assert(f.Swap.State == "disarming" && f.Capture.DisarmCalls == 1 && f.Swap.Snapshot is null,
+            "failed viewport application uses teardown and ignores its queued resize signal");
+        canApply = true;
+        f.Capture.EmitDisarmed();
+        Assert(f.Capture.ArmCalls == 2 && f.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:2520x1080",
+            "capture retries cleanly after teardown");
     }
 
     private static void QuantizedAspectUpdateKeepsCapture()
@@ -782,13 +884,14 @@ internal static class RenderStreamSwapTests
         Assert(f.PresentationChanges.SequenceEqual(new[] { (false, 1920) }), "mirror seat asserts Keep and 1920");
         f.Swap.Request("page", true, 1920.0 / 1080);
         f.Capture.EmitArmed(Snapshot("standard"));
-        Assert(f.PresentationChanges.All(p => p == (false, 1920)), "16:9 arm retains base presentation");
+        Assert(f.Presentation.StreamOwnsPresentation && f.PresentationChanges[^1] == (true, 1920),
+            "16:9 arm owns the base-width stream presentation");
         f.Presentation.ReassertMirror();
-        Assert(f.PresentationChanges.All(p => p == (false, 1920)),
-            "16:9 capture keeps the existing mirror policy");
+        Assert(f.PresentationChanges[^1] == (true, 1920), "reassertion preserves 16:9 stream ownership");
         f.Swap.Request("page", false);
         f.Capture.EmitDisarmed();
-        Assert(f.PresentationChanges.All(p => p == (false, 1920)), "16:9 teardown retains base presentation");
+        Assert(!f.Presentation.StreamOwnsPresentation && f.PresentationChanges[^1] == (false, 1920),
+            "16:9 teardown restores mirror presentation");
     }
 
     private static void WideArmFailuresRestoreBeforeResumingMirror()
@@ -1268,15 +1371,15 @@ internal static class RenderStreamSwapTests
                 Presentation.SetStreamWidth, maxWidth, deferSignal, deferPresentation,
                 trySetPresentationWidth: Presentation.TrySetStreamWidth,
                 setStreamSpinesArmed: on => StreamSpinesArmed = on,
-                tryRestorePresentation: windowedHost ? Presentation.TryRestoreMirror : null,
+                tryRestorePresentation: Presentation.TryRestoreMirror,
                 windowedHost: windowedHost, ensureCaptureLoaded: () => Deferred?.EnsureLoaded(), log: Logs.Add,
                 setCaptureAttached: Helpers.SetAttached);
         }
 
-        internal void Arm()
+        internal void Arm(string? sessionId = null)
         {
             Swap.Request("page", true);
-            Capture.EmitArmed(Snapshot("first"));
+            Capture.EmitArmed(Snapshot("first") with { RootSize = $"{Presentation.StreamWidth}x1080", SessionId = sessionId });
         }
 
         internal IDisposable Schedule(TimeSpan delay, Action callback)
@@ -1321,7 +1424,9 @@ internal static class RenderStreamSwapTests
         internal string? DisarmReason;
         internal int LingerMs;
         internal Dictionary<string, string>? Options;
-        internal Action? BeforeArm, BeforeDisarm;
+        internal Action? BeforeArm, BeforeDisarm, BeforeSetPresentation;
+        internal int SetPresentationResult;
+        internal readonly List<(int Width, int Height)> PresentationSizes = [];
         internal RenderStreamCaptureSignals? Signals;
         private readonly Dictionary<string, Action> _oneShot = [];
 
@@ -1361,6 +1466,14 @@ internal static class RenderStreamSwapTests
             return ArmResult;
         }
 
+        public int SetPresentation(int width, int height)
+        {
+            Assert(CurrentState == "armed", "resize requires an armed capture");
+            BeforeSetPresentation?.Invoke();
+            PresentationSizes.Add((width, height));
+            return SetPresentationResult;
+        }
+
         public int Disarm(string reason, int lingerMs)
         {
             DisarmCalls++;
@@ -1383,6 +1496,8 @@ internal static class RenderStreamSwapTests
 
         public void ConnectOneShot(string signal, Action callback) => _oneShot.Add(signal, callback);
         internal void EmitArmed(RenderStreamSnapshot snapshot) { CurrentState = "armed"; Signals?.Armed(snapshot); }
+        internal void EmitPresentationChanged(int width, string? sessionId = null)
+            => Signals?.PresentationChanged($"{width}x1080", sessionId);
         internal void EmitArmFailed(string reason) { CurrentState = "standby"; Signals?.ArmFailed(reason); }
         internal void EmitStreamEnded(string reason) { CurrentState = "ended"; Signals?.StreamEnded(reason); }
         internal void EmitClientConnected(int clients) { ClientCount = clients; Signals?.ClientConnected(1); }

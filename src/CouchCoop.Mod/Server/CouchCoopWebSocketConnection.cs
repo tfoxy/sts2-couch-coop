@@ -139,6 +139,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private volatile bool _hostRenderStreamRequested;
     private string? _presentationPageId;
     private long _fullPresentationEpoch = -1;
+    private long _fullPresentationRevision = -1;
     private bool HasSelfRenderStream => _isHeadlessClient
         || _rendererSwapHost is IHotSelfRenderStreamHost { SupportsSelfRenderStream: true };
     private bool IsSelfRenderStreamPage => _isHeadlessClient
@@ -146,30 +147,45 @@ public sealed partial class CouchCoopWebSocketConnection
     private bool _presentationClaimed;
     private bool? _presentationWatching;
     private long _streamPresentationEpoch = -1;
+    private long _streamPresentationRevision = -1;
     private IHotPresentationHost? PresentationHost => _rendererSwapHost as IHotPresentationHost;
-    private (long Epoch, bool Ready, int Width, int Height) Presentation => PresentationHost?.PresentationStatus ?? (0, true, 1920, 1080);
+    private (long Epoch, bool Ready, int Width, int Height, long Revision) Presentation
+        => PresentationHost?.PresentationStatusWithRevision ?? (0, true, 1920, 1080, _rendererSwapHost?.PresentationRevision ?? 0);
+    private long _lastRejectedPresentationRevision = -1;
+    private long _pointerPresentationRevision;
     private string RendererPageId => _presentationPageId ?? _id.ToString("N");
     // Set when this page asked for a renderer without declaring protocol 2: a tab from an older client. It is
     // fenced from input, scenes and capture, and its renderer state carries this reason so it is told to reload.
     private bool RendererUpdateRequired => _rendererPageReason is not null;
     private const string RendererUpdateRequiredReason = "renderer-update-required";
     private int _rendererUpdateReloadSent;
-    private bool AllowsPresentationInput(long? epoch)
+    private bool AllowsPresentationInput(long? epoch, long? revision = null)
     {
-        if (!HasSelfRenderStream) return true;
-        if (!IsSelfRenderStreamPage) return false;
+        var hasPresentation = HasSelfRenderStream;
+        if (!hasPresentation && revision is null) return true;
         var p = Presentation;
+        if (revision is { } displayedRevision && displayedRevision != p.Revision)
+        {
+            var last = Interlocked.Read(ref _lastRejectedPresentationRevision);
+            if (p.Revision > last && Interlocked.CompareExchange(ref _lastRejectedPresentationRevision, p.Revision, last) == last)
+                CouchCoopLog.Stderr($"input dropped for presentation revision {displayedRevision}; current revision is {p.Revision}");
+            return false;
+        }
+        if (!hasPresentation) return p.Ready;
+        if (!IsSelfRenderStreamPage) return false;
         // Input names the presentation epoch it was aimed at; input without one is never admitted.
         if (_closing || !p.Ready || RendererUpdateRequired || epoch is not { } displayed || displayed != p.Epoch) return false;
         if (PresentationHost is { } host && !host.IsPresentationPageOwner(RendererPageId, _id.ToString("N"))) return false;
         if (_rendererSwapHost?.WantsRenderStream(RendererPageId) == true)
             return _rendererSwapHost.RendererStatus.Snapshot is not null;
-        return p.Width == 1920 && p.Height == 1080 && _watchRequested && Interlocked.Read(ref _fullPresentationEpoch) == p.Epoch;
+        return p.Width == 1920 && p.Height == 1080 && _watchRequested
+            && Interlocked.Read(ref _fullPresentationEpoch) == p.Epoch
+            && Interlocked.Read(ref _fullPresentationRevision) == p.Revision;
     }
 
-    private bool AllowsPresentationWork(long generation, long watchEpoch, long? epoch)
+    private bool AllowsPresentationWork(long generation, long watchEpoch, long? epoch, long? revision = null)
         => generation == Presentation.Epoch && watchEpoch == Interlocked.Read(ref _watchEpoch)
-            && AllowsPresentationInput(epoch);
+            && AllowsPresentationInput(epoch, revision);
     private BrowserRendererStateDto _fallbackRendererState = new("mirror");
     private readonly IHostBrowserAccess? _hostAccess;
     private volatile bool _watchRequested;
@@ -192,9 +208,18 @@ public sealed partial class CouchCoopWebSocketConnection
         => watchEpoch == Interlocked.Read(ref _watchEpoch) && AllowsAccess(generation);
     private bool AllowsSceneWork(long generation, long watchEpoch)
         => AllowsWork(generation, watchEpoch) && !MirrorRestorePending && !SuppressHostMirrorScene
-            && (!HasSelfRenderStream || _isHeadlessClient || _streamPresentationEpoch == Presentation.Epoch);
-    private long ScenePresentationEpoch(long generation)
-        => _isHeadlessClient ? generation : HasSelfRenderStream ? _streamPresentationEpoch : 0;
+            && MatchesScenePresentation();
+    private bool MatchesScenePresentation()
+    {
+        if (!HasSelfRenderStream) return true;
+        var presentation = Presentation;
+        return _streamPresentationEpoch == presentation.Epoch && _streamPresentationRevision == presentation.Revision;
+    }
+
+    private bool AllowsSceneFrame(long generation, long watchEpoch, long presentationEpoch, long presentationRevision)
+        => generation == _streamAccessGeneration && watchEpoch == _streamWatchEpoch
+            && presentationEpoch == _streamPresentationEpoch && presentationRevision == _streamPresentationRevision
+            && WantsSceneStream;
     // TRUE when this browser arrived over TLS. A direct-port seat needs its own TLS-ready port for a wss
     // redirect; a shared seat stays on the host's existing secure connection and route.
     private readonly bool _isSecure;
@@ -245,6 +270,7 @@ public sealed partial class CouchCoopWebSocketConnection
         _isHeadlessClient = isHeadlessClient;
         _hostAccess = hostAccess;
         _rendererSwapHost = rendererSwapHost;
+        _pointerPresentationRevision = Presentation.Revision;
         _onHostWatchChanged = onHostWatchChanged;
         _watchRequested = sceneStreaming;
         _wantsStaticBg = wantsStaticBg;
@@ -431,6 +457,9 @@ public sealed partial class CouchCoopWebSocketConnection
             ? rendererPage.ToLowerInvariant() : _id.ToString("N");
         SyncPresentationPage();
         _connections[_id] = this;
+        // A publication can reach us as soon as the connection is registered.
+        var previousRevision = Interlocked.Read(ref _pointerPresentationRevision);
+        Interlocked.CompareExchange(ref _pointerPresentationRevision, Presentation.Revision, previousRevision);
         try
         {
             _onConnectionOpened();
@@ -646,12 +675,15 @@ public sealed partial class CouchCoopWebSocketConnection
 
     private void SetWatchRequested(bool requested)
     {
-        if (_watchRequested != requested || _watchCounted != requested)
+        lock (_sceneLock)
         {
-            // Fence work immediately, before starting/stopping demand or waiting on a send.
-            Interlocked.Increment(ref _watchEpoch);
-            Interlocked.Exchange(ref _fullPresentationEpoch, -1);
-            _watchRequested = requested;
+            if (_watchRequested != requested || _watchCounted != requested)
+            {
+                // Fence work immediately, before starting/stopping demand or waiting on a send.
+                Interlocked.Increment(ref _watchEpoch);
+                ResetDeliveredScene();
+                _watchRequested = requested;
+            }
         }
         SyncPresentationPage();
         if (_watchCounted == requested) return;
@@ -676,6 +708,10 @@ public sealed partial class CouchCoopWebSocketConnection
 
     internal void OnRendererChanged()
     {
+        // Publication runs on the game thread, where the input executor owns its placement.
+        var revision = Presentation.Revision;
+        if (Interlocked.Exchange(ref _pointerPresentationRevision, revision) != revision)
+            _inputExecutor.ResetPointerBinding();
         // Only published facts here; session and observer work runs outside the capture callback.
         if (_accessReady && !_closing) _ = Task.Run(() => RefreshHostAccessAsync(rendererChanged: true));
     }
@@ -695,7 +731,7 @@ public sealed partial class CouchCoopWebSocketConnection
             var watchEpoch = Interlocked.Read(ref _watchEpoch);
             // Even a revoke/reopen that completed before this worker ran invalidates the old retained scene.
             if (MirrorRestorePending || SuppressHostMirrorScene || !state.Allowed || _streamAccessGeneration != state.Generation || _streamWatchEpoch != watchEpoch
-                || HasSelfRenderStream && _streamPresentationEpoch != Presentation.Epoch || !_watchRequested)
+                || !MatchesScenePresentation() || !_watchRequested)
                 await SetSceneStreamingAsync(false, state.Generation, watchEpoch).ConfigureAwait(false);
             // Publish restoration before a resumed observer can send its first full scene. A policy grant also
             // re-sends the session: the scene observer stopped while access was denied, so a screen change made in
@@ -873,8 +909,11 @@ public sealed partial class CouchCoopWebSocketConnection
     {
         var startPump = false;
         var access = AccessState;
-        if (_isHeadlessClient ? !AllowsPresentationInput(input.PresentationEpoch)
-            : !AllowsAccess(access.Generation) || !AllowsPresentationInput(input.PresentationEpoch))
+        // Legacy input can omit the revision. Fence it at the revision that admitted it to the queue.
+        if (input.PresentationRevision is null && HasSelfRenderStream)
+            input = input with { PresentationRevision = Presentation.Revision };
+        if ((!_isHeadlessClient && !AllowsAccess(access.Generation))
+            || !AllowsPresentationInput(input.PresentationEpoch, input.PresentationRevision))
         {
             if (IsOldClientEpochlessRequest(input.PresentationEpoch))
             {
@@ -928,10 +967,10 @@ public sealed partial class CouchCoopWebSocketConnection
                 // injection failures receive an input-result.
                 if (!ConnectionInputAvailability.IsAvailable) continue;
                 var inputResult = _isHeadlessClient
-                    ? GameMainThread.Invoke(() => AllowsPresentationWork(input.AccessGeneration, input.WatchEpoch, input.PresentationEpoch)
+                    ? GameMainThread.Invoke(() => AllowsPresentationWork(input.AccessGeneration, input.WatchEpoch, input.PresentationEpoch, input.PresentationRevision)
                         ? _inputExecutor.Execute(input) : AccessDenied(input.RequestId, "input-result"))
                     : ExecuteWithAccess(input.AccessGeneration, input.WatchEpoch,
-                        () => AllowsPresentationInput(input.PresentationEpoch) ? _inputExecutor.Execute(input)
+                        () => AllowsPresentationInput(input.PresentationEpoch, input.PresentationRevision) ? _inputExecutor.Execute(input)
                             : AccessDenied(input.RequestId, "input-result"), AccessDenied(input.RequestId, "input-result"));
                 if (inputResult is not null)
                 {

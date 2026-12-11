@@ -43,7 +43,7 @@ function fixture(items: ItemMeta[], parents: Record<number, number> = {}) {
     get size() { return values.size; }
   };
   const redraw = vi.fn();
-  const session: ExtensionSession = { sessionId: "s", streamId: "s", itemMeta: null,
+  const session: ExtensionSession = { sessionId: "s", streamId: "s", presentation: null, itemMeta: null,
     requestRedraw: redraw, mouseFilter: vi.fn(), pickOrder: vi.fn() };
   const frame: ExtensionFrame = { seq: 1, now: 200, query, overrides, requestRedraw: redraw };
   const extension = createDecorExtension();

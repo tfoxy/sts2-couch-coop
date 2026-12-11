@@ -145,10 +145,15 @@ describe("parseBrowserEnvelopeValue — the string and object entry points agree
     expect(parseBrowserEnvelopeValue({ ...SESSION, rendererState })).toMatchObject({ rendererState });
   });
 
+  it.each(["session-A", null])("preserves the stream session ID %j", (streamSessionId) => {
+    const rendererState = { state: "armed", presentationRevision: 3, streamSessionId };
+    expect(parseBrowserEnvelopeValue({ ...SESSION, rendererState })).toMatchObject({ rendererState });
+  });
+
   it.each([
     { presentationEpoch: -1 }, { presentationEpoch: 1.5 }, { presentationEpoch: "2" },
     { presentationEpoch: Number.MAX_SAFE_INTEGER + 1 }, { presentationReady: "true" },
-    { presentationWidth: -1 }, { presentationHeight: 1080.5 }
+    { presentationWidth: -1 }, { presentationHeight: 1080.5 }, { streamSessionId: 3 }
   ])("refuses malformed presentation fields (%j)", (fields) => {
     expect(parseBrowserEnvelopeValue({ ...SESSION, rendererState: { state: "armed", ...fields } }))
       .not.toHaveProperty("rendererState", expect.anything());

@@ -24,7 +24,7 @@ internal static class StreamCreaturePlacementTests
             NestedNativePlacementStaysUnspreadUntilComplete,
             ResizeRunsNextFrameOnRestoredBaselines,
             ResizeCoalescesAndCancelRetiresOldWork,
-            DisarmRestoresBeforeMirrorSizing,
+            ShrinkAndDisarmRestoreBeforeBaseSizing,
             FreedAndExitingNodesAreForgotten,
             NewNodesUseCurrentOwnership,
             CompanionFamiliesFollowTheField,
@@ -257,16 +257,18 @@ internal static class StreamCreaturePlacementTests
         Assert(calls == 1, "the new arm retains its own queued work");
     }
 
-    private static void DisarmRestoresBeforeMirrorSizing()
+    private static void ShrinkAndDisarmRestoreBeforeBaseSizing()
     {
         var f = new Fixture();
+        var baseSizing = new List<bool>();
         HeadlessViewportConfigurator.Presentation? presentation = null;
-        presentation = new((wide, _) =>
+        presentation = new((stream, width) =>
         {
-            if (!wide)
+            if (width == 1920)
             {
-                Assert(!f.Placement.Wide, "wide geometry is disabled before mirror resize");
-                Equal(f.Node.Position, new Vector2(-400, 200), "baseline is restored before mirror resumes");
+                Assert(!f.Placement.Wide, "wide geometry is disabled before sizing to base width");
+                Equal(f.Node.Position, new Vector2(-400, 200), "the creature baseline is restored before sizing to base width");
+                baseSizing.Add(stream);
             }
             return true;
         }, wide =>
@@ -275,7 +277,13 @@ internal static class StreamCreaturePlacementTests
             if (wide) f.Placement.Register([f.Node]);
         });
         presentation.SetStreamWidth(2340);
-        presentation.SetStreamWidth(0);
+        Assert(f.Placement.Wide, "wide placement is active before the armed shrink");
+        presentation.SetStreamWidth(1920);
+        Assert(baseSizing.SequenceEqual([true]), "the armed shrink checks placement before applying stream sizing");
+        presentation.SetStreamWidth(2340);
+        Assert(f.Placement.Wide, "wide placement is active before disarm");
+        Assert(presentation.TryRestoreMirror(), "restoring mirror sizing succeeds");
+        Assert(baseSizing.SequenceEqual([true, false]), "disarm checks placement before applying mirror sizing");
         var writes = f.Writes;
         presentation.ReassertMirror();
         Assert(writes == f.Writes, "the existing mirror reassert does not reposition creatures");

@@ -123,7 +123,7 @@ function fixture(hostSettleFrames?: number, neighbors = false) {
   let lastDrawMs = 0;
 
   function reset() {
-    extension.onSession!({ sessionId: "s", streamId: "s", itemMeta: null, requestRedraw, mouseFilter() {}, pickOrder() {} });
+    extension.onSession!({ sessionId: "s", streamId: "s", presentation: null, itemMeta: null, requestRedraw, mouseFilter() {}, pickOrder() {} });
     extension.onItemMeta!({ form: "full", items: [...items.values()].map(value => value.meta) });
   }
   function draw(seq: number | null, now: number, hostFrame?: number) {

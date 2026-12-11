@@ -66,6 +66,7 @@ internal sealed partial class BrowserServerRouteTests
             Set("_rendererPageReason", null!);
             Set("_rendererUpdateReloadSent", 0);
             Set("_fullPresentationEpoch", 1L);
+            Set("_fullPresentationRevision", 0L);
             Set("_watchRequested", true);
             Set("_watchEpoch", 0L);
             Set("_closing", false);

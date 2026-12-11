@@ -2,10 +2,15 @@ import { watch, type Ref } from "vue";
 import type { MirrorSettings } from "./mirrorSettings";
 
 export function streamSeatWidth(aspect: number | undefined): number {
-  return aspect === undefined ? 1920 : Math.round(aspect * 1080);
+  if (aspect === undefined || !Number.isFinite(aspect) || aspect < 0.25 || aspect > 5) return 1920;
+  let width = Math.max(1920, Math.round(aspect * 1080));
+  width -= width % 2;
+  // Match the seat's float32 expand-stretch check. Its configured cap is host-side.
+  while (width > 1920 && Math.floor(Math.fround(1080 * Math.fround(width / 1080))) !== width) width -= 2;
+  return width;
 }
 
-/** Track only the current connected request. Resizing settles once to avoid repeated seat teardowns. */
+/** Track only the current connected request and send one update when resizing settles. */
 export function useStreamSeatWidth(options: {
   request: () => { lastSentWidth: number } | null;
   surface: Ref<HTMLElement | null>;

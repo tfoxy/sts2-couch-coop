@@ -14,6 +14,7 @@ internal static class HeadlessViewportTests
             TargetsResolve,
             PostfixesAndSignalDeferAndCoalesce,
             PendingReassertRespectsStreamOwnership,
+            ArmedShrinkKeepsPresentationOwnership,
             StreamOwnedNotificationsDoNotApply,
             DisarmBeforeExecutionRestoresMirror,
             StartupAppliesAndConnectsOnce,
@@ -134,11 +135,30 @@ internal static class HeadlessViewportTests
         var fixture = new Fixture();
         fixture.Presentation.SetStreamWidth(2340);
         fixture.Updates.Request();
-        fixture.Presentation.SetStreamWidth(1920);
+        fixture.Presentation.TryRestoreMirror();
         var writes = fixture.Window.Writes;
         fixture.RunNext();
         fixture.AssertMirror();
         Assert(fixture.Window.Writes == writes, "deferred reassert leaves a completed disarm unchanged");
+    }
+
+    internal static void ArmedShrinkKeepsPresentationOwnership()
+    {
+        var window = new RecordingWindow();
+        var widePlacement = new List<bool>();
+        var presentation = new HeadlessViewportConfigurator.Presentation(
+            (expand, width) => HeadlessViewportConfigurator.ApplyPresentation(window, expand, width), widePlacement.Add);
+        presentation.SetStreamWidth(2520);
+        presentation.SetStreamWidth(1920);
+        Assert(presentation.StreamOwnsPresentation && presentation.StreamWidth == 1920
+            && window.Size == new Vector2I(1920, 1080) && window.ContentScaleSize == new Vector2I(1920, 1080)
+            && window.ContentScaleAspect == Window.ContentScaleAspectEnum.Expand, "armed shrink keeps stream presentation");
+        window.Drift();
+        Assert(presentation.ReassertMirror() && window.ContentScaleAspect == Window.ContentScaleAspectEnum.Expand,
+            "a root reassertion still uses the stream policy");
+        Assert(widePlacement.SequenceEqual([true, false]), "the placement patches return to base width on shrink");
+        Assert(presentation.TryRestoreMirror() && !presentation.StreamOwnsPresentation
+            && window.ContentScaleAspect == Window.ContentScaleAspectEnum.Keep, "teardown releases the root to the mirror");
     }
 
     private static void StartupAppliesAndConnectsOnce()

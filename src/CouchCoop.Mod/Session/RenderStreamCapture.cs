@@ -13,6 +13,7 @@ internal interface IRenderStreamCapture
     int Attach();
     int Detach();
     int Arm(IReadOnlyDictionary<string, string> options);
+    int SetPresentation(int width, int height);
     int Disarm(string reason, int lingerMs);
     IDisposable Subscribe(RenderStreamCaptureSignals signals);
     void ConnectOneShot(string signal, Action callback);
@@ -20,13 +21,14 @@ internal interface IRenderStreamCapture
 
 /// <summary>Facts from this arm's signal, never from the capture's on-disk evidence.</summary>
 internal sealed record RenderStreamSnapshot(
-    string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)
+    string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion, string? SessionId = null)
 {
     public override string ToString() => $"RenderStreamSnapshot {{ RootSize = {RootSize}, StreamVersion = {StreamVersion} }}";
 }
 
 internal sealed record RenderStreamCaptureSignals(
     Action<RenderStreamSnapshot> Armed,
+    Action<string, string?> PresentationChanged,
     Action Disarmed,
     Action<string> ArmFailed,
     Action<string> StreamEnded,
@@ -72,6 +74,11 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
 
     public int Disarm(string reason, int lingerMs) => Singleton().Call(
         "disarm", new Godot.Collections.Dictionary { ["reason"] = reason, ["linger_ms"] = lingerMs }).AsInt32();
+
+    public int SetPresentation(int width, int height)
+        => Singleton() is { } capture && capture.HasMethod("set_presentation")
+            ? capture.Call("set_presentation", new Godot.Collections.Dictionary { ["width"] = width, ["height"] = height }).AsInt32()
+            : -1;
 
     public void TweenBegin(IReadOnlyDictionary<string, object> schedule)
         => Singleton().Call("tween_begin", ToGodotDictionary(schedule));
@@ -175,7 +182,8 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
 
     public IDisposable Subscribe(RenderStreamCaptureSignals signals)
     {
-        var subscription = new SignalSubscription(Singleton());
+        var capture = Singleton();
+        var subscription = new SignalSubscription(capture);
         try
         {
             subscription.Add("armed", Callable.From<Variant>(info =>
@@ -184,8 +192,16 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
                 Audio.Seat.GrcAudioCue.Armed(values["token"].AsString());
                 signals.Armed(new RenderStreamSnapshot(
                     values["listen"].AsString(), values["token"].AsString(), values["wt_cert_hash"].AsString(),
-                    values["root_size"].AsString(), values["stream_version"].AsInt32()));
+                    values["root_size"].AsString(), values["stream_version"].AsInt32(),
+                    values.ContainsKey("session_id") ? values["session_id"].AsString() : null));
             }));
+            if (capture.HasSignal("presentation_changed"))
+                subscription.Add("presentation_changed", Callable.From<Variant>(info =>
+                {
+                    var values = info.AsGodotDictionary();
+                    signals.PresentationChanged(values["root_size"].AsString(),
+                        values.ContainsKey("session_id") ? values["session_id"].AsString() : null);
+                }));
             subscription.Add("disarmed", Callable.From<Variant>(_ =>
             {
                 Audio.Seat.GrcAudioCue.Disarmed();

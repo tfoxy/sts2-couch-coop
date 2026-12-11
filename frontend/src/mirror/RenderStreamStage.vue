@@ -6,8 +6,7 @@
 // What this component owns:
 //   * the <canvas>: a W×1080 backing store, W being the seat's presentation width (`GRC_ROOT_SIZE=presentation:<W>x1080`,
 //     the descriptor's `presentation`: at least 1920, sized for the squarest connected viewer),
-//     CSS-fitted at that aspect inside the frame. Settings changes and settled resizes can re-arm the seat;
-//     each new presentation rebuilds the client, honouring the safe-area padding preference as MirrorView does;
+//     CSS-fitted at the aspect of the last drawn frame, honouring the safe-area padding preference as MirrorView does;
 //   * the client's lifetime: created and connected on mount, disposed on unmount (heap, socket, GL context);
 //   * the loading line until the first drawn transaction, and "Reconnecting…" while the package backs off;
 //   * the hidden tab: rAF stops by itself (so no credit returns and the hub stops publishing to us); after
@@ -15,11 +14,9 @@
 //     the package's `dispose()` loses the canvas's WebGL context for good (`WEBGL_lose_context`), and a canvas keeps
 //     that lost context, so a client given the old one connects and then draws nothing;
 //   * `unauthorized` (the hub refused the token: the seat restarted with a new one): ask MirrorApp ONCE for the
-//     seat's current descriptor (`refresh-endpoint`); a different one arriving reconnects with it, the same one (or
-//     none within `refreshTimeoutMs`) is a stop;
+//     seat's current descriptor (`refresh-endpoint`); a changed URL or token reconnects, otherwise the stream stops;
 //   * the fallback: failures stop; a negotiated end retires the client while MirrorApp checks the host lifecycle;
-//   * the extension modules: interactive stages install them once and gate their work on live settings. A changed
-//     presentation width or input capability needs a fresh client because its hello cannot change in place.
+//   * the extension modules: interactive stages install them once and update their settings and design width live;
 //
 // VIEW ONLY when `sendInput` is absent (the dev probe, a receive-only page). With `sendInput`, the stage also owns
 // the input channel: pointer events over the canvas → the pointer mapping → the seat socket's `input` message
@@ -48,12 +45,12 @@ import MirrorHandRaiseButton from "@/mirror/MirrorHandRaiseButton.vue";
 import { effectiveRaiseHandCards } from "@/mirror/handRaiseUi";
 import MirrorConfirmButton from "@/mirror/MirrorConfirmButton.vue";
 import { confirmButtonReady, primeConfirmSprites } from "@/mirror/confirmTap";
-import type { MirrorClient } from "@/mirror/mirrorClient";
+import type { MirrorClient, MirrorInputMessage } from "@/mirror/mirrorClient";
 import { clientCardsAck } from "@/mirror/clientCardsAck";
 import { composePacingObservers } from "@/mirror/composePacingObservers";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
 import { streamChromeGeometry } from "@/mirror/streamChrome";
-import { RENDER_STREAM_HIDDEN_DISPOSE_MS, streamProtocolFor } from "@/mirror/renderStreamAvailability";
+import { RENDER_STREAM_HIDDEN_DISPOSE_MS, renderStreamConnectionKey, streamProtocolFor } from "@/mirror/renderStreamAvailability";
 import { createKeyPadInput, type KeyPadInput } from "@/mirror/keyPadInput";
 import { pageLatProbe, type LatStreamProbe } from "@/mirror/latProbe";
 import { installRenderStreamRecordingHooks, renderStreamRecorderOptions } from "@/mirror/renderStreamRecord";
@@ -75,7 +72,7 @@ const props = withDefaults(defineProps<{
   /** Injectable for specs; return a worker client when passed worker options. */
   createClient?: (options: RenderStreamClientOptions | WorkerOptions) => RenderStreamClient;
   /** The upstream input sender (the seat socket's `input` message); absent ⇒ the stage stays view-only. */
-  sendInput?: MirrorClient["sendInput"];
+  sendInput?: (message: MirrorInputMessage) => string | null;
   onInputResult?: MirrorClient["onInputResult"];
   /** A hidden stage can draw its first frame while the visible mirror still owns input. */
   inputEnabled?: boolean;
@@ -88,6 +85,11 @@ const props = withDefaults(defineProps<{
    */
   accessGeneration?: number;
   presentationEpoch?: number;
+  presentationRevision?: number;
+  streamSessionId?: string | null;
+  presentationReady?: boolean;
+  presentationWidth?: number;
+  presentationHeight?: number;
   /** The app settles a negotiated stream's end against the host's current renderer state. */
   negotiated?: boolean;
   hiddenDisposeMs?: number;
@@ -101,6 +103,7 @@ const props = withDefaults(defineProps<{
   showChrome: false,
   accessGeneration: undefined,
   presentationEpoch: undefined,
+  presentationReady: true,
   negotiated: false,
   hiddenDisposeMs: RENDER_STREAM_HIDDEN_DISPOSE_MS,
   refreshTimeoutMs: 10_000
@@ -173,7 +176,7 @@ let mountedExtensionsKey: string | null = null;
 let hiddenTimer: ReturnType<typeof setTimeout> | null = null;
 let stopped = false;
 // Whether the current client has drawn a frame; replacements must report their own first frame.
-let firstFrameReported = false;
+const firstFrameReported = ref(false);
 let clientEpoch = 0;
 // The `unauthorized` refresh: asked at most once per stream (re-armed by a drawn frame), and while it is pending
 // the descriptor the client was refused with and the timer that gives up on a new one.
@@ -182,16 +185,30 @@ let refreshPending: { refused: RenderStreamEndpoint; timer: ReturnType<typeof se
 
 const UNAUTHORIZED = "live-connect-failed: unauthorized";
 
-// The seat's presentation (the descriptor's, 1920×1080 when it names none): the canvas's backing store before the
-// client sizes it from the same value, and the aspect the canvas is letterboxed at.
-const presentation = computed<[number, number]>(() => props.endpoint.presentation ?? [1920, 1080]);
-const canvasDimensions = computed(() => useWorkerClient() && !recorder && !globalThis.__couchCoopTunnel
-  ? {} : { width: presentation.value[0], height: presentation.value[1] });
-const boxStyle = computed(() => ({ "--render-stream-aspect": String(presentation.value[0] / presentation.value[1]) }));
+// Seed a fresh canvas from the descriptor. Scenewire owns its backing store after connect.
+const displayedPresentation = shallowRef<[number, number]>(props.endpoint.presentation ?? [1920, 1080]);
+const drawnStreamSessionId = ref<string | null>(null);
+const displayedRevision = computed(() => {
+  if (!firstFrameReported.value || !props.presentationReady) return null;
+  // A replacement session can have the same size as the last drawn one.
+  if (props.streamSessionId) {
+    return drawnStreamSessionId.value === props.streamSessionId ? props.presentationRevision : null;
+  }
+  // A negotiated endpoint can supply dimensions before it has a capture session ID.
+  const targetWidth = props.presentationWidth ?? props.endpoint.presentation?.[0] ?? 1920;
+  const targetHeight = props.presentationHeight ?? props.endpoint.presentation?.[1] ?? 1080;
+  const [width, height] = displayedPresentation.value;
+  return width === targetWidth && height === targetHeight ? props.presentationRevision : null;
+});
+const inputAdmitted = computed(() => firstFrameReported.value && props.inputEnabled && props.presentationReady
+  // A standalone capture has its own presentation, independent of the game's control socket.
+  && (!props.negotiated || (!props.streamSessionId && props.presentationRevision === undefined)
+    || displayedRevision.value === props.presentationRevision));
+const boxStyle = computed(() => ({ "--render-stream-aspect": String(displayedPresentation.value[0] / displayedPresentation.value[1]) }));
 const chromeGeometry = computed(() => {
   void layoutTick.value;
   const canvas = canvasEl.value;
-  return canvas ? streamChromeGeometry(canvas.getBoundingClientRect(), presentation.value[0]) : null;
+  return canvas ? streamChromeGeometry(canvas.getBoundingClientRect(), displayedPresentation.value[0]) : null;
 });
 let chromeReadyReported = false;
 watch(chromeGeometry, (geometry) => {
@@ -215,12 +232,6 @@ watch([() => props.showChrome, () => mirrorSettings.panelOpen, chromeGeometry], 
     mirrorSettings.panelAnchorTop = Math.round(geometry.gear.top + geometry.gear.height + 6);
   }
 }, { flush: "post" });
-
-function sameDescriptor(a: RenderStreamEndpoint, b: RenderStreamEndpoint): boolean {
-  return a.url === b.url && a.resourceBase === b.resourceBase && a.token === b.token && a.protocol === b.protocol
-    && JSON.stringify(a.presentation) === JSON.stringify(b.presentation)
-    && JSON.stringify(a.webTransport) === JSON.stringify(b.webTransport);
-}
 
 const overlayText = computed(() => {
   switch (phase.value) {
@@ -287,20 +298,21 @@ function onStatus(status: RenderStreamStatus, clientFlipbooks: boolean): void {
   syncPacingStats();
   switch (status.kind) {
     case "connecting":
-      phase.value = "connecting";
+      if (!firstFrameReported.value) phase.value = "connecting";
       break;
     case "streaming":
       // The session arrived first (`firstFrame: false`); the loading line stays up until something has drawn.
-      phase.value = status.firstFrame ? "streaming" : "loading";
+      if (status.firstFrame) phase.value = "streaming";
+      else if (!firstFrameReported.value) phase.value = "loading";
       if (status.firstFrame) {
         refreshAsked = false;
-        if (!firstFrameReported) {
-          firstFrameReported = true;
+        if (!firstFrameReported.value) {
+          firstFrameReported.value = true;
           // Keep confirm-art extraction out of stream startup; two-step tap covers the load.
           if (confirmState.value && props.sendInput) void primeConfirmSprites();
-          if (props.inputEnabled && streamInput === null && keyPadInput === null) {
+          if (inputAdmitted.value && streamInput === null && keyPadInput === null) {
             attachStreamInput();
-            attachKeyPad(true);
+            attachKeyPad();
           }
           emit("first-frame");
         }
@@ -384,7 +396,7 @@ const textureTranscoder = computed(() => mirrorSettings.streamCompressedTextures
 
 // Tweens and texture encodings need a fresh hello, and context attributes need a fresh canvas.
 function extensionsKey(): string {
-  return [presentation.value.join("x"), props.presentationEpoch, props.sendInput !== undefined,
+  return [props.presentationEpoch, props.sendInput !== undefined,
     mirrorSettings.streamClientTweens, textureTranscoder.value?.wasmUrl, useWorkerClient(),
     mirrorSettings.streamLowLatencyCanvas].join("|");
 }
@@ -393,7 +405,7 @@ function mountClient(): void {
   const canvas = canvasEl.value;
   if (!canvas || mountedExtensionsKey !== null || stopped) return;
   mountedExtensionsKey = extensionsKey();
-  firstFrameReported = false;
+  firstFrameReported.value = false;
   const epoch = ++clientEpoch;
   emit("frame-reset");
   if (epoch !== clientEpoch || stopped) return;
@@ -455,12 +467,19 @@ function bindWorkerClient(current: WorkerRenderStreamClient, interactive: boolea
 }
 
 function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: WorkerFactory): void {
+  // The seat can resize while the receiver loads. Seed the stage from the descriptor and let
+  // the live session header size the receiver's backing store.
+  const { presentation, ...clientEndpoint } = props.endpoint;
+  displayedPresentation.value = presentation ?? [1920, 1080];
+  const [designWidth, designHeight] = displayedPresentation.value;
+  canvas.width = designWidth;
+  canvas.height = designHeight;
   const interactive = props.sendInput !== undefined;
-  const protocol = streamProtocolFor(props.endpoint.protocol, mirrorSettings.streamClientTweens);
+  const protocol = streamProtocolFor(clientEndpoint.protocol, mirrorSettings.streamClientTweens);
   const clientFlipbooks = protocol >= 22;
   const built = createWorker ? null : buildStreamExtensions({
     settings: mirrorSettings,
-    presentationWidth: presentation.value[0],
+    presentationWidth: designWidth,
     interactive,
     clientFlipbooks,
     ...(clientCardsAck ? { frameOfSeq: clientCardsAck.frameOfSeq } : {}),
@@ -478,7 +497,7 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
       core: props.core,
       lowLatencyCanvas: mirrorSettings.streamLowLatencyCanvas,
       // Seats keep /18 and later with or without client tweens; /17 opts out through /16.
-      endpoint: { ...props.endpoint, protocol },
+      endpoint: { ...clientEndpoint, protocol },
       ...(recorder ? { recorder } : {}),
       ...(mirrorSettings.streamClientTweens ? { clientTweens: true } : {}),
       ...(textureTranscoder.value ? { textureTranscoder: textureTranscoder.value } : {}),
@@ -503,20 +522,21 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
       carrier: mirrorSettings.renderStreamCarrier,
       transport: globalThis.__couchCoopTunnel
         ? createTunnelRenderStreamTransport(globalThis.__couchCoopTunnel) : undefined,
+      onPresentation: (size, sessionId) => {
+        if (epoch !== clientEpoch || stopped) return;
+        displayedPresentation.value = size;
+        drawnStreamSessionId.value = sessionId;
+      },
       onStatus: (status) => { if (epoch === clientEpoch && !stopped) onStatus(status, clientFlipbooks); }
     };
     if (createWorker) {
       const thread = options.transport || recorder ? "main" : "worker";
-      if (thread === "worker") {
-        // Seed the backing store before connect can transfer it. CSS owns the canvas size after that.
-        [canvas.width, canvas.height] = presentation.value;
-      }
       const workerOptions: WorkerOptions = {
         ...options,
         receiverThread: thread,
         worker: () => new Worker(new URL("../stream-ext/streamWorker.ts", import.meta.url), { type: "module" }),
         setup,
-        init: { settings: receiverSettings(), designWidth: presentation.value[0], interactive, clientFlipbooks, latProbe: !!streamProbe }
+        init: { settings: receiverSettings(), designWidth, interactive, clientFlipbooks, latProbe: !!streamProbe }
       };
       const current = props.createClient
         ? props.createClient(workerOptions) as WorkerRenderStreamClient
@@ -537,10 +557,6 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
     receiverError(error);
     return;
   }
-  if (props.sendInput && props.inputEnabled && (props.presentationEpoch === undefined || firstFrameReported)) {
-    attachStreamInput();
-    attachKeyPad(false);
-  }
   phase.value = "connecting";
   client?.connect();
   receiverThread.value = workerClient?.receiverThread() ?? "main";
@@ -549,22 +565,31 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
 // Send is `props.sendInput` read live (MirrorApp's per-generation sender, which drops anything while
 // `hostAccess.allowed` is false), behind this channel's epoch: handing the prop over by value pinned the first
 // generation's sender, so after any access-generation change every pointer event was dropped.
+function streamInputSender(): MirrorClient["sendInput"] {
+  const { presentationEpoch, presentationRevision } = props;
+  return (message) => {
+    if (!inputAdmitted.value || presentationEpoch !== props.presentationEpoch
+      || presentationRevision !== props.presentationRevision) return null;
+    noteLocalInput();
+    return props.sendInput?.({ ...message,
+      ...(presentationEpoch !== undefined ? { presentationEpoch } : {}),
+      ...(presentationRevision !== undefined ? { presentationRevision } : {})
+    }) ?? null;
+  };
+}
+
 function attachStreamInput(): void {
   const canvas = canvasEl.value;
   if (!props.sendInput || canvas === null || client === null) return;
   const epoch = streamInputEpoch;
-  const presentationEpoch = props.presentationEpoch;
+  const send = streamInputSender();
   streamInput = createStreamInput({
     stage: canvas,
     latProbe: streamProbe,
     clientCardsAck,
     ...(clientCards ? { clientCards } : {}),
     getClient: () => client,
-    send: (message) => {
-      if (epoch !== streamInputEpoch) return null;
-      noteLocalInput();
-      return props.sendInput?.({ ...message, ...(presentationEpoch !== undefined ? { presentationEpoch } : {}) }) ?? null;
-    },
+    send: (message) => epoch === streamInputEpoch ? send(message) : null,
     tapToFocus: () => mirrorSettings.tapToFocus,
     reader: inputReader ?? undefined,
     raiseHeldCard: () => mirrorSettings.raiseHeldCard,
@@ -633,19 +658,18 @@ function detachStreamInput(silent: boolean): void {
 
 // Send is `props.sendInput` read live (MirrorApp's per-generation sender, which drops anything while
 // `hostAccess.allowed` is false), behind this pair's epoch.
-function attachKeyPad(neutralizeHeldOnStart: boolean): void {
+function attachKeyPad(): void {
   if (!props.sendInput) return;
   const epoch = keyPadEpoch;
-  const presentationEpoch = props.presentationEpoch;
+  const send = streamInputSender();
   keyPadInput = createKeyPadInput({
     send: (message) => {
       if (epoch !== keyPadEpoch) return;
-      noteLocalInput();
-      props.sendInput?.({ ...message, ...(presentationEpoch !== undefined ? { presentationEpoch } : {}) });
+      send(message);
     },
     keyboard: () => mirrorSettings.keyboard,
     gamepad: () => mirrorSettings.gamepad,
-    neutralizeHeldOnStart,
+    neutralizeHeldOnStart: true,
     stage: canvasEl.value
   });
 }
@@ -659,7 +683,8 @@ function detachKeyPad(silent: boolean): void {
 function disposeClient(): void {
   clientEpoch += 1;
   setFlipbooksReady(false);
-  firstFrameReported = false;
+  firstFrameReported.value = false;
+  drawnStreamSessionId.value = null;
   detachStreamInput(true);
   detachKeyPad(true);
   disposeWorkerBindings?.();
@@ -743,14 +768,14 @@ watch(() => mirrorSettings.streamShaderMode, (mode) => {
 });
 watch(() => mirrorSettings.streamParticleMode, (mode) => client?.setStaticParticles?.(mode === "static"));
 
-watch(() => props.inputEnabled, (enabled) => {
-  if (!enabled) {
+watch([inputAdmitted, () => props.presentationRevision], ([enabled, revision], [, previousRevision]) => {
+  if (!enabled || revision !== previousRevision) {
     detachStreamInput(true);
     detachKeyPad(true);
-  } else if (client && !stopped && (props.presentationEpoch === undefined || firstFrameReported)) {
-    attachStreamInput();
-    attachKeyPad(true);
   }
+  if (!enabled || !client || stopped) return;
+  if (streamInput === null) attachStreamInput();
+  if (keyPadInput === null) attachKeyPad();
 });
 
 // KEYBOARD + GAMEPAD settings: both captures read them live, so OFF already stops sending; the refresh releases what
@@ -770,22 +795,21 @@ watch(() => props.accessGeneration, () => {
   }
   if (keyPadInput !== null) {
     detachKeyPad(true);
-    attachKeyPad(true);
+    attachKeyPad();
   }
 });
 
-// A later descriptor (a seat restarted with a new port or token) reconnects in place. While an `unauthorized` refresh
-// is pending, the next descriptor is its answer: a different one reconnects (the failed client starts a fresh
-// session on `connect()`), the same one means the token really is refused.
+// A changed connection needs a fresh client. While an `unauthorized` refresh is pending, the next descriptor
+// must carry a new credential before we retry.
 watch(() => props.endpoint, (endpoint, previous) => {
   if (refreshPending !== null) {
     const refused = refreshPending.refused;
     clearRefresh();
-    if (sameDescriptor(endpoint, refused)) {
+    if (endpoint.url === refused.url && endpoint.token === refused.token) {
       stop(UNAUTHORIZED);
       return;
     }
-  } else if (previous && sameDescriptor(endpoint, previous)) return;
+  } else if (renderStreamConnectionKey(endpoint) === renderStreamConnectionKey(previous)) return;
   // A replacement owns new callbacks and captures even when only its token or carrier changed.
   disposeClient();
   phase.value = "connecting";
@@ -796,7 +820,7 @@ function bumpLayout(): void {
   layoutTick.value += 1;
 }
 
-watch(() => [presentation.value, mirrorSettings.safeAreaPaddingEnabled], bumpLayout, { flush: "post" });
+watch([displayedPresentation, () => mirrorSettings.safeAreaPaddingEnabled], bumpLayout, { flush: "post" });
 watch(canvasEl, (canvas, previous) => {
   if (previous) layoutObserver?.unobserve(previous);
   if (canvas) layoutObserver?.observe(canvas);
@@ -885,7 +909,6 @@ defineExpose({
         :key="canvasGeneration"
         ref="canvasEl"
         class="render-stream-canvas"
-        v-bind="canvasDimensions"
         data-testid="render-stream-canvas"
       />
     </div>

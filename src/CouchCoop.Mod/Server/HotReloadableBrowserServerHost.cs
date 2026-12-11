@@ -69,7 +69,8 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
         _generation = new BuiltInBrowserServerGeneration(this);
     }
 
-    private sealed record RendererPublication(string State, string? Reason, RenderStreamSnapshot? Snapshot, string[] WantingPages, bool MirrorRestoreComplete, long Epoch = 0, bool Ready = true, int Width = 1920);
+    private sealed record RendererPublication(string State, string? Reason, RenderStreamSnapshot? Snapshot, string[] WantingPages,
+        bool MirrorRestoreComplete, long Epoch = 0, bool Ready = true, int Width = 1920, long Revision = 0);
     private RendererPublication _rendererPublication = new("mirror", null, null, [], true);
     private RenderStreamSwap? _rendererSwap;
     private volatile bool _rendererDisposed;
@@ -95,13 +96,20 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
         ? Environment.GetEnvironmentVariable(SeatBrowserPipe.RouteEnvironmentVariable)
         : SupportsSelfRenderStream ? SelfRenderStreamRoute : null;
 
-    private sealed record PresentationPage(string? Owner, bool Watch, bool Stream, double? Aspect, long ReleasedOrder = 0);
+    private sealed record PresentationPage(string? Owner, bool Watch, bool? Stream, double? Aspect, long ReleasedOrder = 0);
     private long _presentationReleaseOrder;
     private readonly ConcurrentDictionary<string, PresentationPage> _presentationPages = new(StringComparer.Ordinal);
     public (long Epoch, bool Ready, int Width, int Height) PresentationStatus
     {
         get { var p = Volatile.Read(ref _rendererPublication); return (p.Epoch, p.Ready, p.Width, 1080); }
     }
+
+    public (long Epoch, bool Ready, int Width, int Height, long Revision) PresentationStatusWithRevision
+    {
+        get { var p = Volatile.Read(ref _rendererPublication); return (p.Epoch, p.Ready, p.Width, 1080, p.Revision); }
+    }
+    public long PresentationRevision => Volatile.Read(ref _rendererPublication).Revision;
+    public string? StreamSessionId => Volatile.Read(ref _rendererPublication).Snapshot?.SessionId;
 
     public void ClaimPresentationPage(string pageId, string owner)
     {
@@ -111,7 +119,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
             if (_rendererDisposed) return false;
             if (_presentationPages.TryGetValue(pageId, out var prior))
                 _presentationPages[pageId] = prior with { Owner = owner, ReleasedOrder = 0 };
-            else _presentationPages[pageId] = new(owner, false, false, null);
+            else _presentationPages[pageId] = new(owner, false, null, null);
             return true;
         });
     }
@@ -128,8 +136,8 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
             _presentationPages.TryGetValue(pageId, out var prior);
             // A new connection claims the page with a null choice; stale callbacks cannot claim it back.
             if (prior is null || prior.Owner != owner) return false;
-            var page = new PresentationPage(owner, watch, stream ?? prior?.Stream ?? false,
-                stream is null ? prior?.Aspect : aspect);
+            var page = new PresentationPage(owner, watch, stream ?? prior.Stream,
+                stream is null ? prior.Aspect : aspect);
             _presentationPages[pageId] = page;
             _rendererSwap ??= CreateRendererSwap(PublishRenderer);
             _rendererSwap.UpdatePage(pageId, page.Stream, page.Watch, page.Aspect, stream is not null);
@@ -181,12 +189,13 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
     private void PublishRenderer()
     {
         var swap = _rendererSwap!;
-        if (swap.PresentationEpoch != _rendererPublication.Epoch)
+        if (swap.PresentationEpoch != _rendererPublication.Epoch || swap.PresentationRevision != _rendererPublication.Revision)
         {
             try { _runtime.CancelInjectedInput(); }
             catch (Exception exception) { _log($"presentation input cancellation failed: {exception.GetType().Name}"); }
         }
-        Volatile.Write(ref _rendererPublication, new(swap.State, swap.Reason, swap.Snapshot, swap.WantingPages, swap.MirrorRestoreComplete, swap.PresentationEpoch, swap.PresentationReady, swap.PresentationWidth));
+        Volatile.Write(ref _rendererPublication, new(swap.State, swap.Reason, swap.Snapshot, swap.WantingPages, swap.MirrorRestoreComplete,
+            swap.PresentationEpoch, swap.PresentationReady, swap.PresentationWidth, swap.PresentationRevision));
         RendererChanged?.Invoke();
     }
 

@@ -81,12 +81,17 @@ export function scaleStampAffine(
 export function createViewScaleExtension(options: ViewScaleOptions): RenderStreamExtension {
   const desired = new Map<number, Desired>();
   const applied = new Set<number>();
+  let designWidth = options.designWidth;
   let dirty = true;
   let lastSeq: number | null = null;
 
   return {
     id: "couchcoop.viewScale",
     wants: { fields: ["scene", "path"], groups: [...VIEW_SCALE_GROUPS] },
+    onSession(session) {
+      designWidth = session.presentation?.[0] ?? options.designWidth;
+      dirty = true;
+    },
     onItemMeta: (b) => {
       if (b.form === "full") desired.clear();
       for (const m of b.items) {
@@ -121,12 +126,12 @@ export function createViewScaleExtension(options: ViewScaleOptions): RenderStrea
         const control = f.query.controlRect(id);
         const box = control && control.w > 0 && control.h > 0
           ? control : (f.query.subtreeRect(id) ?? f.query.rect(id));
-        if (box === null || boxFullyOutsideDesign(box, options.designWidth, DESIGN_HEIGHT)) {
+        if (box === null || boxFullyOutsideDesign(box, designWidth, DESIGN_HEIGHT)) {
           f.overrides.clear(id);
           continue;
         }
         const stamp = computeAnchoredScaleStamp(
-          box, d.scale, options.designWidth, DESIGN_HEIGHT, d.pivot, d.translateX, d.translateY, d.noClamp);
+          box, d.scale, designWidth, DESIGN_HEIGHT, d.pivot, d.translateX, d.translateY, d.noClamp);
         if (stamp === null) {
           f.overrides.clear(id);
           continue;

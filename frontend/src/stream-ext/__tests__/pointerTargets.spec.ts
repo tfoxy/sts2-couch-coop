@@ -46,6 +46,7 @@ function session(groups: string[] = [...POINTER_TARGET_GROUPS]) {
   const s: ExtensionSession = {
     sessionId: "s",
     streamId: "t",
+    presentation: null,
     itemMeta: { fields: ["scene", "path"], groups, metaKeys: [] },
     requestRedraw: () => {},
     mouseFilter,

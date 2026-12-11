@@ -81,6 +81,21 @@ function fakeQuery(rects: Record<number, Rect | null>): ItemQuery {
 }
 
 describe("viewScale — extension glue", () => {
+  it("uses the new session's width on its first draw even when the sequence repeats", () => {
+    const overrides = new FakeOverrides();
+    const query = fakeQuery({ 1: { x: 1930, y: 300, w: 200, h: 300 } });
+    const ext = createViewScaleExtension({ designWidth: 1920 });
+    const frame: ExtensionFrame = { seq: 1, now: 0, overrides, query, requestRedraw: () => {} };
+    ext.onItemMeta!(batch([meta(1, [RS_GROUP_CARD_REWARD_CARD])]));
+    ext.beforeDraw!(frame);
+    expect(overrides.written.has(1)).toBe(false);
+
+    ext.onSession!({ sessionId: "S2", streamId: "s", presentation: [2340, 1080], itemMeta: null,
+      requestRedraw: frame.requestRedraw, mouseFilter() {}, pickOrder() {} });
+    ext.beforeDraw!(frame);
+    expect(overrides.written.get(1)?.[0]).toBe(1.15);
+  });
+
   it.each(["delta", "full"] as const)("clears reward-card scaling after a %s removes its group", (form) => {
     const overrides = new FakeOverrides();
     const query = fakeQuery({ 1: { x: 600, y: 300, w: 200, h: 300 } });

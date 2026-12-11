@@ -571,15 +571,18 @@ internal static class RenderStreamPairingTests
         var plain = BrowserJson.Serialize(new BrowserRenderStreamDto("ws://127.0.0.1:13366/render-stream",
             "http://127.0.0.1:13366", Token, 16, [1920, 1080]));
         Assert(!plain.Contains("webTransport", StringComparison.Ordinal), $"no webTransport member at all: {plain}");
+        Assert(!plain.Contains("presentationRevision", StringComparison.Ordinal), "the endpoint omits the renderer revision");
         var wt = BrowserJson.Serialize(new BrowserRenderStreamDto("ws://127.0.0.1:13366/render-stream",
             "http://127.0.0.1:13366", Token, 16, [1920, 1080],
             new BrowserRenderStreamWebTransportDto("https://127.0.0.1:13366/render-stream", [new string('c', 64)])));
         Assert(wt.Contains("\"webTransport\":{\"url\":\"https://127.0.0.1:13366/render-stream\",\"certificateHashes\":[\"", StringComparison.Ordinal),
             $"the client's key names: {wt}");
-        Assert(BrowserJson.Serialize(new BrowserRendererStateDto("mirror")) == "{\"state\":\"mirror\",\"restoreComplete\":true,\"presentationEpoch\":0,\"presentationReady\":true,\"presentationWidth\":1920,\"presentationHeight\":1080}",
-            "a restored renderer state omits its absent reason");
-        Assert(BrowserJson.Serialize(new BrowserRendererStateDto("mirror", RestoreComplete: false))
-            == "{\"state\":\"mirror\",\"restoreComplete\":false,\"presentationEpoch\":0,\"presentationReady\":true,\"presentationWidth\":1920,\"presentationHeight\":1080}", "early fallback distinguishes pending restoration");
+        Assert(BrowserJson.Serialize(new BrowserRendererStateDto("mirror"))
+            == """{"state":"mirror","restoreComplete":true,"presentationEpoch":0,"presentationReady":true,"presentationWidth":1920,"presentationHeight":1080,"presentationRevision":0}""",
+            "a restored renderer state publishes the initial revision and omits its absent reason");
+        Assert(BrowserJson.Serialize(new BrowserRendererStateDto("mirror", RestoreComplete: false, PresentationRevision: 7))
+            == """{"state":"mirror","restoreComplete":false,"presentationEpoch":0,"presentationReady":true,"presentationWidth":1920,"presentationHeight":1080,"presentationRevision":7}""",
+            "early fallback publishes the renderer revision and distinguishes pending restoration");
         var unpinned = BrowserJson.Serialize(new BrowserRenderStreamWebTransportDto("https://h:1/render-stream"));
         Assert(unpinned == "{\"url\":\"https://h:1/render-stream\"}", $"no certificateHashes member when unpinned: {unpinned}");
     }

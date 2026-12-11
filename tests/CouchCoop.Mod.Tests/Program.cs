@@ -214,6 +214,8 @@ if (args is [SeatBrowserPipeTests.RootedChildVerb, ..])
 if (args is ["root-window", ..])
 {
     RootWindowEmbeddingGuardTests.Run();
+    HeadlessViewportTests.ArmedShrinkKeepsPresentationOwnership();
+    Console.WriteLine("Headless viewport armed shrink: 1 passed.");
     return;
 }
 

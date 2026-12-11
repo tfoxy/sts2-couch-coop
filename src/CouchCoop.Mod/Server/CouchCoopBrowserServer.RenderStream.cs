@@ -88,8 +88,11 @@ public sealed partial class CouchCoopBrowserServer
             await RenderStreamRelay.ErrorAsync(browser, 502, request.Header("Origin"), token).ConfigureAwait(false);
             return;
         }
+        // Presentation size can change within the same capture arm.
         bool Current() => (_isHeadlessClient || access?.IsAllowed(accessState!.Generation) == true)
-            && rendererSwapHost!.RendererStatus is { State: "armed", Snapshot: { } current } && current == arm;
+            && rendererSwapHost!.RendererStatus is { State: "armed", Snapshot: { } current }
+            && (current.Listen, current.Token, current.CertificateHash, current.StreamVersion)
+                == (arm.Listen, arm.Token, arm.CertificateHash, arm.StreamVersion);
         using var accessStop = access is null ? null : CancellationTokenSource.CreateLinkedTokenSource(token);
         var relayToken = accessStop?.Token ?? token;
         void AccessChanged(HostBrowserAccessState state)

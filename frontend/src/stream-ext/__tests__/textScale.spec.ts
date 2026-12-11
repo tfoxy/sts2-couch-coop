@@ -137,7 +137,7 @@ function fixture(withEpoch = true) {
   };
   const frame: ExtensionFrame = { seq: 1, now: 0, query, overrides, requestRedraw: vi.fn() };
   const session: ExtensionSession = {
-    sessionId: "s", streamId: "s", itemMeta: null, requestRedraw: frame.requestRedraw,
+    sessionId: "s", streamId: "s", presentation: null, itemMeta: null, requestRedraw: frame.requestRedraw,
     mouseFilter: vi.fn(), pickOrder: vi.fn()
   };
   const extension = createTextScaleExtension(installTextScaleDebug);

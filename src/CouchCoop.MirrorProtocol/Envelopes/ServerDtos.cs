@@ -304,4 +304,5 @@ public sealed record BrowserRenderStreamWebTransportDto(
 // A headless seat's renderer state; a failure may also explain why streaming is unavailable.
 public sealed record BrowserRendererStateDto(string State, string? Reason = null, bool RestoreComplete = true,
     long PresentationEpoch = 0, bool PresentationReady = true,
-    int PresentationWidth = 1920, int PresentationHeight = 1080);
+    int PresentationWidth = 1920, int PresentationHeight = 1080, long PresentationRevision = 0,
+    string? StreamSessionId = null);

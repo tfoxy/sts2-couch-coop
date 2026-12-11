@@ -22,6 +22,7 @@ export function createHoverTipsModule(options: { readonly designWidth: number } 
   const instances = new Map<string, ItemMeta>();
   const tips = new Set<number>();
   const stamped = new Set<number>();
+  let designWidth = options.designWidth;
   let dirty = true;
   let lastSeq: number | null = null;
 
@@ -53,7 +54,7 @@ export function createHoverTipsModule(options: { readonly designWidth: number } 
       ? designAabbOf(frame.overrides.effective(visual.id), { x: raw.x, y: raw.y, width: raw.w, height: raw.h })
       : null;
     const kind = resolveTipOwnerKind(owner?.script?.split("/").pop()?.replace(/\.cs$/, "") ?? null, owner?.scene ?? null);
-    const stamp = computeHoverTipScale(boxes, options.designWidth, mapped, kind,
+    const stamp = computeHoverTipScale(boxes, designWidth, mapped, kind,
       raw && mapped ? mapped.x + mapped.w / 2 - (raw.x + raw.w / 2) : 0,
       raw && mapped ? mapped.y + mapped.h / 2 - (raw.y + raw.h / 2) : 0);
     if (!stamp) return false;
@@ -69,6 +70,10 @@ export function createHoverTipsModule(options: { readonly designWidth: number } 
       fields: ["scene", "path", "script", "instance_id"],
       groups: [RS_GROUP_HOVER_TIP],
       metaKeys: [TIP_OWNER_META_KEY, TIP_OWNER_SIZE_META_KEY]
+    },
+    onSession(session) {
+      designWidth = session.presentation?.[0] ?? options.designWidth;
+      dirty = true;
     },
     onItemMeta(batch) {
       if (batch.form === "full") { items.clear(); instances.clear(); tips.clear(); }

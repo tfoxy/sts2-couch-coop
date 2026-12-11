@@ -19,6 +19,7 @@ import * as scenewire from "@scenewire/render-stream-client";
 import * as workerReceiver from "@scenewire/render-stream-client/worker";
 
 import RenderStreamStage from "@/mirror/RenderStreamStage.vue";
+import { RECEIVER_SETTINGS_ID, type ReceiverInit } from "@/stream-ext/receiverSetup";
 import MirrorConfirmButton from "@/mirror/MirrorConfirmButton.vue";
 import { __resetConfirmTapForTest, __setConfirmSpritesForTest, confirmButtonReady, confirmTap } from "@/mirror/confirmTap";
 import type { MirrorClient, MirrorInputMessage } from "@/mirror/mirrorClient";
@@ -30,7 +31,7 @@ import { __resetStageFitForTest, activateDisplayLayout, setLayoutScale } from "@
 import { clearStoredMirrorSettings } from "@/mirror/mirrorSettings";
 import * as clientCardsModule from "@/stream-ext/clientCards";
 import { HAND_PRESENCE_ID } from "@/stream-ext/raisedHand";
-import { RS_GROUP_HAND_ROOT, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_COVER, RS_GROUP_HAND_HOLDER, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
+import { RS_GROUP_CARD_REWARD_CARD, RS_GROUP_HAND_ROOT, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_COVER, RS_GROUP_HAND_HOLDER, RS_GROUP_HOVER_TIP, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
 import { pinMainThreadReceiver } from "@/test-utils/streamReceiver";
 
 const probes = vi.hoisted((): { cards?: ClientCardsAck; latency?: ReturnType<typeof createLatProbe> } => ({}));
@@ -59,8 +60,9 @@ vi.mock("@/mirror/atlasSprite", async (importOriginal) => {
 // shows the loading line until the first drawn frame, emits `failed` on a stop, disposes on unmount, and disposes
 // after 60 s in a hidden tab, reconnecting as a fresh join when visible again.
 
-const endpoint: RenderStreamEndpoint = { url: "ws://127.0.0.1:9/render-stream", resourceBase: "http://127.0.0.1:9",
-  token: null, protocol: 16, presentation: [1920, 1080] };
+const receiverEndpoint: RenderStreamEndpoint = { url: "ws://127.0.0.1:9/render-stream", resourceBase: "http://127.0.0.1:9",
+  token: null, protocol: 16 };
+const endpoint: RenderStreamEndpoint = { ...receiverEndpoint, presentation: [1920, 1080] };
 const core = { glueUrl: "/g.js", wasmUrl: "/w.wasm", expectedTree: "0ccb21bb561c" };
 
 interface Fake extends RenderStreamClient {
@@ -166,6 +168,10 @@ afterEach(() => {
 
 const mountStage = (props: Record<string, unknown> = {}) =>
   (wrapper = mount(RenderStreamStage, { props: { endpoint, core, createClient, ...props } }));
+function mountDrawnStage(props: Record<string, unknown>) {
+  mountStage(props);
+  clients.at(-1)!.emit({ kind: "streaming", firstFrame: true });
+}
 const status = () => wrapper!.find('[data-testid="render-stream-status"]');
 
 describe("RenderStreamStage", () => {
@@ -204,7 +210,7 @@ describe("RenderStreamStage", () => {
 
       clients[0].emit({ kind: "reconnecting", attempt: 1, inMs: 1000 });
       clients[0].emit({ kind: "streaming", firstFrame: true });
-      await wrapper!.setProps({ endpoint: { ...endpoint, presentation: [2340, 1080] } });
+      await wrapper!.setProps({ presentationEpoch: 1, endpoint: { ...endpoint, presentation: [2340, 1080] } });
       await flushPromises();
       expect(clients).toHaveLength(2);
       clients[1].emit({ kind: "streaming", firstFrame: true });
@@ -330,7 +336,7 @@ describe("RenderStreamStage", () => {
     it("requests client tweens using the seat's advertised /17", () => {
       mirrorSettings.streamClientTweens = true;
       mountStage({ endpoint: tweenEndpoint });
-      expect(clients[0].options).toMatchObject({ endpoint: tweenEndpoint, clientTweens: true });
+      expect(clients[0].options).toMatchObject({ endpoint: { ...receiverEndpoint, protocol: 17 }, clientTweens: true });
     });
 
     it.each([[18, false], [18, true], [19, false], [19, true], [20, false], [20, true], [21, false], [21, true], [22, false], [22, true], [23, false], [23, true]] as const)(
@@ -338,7 +344,7 @@ describe("RenderStreamStage", () => {
         mirrorSettings.streamClientTweens = tweens;
         const offered = { ...endpoint, protocol };
         mountStage({ endpoint: offered });
-        expect(clients[0].options).toMatchObject({ endpoint: offered, pacing: "fidelity" });
+        expect(clients[0].options).toMatchObject({ endpoint: { ...receiverEndpoint, protocol }, pacing: "fidelity" });
         expect(clients[0].options.creditWindow).toBeUndefined();
         expect(clients[0].options.creditStage).toBeUndefined();
         if (tweens) expect(clients[0].options.clientTweens).toBe(true);
@@ -356,7 +362,7 @@ describe("RenderStreamStage", () => {
 
     it.each([endpoint, tweenEndpoint])("keeps /16 and omits the option when off (seat /$protocol)", (offered) => {
       mountStage({ endpoint: offered });
-      expect(clients[0].options.endpoint).toEqual(endpoint);
+      expect(clients[0].options.endpoint).toEqual(receiverEndpoint);
       expect(clients[0].options).not.toHaveProperty("clientTweens");
     });
 
@@ -533,8 +539,8 @@ describe("RenderStreamStage", () => {
       expect(mirrorSettings.panelAnchorTop).toBe(81);
       expect(mirrorSettings.panelOpen).toBe(true);
 
-      // A new presentation replaces the canvas; observation follows the replacement too.
-      await wrapper!.setProps({ endpoint: { ...endpoint, presentation: [2340, 1080] } });
+      // Re-arming replaces the canvas; observation follows the replacement too.
+      await wrapper!.setProps({ presentationEpoch: 1, endpoint: { ...endpoint, presentation: [2340, 1080] } });
       await nextTick();
       await nextTick();
       expect(observed.has(canvas)).toBe(false);
@@ -543,7 +549,7 @@ describe("RenderStreamStage", () => {
 
     it("blocks chrome presses from stream input while canvas presses still reach it", async () => {
       const sent: MirrorInputMessage[] = [];
-      mountStage({ showChrome: true, sendInput: (m: MirrorInputMessage) => sent.push(m) });
+      mountDrawnStage({ showChrome: true, sendInput: (m: MirrorInputMessage) => sent.push(m) });
       clients[0].clientToGame = vi.fn((x: number, y: number) => ({ point: { x, y }, item: null, drawn: { x, y } }));
       const bubbled = vi.fn();
       const frame = wrapper!.get('[data-testid="render-stream-stage"]').element;
@@ -582,7 +588,7 @@ describe("RenderStreamStage", () => {
     expect((options.extensions ?? []).map((e) => e.id)).toEqual(["couchcoop.decor"]);
     expect(options).not.toHaveProperty("pacingObserver");
     expect(window.__couchClientCards).toBeUndefined();
-    expect(options.endpoint).toEqual(endpoint);
+    expect(options.endpoint).toEqual(receiverEndpoint);
     expect(options.core).toEqual(core);
     expect(options.carrier).toBe("auto");
     expect(clients[0].connects).toBe(1);
@@ -596,7 +602,7 @@ describe("RenderStreamStage", () => {
     const sendInput = vi.fn(() => `input:${++request}`);
     const unsubscribe = vi.fn();
     const onInputResult = vi.fn<MirrorClient["onInputResult"]>(() => unsubscribe);
-    mountStage({ sendInput, onInputResult });
+    mountDrawnStage({ sendInput, onInputResult });
     const stream = clients[0];
     const tx = { seq: 5, frame: 42, arrivalMs: 100 };
     stream.options.pacingObserver?.onTransaction?.(tx);
@@ -863,7 +869,7 @@ describe("RenderStreamStage", () => {
       }
     });
 
-    it("remounts on new canvases and never resizes the retired worker canvas", async () => {
+    it("keeps the worker canvas on presentation changes and replaces it on a receiver change", async () => {
       const create = vi.fn((options: RenderStreamClientOptions) => "setup" in options
         ? createWorkerClient(options as workerReceiver.RenderStreamWorkerClientOptions<unknown>) : createClient(options));
       mountStage({ createClient: create });
@@ -876,7 +882,7 @@ describe("RenderStreamStage", () => {
       expect(worker.options.canvas.width).toBe(1920);
       expect(stage().attributes("data-receiver-thread")).toBe("pending");
       worker.receiverThread.mockReturnValue("worker");
-      worker.emit({ kind: "streaming", firstFrame: false });
+      worker.emit({ kind: "streaming", firstFrame: true });
       await nextTick();
       expect(stage().attributes("data-receiver-thread")).toBe("worker");
       expect(stats()).toMatchObject({ receiverThread: "worker", fallbackReason: null });
@@ -885,18 +891,70 @@ describe("RenderStreamStage", () => {
       for (const dimension of ["width", "height"] as const) {
         Object.defineProperty(worker.options.canvas, dimension, { set: writeSize });
       }
+      const resets = wrapper!.emitted("frame-reset")?.length;
+      const box = wrapper!.get<HTMLElement>(".render-stream-box").element;
+      const aspect = () => box.style.getPropertyValue("--render-stream-aspect");
       await wrapper!.setProps({ endpoint: { ...endpoint, presentation: [2340, 1080] } });
       await flushPromises();
-      expect(worker.disposed).toBe(true);
+      expect(aspect()).toBe(String(1920 / 1080));
+      expect(worker.control).not.toHaveBeenCalled();
+      worker.options.onPresentation?.([2340, 1080], "S2");
+      await nextTick();
+      expect(worker.control).not.toHaveBeenCalled();
+      expect(aspect()).toBe(String(2340 / 1080));
+      expect(worker.disposed).toBe(false);
+      expect(worker.connects).toBe(1);
+      expect(wrapper!.get("canvas").element).toBe(worker.options.canvas);
+      expect(wrapper!.emitted("frame-reset")).toHaveLength(resets!);
       expect(writeSize).not.toHaveBeenCalled();
-      expect(clients[2].options.canvas.width).toBe(2340);
 
       mirrorSettings.streamReceiverWorker = false;
       await flushPromises();
-      expect(clients).toHaveLength(4);
-      expect(clients[2].disposed).toBe(true);
-      expect(clients[3].options.canvas).not.toBe(clients[2].options.canvas);
+      expect(clients).toHaveLength(3);
+      expect(worker.disposed).toBe(true);
+      expect(clients[2].options.canvas).not.toBe(worker.options.canvas);
+      expect(clients[2].options.canvas.width).toBe(2340);
       expect(stage().attributes("data-receiver-thread")).toBe("main");
+    });
+
+    it.each(["main", "worker"] as const)("uses the resized session width on its first draw on %s", async (thread) => {
+      mirrorSettings.uiScaling = true;
+      mirrorSettings.streamReceiverWorker = thread === "worker";
+      mountStage({ createClient: (options: RenderStreamClientOptions | workerReceiver.RenderStreamWorkerClientOptions<unknown>) =>
+        "setup" in options ? createWorkerClient(options) : createClient(options) });
+      await flushPromises();
+      const options = clients[0].options as RenderStreamClientOptions | workerReceiver.RenderStreamWorkerClientOptions<ReceiverInit>;
+      expect("setup" in options).toBe(thread === "worker");
+      const extensions = "setup" in options
+        ? options.setup(options.init).extensions
+        : options.extensions;
+      const scale = extensions!.find((e) => e.id === "couchcoop.viewScale")!;
+      const tips = extensions!.find((e) => e.id === "couchcoop.hoverTips")!;
+      const rows: ItemMeta[] = [
+        { id: 1, node: true, groups: [RS_GROUP_CARD_REWARD_CARD], meta: {} },
+        { id: 2, node: true, groups: [RS_GROUP_HOVER_TIP], meta: {} }
+      ];
+      const overrides: OverrideTable = {
+        set: vi.fn(), translate: vi.fn(), scaleAbout: vi.fn(), setGlobal: vi.fn(), freeze: vi.fn(), cache: vi.fn(),
+        invalidateStatic: () => false, clear: vi.fn(), clearAll: vi.fn(), get: () => null,
+        effective: () => [1, 0, 0, 1, 0, 0], size: 0
+      };
+      const query: ItemQuery = {
+        parent: () => null, children: (id) => id === 2 ? Uint32Array.of(3) : new Uint32Array(),
+        transform: () => [1, 0, 0, 1, 0, 0], rect: () => ({ x: 1990, y: 400, w: 180, h: 120 }),
+        controlRect: () => null, subtreeRect: () => null, visible: () => true, meta: () => null, hitTest: () => null
+      };
+      const frame: ExtensionFrame = { seq: 1, now: 0, query, overrides, requestRedraw: vi.fn() };
+      for (const extension of [scale, tips]) {
+        extension.onSession!({ sessionId: "S2", streamId: "s", presentation: [2340, 1080], itemMeta: null,
+          requestRedraw: frame.requestRedraw, mouseFilter() {}, pickOrder() {} });
+        extension.onItemMeta!({ form: "full", items: rows });
+        extension.beforeDraw!(frame);
+      }
+      expect(overrides.set).toHaveBeenCalledWith(1, { transform: [1.15, 0, 0, 1.15, expect.any(Number), expect.any(Number)] });
+      expect(overrides.set).toHaveBeenCalledWith(2, { transform: [1.2, 0, 0, 1.2, 1990 * (1 - 1.2), 400 * (1 - 1.2)] });
+      expect(wrapper!.get<HTMLElement>(".render-stream-box").element.style.getPropertyValue("--render-stream-aspect"))
+        .toBe(String(1920 / 1080));
     });
 
     it("retires a pending worker import when the stage unmounts", async () => {
@@ -952,6 +1010,7 @@ describe("RenderStreamStage", () => {
 
       current.clientToGame = () => ({ point: { x: 640, y: 360 }, item: 20, drawn: { x: 640, y: 360 } });
       current.hits.set(confirmId, { id: 10, kind: "shop" });
+      current.emit({ kind: "streaming", firstFrame: true });
       for (const type of ["pointerdown", "pointerup"]) {
         const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 640, clientY: 360, button: 0 });
         Object.defineProperties(event, { pointerType: { value: "touch" }, pointerId: { value: 1 } });
@@ -1002,15 +1061,27 @@ describe("RenderStreamStage", () => {
       .toEqual(["couchcoop.heldCard", "couchcoop.decor", "couchcoop.confirmTap"]);
   });
 
-  // PRES-A: a seat launched at the viewer's aspect describes a wider presentation; the canvas takes that backing size
-  // and is letterboxed at that aspect, not at 16:9.
-  it("sizes and letterboxes the canvas at a wide seat's presentation", () => {
-    mountStage({ endpoint: { ...endpoint, presentation: [2340, 1080] } });
-    const canvas = wrapper!.get('[data-testid="render-stream-canvas"]').element as HTMLCanvasElement;
+  it.each(["main", "worker"] as const)("fits the first drawn presentation after a resize during startup on %s", async (thread) => {
+    mirrorSettings.streamReceiverWorker = thread === "worker";
+    const create = vi.fn(thread === "worker" ? createWorkerClient : createClient);
+    mountStage({ negotiated: true, createClient: create, endpoint: { ...endpoint, presentation: [2340, 1080] } });
+    await flushPromises();
+    const client = clients[0];
+    expect("setup" in client.options).toBe(thread === "worker");
+    const canvas = wrapper!.get<HTMLCanvasElement>('[data-testid="render-stream-canvas"]').element;
+    const box = wrapper!.get<HTMLElement>(".render-stream-box").element;
+    const aspect = () => box.style.getPropertyValue("--render-stream-aspect");
     expect(canvas.width).toBe(2340);
     expect(canvas.height).toBe(1080);
-    const box = wrapper!.get(".render-stream-box").element as HTMLElement;
-    expect(Number(box.style.getPropertyValue("--render-stream-aspect"))).toBeCloseTo(2340 / 1080, 10);
+    expect(aspect()).toBe(String(2340 / 1080));
+    expect(client.options.endpoint.presentation).toBeUndefined();
+
+    client.options.onPresentation?.([1920, 1080], "s-resized");
+    client.emit({ kind: "streaming", firstFrame: true });
+    await nextTick();
+    expect(aspect()).toBe(String(1920 / 1080));
+    expect(wrapper!.get("canvas").element).toBe(canvas);
+    expect(create).toHaveBeenCalledOnce();
   });
 
   it("shows the loading line until the first drawn frame, and Reconnecting… while backing off", async () => {
@@ -1079,7 +1150,8 @@ describe("RenderStreamStage", () => {
       sendInput: vi.fn(),
       createClient: (options: RenderStreamClientOptions) => {
         for (const extension of options.extensions ?? []) {
-          extension.onSession?.({ sessionId: "s", streamId: "s", itemMeta: null, requestRedraw, mouseFilter: vi.fn(), pickOrder: vi.fn() });
+          extension.onSession?.({ sessionId: "s", streamId: "s", presentation: null, itemMeta: null, requestRedraw,
+            mouseFilter: vi.fn(), pickOrder: vi.fn() });
           disposers.push(vi.spyOn(extension, "dispose"));
         }
         throw new Error("no renderer");
@@ -1172,7 +1244,7 @@ describe("RenderStreamStage", () => {
       await wrapper!.setProps({ endpoint: fresh });
       await nextTick();
       expect(clients[0].disposed).toBe(true);
-      expect(clients[1].options.endpoint).toEqual(fresh);
+      expect(clients[1].options.endpoint).toEqual({ ...receiverEndpoint, url: fresh.url, token: fresh.token });
       expect(clients[1].connects).toBe(1);
       expect(clients).toHaveLength(2);
 
@@ -1258,7 +1330,7 @@ describe("RenderStreamStage", () => {
       expect(clients[0].disposed).toBe(true);
       expect(clients[0].setEndpoint).not.toHaveBeenCalled(); // the stale client is replaced, not re-pointed
       expect(clients).toHaveLength(2);
-      expect(clients[1].options.endpoint).toEqual(wide);
+      expect(clients[1].options.endpoint).toEqual({ ...receiverEndpoint, url: wide.url });
       expect(clients[1].options.canvas.width).toBe(2340);
       expect(ids(clients[1])).toEqual(["couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor"]);
     });
@@ -1283,7 +1355,7 @@ describe("RenderStreamStage", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockImplementation(() => canvasRect);
     mirrorSettings.confirmTap = true;
     const sent: MirrorInputMessage[] = [];
-    mountStage({ endpoint: { ...endpoint, presentation: [presentationWidth, 1080] }, sendInput: (m: MirrorInputMessage) => sent.push(m) });
+    mountDrawnStage({ endpoint: { ...endpoint, presentation: [presentationWidth, 1080] }, sendInput: (m: MirrorInputMessage) => sent.push(m) });
     const fake = clients[0];
     // The tap lands on a shop item's child (20 → 10); its oversized subtree must never size the confirm button.
     fake.clientToGame = vi.fn(() => ({ point: { x: 640, y: 360 }, item: 20, drawn: { x: 640, y: 360 } }));
@@ -1381,7 +1453,7 @@ describe("RenderStreamStage", () => {
     await wrapper!.setProps({ endpoint: next });
     await nextTick();
     expect(clients[0].disposed).toBe(true);
-    expect(clients[1].options.endpoint).toEqual(next);
+    expect(clients[1].options.endpoint).toEqual({ ...receiverEndpoint, url: next.url });
   });
 
   // The pointer channel (streamInput.ts) sends through `props.sendInput` read live, so a new access generation's
@@ -1400,7 +1472,7 @@ describe("RenderStreamStage", () => {
       vi.stubGlobal("cancelAnimationFrame", () => {});
       try {
         const sent: MirrorInputMessage[] = [];
-        mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
+        mountDrawnStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
         clients[0].clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: null, drawn: { x, y } }));
         let canvas = wrapper!.get('[data-testid="render-stream-canvas"]').element;
         mouse(canvas, "pointermove", 100, 50, 0);
@@ -1411,7 +1483,7 @@ describe("RenderStreamStage", () => {
         window.history.replaceState(null, "", "?moveFlush=frame");
         const batched: MirrorInputMessage[] = [];
         const before = clients.length;
-        mountStage({ sendInput: (m: MirrorInputMessage) => batched.push(m) });
+        mountDrawnStage({ sendInput: (m: MirrorInputMessage) => batched.push(m) });
         clients[before].clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: null, drawn: { x, y } }));
         canvas = wrapper!.get('[data-testid="render-stream-canvas"]').element;
         mouse(canvas, "pointermove", 120, 60, 0);
@@ -1427,7 +1499,7 @@ describe("RenderStreamStage", () => {
 
     it("opens the client's ungated window on every pointer message it sends", async () => {
       const sent: MirrorInputMessage[] = [];
-      mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
+      mountDrawnStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
       clients[0].clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: null, drawn: { x, y } }));
       const canvas = wrapper!.get('[data-testid="render-stream-canvas"]').element;
       expect(clients[0].noteLocalInput).not.toHaveBeenCalled();
@@ -1460,7 +1532,7 @@ describe("RenderStreamStage", () => {
     it("passes the streamed widget policy to touch input", () => {
       const sent: MirrorInputMessage[] = [];
       mirrorSettings.tapToFocus = true;
-      mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
+      mountDrawnStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
       const fake = clients[0];
       fake.clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: 7, drawn: { x, y } }));
       const policy = fake.options.extensions!.find((e) => e.id === "couchcoop.pointerTargets")!;
@@ -1481,7 +1553,7 @@ describe("RenderStreamStage", () => {
     it("survives an access-generation change: the new sender gets it, a press held from before is retired silently", async () => {
       const oldSend: MirrorInputMessage[] = [];
       const newSend: MirrorInputMessage[] = [];
-      mountStage({ sendInput: (m: MirrorInputMessage) => oldSend.push(m), accessGeneration: 1 });
+      mountDrawnStage({ sendInput: (m: MirrorInputMessage) => oldSend.push(m), accessGeneration: 1 });
       clients[0].clientToGame = vi.fn((x: number, y: number) => ({ point: { x: x * 2, y: y * 2 }, item: null, drawn: { x, y } }));
       const canvas = wrapper!.get('[data-testid="render-stream-canvas"]').element;
       mouse(canvas, "pointerdown", 10, 20, 1);
@@ -1506,6 +1578,83 @@ describe("RenderStreamStage", () => {
       ]);
       expect(oldSend).toHaveLength(3);
       expect(clients).toHaveLength(1); // the client itself is untouched
+    });
+
+    it("cancels a pointer press when the revision changes and waits for the matching draw", async () => {
+      const sent: MirrorInputMessage[] = [];
+      mountStage({ negotiated: true, presentationEpoch: 1, presentationRevision: 3,
+        sendInput: (message: MirrorInputMessage) => sent.push(message) });
+      const current = clients[0];
+      current.clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: null, drawn: { x, y } }));
+      current.emit({ kind: "streaming", firstFrame: true });
+      const canvas = current.options.canvas;
+      mouse(canvas, "pointerdown", 30, 40, 1);
+      expect(sent).toMatchObject([{ kind: "click", pressed: true, presentationEpoch: 1, presentationRevision: 3 }]);
+      sent.length = 0;
+
+      await wrapper!.setProps({ presentationReady: false, presentationRevision: 4 });
+      mouse(canvas, "pointermove", 35, 45, 1);
+      expect(sent).toEqual([]);
+      // The ready renderer state can identify the width before the descriptor updates.
+      await wrapper!.setProps({ presentationReady: true, presentationWidth: 2340, presentationHeight: 1080 });
+      mouse(canvas, "pointerdown", 40, 50, 1);
+      expect(sent).toEqual([]);
+      current.options.onPresentation?.([2340, 1080], "S4");
+      await nextTick();
+
+      mouse(canvas, "pointerup", 40, 50, 0);
+      expect(sent).toEqual([]);
+      mouse(canvas, "pointerdown", 50, 60, 1);
+      mouse(canvas, "pointerup", 50, 60, 0);
+      expect(sent).toMatchObject([
+        { kind: "click", pressed: true, presentationEpoch: 1, presentationRevision: 4 },
+        { kind: "click", pressed: false, presentationEpoch: 1, presentationRevision: 4 }
+      ]);
+      expect(clients).toHaveLength(1);
+    });
+
+    it.each([
+      { revision: 3, sessionId: "S3", replacement: true },
+      { revision: 2, sessionId: "S1", replacement: false }
+    ])("waits for readiness and the drawn session $sessionId at the same width", async ({ revision, sessionId, replacement }) => {
+      const sent: MirrorInputMessage[] = [];
+      mountStage({ negotiated: true, presentationEpoch: 1, presentationRevision: 1, streamSessionId: "S1",
+        sendInput: (message: MirrorInputMessage) => sent.push(message) });
+      const current = clients[0];
+      current.clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: null, drawn: { x, y } }));
+      current.emit({ kind: "streaming", firstFrame: true });
+      current.options.onPresentation?.([1920, 1080], "S1");
+      await nextTick();
+      const click = () => {
+        mouse(current.options.canvas, "pointerdown", 50, 60, 1);
+        mouse(current.options.canvas, "pointerup", 50, 60, 0);
+      };
+      click();
+      expect(sent).toHaveLength(2);
+      sent.length = 0;
+
+      if (replacement) {
+        await wrapper!.setProps({ endpoint: { ...endpoint, presentation: [2340, 1080] },
+          presentationRevision: 2, streamSessionId: "S2" });
+        click();
+        expect(sent).toEqual([]);
+      }
+      await wrapper!.setProps({ endpoint, presentationRevision: revision, presentationReady: false, streamSessionId: sessionId });
+      click();
+      expect(sent).toEqual([]);
+      await wrapper!.setProps({ presentationReady: true });
+      if (replacement) {
+        click();
+        expect(sent).toEqual([]);
+        current.options.onPresentation?.([1920, 1080], sessionId);
+        await nextTick();
+      }
+      click();
+      expect(sent).toMatchObject([
+        { kind: "click", pressed: true, presentationRevision: revision },
+        { kind: "click", pressed: false, presentationRevision: revision }
+      ]);
+      expect(clients).toEqual([current]);
     });
   });
 
@@ -1540,6 +1689,10 @@ describe("RenderStreamStage", () => {
       const sent: MirrorInputMessage[] = [];
       mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
       key("keydown", "KeyE");
+      key("keyup", "KeyE");
+      expect(sent).toEqual([]);
+      clients[0].emit({ kind: "streaming", firstFrame: true });
+      key("keydown", "KeyE");
       key("keydown", "ShiftLeft"); // not a code the host's key map names
       key("keyup", "KeyE");
       expect(sent).toEqual([
@@ -1555,7 +1708,7 @@ describe("RenderStreamStage", () => {
 
     it("opens the client's ungated window on every key message it sends, not on ignored keys", () => {
       const sent: MirrorInputMessage[] = [];
-      mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
+      mountDrawnStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
       key("keydown", "ShiftLeft");
       expect(clients[0].noteLocalInput).not.toHaveBeenCalled();
       key("keydown", "KeyE");
@@ -1599,7 +1752,7 @@ describe("RenderStreamStage", () => {
     it("retires held keys silently on a presentation replacement", async () => {
       vi.useFakeTimers();
       const sent: MirrorInputMessage[] = [];
-      mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
+      mountDrawnStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
       key("keydown", "KeyA");
       setVisibility("hidden");
       expect(keys(sent)).toEqual(["KeyA:down", "KeyA:up"]);
@@ -1607,15 +1760,17 @@ describe("RenderStreamStage", () => {
       setVisibility("visible");
       await nextTick();
       expect(clients).toHaveLength(2);
+      clients[1].emit({ kind: "streaming", firstFrame: true });
       sent.length = 0;
 
       key("keydown", "KeyD");
-      await wrapper!.setProps({ endpoint: { ...endpoint, presentation: [2340, 1080] } });
+      await wrapper!.setProps({ endpoint: { ...endpoint, url: "ws://127.0.0.1:10/render-stream", presentation: [2340, 1080] } });
       await nextTick();
       await nextTick();
       expect(clients).toHaveLength(3);
       expect(keys(sent)).toEqual(["KeyD:down"]);
       key("keyup", "KeyD"); // the new capture never latched it: no second release
+      clients[2].emit({ kind: "streaming", firstFrame: true });
       key("keydown", "KeyW");
       expect(keys(sent)).toEqual(["KeyD:down", "KeyW:down"]);
 
@@ -1628,7 +1783,7 @@ describe("RenderStreamStage", () => {
 
     it("releases what is held when a setting goes off, and listens again when it comes back", async () => {
       const sent: MirrorInputMessage[] = [];
-      mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
+      mountDrawnStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
       key("keydown", "KeyE");
       mirrorSettings.keyboard = false;
       await nextTick();
@@ -1646,7 +1801,7 @@ describe("RenderStreamStage", () => {
       const oldSend: MirrorInputMessage[] = [];
       const newSend: MirrorInputMessage[] = [];
       pads = [padWith()];
-      mountStage({ sendInput: (m: MirrorInputMessage) => oldSend.push(m), accessGeneration: 1 });
+      mountDrawnStage({ sendInput: (m: MirrorInputMessage) => oldSend.push(m), accessGeneration: 1 });
       await vi.advanceTimersByTimeAsync(50);
       pads = [padWith([0])];
       await vi.advanceTimersByTimeAsync(50);
@@ -1666,6 +1821,44 @@ describe("RenderStreamStage", () => {
       await vi.advanceTimersByTimeAsync(50);
       expect(padEdges(newSend)).toEqual(["faceSouth:down"]);
       expect(clients).toHaveLength(1); // the client itself is untouched
+    });
+
+    it("gates keys and pads when the resized frame draws before the revision arrives", async () => {
+      vi.useFakeTimers();
+      const sent: MirrorInputMessage[] = [];
+      pads = [padWith()];
+      mountStage({ negotiated: true, presentationEpoch: 1, presentationRevision: 3,
+        sendInput: (message: MirrorInputMessage) => sent.push(message) });
+      const current = clients[0];
+      current.emit({ kind: "streaming", firstFrame: true });
+      key("keydown", "KeyE");
+      expect(sent).toMatchObject([{ kind: "key", pressed: true, presentationRevision: 3 }]);
+      sent.length = 0;
+
+      current.options.onPresentation?.([2340, 1080], "S4");
+      await nextTick();
+      key("keyup", "KeyE");
+      key("keydown", "KeyQ");
+      key("keyup", "KeyQ");
+      pads = [padWith([0])];
+      await vi.advanceTimersByTimeAsync(50);
+      expect(sent).toEqual([]);
+
+      await wrapper!.setProps({ endpoint: { ...endpoint, presentation: [2340, 1080] }, presentationRevision: 4 });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(sent).toEqual([]);
+      key("keydown", "KeyE");
+      key("keyup", "KeyE");
+      pads = [padWith()];
+      await vi.advanceTimersByTimeAsync(50);
+      pads = [padWith([0])];
+      await vi.advanceTimersByTimeAsync(50);
+      expect(sent).toMatchObject([
+        { kind: "key", pressed: true, presentationEpoch: 1, presentationRevision: 4 },
+        { kind: "key", pressed: false, presentationEpoch: 1, presentationRevision: 4 },
+        { kind: "pad", input: "faceSouth", pressed: true, presentationEpoch: 1, presentationRevision: 4 }
+      ]);
+      expect(clients).toHaveLength(1);
     });
   });
 });
@@ -1743,7 +1936,7 @@ describe("stream hand-raise button", () => {
   // The seat's tagger tests read the same cases, so these roots must actually receive the cover group.
   it.each(Object.keys(handCoverScreens) as (keyof typeof handCoverScreens)[])("keeps hand chrome visible, dimmed and input-less under %s even when the holder centre is uncovered", async (overlay) => {
     const sent: MirrorInputMessage[] = [];
-    mountStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
+    mountDrawnStage({ sendInput: (m: MirrorInputMessage) => sent.push(m) });
     const h = handFrame(overlay);
     h.presence.beforeDraw!(h.frame);
     await flushPromises();
@@ -1946,6 +2139,7 @@ describe("presentation replacement", () => {
     await wrapper!.setProps({ presentationEpoch: 2 });
     await nextTick();
     expect(clients).toHaveLength(2);
+    expect(clients[1].options.canvas).not.toBe(clients[0].options.canvas);
     clients[0].emit({ kind: "streaming", firstFrame: true });
     clients[0].emit({ kind: "ended" });
     expect(wrapper!.emitted("failed")).toBeUndefined();
@@ -1954,21 +2148,15 @@ describe("presentation replacement", () => {
     expect(wrapper!.emitted("first-frame")).toHaveLength(2);
   });
 
-  it("treats presentation and carrier changes as a new unauthorized descriptor", async () => {
+  it.each([
+    { presentation: [2340, 1080] as [number, number] },
+    { webTransport: { url: "https://localhost:9/render-stream", certificateHashes: ["a".repeat(64)] } }
+  ])("requires refreshed credentials after unauthorized (%j)", async (change) => {
     mountStage();
     clients[0].emit({ kind: "failed", reason: "live-connect-failed", detail: "unauthorized" });
-    await wrapper!.setProps({ endpoint: { ...endpoint, webTransport: {
-      url: "https://localhost:9/render-stream", certificateHashes: ["a".repeat(64)]
-    } } });
-    await nextTick();
-    expect(clients).toHaveLength(2);
-    expect(wrapper!.emitted("failed")).toBeUndefined();
-    clients[1].emit({ kind: "streaming", firstFrame: true });
-    clients[1].emit({ kind: "failed", reason: "live-connect-failed", detail: "unauthorized" });
-    await wrapper!.setProps({ endpoint: { ...endpoint, presentation: [2340, 1080] } });
-    await nextTick();
-    expect(clients).toHaveLength(3);
-    expect(wrapper!.emitted("failed")).toBeUndefined();
+    await wrapper!.setProps({ endpoint: { ...endpoint, ...change } });
+    expect(clients).toHaveLength(1);
+    expect(wrapper!.emitted("failed")).toEqual([["live-connect-failed: unauthorized"]]);
   });
 });
 
