@@ -40,21 +40,13 @@ internal interface IHeadlessProcessExitSignal
 public sealed partial class HeadlessClientManager
 {
     /// <summary>
-    /// <see cref="SeatReadyTimeoutEnvironmentVariable"/> resolved to a timeout: unset / blank / unparseable ⇒
-    /// <see cref="DefaultSeatReadyTimeoutSeconds"/>; anything else ⇒ that many seconds, clamped into
-    /// <see cref="MinSeatReadyTimeoutSeconds"/>..<see cref="MaxSeatReadyTimeoutSeconds"/>. Anything that does not
-    /// parse as a plain number of seconds — <c>"sixty"</c>, but also <c>"60s"</c> — falls back to the default
-    /// rather than being guessed at: honouring half of a malformed value would silently give the operator a
-    /// deadline they did not ask for. Pure, so the band is testable without a game install.
+    /// Parses a finite number of seconds and clamps it to the supported range. Missing or malformed input uses
+    /// <see cref="DefaultSeatReadyTimeoutSeconds"/>.
     /// </summary>
     internal static TimeSpan ParseSeatReadyTimeout(string? raw)
         => ParseSeatTimeout(raw, DefaultSeatReadyTimeoutSeconds);
 
-    /// <summary>
-    /// <see cref="SeatContactTimeoutEnvironmentVariable"/> resolved to a timeout, on exactly the terms above:
-    /// unset / blank / unparseable ⇒ <see cref="DefaultSeatContactTimeoutSeconds"/>, anything else clamped into
-    /// the same band. One rule for both deadlines, so an operator who has learned one has learned the other.
-    /// </summary>
+    /// <summary>Uses the readiness parsing rules with <see cref="DefaultSeatContactTimeoutSeconds"/>.</summary>
     internal static TimeSpan ParseSeatContactTimeout(string? raw)
         => ParseSeatTimeout(raw, DefaultSeatContactTimeoutSeconds);
 
@@ -72,8 +64,7 @@ public sealed partial class HeadlessClientManager
     }
 
 
-    // Read per wait rather than cached: it costs one environment lookup per join, and a cached copy would be one
-    // more thing to reason about on the hot-reload path for no gain.
+    // Read the override for each wait so a manager need not keep a stale value.
     private static TimeSpan SeatReadyTimeout
         => ParseSeatReadyTimeout(Environment.GetEnvironmentVariable(SeatReadyTimeoutEnvironmentVariable));
 
@@ -84,12 +75,7 @@ public sealed partial class HeadlessClientManager
     private async Task<int?> WaitForReadyAsync(int slot, Guid sessionId, CancellationToken ct)
     {
         var port = SlotToPort(slot);
-        // The headless ENet-joins, preloads ~770 'Common' assets, builds the lobby scene, and only THEN starts its
-        // browser HTTP server. Cold starts (first launch into a freshly isolated user dir, dummy-renderer texture
-        // churn) routinely take 20-30s, and a low-power host (a Steam Deck's 15W, shared with the GPU, while it is
-        // also running the host game) can run well past that while starting perfectly normally — so the deadline is
-        // set against what the phone will wait for, not against a desktop stopwatch. See
-        // DefaultSeatReadyTimeoutSeconds for the number, and SeatReadyTimeoutEnvironmentVariable to override it.
+        // Allow time for startup before the seat can answer HTTP. See DefaultSeatReadyTimeoutSeconds.
         var started = DateTimeOffset.UtcNow;
         var deadline = started + SeatReadyTimeout;
         while (DateTimeOffset.UtcNow < deadline)
@@ -148,10 +134,7 @@ public sealed partial class HeadlessClientManager
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception exception)
         {
-            // WHY it failed, not only that it did. "Not responding" on its own fitted three unrelated causes
-            // (see SeatReadinessVerdict), and the difference between a REFUSED connection (nothing is listening
-            // yet) and a DROPPED one (a local firewall rule ate the host's own loopback packet) is exactly the
-            // evidence that tells two of them apart.
+            // Keep the socket error and elapsed time so the readiness verdict can distinguish failure causes.
             var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             var socketError = (exception as HttpRequestException)?.InnerException as System.Net.Sockets.SocketException;
             var cause = socketError is null
@@ -159,18 +142,11 @@ public sealed partial class HeadlessClientManager
                 : $"{exception.GetType().Name}/{socketError.SocketErrorCode}";
             var failure = $"{cause} after {elapsed.ToString(CultureInfo.InvariantCulture)} ms";
 
-            // …and then ONE raw TCP connect, on the failure path only, because the HTTP timeout alone still
-            // fits two very different states. A DROPPED packet never completes the handshake. A listener that is
-            // BOUND BUT WEDGED — accept loop stuck, HTTP server mid-init — completes it from the kernel backlog
-            // and only the read times out. Both print the same TaskCanceledException, so without this the second
-            // one would be reported as a firewall problem on a machine whose firewall is fine. A healthy join
-            // never reaches here, and the connect carries the caller's token so a shutdown is not delayed.
+            // On HTTP failure, one TCP connect distinguishes a reachable listener that cannot answer HTTP
+            // from an unreachable port. Carry cancellation so teardown need not wait on the probe.
             var reachability = ct.IsCancellationRequested
                 ? new SeatPortProbe(SeatPortReachability.NotProbed, "not probed: the attempt was cancelled")
-                // ClassificationProbeTimeout, NOT the survey's 250 ms: telling a refusal from a dropped packet
-                // is the entire job here, and on Windows a refusal takes ~2 s to arrive (see that
-                // constant). Under the shorter budget every Windows "nothing is listening" read as a dropped
-                // packet and was reported to the operator as their firewall.
+                // The classification timeout lets a delayed refusal arrive before we report an unreachable port.
                 : await SeatPortAvailability
                     .ProbeLoopbackAsync(port, SeatPortAvailability.ClassificationProbeTimeout, ct)
                     .ConfigureAwait(false);
@@ -182,18 +158,11 @@ public sealed partial class HeadlessClientManager
 }
 
 /// <summary>
-/// One result of the host's own loopback HTTP probe of a seat's assigned browser port, WITH the reason it
-/// failed. The reason is the point: the probe used to return a bare bool, and the single word "not responding"
-/// that produced was the whole evidence behind a message that fitted a port conflict, a local firewall rule and
-/// a blocked phone equally well.
+/// The loopback HTTP probe result, failure detail, and optional TCP reachability evidence.
 /// </summary>
-/// <param name="Responding">Whether anything answered HTTP on the port. Any status code counts.</param>
-/// <param name="Failure">Exception type (and socket error, where there is one) plus elapsed ms; null on success.</param>
-/// <param name="Reachability">
-/// What a raw TCP connect found immediately afterwards — measured only when the HTTP probe failed, and the fact
-/// that separates "this machine is dropping its own packets" from "the listener is there and not serving yet".
-/// <see cref="SeatPortReachability.NotProbed"/> whenever it was not measured, which must never be read as either.
-/// </param>
+/// <param name="Responding">Whether any HTTP response was received.</param>
+/// <param name="Failure">Exception and elapsed time on failure, or null on success.</param>
+/// <param name="Reachability">TCP result after an HTTP failure, or unknown if TCP was never probed.</param>
 internal readonly record struct SeatListenerProbeResult(
     bool Responding,
     string? Failure,

@@ -21,23 +21,9 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// The technical detail a <see cref="SeatBuildMismatchCode"/> row carries: what the seat reported, plus —
-    /// when this host could not isolate its seats — WHY the mismatch was reachable at all.
+    /// Keeps the seat's build-mismatch detail and explains the shared-profile case, where the launcher
+    /// cannot pin the mod copy in seat-specific settings.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// On a host with per-seat user dirs this failure should be unreachable: the seeder rewrites each seat's own
-    /// <c>settings.save</c> so the row for the other installed copy of the mod is disabled
-    /// (<see cref="HeadlessSeatModSelection"/>), and the seat then loads what the host loaded. That pin runs
-    /// INSIDE the seeder, over a file the seat owns.
-    /// </para>
-    /// <para>
-    /// Without isolation there is no such file — the only <c>settings.save</c> on the machine is the host's own,
-    /// and rewriting it is out of the question — so the game chooses per process and can choose differently for
-    /// a seat. The remedy the player is given does not change (keep one copy installed), but a support report
-    /// that does not say this reads as a random failure on a machine where it is in fact deterministic.
-    /// </para>
-    /// </remarks>
     internal static string SeatBuildMismatchDetail(string? reportedDetail, bool seatsShareTheHostProfile)
     {
         var detail = string.IsNullOrWhiteSpace(reportedDetail)
@@ -59,24 +45,15 @@ public sealed partial class HeadlessClientManager
         => new(
             SeatCloudIsolationCode,
             "This player's game could not promise to leave your Steam Cloud saves alone.",
-            // NOT "before it could write anything", which this used to say. That holds for a seat whose own guard
-            // refused, and not for one that never spoke: a game with no CouchCoop in it may have run its own
-            // startup cloud sync inside the contact deadline (see NoSeatContactDetail). One code covers both, so
-            // the copy claims only what is true of both.
+            // Both a failed guard and missing contact use this issue. Cloud sync may have run before silence
+            // can be detected, so the summary only says protection could not be confirmed.
             "It was stopped. Restart the game and try again, and copy this report if it happens again.",
             detail);
 
     /// <summary>
-    /// The issue a seat is failed with when it joined the host's lobby and then went silent. English here, as
-    /// every issue is, and word-for-word the <c>couchcoop_connection_error_seat_silent_*</c> catalog entries the
-    /// panel and the phone render.
+    /// Uses the same summary and action as the localized silent-seat issue. Directs the host to the seat log
+    /// because the remaining setup runs inside that player's game.
     /// </summary>
-    /// <remarks>
-    /// The action names the seat's OWN log and the other mods, and neither is a guess: every step between
-    /// joining and reporting is seat-only setup, and a seat loads the same Workshop mod set as its host (see
-    /// <c>SeatCloudSaveIsolationPatch</c> for why it cannot be launched without one). It deliberately does not
-    /// mention ports, firewalls or the player's network — nothing on that side of the wire has been reached yet.
-    /// </remarks>
     internal static ConnectionIssue SeatSilentAfterJoinIssue(string detail)
         => new(
             SeatSilentAfterJoinCode,
@@ -86,16 +63,8 @@ public sealed partial class HeadlessClientManager
             detail);
 
     /// <summary>
-    /// The issue a seat is failed with when it is running and serving and cannot reach the host's control
-    /// channel. English here, as every issue is, and word-for-word the
-    /// <c>couchcoop_connection_error_seat_control_*</c> catalog entries the panel and the phone render.
+    /// Matches the English catalog text. The host can act on the issue because status delivery is local.
     /// </summary>
-    /// <remarks>
-    /// The action is addressed to whoever is at the HOST, because that is the only machine involved — and it
-    /// names no port, because the seat's port is demonstrably working (that is how this cause was reached) and
-    /// the request being blocked is the host's own control listener. Nothing here mentions the joining player's
-    /// device or network; see <see cref="SeatControlBlockedCode"/>.
-    /// </remarks>
     internal static ConnectionIssue SeatControlBlockedIssue(string detail)
         => new(
             SeatControlBlockedCode,
@@ -105,43 +74,9 @@ public sealed partial class HeadlessClientManager
             detail);
 
     /// <summary>
-    /// Which of the two silences this is — a seat that STOPPED, or one that is running and cannot report —
-    /// asked with the two pieces of evidence that do not depend on the channel that is already not working.
+    /// At the contact deadline, reads the seat's port record and probes HTTP only for a direct seat
+    /// already in the lobby. The record can identify the actual port even when status delivery fails.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// ON THE FAILURE PATH ONLY, and that is what pays for it. A healthy join never reaches the contact
-    /// deadline, so this costs a live-and-well seat nothing; the same trade
-    /// <c>DefaultHttpReadinessAsync</c>'s follow-up TCP connect already makes for the probe in the other
-    /// direction. Both facts are gathered ONCE, here, rather than on the 200 ms readiness pass.
-    /// </para>
-    /// <para>
-    /// THE PORT FILE IS ASKED FIRST BECAUSE IT NEEDS NO NETWORK. The seat writes the port it bound into its own
-    /// user dir (<see cref="BrowserPortFile"/>) — so when the suspicion is that this machine is filtering one
-    /// program talking to another, the file is the one piece of evidence that suspicion cannot touch. It is
-    /// believed only when its pid is the process WE started: the record outlives a killed seat by design.
-    /// </para>
-    /// <para>
-    /// THREE ANSWERS, not two: the record can also show the seat serving on a port that is NOT the one the
-    /// browser is being sent to, which is a port conflict and has the port conflict's remedy. That arm exists
-    /// only because the file does — the verdict's own port-disagreement test reads the heartbeat, which is by
-    /// definition absent here.
-    /// </para>
-    /// <para>
-    /// The probe runs UNGATED BY HEARTBEAT FRESHNESS, which is the whole point. The readiness loop's own probe
-    /// is reached only once a fresh status has arrived, so the host used to hold its single cheapest question —
-    /// "is anything serving on the port I am about to hand out?" — behind the very report it never got, and
-    /// printed `host loopback probe of the assigned port: not yet probed` on a seat that would have answered it.
-    /// Its result is stored on the connection so the evidence tail and the monitor can read it afterwards.
-    /// </para>
-    /// <para>
-    /// A SEAT OUTSIDE THE LOBBY IS NOT PROBED. Its verdict can rest only on the port record (see
-    /// <see cref="ClassifySilentSeat"/>), so the probe would add a sentence to the report and nothing to the
-    /// decision — and it costs up to several seconds on Windows, where a refused loopback connect takes ~2 s to
-    /// say so. That is several more seconds for a game that may have no protection in it at all, which is the
-    /// exposure this deadline exists to cut short.
-    /// </para>
-    /// </remarks>
     private async Task<ConnectionIssue> ClassifySilentSeatAsync(
         OwnedConnection owned,
         int expectedPort,
@@ -151,9 +86,7 @@ public sealed partial class HeadlessClientManager
     {
         var record = BrowserPortFile.Read(owned.SeatPortFilePath);
         SeatListenerProbeResult? probe = null;
-        // A relay seat serves its view over the host's private pipe and binds no port, so a request to the
-        // logical port would be asking a question about a listener that is not supposed to exist — and an
-        // unrelated program answering on it would read as this seat serving. It is not asked.
+        // Relay seats use a private pipe, so a reply on their logical port could be from another program.
         var sharedRelay = owned.RouteMode == SeatBrowserRouteMode.Shared;
         if (member && !sharedRelay)
         {
@@ -177,20 +110,11 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// The decision the two gathered facts support, and only that — no file, no socket, no clock.
+    /// Classifies contact failure using only the supplied lobby, process, port and status-delivery evidence.
     /// </summary>
-    /// <remarks>
-    /// Split out from <see cref="ClassifySilentSeatAsync"/> so all three answers are assertable: the file half
-    /// of this cannot be reached through the unit suite's injected launcher (no real seat process ever writes a
-    /// record), and a diagnosis nobody can test is how the wrong one ships. The wiring above it — which file,
-    /// which port, which probe — is what the live leg proves.
-    /// </remarks>
-    /// <param name="probe">This host's own request to the seat's port, or <see langword="null"/> when it was not
-    /// made — see <see cref="ClassifySilentSeatAsync"/> for why a seat outside the lobby is not probed.</param>
-    /// <param name="member">Whether the host's lobby lists this seat. See <see cref="SeatSilentAfterJoinCode"/>
-    /// for what that proves, and the non-member arm below for what its absence does not.</param>
-    /// <param name="sharedRelay">Whether the seat serves its view through the host's private relay rather than a
-    /// port of its own. The verdicts are the same; only the evidence sentences say what was not asked, and why.</param>
+    /// <param name="probe">The host's loopback probe result, or null when no probe was made.</param>
+    /// <param name="member">Whether this seat joined the host's lobby.</param>
+    /// <param name="sharedRelay">Whether the seat uses a relay, which has no seat listener to probe.</param>
     internal static ConnectionIssue ClassifySilentSeat(
         int slot,
         int expectedPort,
@@ -208,11 +132,7 @@ public sealed partial class HeadlessClientManager
         var boundHere = ours && portRecord!.Value.Port == expectedPort;
         var evidence = SilentSeatEvidence(portRecord, ours, boundHere, expectedPort, probe, controlChannel, sharedRelay);
 
-        // A PORT DISAGREEMENT, from the seat's own record rather than from its heartbeat. The readiness verdict
-        // already treats "the seat bound a port that is not the one we hand the browser" as a port conflict
-        // (SeatReadinessVerdict.Classify, arm 1) — but it can only see that over the channel that is silent
-        // here, so this shape used to be unreachable whenever the report never arrived. The remedy is the port
-        // conflict's, not the control channel's: whatever the browser is sent to is not this player's game.
+        // A matching process that reports a different port establishes a port conflict without a heartbeat.
         if (ours && portRecord!.Value.Port != expectedPort)
         {
             return SeatReadinessVerdict.IssueFor(
@@ -225,12 +145,8 @@ public sealed partial class HeadlessClientManager
                 + "something that is not their game. " + evidence);
         }
 
-        // OUTSIDE THE LOBBY, ONLY THE SEAT'S OWN RECORD CAN CLEAR IT. Lobby membership proves CouchCoop ran; its
-        // absence proves nothing, because a seat joins only after the game's own asset preload and a healthy one
-        // on a slow machine is still outside the lobby at this deadline. The record is the proof that remains:
-        // only our browser server writes it, only after the cloud isolation guard has passed, and it is believed
-        // only under the pid this host started. A probe answer is NOT enough here, unlike for a member — any
-        // program can answer on a port, and the claim being cleared is that a player's saves were protected.
+        // Outside the lobby, only the seat's own port record confirms it started with cloud isolation.
+        // Any process could answer an HTTP probe.
         if (!member)
         {
             return boundHere
@@ -257,10 +173,7 @@ public sealed partial class HeadlessClientManager
         bool sharedRelay)
     {
         var port = expectedPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        // THREE readings of one record, because two of them are opposite findings. A record from OUR process on
-        // another port is a live seat serving the wrong address; a record from another process is a leftover
-        // from a seat that is gone. Saying "not the port and process this host started" for both — as this did
-        // — accuses a running seat of being somebody else's.
+        // Distinguish a wrong port reported by this process from a record left by another process.
         var file = record is { } written
             ? (boundHere
                 ? $"this player's game recorded that it bound port {port} itself"
@@ -291,22 +204,9 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// What this host has heard on the control channel for one seat, and what it has REFUSED across all of them.
+    /// Reports per-seat acceptance and refusal counts, host-wide refusals, and the latest delivery channel.
+    /// File delivery exposes fallback use even if the join succeeded.
     /// </summary>
-    /// <remarks>
-    /// The two halves answer different questions and only together answer the one that matters. A seat's own
-    /// accepted count at zero says the host never heard it; the process-wide refusal count at zero then says
-    /// the host never turned anything away either — so nothing ever arrived, and the POST is not reaching this
-    /// process at all. A non-zero refusal count is the opposite finding with the opposite fix: it DID arrive,
-    /// and this host rejected it (a stale generation, a token from a seat this host has replaced). Neither was
-    /// observable before this; the same silence covered both.
-    /// <para>
-    /// The third half, since the file fallback: WHICH CHANNEL carried the last status. A seat only writes its
-    /// status file after its POST has failed, so "delivered by file" is itself the finding — this computer is
-    /// filtering one program's request to another and the join survived it anyway. Without this line a report
-    /// from a rescued machine would look exactly like a report from a healthy one.
-    /// </para>
-    /// </remarks>
     internal static string DescribeControlChannel(HeadlessConnectionControlSnapshot? status)
     {
         var refusals = HeadlessConnectionControl.Shared.Refusals;
@@ -351,19 +251,9 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// The detail for a seat that is RUNNING AND SERVING and still cannot get a status to the host.
+    /// Explains failed local status delivery for a serving seat. Outside the lobby, the seat's own
+    /// port record supplies the startup and isolation evidence.
     /// </summary>
-    /// <remarks>
-    /// Says what the wire is — two processes of one game, on one computer, over the loopback address — because
-    /// without that the reader has no way to know that none of the usual suspects (the router, the Wi-Fi, the
-    /// player's device, the seat's own port) can be involved. See <see cref="SeatControlBlockedCode"/>.
-    /// <para>
-    /// The opening differs for a seat the lobby does not list yet, because what licenses "it is running" differs:
-    /// for a member it is the join; outside the lobby it is only the seat's own port record, which is also what
-    /// establishes that its saves were protected — the reader of this text was, until this arm existed, told the
-    /// opposite about the same seat.
-    /// </para>
-    /// </remarks>
     internal static string ControlBlockedDetail(TimeSpan deadline, int expectedPort, bool member)
         => (member
                 ? "This player's game joined the host's lobby and is serving on port "
@@ -386,19 +276,9 @@ public sealed partial class HeadlessClientManager
             + "cannot report directly, and found nothing it could use either.";
 
     /// <summary>
-    /// The detail for a seat that reached the host's lobby and then said nothing within the contact deadline.
-    /// Names the slot so the reader can find that seat's log, which is the only place the reason exists.
+    /// Points to the seat log when a joined seat stays silent and listener evidence is inconclusive.
     /// </summary>
-    /// <remarks>
-    /// IT NO LONGER ASSERTS THAT THE SEAT STOPPED. This text is now reached only when the host has also failed
-    /// to reach that seat's port AND the seat has recorded no port of its own, which makes "it stopped" the
-    /// likeliest reading but still not a measured one — a wedged listener produces the same evidence. So the
-    /// cause is offered rather than stated, and the one thing that IS established (it joined, so our code ran
-    /// and the saves were protected) is stated plainly. The seat that is provably still serving gets
-    /// <see cref="ControlBlockedDetail"/> instead, which is what this used to be printed for as well.
-    /// </remarks>
-    /// <param name="viewProbed">Whether this host asked the seat's own port and got no answer. A seat on the
-    /// shared relay has no port to ask, so its text claims nothing about reaching the view.</param>
+    /// <param name="viewProbed">Whether a direct listener was probed and gave no answer.</param>
     internal static string SilentAfterJoinDetail(TimeSpan deadline, int slot, bool viewProbed = true)
         => "This player's game joined the host's lobby, so CouchCoop started inside it and your Steam Cloud "
             + "saves were protected, but it then reported nothing to the host within "
@@ -414,22 +294,9 @@ public sealed partial class HeadlessClientManager
             + "'s own log, whose path is listed with this report.";
 
     /// <summary>
-    /// The detail for a seat that never said anything at all within
-    /// <see cref="SeatContactTimeoutEnvironmentVariable"/>'s deadline, never reached the host's lobby, AND left no
-    /// port record of its own. It says the host CANNOT CONFIRM CouchCoop is running there, not that it is absent:
-    /// a seat is outside the lobby until well after the game's asset preload, so a healthy seat whose reports and
-    /// status file both failed ends up here too. A silent seat the lobby DOES list gets
-    /// <see cref="SilentAfterJoinDetail"/>, and one that recorded its port gets <see cref="ControlBlockedDetail"/>.
+    /// Reports unconfirmed isolation when the host has no status, lobby membership or matching port record.
+    /// Startup sync may already have run. The host profile backup is best-effort.
     /// </summary>
-    /// <remarks>
-    /// HONEST ABOUT WHAT THIS IS. It SHRINKS the window; it does not close it. A seat with no CouchCoop in it
-    /// runs the game's own startup cloud sync at the game's own startup time, which is inside this deadline — so
-    /// stopping it here is not a guarantee that it wrote nothing, only that it stopped long before the 75-second
-    /// readiness deadline would have noticed. The text says so, and points at the actual safety net,
-    /// <see cref="HostProfileBackup"/>, taken before the first seat of a session is spawned. It describes what that
-    /// backup does rather than claiming one was taken: the backup is best-effort and records no outcome this
-    /// text could read.
-    /// </remarks>
     internal static string NoSeatContactDetail(TimeSpan deadline)
         => "This player's game did not report anything to the host within "
             + ((long)deadline.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -441,27 +308,14 @@ public sealed partial class HeadlessClientManager
             + "there first if the host's progress ever looks wrong.";
 
     /// <summary>
-    /// Whether <paramref name="code"/> is one of the catch-all native failures — the ones recorded when the seat
-    /// could say only that its connection ended.
+    /// Identifies provisional native failures that a later specific join refusal can replace.
     /// </summary>
-    /// <remarks>
-    /// These exist to be OVERWRITTEN. The seat's transport publishes a generic drop before the game reports the
-    /// reason behind it, so the generic code wins the race to the row and a plain <c>??=</c> then pins the panel
-    /// to "check that game and mod versions match" — advice a player cannot act on, for a refusal that has a real
-    /// remedy. A specific code arriving afterwards replaces one of these; nothing replaces a specific one.
-    /// </remarks>
     private static bool IsGenericNativeFailure(string? code)
         => code is "native-join-rejected" or "native-disconnected";
 
     /// <summary>
-    /// Which of the host game's own refusals <paramref name="status"/> reports, if any.
+    /// Uses a reported refusal code or classifies generic error detail without replacing an existing specific code.
     /// </summary>
-    /// <remarks>
-    /// Two shapes reach here. A seat that was connected and then dropped classifies the reason itself and sends
-    /// the code (<see cref="HeadlessDisconnectReason.IsJoinRefusal"/>). A seat the join HANDSHAKE turned away never
-    /// gets that far: its only report is the generic network error, with the game's rendered reason as the
-    /// detail — so the host reads the detail too. A status that already names a cause of ours is left alone.
-    /// </remarks>
     private static string? JoinRefusalOf(HeadlessConnectionStatus? status)
     {
         if (status is null) return null;
@@ -508,12 +362,8 @@ public sealed partial class HeadlessClientManager
             return true;
         }
 
-        // THE SEAT HAS TO SAY IT, every time, and this is where a seat that does not gets stopped. A heartbeat is
-        // authenticated, so something is running in that process — but a process that does not declare the cloud
-        // isolation is one whose writes reach the host account's save storage, and it is talking to us now rather
-        // than in 75 seconds. Restricted to a seat that has named no cause of its own: the two guards report
-        // their own terminal failures from BEFORE this declaration can be true (the build guard runs above the
-        // isolation guard by design), and their named cause is the better diagnosis in both cases.
+        // A report must declare cloud isolation. Preserve a named startup failure because the guard can fail
+        // before a seat is able to make that declaration.
         if (status is { CloudSaveIsolated: false, ErrorCode: null }
             && (owned.Failure is null || IsGenericNativeFailure(owned.Failure.Code)))
         {
@@ -525,14 +375,7 @@ public sealed partial class HeadlessClientManager
         {
             if (status.ErrorCode == StreamingSeatRole.CaptureRefusedErrorCode)
                 _captureLoadProbe.BlockStreaming(status.ErrorDetail ?? "The seat refused to load its capture.");
-            // A build mismatch is a terminal failure like any other, but it is NOT a native rejection: the seat
-            // never reached the network, and "check that game and mod versions match" is the one next action a
-            // player cannot act on. It has a remedy — remove one of the two installed copies of this mod — so it
-            // gets its own code and says so. The detail comes from the seat and names the file it loaded.
-            //
-            // The port guard's refusal is mapped the same way and for the same reason: the seat could not bind
-            // the port it was assigned, which is a host-side port conflict with a real remedy (restart the game
-            // and free the port), not a game that refused the connection.
+            // Give build mismatches and unavailable ports their own remedies because both fail before native join.
             owned.Failure ??= status.ErrorCode switch
             {
                 StreamingSeatRole.CaptureRefusedErrorCode =>

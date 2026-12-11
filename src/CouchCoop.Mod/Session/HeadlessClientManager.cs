@@ -8,43 +8,18 @@ using CouchCoop.MirrorProtocol.Envelopes;
 namespace CouchCoop.Mod.Session;
 
 /// <summary>
-/// Manages per-browser-player headless game instances. When a non-host browser player joins,
-/// the host mod spawns a headless Godot process for them (slot 2, slot 3, …).
-/// Each headless runs the full CouchCoop mod stack and streams its own scene tree to that
-/// player's browser through a relay on the host port. A direct seat-port path remains for standalone tests.
-///
-/// Headless launch: <c>COUCHCOOP_HEADLESS_WRAPPER</c> env var (e.g.
-/// <c>"gamescope --backend headless -W 1280 -H 720 -w 1280 -h 720 -r 16 --"</c>) prefixes the
-/// game exe. If unset, the game exe is invoked directly (works without a display for testing).
-///
-/// Join: NO game CLI args — a seat is launched with <c>--headless</c> alone and is told everything through the
-/// environment (<c>COUCHCOOP_CLIENT_ID</c>, <c>COUCHCOOP_HOST_NETID</c>, <c>COUCHCOOP_JOIN_HOST</c>). Inside the
-/// seat, <c>CommandLineOverridePatch</c> re-materializes <c>fastmp=join</c> + <c>clientId</c> so the game's own
-/// <c>NJoinFriendScreen</c> auto-join runs unchanged and dials the host's ENet listener on
-/// <c>127.0.0.1:33771</c>. See <see cref="SeatLaunchEnvironment"/>.
-///
-/// NetId: slot 2 → 1002, slot 3 → 1003, slot 4 → 1004 (matches v1 RemotePlayerRegistry). How FAR the slots run
-/// is not fixed: the top slot follows the live lobby's player cap (see <see cref="MaxSlot"/>), which the stock
-/// game sets to four players — host + three seats — and the multiplayer limit mods raise.
+/// Owns one headless game process per browser seat and manages its slot and reconnect identity.
+/// Browsers normally reach seats through the host relay. Standalone tests can use a direct seat port.
 /// </summary>
 public sealed partial class HeadlessClientManager : IDisposable
 {
     private const int MinSlot = 2;
 
-    /// <summary>
-    /// Seats available when NO probe is wired at all (a standalone browser server, a test). Three — the stock
-    /// game's four-player lobby minus the host's own seat — so an un-probed manager behaves exactly as it did
-    /// before the cap became dynamic. A wired probe that reports an unknown cap is a different case; see
-    /// <see cref="MaxSlot"/>.
-    /// </summary>
+    /// <summary>Uses the stock lobby's three couch seats when no cap probe is configured.</summary>
     private const int DefaultSeats = 3;
 
     /// <summary>
-    /// The highest slot a seat can ever occupy, whatever the lobby says. Slot → netId is <c>1000 + slot</c> and
-    /// <see cref="MirrorSeatNetIds"/> reserves 1001..1099 for couch seats, so slot 99 is where the seat identity
-    /// space itself runs out — past it a "seat" would collide with a genuine remote player and the pickers would
-    /// stop classifying it. Nothing in the product is expected to reach this; it exists so a garbage lobby value
-    /// (or a future limit mod with no ceiling of its own) cannot walk the allocator out of the guard band.
+    /// Bounds slots to the netIds reserved by <see cref="MirrorSeatNetIds"/> so they cannot overlap remote players.
     /// </summary>
     private const int SlotCeiling = (int)(MirrorSeatNetIds.MaxNetId - BaseNetId);
 
@@ -70,98 +45,31 @@ public sealed partial class HeadlessClientManager : IDisposable
 
     internal TimeSpan SeatShutdownGrace { get; } = DefaultSeatShutdownGrace;
 
-    /// <summary>
-    /// TUNING knob for <see cref="SeatReadyTimeout"/>, in seconds. Same polarity as
-    /// <see cref="SeatMemoryTuningEnvironment"/>: an operator value WINS over ours — the default is a guess about
-    /// somebody else's PC, and the person running the host is the only one who can see how slow it actually is.
-    /// Not contract: a seat spawned under any of these values joins and plays identically.
-    /// </summary>
+    /// <summary>Overrides the default readiness deadline in seconds within the configured clamp band.</summary>
     internal const string SeatReadyTimeoutEnvironmentVariable = "COUCHCOOP_SEAT_READY_TIMEOUT_SECONDS";
 
     /// <summary>
-    /// How long a freshly spawned seat gets to start serving its browser port before the host gives up and kills
-    /// it (see <see cref="WaitForReadyAsync"/>).
-    /// <para>
-    /// 75s, and the number is chosen against the BROWSER's budget, not against a stopwatch on a developer's PC.
-    /// The page gives up on a silent host after 90s (<c>JOIN_TIMEOUT_MS</c> in <c>MirrorApp.vue</c>), so anything
-    /// at or past 90 here means the host kills a seat the phone has ALREADY abandoned, and anything well short of
-    /// it — the old 60 — kills seats the phone would still have accepted, which is the bug this replaced: a cold
-    /// seat routinely takes 20-30s on a desktop, and a Steam Deck (4 cores / 8 threads at a 15W TDP shared with
-    /// the GPU, already running the host game) is exactly the machine that runs past it while starting normally.
-    /// The 15s of headroom that is left is not spare: the phone's clock starts at its join message, ahead of ours
-    /// (slot bookkeeping, the roster write, the process spawn), and the timeout line then has to reach the
-    /// panel and the rejection reach the phone while it is still listening. Failing visibly beats failing silently,
-    /// so the host must always lose the race to the browser rather than tie it.
-    /// </para>
+    /// Default time for a new seat to become ready. Leave room within the browser's join timeout
+    /// for allocation and launch before the wait starts and for the failure to reach the browser afterward.
     /// </summary>
     internal const double DefaultSeatReadyTimeoutSeconds = 75.0;
 
     /// <summary>
-    /// Clamp band for <see cref="SeatReadyTimeoutEnvironmentVariable"/>. The floor exists so a typo (or a zero)
-    /// cannot turn every join into an instant kill; the ceiling so a fat-fingered value cannot park a viewer on
-    /// "Joining…" for a quarter of an hour. Between them we do as we are told, INCLUDING past the browser's own
-    /// 90s ceiling — an operator debugging a very slow machine with a patched page is a real case, and second-
-    /// guessing them here would just move the argument into the code.
+    /// Bounds deadline overrides to prevent accidental immediate kills or excessive waits.
+    /// An explicit override may exceed the browser's join timeout.
     /// </summary>
     internal const double MinSeatReadyTimeoutSeconds = 1.0;
 
     /// <inheritdoc cref="MinSeatReadyTimeoutSeconds"/>
     internal const double MaxSeatReadyTimeoutSeconds = 900.0;
 
-    /// <summary>
-    /// TUNING knob for <see cref="SeatContactTimeout"/>, in seconds. Same polarity and the same clamp band as
-    /// <see cref="SeatReadyTimeoutEnvironmentVariable"/>: an operator value wins, inside
-    /// <see cref="MinSeatReadyTimeoutSeconds"/>..<see cref="MaxSeatReadyTimeoutSeconds"/>.
-    /// </summary>
+    /// <summary>Overrides first contact in seconds using the same clamp band as readiness.</summary>
     internal const string SeatContactTimeoutEnvironmentVariable = "COUCHCOOP_SEAT_CONTACT_TIMEOUT_SECONDS";
 
     /// <summary>
-    /// How long a spawned seat gets to say ANYTHING to the host before it is killed — as opposed to
-    /// <see cref="DefaultSeatReadyTimeoutSeconds"/>, which is how long it gets to become usable.
-    /// <para>
-    /// 60s, and unlike the readiness deadline this one is not measured against the browser's patience. What makes
-    /// it safe is that a seat says hello from <see cref="HeadlessSeatCloudIsolationGuard"/> — the first patch-time
-    /// thing in mod init — rather than from the connection reporter a hundred lines below it. So the only work
-    /// inside this window is the game's own boot up to mod init, NOT the 20-30s asset preload that dominates a
-    /// cold start and that a 15W handheld can run well past while starting perfectly normally. So silence past
-    /// this buys nothing, and the host stops the seat rather than spending the rest of the readiness deadline
-    /// finding out whether it will ever serve a browser.
-    /// </para>
-    /// <para>
-    /// WHAT the silence MEANS is decided elsewhere — see <c>ClassifySilentSeat</c>. A member is a seat CouchCoop
-    /// did run in (see <see cref="SeatSilentAfterJoinCode"/>), and is a different fault with a different remedy. A
-    /// non-member is NOT thereby a seat with none of our code in it: a healthy seat on a slow machine is still
-    /// outside the lobby at this deadline, so it is cleared only by its own port record. Without one, it may be a
-    /// game the mod never loaded in (its lane was refused, a foreign copy won the assembly load, or the loader's
-    /// blanket catch swallowed a bootstrap failure) with the host account's Steam Cloud save storage attached and
-    /// nothing installed to keep it out — the exposure this deadline exists to cut short.
-    /// </para>
-    /// <para>
-    /// 60 AND NOT 35. The window is the game's own boot, and that boot is not the same on every platform: on a
-    /// Linux desktop first contact arrives within a few seconds idle and roughly twice that with every core
-    /// saturated, but a Mac seat boots several times slower than that while the host game is running, so 35
-    /// left a loaded Mac under a 2x margin and an older one none at all — healthy Mac seats were stopped with
-    /// "could not promise to leave your Steam Cloud saves alone". The loaded figure on the slowest machine we
-    /// support is the one this default has to survive — a host is never idle at the moment it spawns a seat.
-    /// It stays well short of <see cref="DefaultSeatReadyTimeoutSeconds"/>, so a seat that only just made
-    /// contact still has time to become usable. The asymmetry that picks the safe direction is unchanged:
-    /// killing a HEALTHY seat breaks a join that would have worked, while waiting longer to kill an unmodded one
-    /// costs almost nothing, because by the paragraph below that seat has already written. Every seat's figure
-    /// is logged once as <c>seat first contact slot=N afterMs=…</c> — stderr only,
-    /// so it is in the host's stdio capture and never in <c>godot.log</c> — so an operator can read it off a
-    /// live run. An operator can still raise it for their own machine with the env var, which is why this is a
-    /// default and not a constant.
-    /// </para>
-    /// <para>
-    /// SAID PLAINLY: this SHRINKS the window, it does not close it. An unmodded game runs its own startup cloud
-    /// sync at its normal startup time, which is INSIDE these 60 seconds — so a seat killed here may already have
-    /// written. The window is also wider than this number: a process with none of our code in it cannot answer
-    /// the graceful stop either, so it lives for this deadline PLUS the five-second shutdown deadline before the
-    /// forced exit (the cleanup report shows:
-    /// <c>cleanup: Forced exit after the five-second graceful shutdown deadline</c>). What actually covers that
-    /// case is <see cref="HostProfileBackup"/>, the host-side copy taken before any seat of the session can
-    /// exist. Do not read this deadline as a guarantee.
-    /// </para>
+    /// Time for a new seat to report mod startup before the host diagnoses silence.
+    /// The early hello precedes asset preload. Stopping a silent seat limits potential cloud writes,
+    /// and <see cref="HostProfileBackup"/> provides a separate best-effort safeguard before launch.
     /// </summary>
     internal const double DefaultSeatContactTimeoutSeconds = 60.0;
 
@@ -176,65 +84,22 @@ public sealed partial class HeadlessClientManager : IDisposable
     public const string SeatCaptureRefusedCode = "seat-capture-refused";
 
     /// <summary>
-    /// The connection issue a seat that cannot be shown to be keeping its saves out of the host account's Steam
-    /// Cloud storage is reported as. Public for the same reason as the code above: the report copy, the panel's
-    /// issue mapping and the registry's confirmed-cause rule all key on the literal.
+    /// Shared issue code for Steam Cloud isolation that failed or could not be confirmed. The detail says
+    /// what the host observed.
     /// </summary>
-    /// <remarks>
-    /// ONE CODE FOR BOTH SHAPES, because the player's position is identical in both and so is the remedy: a seat
-    /// that said it could not install the protection (<see cref="HeadlessSeatCloudIsolationGuard.FailureErrorCode"/>),
-    /// and a seat that never said it had. The two are told apart in the DETAIL, which is where a support report
-    /// needs the difference; the friendly copy above it would read the same either way.
-    /// </remarks>
     public const string SeatCloudIsolationCode = "seat-cloud-isolation-unconfirmed";
 
     /// <summary>
-    /// The issue a seat is failed with when it JOINED the host's lobby and then never reported to the host at
-    /// all. Public for the same reason as the code above: the report copy and the panel's issue mapping key on
-    /// the literal.
+    /// A seat joined the lobby without reporting status and has no evidence of a serving listener.
+    /// CouchCoop joins the lobby only after the cloud isolation guard passes.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// WHY THIS IS NOT <see cref="SeatCloudIsolationCode"/>, which is what every silent seat used to be called.
-    /// A seat can only appear in the host's lobby because CouchCoop put it there:
-    /// <c>CommandLineOverridePatch.Apply()</c> is what re-materializes <c>fastmp=join</c> inside the seat, and
-    /// <c>HeadlessSeatCloudIsolationGuard.EnforceOrExit()</c> runs BEFORE it and exits the process when the
-    /// protection could not be installed. So host lobby membership PROVES the isolation guard already passed,
-    /// and telling that player their saves might have been touched is not a cautious answer — it is a false one,
-    /// about the one subject where a false alarm costs the most trust.
-    /// </para>
-    /// <para>
-    /// What it does mean is narrower and more useful: the mod started, got as far as joining, and then stopped
-    /// short of <c>HeadlessConnectionReporter.Initialize</c>. Everything between those two points is seat-only
-    /// setup, which is exactly why the host's own game can be running perfectly while this fails — and why the
-    /// remedy named below is the seat's own log and the other mods loaded beside us, not the host's firewall,
-    /// its ports, or the player's network.
-    /// </para>
-    /// </remarks>
     public const string SeatSilentAfterJoinCode = "seat-silent-after-join";
 
     /// <summary>
-    /// The issue a seat is failed with when it is demonstrably ALIVE AND SERVING — its browser listener answers
-    /// this host, or it has written the port it bound — and still cannot get a status through the authenticated
-    /// control channel. Public for the same reason as the codes above: the report copy, the panel's issue
-    /// mapping and <c>CouchCoopWebSocketConnection.ClassifyFailedSpawn</c> all key on the literal.
+    /// The silent seat is serving: its own process recorded binding the assigned port, or an eligible
+    /// listener probe answered. Status delivery runs between the two local game processes, so the remedy
+    /// belongs on the host.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// WHY THIS IS NOT <see cref="SeatSilentAfterJoinCode"/>. That code's copy tells the operator their player's
-    /// game "stopped responding" and its detail names another installed mod as the usual reason. Both are
-    /// reasonable for a seat that went quiet and cannot be reached — and both are FALSE for a seat that is
-    /// answering HTTP on its own port while it says nothing to us. Seen in the field: a seat that
-    /// had joined the host's lobby, bound its port and was still idling normally 74 seconds later, reported to
-    /// the player as a startup timeout. Nothing in that seat stopped, and nothing in it needed disabling.
-    /// </para>
-    /// <para>
-    /// What it does mean is one-directional and local: two processes of the same game, on one computer, over
-    /// 127.0.0.1, and the seat→host direction is not getting through. So the remedy named is the machine's own
-    /// filtering — a proxy, a VPN, security software — and never the player's device, their network or the
-    /// router, none of which are anywhere near this wire.
-    /// </para>
-    /// </remarks>
     public const string SeatControlBlockedCode = "seat-control-blocked";
 
     /// <summary>
@@ -264,10 +129,7 @@ public sealed partial class HeadlessClientManager : IDisposable
         + "that cannot state it has closed those writes is stopped rather than allowed to join.";
 
     /// <summary>
-    /// The game argument every couch seat is launched with. Everything that used to travel on the command line
-    /// (<c>-fastmp join</c>, <c>--clientId N</c>) is now environment-driven and re-materialized inside the seat by
-    /// <see cref="Patches.CommandLineOverridePatch"/>. A visible <c>-fastmp</c> is exactly what made a normally
-    /// hosted session look like the local-multiplayer test path, and argv is unreliable in the embedded host.
+    /// The seat starts headless. Join settings arrive through the environment to preserve the hosted join path.
     /// </summary>
     internal const string SeatHeadlessArgument = "--headless";
 
@@ -308,16 +170,11 @@ public sealed partial class HeadlessClientManager : IDisposable
     // Defaults to the real HTTP poll; the test ctor injects an instant probe so the slot bookkeeping
     // (dedup / reuse / reap / release) can be exercised without a real HTTP server.
     private readonly Func<int, CancellationToken, Task<SeatListenerProbeResult>> _readinessProbe;
-    // Asks whether a seat's computed browser port is genuinely free on this machine BEFORE we spawn into it,
-    // returning an English description of the owner (or null). Defaults to the real loopback connect + test bind;
-    // the test ctor injects a decided answer so the allocator's slot-skip can be exercised without sockets — and
-    // one test deliberately uses the REAL probe against a live blackhole listener. See SeatPortAvailability.
+    // Reports the owner of an occupied seat port before launch, or null when no owner is found.
+    // Tests can inject the result without opening sockets.
     private readonly Func<int, CancellationToken, Task<string?>> _seatPortProbe;
     /// <summary>
-    /// The clock each seat's <see cref="SeatNoticeSpeaker"/> measures its settling delay on, or
-    /// <see langword="null"/> for the system clock. A test seam, and the only one available for that delay: the
-    /// network-path cause — the one the whole notice/row path exists for — is unreachable in under 20 seconds of
-    /// wall time otherwise, so without this the wiring from the monitor to both surfaces cannot be exercised at all.
+    /// Injectable clock for the seat notice's settling delay so tests can exercise it without waiting.
     /// </summary>
     private readonly TimeProvider? _seatNoticeTime;
     // Invoked when we RESPAWN a headless on a claimed-but-dead slot (a mid-run reconnect): force-evicts any
@@ -335,10 +192,7 @@ public sealed partial class HeadlessClientManager : IDisposable
     // Null in tests / on a headless client instance, which then get DefaultSeats.
     private readonly Func<int?>? _maxSeatsProbe;
 
-    // Whether the host's game is PAST character select right now (CouchCoopLobbyParticipation.IsRunInProgress).
-    // A probe for the same reason the seat cap is one: the answer changes while the host plays, and a value
-    // sampled at construction would be a lie for the whole session. Null (a standalone server, a test) reads as
-    // "no run", which is the historical behaviour — see RunInProgress.
+    // Read run state on demand because it changes during play. A missing probe means no active run.
     private readonly Func<bool>? _runInProgressProbe;
     private readonly Action<int, long>? _ownedSeatCountChanged;
     private int _publishedOwnedSeatCount;
@@ -372,11 +226,8 @@ public sealed partial class HeadlessClientManager : IDisposable
     public static ulong SlotToNetId(int slot) => BaseNetId + (ulong)slot;
 
     /// <summary>
-    /// How many slots the pre-spawn port survey looks at. Bounded because <see cref="MaxSlot"/> is not: a probed
-    /// lobby that reports no cap opens the whole 1002..1099 guard band, and surveying all of it on every join
-    /// would trade a real cost for information about seats nobody is about to take. The pinned slots (a
-    /// netId-bound rejoin, a name's existing claim) are ALWAYS surveyed on top of this, because those are the two
-    /// cases that cannot route around an occupied port.
+    /// Bounds the pre-spawn survey so an unknown lobby cap cannot make every join probe the full seat range.
+    /// A targeted seat and the name's existing claim are considered first because they may need a specific port.
     /// </summary>
     private const int MaxSurveyedSeatPorts = 8;
 
@@ -406,18 +257,8 @@ public sealed partial class HeadlessClientManager : IDisposable
     // returned. (port − 13337) / 10 = slot; netId = 1000 + slot.
     public static ulong NetIdForPort(int port) => SlotToNetId((port - HostPort) / PortStep);
 
-    // The durable roster lives in the host's user://couch-coop directory. Its absolute path is passed to each
-    // isolated seat; direct launches use that containing directory for native startup name compatibility too.
-    //
-    // DURABLE BY DESIGN — do NOT "clean up" / blank this file at startup. It is the ONLY persistent netId→name
-    // store: the game's save carries a run's NetIds but no player names at all, so labelling the seats of a
-    // RELOADED saved multiplayer run (letting a returning player recognise and reclaim "Bob" instead of
-    // "Player 1003") depends on this file surviving the host quitting. Its entries going stale is not a hazard to
-    // erase but the intended fallback: a live joiner's name comes from the SetClientName override registered at
-    // slot-bind time (see EnsureHeadlessAsync), which takes precedence, and the file is only consulted where no
-    // override exists — exactly the saved-seat case we want it for. WriteMultiplayerNamesFileLocked keeps it
-    // accurate by republishing the roster before every spawn.
-    // Internal so the seat-side HeadlessClientNameSync can stat the same path it reads.
+    // Keep the roster across host restarts so saved seats retain their names. Live name overrides take precedence.
+    // Isolated seats receive the host roster path, and direct launches also use its directory for startup names.
     internal const string MultiplayerNamesFile = MultiplayerNameStore.FileName;
 
     // Internal so the test project (which references this assembly) can inject a fake launcher + probe.
@@ -460,8 +301,7 @@ public sealed partial class HeadlessClientManager : IDisposable
             };
         _evictStalePeer = evictStalePeer;
         _maxSeatsProbe = maxSeatsProbe;
-        // A unit harness that says nothing about ports gets "every port is free", which is the behaviour every
-        // pre-existing seat test was written against.
+        // Tests that omit the port probe treat all seat ports as free.
         _seatPortProbe = seatPortProbe ?? ((_, _) => Task.FromResult<string?>(null));
         _ownedSeatCountChanged = ownedSeatCountChanged;
         if (registerProcessExit) RegisterHostExit();
@@ -527,12 +367,8 @@ public sealed partial class HeadlessClientManager : IDisposable
     }
 
     /// <summary>
-    /// True when some display name still CLAIMS the slot that owns <paramref name="netId"/> — i.e. that seat is
-    /// reserved for a returning player rather than genuinely gone. <see cref="Release"/> intentionally keeps the
-    /// claim after killing the process (reconnect identity), and <see cref="MarkDetached"/> keeps both; only
-    /// <see cref="ReapDetachedSlots"/> / a slot steal drop it. Lets the disconnect path decide whether clearing
-    /// that netId's display-name override is safe (see the caller's comment: clearing early falls the nameplate
-    /// back to the durable <c>mp_names.json</c> roster, which may still name an earlier holder of this netId).
+    /// Whether a name still reserves this netId. Keep its live name override while the claim exists
+    /// because the durable roster may still name a previous occupant.
     /// </summary>
     public bool HasClaimForNetId(ulong netId)
     {
@@ -547,26 +383,18 @@ public sealed partial class HeadlessClientManager : IDisposable
     }
 
     /// <summary>
-    /// Describe every couch-coop seat this manager owns, so the session envelope can tell the clients WHICH seats
-    /// exist and whether each one's instance is up. Purely a read of the bookkeeping that already exists
-    /// (<c>_processBySlot</c> + <see cref="IHeadlessProcess.HasExited"/>, <c>_nameToSlot</c>, <c>_detachedSlots</c>)
-    /// — no new state is tracked for it — taken under <c>_lock</c> so a caller never observes a half-applied
-    /// slot transition. Returned in slot order, one entry per slot in <see cref="MinSlot"/>..<see cref="MaxSlot"/>,
-    /// INCLUDING slots that have never been used (they describe as "no claim, no process"), because a seat that has
-    /// nothing running is still a joinable seat — tapping it spawns a headless bound to its netId.
+    /// Snapshot all allocatable slots in order under the bookkeeping lock, including unused slots
+    /// so browsers can offer them for a new seat.
     /// </summary>
     public IReadOnlyList<MirrorSeatDescription> DescribeSeats()
     {
-        // Snapshot BEFORE taking _lock — the main thread calls in here on every screen change, so a probe under
-        // the lock is the room-load deadlock (see MaxSlot's doc).
+        // Read the cap before locking because its probe may wait on the main thread.
         return DescribeSeatsUpTo(MaxSlot);
     }
 
     /// <summary>
-    /// <see cref="DescribeSeats()"/> for a caller that has already read the live lobby's couch-seat room, which is how the
-    /// session envelope asks: it reads the roster and the cap in ONE hop to the main thread and hands the cap in, so
-    /// describing the seats costs no hop of its own (the probe form cost one per call, per connection, per resend). Null
-    /// means no cap is known (see <see cref="MaxSlotFromCap"/>).
+    /// Describe seats using the caller's lobby cap to avoid an extra main-thread read.
+    /// See <see cref="MaxSlotFromCap"/> for how an unknown cap is handled.
     /// </summary>
     public IReadOnlyList<MirrorSeatDescription> DescribeSeats(int? maxCouchSeats)
         => DescribeSeatsUpTo(MaxSlotFromCap(maxCouchSeats));
@@ -605,11 +433,8 @@ public sealed partial class HeadlessClientManager : IDisposable
     }
 
     /// <summary>
-    /// How many seat instances are running right now: every slot with a headless process that has not exited. It reads
-    /// only the bookkeeping, so it costs no state snapshot and no hop to the game's main thread, which is why the spine
-    /// bake budget asks this instead of describing every seat (that also needs the lobby's cap, which it does not).
-    /// Counts a live process on ANY slot, in or out of the lobby's current range: a running instance loads the
-    /// machine whatever the lobby now allows.
+    /// Counts live processes even outside the current lobby cap so resource budgets account for every running seat.
+    /// Uses only the seat bookkeeping.
     /// </summary>
     public int CountLiveSeatProcesses()
     {
@@ -627,15 +452,7 @@ public sealed partial class HeadlessClientManager : IDisposable
     }
 
     /// <summary>
-    /// Pick a slot for a brand-new (or anonymous) player. Prefers a slot with no live process AND no name claim;
-    /// failing that, reclaims a claimed-but-dead slot (evicting that stale claim — the evicted name loses its
-    /// reconnect identity). Returns 0 when every slot has a LIVE process. Caller holds <c>_lock</c>.
-    /// </summary>
-    /// <summary>
-    /// True when <paramref name="displayName"/> already CLAIMS a slot (live or reconnect-eligible dead). Lets the
-    /// join handler tell a reuse-eligible name (existing session player, e.g. mid-run reconnect) from an unknown
-    /// name that would need a brand-new instance — so the latter can be rejected with "not a session player"
-    /// instead of silently spawning. Case-insensitive / trimmed, matching the dedup key.
+    /// Whether the trimmed, case-insensitive name already claims a slot, including one whose process exited.
     /// </summary>
     public bool HasNameClaim(string? displayName)
     {
@@ -648,16 +465,8 @@ public sealed partial class HeadlessClientManager : IDisposable
     }
 
     /// <summary>
-    /// The seat netId <paramref name="displayName"/> claims, or null when this name holds no slot here.
-    /// <see cref="HasNameClaim"/>'s answer with the identity attached.
-    /// <para>
-    /// It exists so a FREE-TEXT name join can be judged by the same seat rule a roster tap is. A browser that
-    /// reconnects after its seat died re-joins with the remembered NAME and no player id, so the join handler had
-    /// no netId to hand <see cref="MirrorSeatDirectory.RefuseJoin"/> and the seat verdict the picker was already
-    /// rendering was simply skipped for it — which is how a viewer could drive a join into a seat every row on
-    /// their own screen showed as unjoinable. Resolving the claim closes that gap; a name with no claim still
-    /// returns null and is judged exactly as before.
-    /// </para>
+    /// Resolves a name claim to its netId so name-based joins can use the same seat checks as roster joins.
+    /// Returns null when the name holds no claim.
     /// </summary>
     public ulong? NetIdForClaimedName(string? displayName)
     {

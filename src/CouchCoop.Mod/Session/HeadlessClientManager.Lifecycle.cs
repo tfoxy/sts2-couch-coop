@@ -9,22 +9,9 @@ namespace CouchCoop.Mod.Session;
 public sealed partial class HeadlessClientManager
 {
     /// <summary>
-    /// Kill the headless instance owning <paramref name="netId"/> and drop that slot's name claim, returning true
-    /// when a live process was actually killed. This is the ZOMBIE REAP: an instance that is up but has no live ENet
-    /// connection to the host's game can neither play nor be rejoined, and it squats on the slot so that even a
-    /// correctly netId-bound respawn would be short-circuited into sharing the zombie (see the reuse branch of
-    /// <see cref="EnsureHeadlessAsync"/>). Clearing it is what makes the next spawn on this seat clean.
-    /// <para>
-    /// Unlike <see cref="Release"/> — which deliberately KEEPS the name claim so a departing player's netId stays
-    /// reserved for their reconnect — this drops the claim, because the point is to leave nothing of the broken
-    /// instance behind. Sessions still pointing at the slot are dropped so their later <see cref="Release"/> is a
-    /// no-op. No-op (false) for a netId outside the seat guard band or a slot with no process.
-    /// </para>
-    /// <para>
-    /// The range check is the guard band (<see cref="SlotCeiling"/>), NOT the live lobby's current cap: a slot that holds
-    /// a process is what makes a reap meaningful, and asking the cap would cost a hop to the game's main thread for a
-    /// fact this method does not need. (A cap that has shrunk since the seat was spawned no longer hides a zombie there.)
-    /// </para>
+    /// Reaps a stale seat process and drops its session bindings and claim so the slot can be used again.
+    /// Accepts slots anywhere in the reserved netId range, including above the current lobby cap.
+    /// Returns true when the process bookkeeping was cleared.
     /// </summary>
     public bool ReapSeat(ulong netId)
     {
@@ -53,12 +40,8 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Kills the headless process for <paramref name="sessionId"/> and frees its slot. Returns the freed
-    /// netId (<see cref="SlotToNetId"/>) when it actually kills/frees the slot's process, so the caller can
-    /// evict that now-dead peer from the host's ENet server (the host keeps the peer registered after a
-    /// SIGKILL, so the next headless reusing the netId would fail its ENet join). Returns null when this is
-    /// a no-op: the session has no headless instance, or another session has since taken over the slot
-    /// (same-name reconnect / reuse-transfer — that live instance must NOT be evicted).
+    /// Releases this session and returns the netId for peer cleanup if it stopped the seat.
+    /// A missing seat or a seat taken over by another session returns null.
     /// </summary>
     public ulong? Release(Guid sessionId) => ReleaseForBrowser(sessionId)?.NetId;
 
@@ -77,11 +60,7 @@ public sealed partial class HeadlessClientManager
                 ConnectionRegistry.Shared.RecordDiagnostic(sessionId, "cleanup", "Healthy game retained for another browser using the same seat.");
                 return null;
             }
-            // KEEP the name→slot claim so the player can reconnect to the SAME netId and land the game's native
-            // mid-run rejoin (the host holds their RunState seat keyed by that netId). The claim is reclaimed for
-            // a different player only if every slot fills up. We still SIGKILL for immediate slot reuse
-            // and return the netId so the caller evicts the now-dead ENet peer, freeing the netId for
-            // the reconnecting headless to reuse.
+            // Retain the name claim so a reconnect can reuse the same netId. It can be reclaimed if slots fill up.
             var stopped = ShutdownSlotLocked(slot, graceful: false);
             ConnectionRegistry.Shared.RecordDiagnostic(sessionId, "cleanup", stopped
                 ? "Owned game terminated after its last lobby browser disconnected."
@@ -149,11 +128,8 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Mark the slot owning <paramref name="sessionId"/> as DETACHED — its browser disconnected DURING A RUN, but
-    /// the headless is intentionally KEPT ALIVE (still ENet-joined to the host's run as its netId) so the browser
-    /// reconnects instantly to the live run. The session is dropped (so a later Release for it is a no-op) but the
-    /// process and name→slot claim are preserved. No-op if another session still owns the slot (e.g. a second tab)
-    /// or the slot has no live process. Called instead of <see cref="Release"/> on a mid-run disconnect.
+    /// Drops the browser binding during a run while keeping the seat process and name claim for reconnect.
+    /// Marks the seat detached when it still has a process handle and no other session owns it.
     /// </summary>
     public void MarkDetached(Guid sessionId) => MarkDetached(sessionId, reconnectTicket: null);
 
@@ -179,11 +155,8 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Reap every DETACHED slot — kill its kept-alive headless and drop its name claim — and return the freed
-    /// netIds so the caller can evict the (already game-disconnected) ENet peers. Called once the host has left both
-    /// the run and any lobby (the roster observer sees the game on the menu), so kept-alive headless from departed
-    /// browsers don't linger as phantom players into the next lobby. Detached slots whose browser already reconnected were removed from
-    /// the set by <see cref="EnsureHeadlessAsync"/>, so they're untouched.
+    /// Reaps detached seats after the host leaves both the run and lobby. Returns freed netIds for peer cleanup.
+    /// A reconnect clears the detached flag before this runs, preserving the seat.
     /// </summary>
     public IReadOnlyList<ulong> ReapDetachedSlots()
     {
@@ -387,14 +360,8 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// The OS process id of the seat currently on <paramref name="slot"/>, for the lifecycle log lines that have to
-    /// be reconcilable with an OS-level crash report. <c>headless spawned</c> records the pid once at launch, but a
-    /// seat is REUSED across reconnects and torn down later, so across a long session there was no line tying a pid
-    /// back to the slot it belonged to — which is exactly what defeated an external crash report (issue #3).
-    ///
-    /// Never throws: a seat's identity in a log line is not worth failing a join or a teardown over, and
-    /// <see cref="IHeadlessProcess.Id"/> reads through a handle that can go away underneath us — the surrounding
-    /// process inspection guards the same way. Caller holds <c>_lock</c>.
+    /// Gets the current seat PID for lifecycle logs while <c>_lock</c> is held.
+    /// Uses a placeholder for missing or unreadable handles so logging cannot fail a join or teardown.
     /// </summary>
     private string SlotPidLocked(int slot)
     {
@@ -404,11 +371,8 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Stop the process for <paramref name="slot"/> and remove its bookkeeping. When
-    /// <paramref name="graceful"/> is set, first asks the process to leave ENet cleanly (SIGTERM) so
-    /// the host drops its peer (no phantom lobby player) and only escalates to SIGKILL if it doesn't
-    /// exit within <see cref="GracefulStopTimeout"/>. Caller holds _lock; the brief blocking wait runs
-    /// under the lock, which is acceptable on the rare teardown path. Returns false if no such slot.
+    /// Stops a seat and clears its process bookkeeping while the caller holds <c>_lock</c>.
+    /// A graceful stop gives ENet time to release the peer before hard kill. Returns true on confirmed cleanup.
     /// </summary>
     private bool ShutdownSlotLocked(int slot, bool graceful)
     {

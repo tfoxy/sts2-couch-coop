@@ -28,11 +28,12 @@ public sealed partial class HeadlessClientManager
         _controlPort = controlPort;
     }
 
+    /// <summary>
+    /// Reuses or starts a seat and returns its logical port once ready, or null if the join cannot complete.
+    /// A standalone manager, which has no membership probe, returns a reused seat's port without waiting.
+    /// </summary>
     /// <param name="hostFacts">
-    /// The lobby cap and run presence the caller has ALREADY read for this join (the join handler reads them in the same
-    /// hop as the roster its spawn decision is made on), so this entry point does not ask the game again. Null keeps the
-    /// manager's own probes, which is what every caller without a join in hand (a test, a standalone server) uses. A
-    /// manager that was given no probe stays unprobed either way: the stock three seats and no run refusal.
+    /// A pre-read lobby cap and run state that avoids querying the game again. Null uses the configured probes.
     /// </param>
     public async Task<int?> EnsureHeadlessAsync(Guid sessionId, string? displayName, CancellationToken ct,
         bool allowNewSlot = true, Action<ulong, string?>? onSlotBound = null, ulong? targetNetId = null,
@@ -48,22 +49,12 @@ public sealed partial class HeadlessClientManager
         await CleanupExitedConnectionsAsync(ct).ConfigureAwait(false);
         ConnectionRegistry.Shared.ConfigureView(sessionId, requiresChild: true, reused: true);
         var launchLogs = ConnectionAttemptLogs.CaptureStart(ConnectionRegistry.HostLogPath, null);
-        // BEFORE ANY SEAT PROCESS OF THIS SESSION CAN EXIST, copy the host's own save profile aside — the last
-        // line of defence behind SeatCloudSaveIsolationPatch, and the only one that survives a seat which never
-        // loads our code at all (a refused lane, an assembly conflict, the loader's blanket catch). Once per host
-        // process, synchronous, and best-effort to the point of being unable to fail a join.
-        //
-        // HERE, AND NOT AT THE SPAWN, for the same reason the three probes below are here: _lock is taken by the
-        // game's MAIN THREAD on every screen change, and a whole profile copy inside it is the room-load freeze
-        // all over again. This needs no slot and nothing the lock protects, so it has no business under it. The
-        // trade — this entry is also reached by joins that reuse or are refused — is argued in EnsureForThisHostOnce.
+        // Attempt a best-effort backup of the host's saves once per host process, in case a seat never loads
+        // CouchCoop. A skipped or failed copy does not block the join. Runs outside _lock so file I/O cannot
+        // stall the game thread.
         HostProfileBackup.EnsureForThisHostOnce();
-        // ALL THREE of these are settled BEFORE _lock is taken, and for the same reason: the MaxSlot probe marshals
-        // to the game's main thread (RunInProgress is a plain typed read today, but is an injected probe and keeps
-        // the same discipline), and the port survey can block on a dropped packet. The main thread takes _lock on
-        // every screen change, so any of them evaluated under it stalls (the cap probe deadlocks) the game.
-        // A join that already read the cap and run presence hands them in (hostFacts), and then nothing here asks the
-        // game again: one read per join instead of one for the join context and one for each probe.
+        // Resolve the cap, run state and port availability before locking. Probes can wait on the main
+        // thread or on sockets, and the main thread also needs the lock.
         var maxSlot = hostFacts is { } knownCap && _maxSeatsProbe is not null
             ? MaxSlotFromCap(knownCap.MaxCouchSeats)
             : MaxSlot;
@@ -80,9 +71,7 @@ public sealed partial class HeadlessClientManager
         {
             ConnectionRegistry.Shared.RecordDiagnostic(sessionId, $"seat port {SlotToPort(occupiedSlot)}", owner);
         }
-        // The diagnostic above lands on the joining player's own row, whose entire detail surface is hidden while
-        // that row has no issue — so on the success this survey usually produces (the player is simply routed to
-        // the next port) the host was never told anything at all. Raise it where it can be seen.
+        // Report occupied ports at host level so the warning is visible even when the join succeeds.
         ReportForeignSeatPortOwners(occupiedSeatPorts);
         HeadlessAllocation? allocation;
         try
@@ -149,11 +138,8 @@ public sealed partial class HeadlessClientManager
             return await WaitForSharedReadyAsync(owned, sessionId, port.Value, ct).ConfigureAwait(false);
         var started = Stopwatch.GetTimestamp();
         var deadline = SeatReadyTimeout;
-        // The second, much shorter deadline: not "is this seat usable yet" but "is OUR CODE in it at all". See
-        // DefaultSeatContactTimeoutSeconds, including what it does NOT guarantee.
+        // First contact establishes that the seat can report status before it needs to serve a browser.
         var contactDeadline = SeatContactTimeout;
-        // The verdict is rebuilt from the host's own facts on every pass and replaces the one sentence that used
-        // to end in "child HTTP listener: not responding" for three unrelated causes. See SeatReadinessVerdict.
         var verdict = SeatReadinessVerdict.Describe(
             ReadinessFacts(owned, null, member: false, port.Value, started, deadline));
         while (Stopwatch.GetElapsedTime(started) < deadline)
@@ -162,24 +148,12 @@ public sealed partial class HeadlessClientManager
             if (!IsCurrent(owned)) return null;
             if (owned.Failure is not null || owned.Quarantined) { await StopFailedConnectionAsync(owned).ConfigureAwait(false); return null; }
             var status = HeadlessConnectionControl.Shared.Snapshot(slot, owned.Generation);
-            // ABOVE first contact and above the contact deadline below, so a seat whose POST never lands is
-            // still HEARD — by file — inside the window that would otherwise kill it. See ObserveSeatStatusFile.
+            // Read file fallback before testing the contact deadline so either channel can establish contact.
             status = ObserveSeatStatusFile(owned, status);
             LogFirstContact(owned, status);
             var member = _membershipProbe(SlotToNetId(slot));
-            // NOT ONE WORD from this process, well past the point where our own guard says hello, and the
-            // rest of the readiness deadline buys nothing. WHICH failure that is turns first on
-            // whether the host's lobby has this seat, so the membership probe above moved ahead of it:
-            //   * a member — CouchCoop DID run: only CommandLineOverridePatch could have made it join, and the
-            //     cloud isolation guard runs before that patch and exits on failure, so the saves are provably
-            //     covered. See SeatSilentAfterJoinCode for why saying otherwise here would be a false alarm.
-            //   * NOT a member — and that is NOT proof that nothing of ours ran. Membership proves CouchCoop; its
-            //     absence proves nothing, because a seat joins only after the game's own asset preload, and on a
-            //     slow machine a perfectly healthy seat is still outside the lobby at this deadline. So the seat's
-            //     own port record is asked first: only our browser server writes it, and only after the guard.
-            //     Without one, this is a game holding the account's Steam Cloud save storage with no protection
-            //     this host can confirm — the exposure the deadline exists to cut short.
-            // Either way the evidence is gathered rather than assumed — see ClassifySilentSeatAsync.
+            // If neither status channel has delivered, classify silence using lobby and listener evidence
+            // and end the join at the contact deadline.
             if (status?.Status is null && Stopwatch.GetElapsedTime(started) >= contactDeadline)
             {
                 owned.Failure ??= await ClassifySilentSeatAsync(owned, port.Value, member, contactDeadline, ct)
@@ -193,10 +167,7 @@ public sealed partial class HeadlessClientManager
             LogCauseChange(owned, verdict);
             if (verdict.Cause == SeatReadinessCause.PortConflict)
             {
-                // The seat says it bound a port that is not the one we hand the browser. Nothing downstream can
-                // recover from that, and waiting out the deadline would only turn a one-second answer into a
-                // 75-second one — this is the backstop that makes any imprecision in the pre-spawn survey
-                // harmless. See SeatReadinessVerdict.PortTakenCode.
+                // An unexpected bound port is terminal because the browser is given the assigned port.
                 owned.Failure ??= verdict.Issue;
                 await StopFailedConnectionAsync(owned).ConfigureAwait(false);
                 return null;
@@ -240,10 +211,7 @@ public sealed partial class HeadlessClientManager
                     continue;
                 }
                 owned.HasJoined = true;
-                // A SUCCESSFUL join says how it was heard, and only when that is worth saying. This sentence
-                // replaces the verdict detail that carried the evidence tail, so a machine whose direct report
-                // is blocked — and whose join therefore rests entirely on the file fallback — would otherwise
-                // produce a report indistinguishable from a healthy one. Nothing is added on the healthy path.
+                // Keep file-delivery evidence in the success report so the host can see fallback carried the join.
                 var carriedByFile = afterProbe!.LastChannel == HeadlessStatusChannel.File;
                 ApplyToAttempt(sessionId, owned, registry => registry.RecordDiagnostic(sessionId, "join readiness",
                     "Host lobby membership, live owned process, authenticated child heartbeat and child HTTP listener confirmed."
@@ -253,8 +221,7 @@ public sealed partial class HeadlessClientManager
             }
             await Task.Delay(200, ct).ConfigureAwait(false);
         }
-        // The deadline names the cause it actually observed rather than always saying "startup timeout": a
-        // blocked loopback and a seat that was merely slow produced byte-identical text before this.
+        // Report the last observed cause when readiness runs out.
         owned.Failure ??= verdict.Issue;
         await StopFailedConnectionAsync(owned).ConfigureAwait(false);
         return null;
@@ -372,14 +339,8 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Bind this slot's attempt to the two log FILES a failure will be explained from.
+    /// Records the actual seat log paths at launch so shared-profile seats still report their own log.
     /// </summary>
-    /// <remarks>
-    /// Paths, not user directories. A seat launched without user-dir isolation has no <c>logs/godot.log</c> of
-    /// its own — its log is the per-slot file <c>--log-file</c> points at (see
-    /// <c>HeadlessClientManager.SeatLogPath</c>), and deriving one from the shared user dir would either report
-    /// the HOST's log as the client's or, as it did, report nothing at all.
-    /// </remarks>
     private void CaptureConnectionLogsLocked(int slot, string? hostLogPath, string? clientLogPath)
     {
         if (_ownedConnections.TryGetValue(slot, out var owned))
@@ -387,11 +348,7 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Record the two files this seat writes into its own Godot user dir — the browser port it bound, and the
-    /// status record it falls back to when it cannot POST one. For the same reason the log paths above are
-    /// recorded here: the launcher is the only place the seat's user directory is known, and re-deriving it
-    /// later would have to re-answer a question (isolated, or fallen back to the host's profile?) that was
-    /// already settled at the spawn.
+    /// Saves paths to the seat's port and fallback status records while the launcher's user-directory choice is known.
     /// </summary>
     private void CaptureSeatFilePathsLocked(int slot, string? seatUserDir)
     {
@@ -405,20 +362,9 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Point this manager at where a seat of <paramref name="slot"/> keeps its files, for a caller that started
-    /// the process itself.
+    /// Lets tests with an injected launcher locate seat files and sign fallback status records.
     /// </summary>
-    /// <remarks>
-    /// The unit harness injects a launcher, so the real spawn — the only place a seat's user directory is known,
-    /// and therefore the only caller of <see cref="CaptureSeatFilePathsLocked"/> — never runs. Without this the
-    /// host's file fallback would be reachable only from a live leg, and a channel that carries a join is not
-    /// something to leave untested. Production code does not call it.
-    /// </remarks>
-    /// <returns>
-    /// The seat's bearer token and the status-record path just derived for it — everything a harness needs to
-    /// write a record the way a real seat would, since the token is the key that signs it. Null when there is no
-    /// such connection.
-    /// </returns>
+    /// <returns>The signing token and status-file path, or null if the slot has no owned connection.</returns>
     internal (string Token, string StatusPath)? CaptureSeatFiles(int slot, string seatUserDir)
     {
         lock (_lock)
@@ -453,9 +399,7 @@ public sealed partial class HeadlessClientManager
         /// <summary>Whether this seat's first-contact figure has been written; see <c>LogFirstContact</c>.</summary>
         public bool FirstContactLogged;
         /// <summary>
-        /// The last result of the host's own loopback probe of this seat's assigned port, and why it failed.
-        /// Null until the join wait has probed at all. Retained past that wait because the monitor keeps naming
-        /// the readiness cause and has no probe of its own — re-probing on its 250 ms tick would be a poll.
+        /// Null until the join wait probes the listener. The monitor reuses this result to avoid probing again.
         /// </summary>
         public bool? ListenerResponding;
         public string? ListenerProbeFailure;
@@ -463,19 +407,9 @@ public sealed partial class HeadlessClientManager
         public SeatPortReachability ListenerReachability;
         /// <summary>The readiness cause already written to the host log; see <c>LogCauseChange</c>.</summary>
         public SeatReadinessCause? LoggedCause;
-        /// <summary>
-        /// Where this seat will write the browser port it actually bound (<c>BrowserPortFile</c>), resolved at
-        /// LAUNCH because that is where the seat's user directory is known — and read only on the failure path,
-        /// by <c>ClassifySilentSeatAsync</c>, as the one fact about a seat this host can learn with no network.
-        /// Null when the seat's user dir could not be resolved at all.
-        /// </summary>
+        /// <summary>The seat's bound-port record for silent-seat diagnosis, if its user directory was resolved.</summary>
         public string? SeatPortFilePath;
-        /// <summary>
-        /// Where this seat writes its status record when it cannot POST one (<c>SeatStatusFile</c>), resolved at
-        /// LAUNCH for the same reason as the path above — and <see cref="LastFileSequence"/> is the highest
-        /// sequence this host has already taken out of that file. See <c>TryObserveSeatStatusFileAsync</c> for
-        /// why the host tracks that itself rather than letting the control channel refuse the repeats.
-        /// </summary>
+        /// <summary>The path where this seat writes fallback status when its HTTP report fails.</summary>
         public string? SeatStatusFilePath;
         public long LastFileSequence;
         /// <summary>
