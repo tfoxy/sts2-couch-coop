@@ -40,9 +40,8 @@ internal static partial class HeadlessUserDirSeeder
         return Convert.ToHexString(digest, 0, 6).ToLowerInvariant();
     }
 
-    // Create, or re-accept, a seat's temp dir. It lives in a world-writable parent (/tmp on Linux), so anything
-    // already at that name is trusted only if it is a real directory this user owns; it is then narrowed to
-    // owner-only. Anything else — a symlink, a file, another user's directory, an error — refuses the override.
+    // A world-writable parent requires a real directory owned by this user. Restrict its
+    // permissions to the owner and refuse the override if validation or preparation fails.
     private static bool TryPrepareSeatTempDir(
         int slot,
         string path,
@@ -102,9 +101,8 @@ internal static partial class HeadlessUserDirSeeder
     }
 
     /// <summary>
-    /// <c>lstat</c> of <paramref name="path"/>: never follows a final symlink. Through the runtime's own
-    /// System.Native shim, whose status record has begun Flags, Mode, Uid since .NET Core 1.0, because the BCL
-    /// exposes no file owner and the libc <c>stat</c> layout differs per OS and architecture.
+    /// Reads path type, ownership and mode without following the final symlink. Uses .NET's
+    /// <c>System.Native</c> shim for ownership checks without depending on platform-specific libc layouts.
     /// </summary>
     internal static UnixPathStatus InspectUnixPath(string path)
     {

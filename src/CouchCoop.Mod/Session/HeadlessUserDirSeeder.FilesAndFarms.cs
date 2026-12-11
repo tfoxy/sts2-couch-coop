@@ -18,10 +18,7 @@ internal static partial class HeadlessUserDirSeeder
             }
         }
 
-        // The mod's own caches: a REAL `couch-coop` dir in the slot holding one symlink per shared leaf (see
-        // SharedCouchCoopCacheDirs for why the whole dir must not be linked). Host leaves are created if
-        // absent so the link always resolves — they're inside the mod's own folder, which is the one place
-        // the mod is allowed to create things.
+        // Create missing host cache leaves so every slot link has a target under the mod's folder.
         var slotCouchCoop = Path.Combine(slotUserDir, CouchCoopDirName);
         Directory.CreateDirectory(slotCouchCoop);
         foreach (var leaf in SharedCouchCoopCacheDirs)
@@ -40,10 +37,8 @@ internal static partial class HeadlessUserDirSeeder
         }
     }
 
-    // Godot's only proven macOS user-dir lever is HOME. A slot's HOME is nested under the real user dir, so
-    // copying it would be both slow and unsafe: link all unrelated top-level entries instead, retaining three
-    // real levels that lead to this slot's own SlayTheSpire2 directory. This is deliberately non-recursive;
-    // following a source directory link would let a user's home point the farm back at itself.
+    // Preserve the real directories leading to the seat profile and link the other entries.
+    // Mirror one level at a time to avoid following links back into the farm.
     private static void PrepareMacOsFakeHomeFarm(HeadlessUserDirPolicy policy)
     {
         var hostHome = policy.HostHome
@@ -83,13 +78,11 @@ internal static partial class HeadlessUserDirSeeder
         }
     }
 
-    // Kept independently testable because the macOS runner uses a case-insensitive APFS volume: an end-to-end
-    // `lIbRaRy` fixture aliases `Library` there, so it cannot prove the comparison mode by being absent.
+    // Test this comparison directly because case-insensitive filesystems cannot hold both spellings.
     internal static bool IsMacOsFakeHomeExclusion(string entryName, string excludedName)
         => string.Equals(entryName, excludedName, StringComparison.OrdinalIgnoreCase);
 
-    // Unlike EnsureSymlink (the cache's best-effort, directory-only behavior), the fake-home farm must link
-    // both files and directories and must repair stale links. Real entries are slot-owned and therefore sacred.
+    // Repair stale links for files and directories while preserving real, slot-owned entries.
     private static void EnsureFarmSymlink(string link, string target, bool targetIsDirectory)
     {
         var existingTarget = new FileInfo(link).LinkTarget ?? new DirectoryInfo(link).LinkTarget;
@@ -163,12 +156,8 @@ internal static partial class HeadlessUserDirSeeder
         Directory.CreateSymbolicLink(link, target);
     }
 
-    // Recursively copy the host's seed tree over the slot's, OVERWRITING so a newly spawned instance picks up the
-    // host's current settings. Walks explicitly (rather than SearchOption.AllDirectories) so directory symlinks are
-    // never descended into: recursive enumeration follows reparse points with no cycle detection, and the slot dirs
-    // now live inside `couch-coop`, so a stray link back to a shared cache would otherwise be walked (and copied)
-    // forever. Backup + quarantine cruft is skipped, and run history is copy-if-missing (see RunHistoryDirSegment).
-    // Per-file failures are logged and skipped: a partial re-seed still beats launching with no isolation at all.
+    // Refresh the slot's settings from the host. Skip symlinks to avoid directory cycles and
+    // log per-file failures so a partial seed can still provide isolation.
     private static void CopySeedTree(string src, string dst, int slot, string relativePath = "")
     {
         var inRunHistory = relativePath.Length > 0
@@ -189,8 +178,7 @@ internal static partial class HeadlessUserDirSeeder
                 continue;
             }
 
-            // A seat skips every quarantine, which HostProfileBackup deliberately does NOT — see
-            // IsSpirectlBackupFile. Inheriting a quarantined save is how a slot grew one in the first place.
+            // Keep quarantined saves out of seat profiles. HostProfileBackup retains them for recovery.
             if (IsSpirectlBackupFile(entry.Name)
                 || entry.Name.EndsWith(CorruptMarker, StringComparison.Ordinal)
                 || IsRunSaveFile(entry.Name))
@@ -215,16 +203,8 @@ internal static partial class HeadlessUserDirSeeder
     }
 
     /// <summary>
-    /// Whether <paramref name="fileName"/> is one of spirectl's own backup copies (<see cref="BackupMarker"/>) —
-    /// dead weight in a profile, and worth nothing to anybody: not to a seat, and not to
-    /// <c>HostProfileBackup</c>, which is the reason this one rule of the three is named rather than inlined.
+    /// Identifies spirectl backup copies so both seat seeding and host profile backups can skip them.
     /// </summary>
-    /// <remarks>
-    /// The QUARANTINE rule (<see cref="CorruptMarker"/>) is deliberately not paired with it here, because the
-    /// two callers genuinely disagree about it: a seat must never inherit a quarantined save (that is how they
-    /// appear in a slot at all), while the backup keeps one, because a quarantined file is still the player's
-    /// save and <c>docs/save-recovery.md</c> tells them renaming it back is worth trying.
-    /// </remarks>
     internal static bool IsSpirectlBackupFile(string fileName)
         => fileName.Contains(BackupMarker, StringComparison.Ordinal);
 
@@ -245,10 +225,8 @@ internal static partial class HeadlessUserDirSeeder
         return false;
     }
 
-    // Delete every run-save file under the slot's seed tree, returning how many went. Walks explicitly and skips
-    // links for the same reason CopySeedTree does: recursive enumeration follows reparse points with no cycle
-    // detection, and the slot dirs live inside `couch-coop` alongside the shared-cache links. Per-file failures
-    // are logged and skipped — one file that could not be deleted is not a reason to abandon a launch.
+    // Remove run saves from the slot without following links into shared directories.
+    // Log per-file failures and keep pruning so a failed deletion does not prevent launch.
     private static int PruneRunSaves(string dir, int slot)
     {
         var pruned = 0;
