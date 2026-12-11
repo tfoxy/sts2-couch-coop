@@ -15,8 +15,8 @@
 //      quality.ts — the one device-dependent part of a static mode is the backing-store scale it renders its
 //      single frame at). Note what this means for the QUALITY row: `auto` decides the device levers only and
 //      never pushes rows, so detection cannot silently change what a viewer sees.
-//   2. device seed — the WebKit first-visit canvas stage, iPhone safe-area padding, stream lite options, and two
-//      old-renderer effect decisions.
+//   2. device seed — the WebKit first-visit canvas stage, iPhone safe-area padding, stream lite options,
+//      low-latency drawing, and two old-renderer effect decisions.
 //      The hard-off FLOOR (`?debug` /
 //      `?quality=minimum` / a software-WebGL phone has no usable GPU path, so both effect modes read `off` there
 //      and the panel says so honestly), which layers 3 and 4 cannot lift; and the iOS EFFECT SEED (both families
@@ -50,6 +50,7 @@ import {
 } from "@/mirror/settingsStorage";
 import {
   effectModeOverride,
+  lowLatencyCanvasSeedOff,
   parseRenderQualityTier,
   rustCanvasRenderQuality,
   particlesHardOff,
@@ -1008,7 +1009,7 @@ export function createMirrorSettings(
     streamReceiverWorker: params.get("receiverWorker") === "0" ? false
       : urlOffFlag(params, "receiverWorker") ?? saved.streamReceiverWorker ?? false,
     streamLowLatencyCanvas: params.get("lowLatencyCanvas") === "0" ? false
-      : urlOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas ?? true,
+      : urlOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas ?? !lowLatencyCanvasSeedOff(quality),
     streamDecorFrozen: false,
     streamIntentsFrozen: false,
     effectModePinned: false,

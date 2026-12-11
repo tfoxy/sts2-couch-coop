@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { createClipRectView, createDrawList, createQuadView } from "@godot-scene-web/canvas";
 import type { StageScenePlan, StageTextRecord } from "@/mirror/renderer/stage/stageTypes";
@@ -6,6 +6,7 @@ import type { ProducerExecutorEvent } from "./producerBuildReasons";
 import { createRustDrawListExecutor } from "./createRustDrawListExecutor";
 import { createCouchCanvasProfile } from "./couchCanvasProfile";
 import { ensureFontFace } from "@/mirror/fonts";
+import { __setRenderQualityForTest, renderQuality } from "@/render/quality";
 
 const moduleUrl = (source: string) => `data:text/javascript,${encodeURIComponent(source)}`;
 
@@ -1246,6 +1247,13 @@ describe("rustFast executor switches", () => {
 });
 
 describe("rustPresent executor present modes", () => {
+  beforeEach(() => {
+    __setRenderQualityForTest(undefined);
+    // Resolve the quality log before the executor tests start watching console.info.
+    renderQuality();
+  });
+  afterEach(() => __setRenderQualityForTest(undefined));
+
   type PresentDiagnostics = { rustPresentMode: string; rustBlitPixels: { total: number; last: number | null } };
   const asDiagnostics = (renderer: unknown) => renderer as PresentDiagnostics;
 
@@ -1261,8 +1269,12 @@ describe("rustPresent executor present modes", () => {
     "scene:{version:2,revision:1,resources:[],commands:[]},resources:[],textUploads:[],unsupportedCommands:0}};" +
     "export function encodeRustPatch(){return null};export function encodeRustResources(){return new Uint8Array(0)}";
 
-  it("creates through createWithPresent(preserved-desync) by default when the glue supports it", async () => {
+  it.each([
+    [false, "preserved-desync"],
+    [true, "preserved"]
+  ] as const)("uses the device default through createWithPresent (desync seed off: %s)", async (seedOff, mode) => {
     window.history.replaceState({}, "", "/");
+    __setRenderQualityForTest({ ...renderQuality(), lowLatencyCanvasSeedOff: seedOff });
     const calls: Array<{ method: string; mode?: string }> = [];
     const engine = presentEngine();
     (globalThis as Record<string, unknown>).__rustProjectionTest = {
@@ -1277,8 +1289,8 @@ describe("rustPresent executor present modes", () => {
     vi.stubEnv("VITE_RUST_SCENE_SERIALIZER_URL", moduleUrl(serializerSource));
     const renderer = await createRustDrawListExecutor({ canvas: document.createElement("canvas"), width: 1, height: 1,
       designWidth: 1, designHeight: 1, onInvalidate: () => {} });
-    expect(calls).toEqual([{ method: "createWithPresent", mode: "preserved-desync" }]);
-    expect(asDiagnostics(renderer).rustPresentMode).toBe("preserved-desync");
+    expect(calls).toEqual([{ method: "createWithPresent", mode }]);
+    expect(asDiagnostics(renderer).rustPresentMode).toBe(mode);
     renderer.dispose();
   });
 
@@ -1368,6 +1380,8 @@ describe("rustPresent executor present modes", () => {
 });
 
 describe("rustGlBackend executor backend choice", () => {
+  beforeEach(() => { renderQuality(); });
+
   type GlDiagnostics = { rustPresentMode: string; rustGlBackend: boolean; rustGlRefused: boolean;
     rustGlRefusals: { create: number; restore: number } };
   const engine = (backend: string, extra: Record<string, unknown> = {}) => ({ backend, resize: () => {},

@@ -5,11 +5,13 @@ import type { GpuInfo } from "@godot-scene-web/html";
 import {
   detectedRenderQualityTier,
   isAdaptiveEligible,
+  lowLatencyCanvasSeedOff,
   parseRenderQualityTier,
   particlesHardOff,
   particlesSeedOff,
   renderQuality,
   resolveRenderQuality,
+  rustCanvasRenderQuality,
   shadersHardOff,
   shadersSeedOff,
   stagePixelRatio,
@@ -415,6 +417,54 @@ describe("shadersSeedOff / particlesSeedOff (the iOS seed)", () => {
       vi.stubGlobal("window", { location: { search: "" } });
       expect([userAgent, maxTouchPoints, renderQuality().ios]).toEqual([userAgent, maxTouchPoints, expected]);
     }
+  });
+});
+
+describe("low-latency canvas device default", () => {
+  it.each([
+    "ANGLE (ARM, Mali-G52 MC2, OpenGL ES 3.2)",
+    "Mali-T880 MP12",
+    "Mali-G610 MC6",
+    "Mali-G710",
+    "Mali-400 MP",
+    "PowerVR Rogue GE8320",
+    "PowerVR B-Series BXM-8-256",
+    "IMG BXM-8-256",
+    "IMG BXE-4-32",
+    "ANGLE (Imagination Technologies, ...)"
+  ])("defaults off with %j even in desktop-site mode", (renderer) => {
+    const gpu = { ...STRONG_GPU, renderer };
+    expect(lowLatencyCanvasSeedOff(resolveRenderQuality(signals({ gpu, mobile: false })))).toBe(true);
+    expect(lowLatencyCanvasSeedOff(resolveRenderQuality(signals({ gpu, mobile: true })))).toBe(true);
+  });
+
+  it.each([
+    "ANGLE (ARM, Mali-G615 MC2, Vulkan 1.3)",
+    "Mali-G715",
+    "Mali-G720",
+    "Mali-G925",
+    "Immortalis-G715",
+    "Adreno (TM) 730",
+    "ANGLE (Samsung, Xclipse 940, ...)",
+    "Apple GPU",
+    STRONG_GPU.renderer,
+    ""
+  ])("defaults on with renderer %j", (renderer) => {
+    const gpu = { ...STRONG_GPU, renderer };
+    const quality = resolveRenderQuality(signals({ gpu, mobile: true }));
+    expect(quality.lowLatencyCanvasSeedOff).toBe(false);
+    expect(lowLatencyCanvasSeedOff(quality)).toBe(false);
+  });
+
+  it.each(["?debug", "?quality=minimum"])("keeps the GPU default through %s, iOS, and Rust canvas quality", (search) => {
+    const affectedGpu = { ...STRONG_GPU, renderer: "Mali-G52" };
+    const appleGpu = { ...STRONG_GPU, renderer: "Apple GPU" };
+    const affected = resolveRenderQuality(signals({ gpu: affectedGpu, search, ios: true }));
+    const apple = resolveRenderQuality(signals({ gpu: appleGpu, search, ios: true }));
+    expect(affected.lowLatencyCanvasSeedOff).toBe(true);
+    expect(apple.lowLatencyCanvasSeedOff).toBe(false);
+    expect(rustCanvasRenderQuality(affected).lowLatencyCanvasSeedOff).toBe(true);
+    expect(rustCanvasRenderQuality(apple).lowLatencyCanvasSeedOff).toBe(false);
   });
 });
 

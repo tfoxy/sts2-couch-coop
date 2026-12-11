@@ -45,9 +45,8 @@
 // levers a panel mode does NOT express (spine clips, texture-upload cap, screen-texture capture) and the one
 // clamp the panel cannot lift: the `minimum` lane (see shadersHardOff/particlesHardOff).
 //
-// This module also answers one DEVICE question that is not a tier at all: whether an untouched viewer starts with
-// the two effect families off (see shadersSeedOff/particlesSeedOff — the iOS seed). That is a first-visit default
-// the panel overrides, not a clamp, and it is deliberately kept out of every field above.
+// The iOS effect seed (shadersSeedOff/particlesSeedOff) and the GPU-based low-latency canvas seed
+// are first-visit device defaults independent of the tier.
 //
 // Any resolved tier can be hand-tuned with query overrides (applied ON TOP of the tier), so a device's
 // exact smooth point can be found live without a rebuild — e.g. on the phone:
@@ -113,6 +112,8 @@ export interface RenderQuality {
    *  is memoized with the rest of the resolution instead of re-sniffing the UA per caller. Read by
    *  shadersSeedOff/particlesSeedOff and by NOTHING ELSE — it decides no field above, no tier and no scale. */
   ios: boolean;
+  /** Whether the GPU suggests starting with a synchronized canvas. Explicit choices can override this default. */
+  lowLatencyCanvasSeedOff?: boolean;
   /** Where the tier came from, for diagnostics. `stored` is this viewer's own panel choice, which — like
    *  `query` — takes the device out of auto-detection (see isAdaptiveEligible). */
   source: "debug" | "query" | "stored" | "auto" | "default" | "stage";
@@ -146,11 +147,10 @@ export const STATIC_SCALE_DESKTOP = 1;
 export const STATIC_SHADER_SCALE_MOBILE = 0.5;
 export const STATIC_PARTICLE_SCALE_MOBILE = 0.25;
 
-/** The tier-derived fields (everything except where the tier came from, the device-derived static scales, and
- *  the device's engine — a tier has no opinion about any of those). */
+/** The tier-derived fields, excluding the source, device-derived static scales and device defaults. */
 type TierConfig = Omit<
   RenderQuality,
-  "tier" | "source" | "staticShaderScale" | "staticParticleScale" | "ios"
+  "tier" | "source" | "staticShaderScale" | "staticParticleScale" | "ios" | "lowLatencyCanvasSeedOff"
 >;
 
 // GPU renderer substrings that indicate an integrated / mobile / old GPU likely to be fill-bound by
@@ -158,6 +158,12 @@ type TierConfig = Omit<
 // and only consulted when the browser exposes an unmasked renderer string — masked/"" never matches.
 const WEAK_GPU_RE =
   /\b(hd|uhd|iris)\s*graphics\b|\bgma\b|\bmali-[gt]\d|\badreno\b[^\d]*[2-5]\d\d\b|\bpowervr\b|\bvivante\b|\bllvmpipe\b|\bswiftshader\b/i;
+
+// Some Android 12-era compositors can keep showing the first frame of a flipped or rotated single-buffered
+// desynchronized canvas even as WebGL draws into it. The GPU renderer is a proxy for the display pipeline
+// when the browser hides the device model and OS version, including when a tablet requests a desktop site.
+const BROKEN_DESYNC_GPU_RE =
+  /\bmali-(?:t\d+|g\d{2}|g[3-7]10|[234]\d\d)\b|\bpowervr\b|\bimagination\b|\bimg\s+[a-z]{2,4}-\d/i;
 
 export interface RenderQualitySignals {
   search: string;
@@ -316,6 +322,10 @@ export function particlesSeedOff(quality: RenderQuality): boolean {
 
 export function shadersSeedOff(quality: RenderQuality): boolean {
   return quality.ios;
+}
+
+export function lowLatencyCanvasSeedOff(quality: RenderQuality): boolean {
+  return quality.lowLatencyCanvasSeedOff === true;
 }
 
 /** A tier name, or null for anything else (an unknown or retired name falls back like any other bad value). */
@@ -538,6 +548,7 @@ export function resolveRenderQuality(signals: RenderQualitySignals): RenderQuali
     // Carried, never consulted here: the engine decides the effect SEED (shadersSeedOff/particlesSeedOff), and
     // deliberately nothing the tier resolution above produces.
     ios: signals.ios === true,
+    lowLatencyCanvasSeedOff: Boolean(signals.gpu.renderer && BROKEN_DESYNC_GPU_RE.test(signals.gpu.renderer)),
     ...applyOverrides(tierConfig(tier), signals.search),
     ...staticScales(signals)
   };

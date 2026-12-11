@@ -396,17 +396,39 @@ describe("createMirrorSettings — URL overrides", () => {
     expect(build(quality(), "", invalidStorage).streamReceiverWorker).toBe(build().streamReceiverWorker);
   });
 
-  it("turns low-latency drawing on by default and applies URL overrides without saving them", () => {
+  it("uses the low-latency drawing default without saving it on an unrelated settings change", () => {
     const storage = fakeStorage();
-    expect(build(quality(), "", storage).streamLowLatencyCanvas).toBe(true);
-    expect(build(quality(), "?lowLatencyCanvas=0", storage).streamLowLatencyCanvas).toBe(false);
-    expect(build(quality(), "?lowLatencyCanvas=1", storage).streamLowLatencyCanvas).toBe(true);
+    const affected = quality({ lowLatencyCanvasSeedOff: true });
+    expect(build(affected, "", storage).streamLowLatencyCanvas).toBe(false);
+    expect(build(quality({ lowLatencyCanvasSeedOff: false }), "", storage).streamLowLatencyCanvas).toBe(true);
+    expect(build().streamLowLatencyCanvas).toBe(true);
     expect(storage.raw()).toBeNull();
-    persistMirrorSetting("streamLowLatencyCanvas", false, storage);
-    expect(build(quality(), "", storage).streamLowLatencyCanvas).toBe(false);
-    expect(build(quality(), "?lowLatencyCanvas=1", storage).streamLowLatencyCanvas).toBe(true);
-    expect(readStoredMirrorSettings(storage)).toEqual({ streamLowLatencyCanvas: false });
+    persistMirrorSetting("streamReceiverWorker", true, storage);
+    expect(readStoredMirrorSettings(storage)).toEqual({ streamReceiverWorker: true });
+    expect(build(affected, "", storage).streamLowLatencyCanvas).toBe(false);
+  });
+
+  it("honors a saved low-latency drawing choice over either device default", () => {
+    for (const saved of [true, false]) {
+      const storage = fakeStorage({ streamLowLatencyCanvas: saved });
+      expect(build(quality({ lowLatencyCanvasSeedOff: saved }), "", storage).streamLowLatencyCanvas).toBe(saved);
+    }
     expect(build(quality(), "", fakeStorage({ streamLowLatencyCanvas: "false" })).streamLowLatencyCanvas).toBe(true);
+  });
+
+  it.each([
+    ["1", true], ["0", false], ["on", true], ["off", false]
+  ] as const)("applies ?lowLatencyCanvas=%s over the device default and storage without saving", (value, enabled) => {
+    const search = `?lowLatencyCanvas=${value}`;
+    const oppositeDefault = quality({ lowLatencyCanvasSeedOff: enabled });
+    const empty = fakeStorage();
+    expect(build(oppositeDefault, search, empty).streamLowLatencyCanvas).toBe(enabled);
+    expect(empty.raw()).toBeNull();
+    for (const saved of [true, false]) {
+      const storage = fakeStorage({ streamLowLatencyCanvas: saved });
+      expect(build(oppositeDefault, search, storage).streamLowLatencyCanvas).toBe(enabled);
+      expect(storage.raw()).toBe(JSON.stringify({ streamLowLatencyCanvas: saved }));
+    }
   });
 
   it("seeds the static background ON unless the URL says ?staticBg=off", () => {
