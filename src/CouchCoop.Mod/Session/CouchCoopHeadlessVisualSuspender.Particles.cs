@@ -7,10 +7,8 @@ namespace CouchCoop.Mod.Session;
 
 public static partial class CouchCoopHeadlessVisualSuspender
 {
-    // Walk the tree and freeze every particle node (GpuParticles2D / CpuParticles2D) not already frozen. Runs
-    // ALWAYS (not idle-gated) so the game-side particle sim never runs — the browser re-runs it from the streamed
-    // particle spec. The original process mode is retained for runtime thaw. Alloc-free DFS. Base-Node APIs only.
-    // Subtrees under a <see cref="ParticleFreezeExemptScriptTypes"/> root are skipped whole (self-freeing VFX).
+    // Freeze particle simulation for browser replay, saving each node's process mode for thaw.
+    // Skip exempt effects and off-screen extraction subtrees.
     private static int FreezeAllParticles(Node root)
     {
         var froze = 0;
@@ -27,8 +25,7 @@ public static partial class CouchCoopHeadlessVisualSuspender
                 continue;
             }
 
-            // …as is an OFF-SCREEN EXTRACTION subtree (see IsOffscreenExtractionSubtreeRoot). It lives for
-            // milliseconds and is freed, so its particles are nobody's idle-CPU problem.
+            // Let off-screen extraction finish with its own particles running.
             if (IsOffscreenExtractionSubtreeRoot(node.Name.ToString()))
             {
                 continue;
@@ -41,11 +38,7 @@ public static partial class CouchCoopHeadlessVisualSuspender
                 node.ProcessMode = Node.ProcessModeEnum.Disabled;
                 froze++;
 
-                // A one-shot caught MID-BURST owes an end-of-cycle its disabled process can no longer deliver: the
-                // `finished` its listeners await, and the `Emitting` clear that otherwise latches true forever
-                // (and keeps the browser drawing the burst). Schedule both for the burst's natural end. Reading
-                // the spec here — before anything else touches the node — is a plain property read on the main
-                // thread.
+                // Schedule both halves of completion at the natural burst end so the browser can draw its tail.
                 if (TryScheduleFinishNudge(node))
                 {
                     nudged++;
@@ -71,22 +64,10 @@ public static partial class CouchCoopHeadlessVisualSuspender
 
     // ---- One-shot end-of-burst nudge --------------------------------------------------------------------------
 
-    /// <summary>
-    /// Freeze-time decision: does this particle node owe a synthesized end-of-burst (the <c>finished</c> its
-    /// listeners await, and the <c>Emitting</c> clear the mirror reads)? Only a ONE-SHOT that is currently
-    /// EMITTING does — a looping emitter never reports finished and never self-clears <c>Emitting</c> (the game
-    /// owns that flag; see <see cref="ComputeDueNudgeActions"/>), and an idle one-shot has either not started or
-    /// already ended. Pure (no Godot node) so <c>HeadlessParticleFinishNudgeTests</c> can assert it without a live
-    /// scene tree.
-    /// </summary>
+    /// <summary>Schedule completion for an emitting one-shot whose process is being frozen.</summary>
     public static bool ShouldNudgeOnFreeze(bool oneShot, bool emitting) => oneShot && emitting;
 
-    /// <summary>
-    /// Restart-hook decision (<c>HeadlessParticleRestartNudgePatch</c>): a <c>Restart()</c> / <c>Emitting = true</c>
-    /// on a node the freeze walk ALREADY froze starts a burst whose process will never run, so a one-shot needs the
-    /// same nudge. A not-yet-frozen node needs nothing — the next freeze walk sees it emitting and schedules then.
-    /// Pure, for the same reason as <see cref="ShouldNudgeOnFreeze"/>.
-    /// </summary>
+    /// <summary>Schedule completion when a one-shot starts on a node already held frozen.</summary>
     public static bool ShouldNudgeOnRestart(bool alreadyFrozen, bool oneShot) => alreadyFrozen && oneShot;
 
     // Gate before any native node access: disabled machinery cannot owe a synthesized finish.
@@ -94,12 +75,8 @@ public static partial class CouchCoopHeadlessVisualSuspender
         => enabled && hasFrozenParticles;
 
     /// <summary>
-    /// How long after the burst starts Godot itself would emit <c>finished</c>, plus a margin. Godot's one-shot
-    /// cycle runs for <c>lifetime * (2 - explosiveness)</c> (particles.cpp <c>active_time</c>: with
-    /// explosiveness 1 every particle is born at t=0 so the cycle is one lifetime; with explosiveness 0 births are
-    /// spread over a full lifetime, so the last particle dies at 2× lifetime). Clamped to
-    /// [<see cref="MinFinishNudgeSeconds"/>, <see cref="MaxFinishNudgeSeconds"/>] so a degenerate spec can neither
-    /// fire before the client has drawn the burst nor pin a pending entry indefinitely. Pure/static for tests.
+    /// Use the engine's one-shot duration, <c>lifetime * (2 - explosiveness)</c>, plus a margin.
+    /// Clamp the delay to give the mirror time to draw and bound how long work stays queued.
     /// </summary>
     public static double FinishNudgeDelaySeconds(double lifetime, double explosiveness)
     {
@@ -117,29 +94,13 @@ public static partial class CouchCoopHeadlessVisualSuspender
     public readonly record struct FinishNudgeActions(bool EmitFinished, bool ClearEmitting);
 
     /// <summary>
-    /// Due-time decision table for one pending nudge. Pure (no Godot node, no clock) so
-    /// <c>HeadlessParticleFinishNudgeTests</c> can assert it without a live scene tree.
-    ///
-    /// <para>The <c>finished</c> emit is unconditional: it is the signal the listeners are already awaiting, and by
-    /// the due time the burst is over however the flag ended up (the game may have called
-    /// <c>SetEmitting(false)</c> on the frozen node in the meantime — the listener still never got its signal).</para>
-    ///
-    /// <para>The <c>Emitting</c> clear is NOT. It is only ever the write the node's own process would have made, so
-    /// it is refused unless the node is still a LATCHED ONE-SHOT. Clearing a LOOPER would stop an emitter the game
-    /// deliberately has running (the game owns that flag for a looping emitter — it turns it off through
-    /// <c>NParticlesContainer</c> when it wants it off), and a one-shot that already reads not-emitting owes
-    /// nothing: either the game stopped it, or the freeze was lifted at runtime and the node's own process ended
-    /// the cycle itself. That second guard also makes a re-fire inert, so the clear can never ping-pong with
-    /// <c>HeadlessParticleRestartNudgePatch</c> (which ignores <c>Emitting = false</c> writes for the same reason).</para>
+    /// Always deliver the owed <c>finished</c> signal. Clear <c>Emitting</c> only on a still-emitting
+    /// one-shot so the game retains control of looping emitters.
     /// </summary>
     public static FinishNudgeActions ComputeDueNudgeActions(bool oneShot, bool emitting)
         => new(EmitFinished: true, ClearEmitting: oneShot && emitting);
 
-    /// <summary>
-    /// The tick a nudge scheduled at <paramref name="scheduledAtMs"/> comes due — the ONE clock rule both halves
-    /// of <see cref="ComputeDueNudgeActions"/> ride, so neither can drift toward "act at freeze time". Pure, with
-    /// <see cref="IsFinishNudgeDue"/>, so the whole burst timeline is replayable in a test.
-    /// </summary>
+    /// <summary>Compute the common due time for the signal and emitting-flag repair.</summary>
     public static long FinishNudgeDueMs(long scheduledAtMs, double delaySeconds)
         => scheduledAtMs + (long)Math.Round(delaySeconds * 1000.0);
 
@@ -181,11 +142,8 @@ public static partial class CouchCoopHeadlessVisualSuspender
     }
 
     /// <summary>
-    /// Called by <c>HeadlessParticleRestartNudgePatch</c>'s Harmony postfixes when the game calls
-    /// <c>Restart()</c> or sets <c>Emitting = true</c> on a particle node. Only nodes the freeze walk ALREADY froze
-    /// need a nudge (see <see cref="ShouldNudgeOnRestart"/>); the rest are handled by the next freeze walk.
-    /// Runs on the game main thread by construction — a Godot node API like <c>Restart()</c> is only legal there.
-    /// Never throws: particle bookkeeping must not be able to disrupt the game.
+    /// Queue a finish nudge on the game main thread when a frozen one-shot starts or restarts.
+    /// Keep completion bookkeeping failures out of the game's particle calls.
     /// </summary>
     public static void NotifyParticleRestarted(GodotObject node)
     {
@@ -253,20 +211,8 @@ public static partial class CouchCoopHeadlessVisualSuspender
         }
     }
 
-    // Deliver the end-of-burst a frozen one-shot's disabled process owes: the `Emitting` clear, then the
-    // `finished` signal. Both are Object-layer calls — ProcessMode.Disabled gates the node's per-frame
-    // NOTIFICATION_PROCESS, not its property setters or its signal dispatch — so a frozen node can still do both.
-    // The node may have been freed since we queued (the scene changed, the creature died); InstanceFromId +
-    // IsInstanceValid is the same validity guard Unfreeze uses.
-    //
-    // ORDER IS LOAD-BEARING: `finished` is what the self-freeing VFX await, so its listeners commonly QueueFree the
-    // subtree this node lives in. Writing the flag AFTER that would be a write to a node on its way out (at best a
-    // no-op, at worst a disposed-object throw), and the flag write is the half the browser mirror reads. Clear
-    // first, emit second.
-    //
-    // The clear does not re-arm anything: HeadlessParticleRestartNudgePatch's set_Emitting postfix only nudges on a
-    // write of TRUE, and ComputeDueNudgeActions refuses a clear on a node that already reads not-emitting — two
-    // independent reasons the pair cannot self-perpetuate.
+    // Clear Emitting before signaling finished because listeners can free the subtree.
+    // Node setters and signals still work with processing disabled. The restart hook ignores the clear.
     private static void FireFinishNudge(ulong instanceId)
     {
         try
@@ -310,61 +256,14 @@ public static partial class CouchCoopHeadlessVisualSuspender
         }
     }
 
-    /// <summary>
-    /// The particle-freeze exemption DECISION, kept pure (a bare type name, no Godot node) so
-    /// <c>HeadlessParticleFreezeExemptionTests</c> can assert it without a live scene tree. True ⇒ the freeze walk
-    /// skips this node AND everything under it, so the VFX's own one-shot particles run to <c>finished</c> and it
-    /// frees itself. See <see cref="ParticleFreezeExemptScriptTypes"/> for why the exemption exists.
-    /// </summary>
+    /// <summary>Whether this script type roots a subtree whose particles must finish on their own.</summary>
     public static bool IsParticleFreezeExemptSubtreeRoot(string typeName)
         => ParticleFreezeExemptScriptTypes.Contains(typeName);
 
     /// <summary>
-    /// Whether this node roots an off-screen EXTRACTION subtree, which all three freeze walks skip wholesale.
+    /// Skip off-screen extraction subtrees so their rigs can update before capture.
+    /// Match spirectl's marker prefix after an optional leading <c>@</c> to allow Godot's unique sibling names.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// THE BUG THIS FIXES IS REACHABLE IN THE SHIPPED PRODUCT, with no env var and no flag. The freezes are not
-    /// headless-only (see the "NOT headless-ONLY any more" paragraph on this class): a viewer ticking "freeze
-    /// spines" in the browser Settings panel calls <see cref="SetFreezeSpines"/> → <c>EnsureFreezeMachinery</c> →
-    /// a rescan-only install → <see cref="FreezeAllSpine"/> on ANY instance, including a WINDOWED host that can
-    /// really render. All three walks are an unconditional DFS from <c>SceneTree.Root</c> — not scoped to the main
-    /// viewport or to <c>CurrentScene</c>, and a <c>SubViewport</c>'s children are ordinary children — so the walk
-    /// reaches the detached rig inside an extraction viewport and sets <c>ProcessMode=Disabled</c>. spine-godot
-    /// deforms in <c>NOTIFICATION_INTERNAL_PROCESS</c>, so a frozen rig never re-poses and the extraction captures
-    /// a stale pose. In other words: a viewer flipping a panel checkbox can corrupt the host's subsequent spine
-    /// still renders. The freeze re-asserts on every rescan, so it is not a race a short render reliably wins.
-    /// </para>
-    /// <para>
-    /// This is NOT about making a <c>--headless</c> bake work. This was verified: a windowless bake is dead for
-    /// an unrelated reason that no process mode can fix (the dummy renderer hands back each mesh surface's
-    /// creation-time arrays forever, so the geometry never advances however the rig is posed). Anyone reading
-    /// this later should not infer that the exemption enables headless extraction — it does not.
-    /// </para>
-    /// <para>
-    /// SCOPE, guarded honestly. The match is on the NAME, not on the C# type: the node is a plain
-    /// <c>SubViewport</c>, so a type match would exempt every off-screen viewport the GAME renders — handing back
-    /// exactly the CPU this suspender exists to reclaim, silently. Keying on the name is also what makes ONE rule
-    /// cover every extraction site (spirectl parents a viewport onto the root in six places, not just the geometry
-    /// baker's) instead of an allow-list that has to chase them. An extraction subtree is nobody's idle-CPU
-    /// problem either way: it exists for milliseconds and is freed, which is why all three walks (spine, particles,
-    /// decorative) skip it rather than just the spine one.
-    /// </para>
-    /// <para>
-    /// PREFIX-MATCHED, and this is load-bearing rather than lenient. Godot UNIQUIFIES duplicate sibling names, so
-    /// a second extraction viewport alive under the root at the same time is not
-    /// <c>Sts2OffscreenExtraction</c> — it is <c>Sts2OffscreenExtraction2</c>, or an engine-generated
-    /// <c>@Sts2OffscreenExtraction@3</c>. An EXACT match therefore exempts the first and silently freezes the
-    /// second, which is the original bug back again, now intermittent and load-dependent. The uniquifier only ever
-    /// APPENDS (after at most one leading <c>@</c>), so trimming that one character makes this a plain
-    /// <c>StartsWith</c>. This mirrors <c>Spirectl.Sts2.Sts2OffscreenExtraction.IsExtractionSubtreeRoot</c>
-    /// EXACTLY — the two are one contract and must answer identically for every input.
-    /// </para>
-    /// <para>
-    /// The scope guard survives the widening: a prefix match still cannot reach "every SubViewport", because the
-    /// only names it admits are ones that START with a marker nothing but spirectl stamps.
-    /// </para>
-    /// </remarks>
     public static bool IsOffscreenExtractionSubtreeRoot(string? nodeName)
     {
         if (string.IsNullOrEmpty(nodeName))
@@ -376,32 +275,18 @@ public static partial class CouchCoopHeadlessVisualSuspender
         return name.StartsWith(OffscreenExtractionNodeName, StringComparison.Ordinal);
     }
 
-    // ---- Runtime control (browser Settings panel via the WS `settings` message) ---------------------------------
-    // These flip the always-on freezes / frame-rate at runtime so a viewer can A/B the optimizations from the
-    // mirror. Safe from any thread: every Godot touch (ProcessMode / SetProcess / Engine.MaxFps / tree walk) is
-    // marshalled onto the game main thread via GameDeferred.Post(...), exactly like
-    // Install/NotifyMainThreadActivity. Turning a freeze OFF restores the saved node state and clears the
-    // bookkeeping; turning it ON re-freezes immediately (not just on the next scan) so the effect is instant.
-    //
-    // ANY instance, not just a headless one. An ON that finds no machinery installs it in rescan-only mode
-    // first (EnsureFreezeMachinery). While disabled, setters update only the configuration for the next enable.
-    // The same checkbox works on the host's own windowed game, including nodes that spawn afterwards.
+    // Settings changes defer game-state writes to the main thread. While disabled, setters save
+    // the configuration for the next enable.
 
     /// <summary>
-    /// Toggle the always-on particle freeze at runtime. OFF resumes frozen particle sims; ON re-freezes.
-    /// Turning it OFF also drops every pending end-of-burst nudge: those nodes are running their own process
-    /// again, so they will end their own cycles (emit the real <c>finished</c>, clear their own <c>Emitting</c>)
-    /// and a synthesized one would double-fire the signal.
+    /// Toggle the particle freeze. On thaw, discard pending nudges because the nodes finish their own bursts.
     /// </summary>
     public static void SetFreezeParticles(bool on)
     {
         if ((_started && _freezeParticles) == on) return;
         if (on && !EnsureFreezeMachinery()) return;
         _freezeParticles = on;
-        // Frozen one-shots owe their listeners a `finished` they can no longer emit; the freeze walk schedules one
-        // for the nodes it catches mid-burst, and this hook covers bursts (re)started afterwards. Applied here
-        // rather than only in Install because an on-demand install starts with the flag OFF. Idempotent +
-        // best-effort.
+        // An on-demand install starts with the particle freeze off, so apply the restart hook here too.
         if (on) Patches.HeadlessParticleRestartNudgePatch.Apply();
         GameDeferred.Post(() =>
         {
@@ -417,8 +302,7 @@ public static partial class CouchCoopHeadlessVisualSuspender
         });
     }
 
-    // Drop every queued `finished` emit (used when the particle freeze is turned off at runtime — the nodes own
-    // their own `finished` again). Public-adjacent only through SetFreezeParticles; kept separate for clarity.
+    // Return completion to the emitters when they thaw.
     private static void ClearPendingFinishNudges()
     {
         int dropped;

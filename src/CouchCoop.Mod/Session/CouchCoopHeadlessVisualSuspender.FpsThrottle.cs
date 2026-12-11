@@ -15,10 +15,8 @@ public static partial class CouchCoopHeadlessVisualSuspender
     }
 
     /// <summary>
-    /// Restore the game frame rate immediately on player input, with less latency than waiting for the next idle
-    /// check tick (~250ms at 8fps). Called from <see cref="Protocol.BrowserInputExecutor"/> on any input; safe
-    /// from any thread — the fps write itself is marshalled onto the main thread. Node-resume + enemy-action
-    /// (scene-delta) activity are still handled by the Timer <see cref="Tick"/>.
+    /// Queue frame-rate restoration on the main thread as soon as player input arrives.
+    /// Scene-delta activity is handled by the timer.
     /// </summary>
     public static void NotifyMainThreadActivity()
     {
@@ -92,19 +90,8 @@ public static partial class CouchCoopHeadlessVisualSuspender
     }
 
     /// <summary>
-    /// The host's real ACTIVE frame-rate baseline (the mirror "refresh rate"), for reporting a TRUTHFUL panel label.
-    /// Returns the tracked baseline once it's known (<see cref="_baselineCaptured"/> — a headless client that has
-    /// ticked, or any instance after <see cref="SetBaselineMaxFps"/>), which is the UN-throttled value, not the idle
-    /// cap of 8. Otherwise — the desktop host, where the suspender is never installed nor ticked (Install is gated on
-    /// IsHeadlessClient) so no baseline was captured — reads the live <see cref="Engine.MaxFps"/> (the game's real
-    /// FpsLimit) on the game main thread. 0 means unlimited/vsync; callers map that as they see fit.
-    ///
-    /// Main-thread-safe: the live read is marshalled via the same <c>GameDeferred.Post(...)</c> idiom
-    /// used across this file, with a TaskCompletionSource fallback (mirrors
-    /// <c>CouchCoopWebSocketConnection.AnswerMainThreadPingAsync</c>). Off-engine — every C# test runner here — the
-    /// deferred read is skipped entirely on the <c>CouchCoopMod.EngineAvailable</c> latch and this resolves to the
-    /// (uncaptured) <see cref="_baselineMaxFps"/> = 0, so callers emit null. See the latch's own comment in the body
-    /// for why a try/catch around the native call was never enough.
+    /// Return the unthrottled frame-rate cap. Use the saved baseline when available, or read the
+    /// live cap on the game main thread. Zero represents an unset or unlimited cap.
     /// </summary>
     public static async Task<int> GetEffectiveBaselineMaxFpsAsync()
     {
@@ -115,18 +102,8 @@ public static partial class CouchCoopHeadlessVisualSuspender
             return _baselineMaxFps;
         }
 
-        // THE LATCH, NOT THE TRY/CATCH, IS WHAT MAKES THE NEXT LINE SAFE — the same correction already written out
-        // at CouchCoopCacheRoot's ResolveGameDataDir, for the same reason, because the comment this replaced made
-        // exactly the promise that one warns against. `GameDeferred.Post(...)` is a GodotSharp native
-        // call. The catch below only covers a process where GodotSharp fails to LOAD; in one that has the DLL on
-        // its probing path but no engine behind it — which every C# test runner here is, because they copy
-        // GodotSharp.dll — the managed call BINDS, JITS AND THEN SEGFAULTS, uncatchably. Measured: a bare
-        // CouchCoopBrowserServer exits 139 on its first `/ws`, because CreateSessionEnvelope calls this on the
-        // accept path (dump: signal 11 on the accept thread, this frame on top).
-        //
-        // The old comment's claim — "in a unit test the deferred call can't run, so it resolves immediately …
-        // nothing breaks" — described the THROW path, which is not the path a test takes. Nothing broke only for
-        // as long as every suite that reached here happened to have latched `_baselineCaptured` above first.
+        // A game-free process can load GodotSharp without a live engine. Check the engine latch
+        // before deferring the read because an unbound native call can terminate the process.
         if (!CouchCoopMod.EngineAvailable || CouchCoopMod.HostExiting)
         {
             return _baselineMaxFps; // no engine → the uncaptured baseline (0), and the caller emits null

@@ -13,15 +13,8 @@ public static partial class CouchCoopHeadlessVisualSuspender
         CouchCoopStreamSpineStills.Reconcile();
     }
 
-    // Walk the tree and freeze every decorative per-frame animator (by C# type name) not already frozen, using the
-    // per-type mechanism from <see cref="DecorativeAnimatorTypes"/>. Runs ALWAYS (not idle-gated) so their transform
-    // churn never reaches the mirror producer; the browser reproduces the motion on its own clock.
-    // Alloc-free DFS, main thread only (SetProcess is thread-guarded).
-    //
-    // The ProcessOnly branch RE-ASSERTS on every scan (two cheap bool reads) instead of gating on the dedup set,
-    // because Godot re-enables processing at NOTIFICATION_READY for any node whose script overrides `_Process`
-    // (node.cpp NOTIFICATION_READY → set_process(true)). A node caught by a scan BEFORE its ready would otherwise
-    // stay unfrozen forever; here the next scan picks it back up.
+    // Freeze decorators on the main thread so the browser can replay their motion locally.
+    // Reapply ProcessOnly on each scan because Godot can re-enable callbacks when a node becomes ready.
     private static void FreezeDecorativeAnimators(Node root)
     {
         var froze = 0;
@@ -76,38 +69,12 @@ public static partial class CouchCoopHeadlessVisualSuspender
         }
     }
 
-    /// <summary>
-    /// Freeze-walk decision for ONE node in <see cref="FreezeAllSpine"/>: a spine node that is not already frozen
-    /// gets frozen — every scan, unconditionally.
-    ///
-    /// <para>Note what this signature deliberately does NOT take: "have we frozen this id before". That was the
-    /// bug. The walk used to read <c>… &amp;&amp; LooksLikeSpine(node) &amp;&amp; _spineFrozenIds.Add(id)</c>, so
-    /// the dedup set doubled as the gate and any node whose <c>ProcessMode</c> came back — anything that writes it,
-    /// or a Godot instance id recycled onto a fresh node after the original was freed (the set is never swept of
-    /// dead ids) — was skipped forever while the log still counted it as held. The decorative walk's ProcessOnly
-    /// branch has always re-asserted for the same class of reason; this brings the spine walk in line.</para>
-    ///
-    /// <para>Pure (no Godot node) so <c>HeadlessSpineFreezeTests</c> can assert it without a live scene tree, like
-    /// <see cref="ShouldNudgeOnFreeze"/> and <see cref="ComputeEffectiveFreezes"/> above.</para>
-    /// </summary>
+    /// <summary>Determine whether a Spine node still needs its processing disabled on this scan.</summary>
     public static bool ShouldAssertSpineFreeze(bool alreadyDisabled, bool looksLikeSpine)
         => !alreadyDisabled && looksLikeSpine;
 
-    // Walk the tree and freeze every spine node (SpineSprite / SpineMesh2D / SpineSlotNode / SpineBoneNode) not
-    // already frozen. Runs ALWAYS (not idle-gated) so the game-side skeletal deformation never runs — the browser
-    // plays a baked clip off its own wall-clock and the producer's CreatureAnimator hook keeps anim-type changes
-    // flowing. The original process mode is retained for runtime thaw. Alloc-free DFS; base-Node APIs only
-    // (identifies spine by native class string, never calls a spine-godot method). The cheap ProcessMode check
-    // runs before LooksLikeSpine's GetClass() native read.
-    //
-    // RE-ASSERTS on every scan, like the decorative walk's ProcessOnly branch above and for the same reason: the
-    // dedup set is a REPORTING set (how many nodes we hold), never the gate. It used to be the gate —
-    // `… && LooksLikeSpine(node) && _spineFrozenIds.Add(id)` — which meant a spine node whose ProcessMode came BACK
-    // (anything that writes ProcessMode on it, or an instance id recycled by Godot's ObjectDB onto a fresh node
-    // after the original was freed; the set is never swept of dead ids) was skipped forever, silently un-freezing
-    // one creature's skeleton for the rest of the run while the log still counted it as held. Re-asserting is free
-    // in the steady state: an already-Disabled node short-circuits on the ProcessMode read and never reaches either
-    // the GetClass probe or the write.
+    // Reapply the spine freeze if processing resumes. Keep the first saved process mode for thaw.
+    // Use base-node APIs so the freeze needs no Spine runtime calls.
     private static int FreezeAllSpine(Node root) => FreezeAllSpine(root, EngineState.SpineFrozenIds);
 
     internal static int FreezeAllSpine(Node root, FrozenNodeStates<Node.ProcessModeEnum> frozenIds,
@@ -127,18 +94,13 @@ public static partial class CouchCoopHeadlessVisualSuspender
                 continue;
             }
 
-            // An OFF-SCREEN EXTRACTION subtree is exempt, subtree and all — freezing the detached rig a render is
-            // posing makes it capture a stale pose, which a viewer can trigger on a WINDOWED host just by ticking
-            // "freeze spines" in the panel (see IsOffscreenExtractionSubtreeRoot). Reading Name costs a StringName
-            // + a string per node per rescan; the walk already allocates a managed wrapper per GetChild, and the
-            // marker is a NAME precisely because the type is too broad to key on.
+            // Let off-screen extraction rigs update their pose before capture.
             if (IsOffscreenExtractionSubtreeRoot(node.Name.ToString()))
             {
                 continue;
             }
 
-            // The cheap ProcessMode read still gates the native GetClass probe (unchanged), so an already-frozen
-            // node costs one property read per scan and nothing else.
+            // Skip class probes for nodes with processing already disabled.
             var frozenAlready = node.ProcessMode == Node.ProcessModeEnum.Disabled;
             if (ShouldAssertSpineFreeze(frozenAlready, !frozenAlready && LooksLikeSpine(node)))
             {
@@ -172,10 +134,7 @@ public static partial class CouchCoopHeadlessVisualSuspender
         return froze;
     }
 
-    // Match the whole spine-godot node family by native class string (SpineSprite / SpineMesh2D / SpineSlotNode /
-    // SpineBoneNode) without referencing the spine-godot GDExtension type or calling any of its methods — the
-    // per-frame skeletal deformation lives on these nodes. GetClass() returns the native class for a GDExtension
-    // node (GetType().Name is just Godot.Node2D), so it is the reliable identifier.
+    // Match the native Spine class or managed type name through Godot's base-node APIs.
     private static bool LooksLikeSpine(Node node)
         => node.GetClass().Contains("Spine", StringComparison.OrdinalIgnoreCase)
             || node.GetType().Name.Contains("Spine", StringComparison.OrdinalIgnoreCase);
@@ -186,10 +145,7 @@ public static partial class CouchCoopHeadlessVisualSuspender
         if ((_started && _freezeSpine) == on) return;
         if (on && !EnsureFreezeMachinery()) return;
         _freezeSpine = on;
-        // A frozen spine never raises the `deathParticles` animation event the beast's death delay waits on, and
-        // nothing bounds that wait — so freezing spine ANYWHERE arms the same boss-death deadlock the windowless
-        // branch already caps at startup. Apply the cap alongside the
-        // freeze that creates the hazard (idempotent; an explicit positive cap override is honoured).
+        // Cap the death delay because a frozen spine may never deliver the animation event it awaits.
         if (on) Patches.HeadlessDeathDelayCapPatch.Apply();
         GameDeferred.Post(() =>
         {
