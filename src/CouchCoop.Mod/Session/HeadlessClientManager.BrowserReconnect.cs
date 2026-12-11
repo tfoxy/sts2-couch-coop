@@ -4,10 +4,6 @@ namespace CouchCoop.Mod.Session;
 
 public sealed partial class HeadlessClientManager
 {
-    // A screen lock or refresh should not cold-start a new copy of the game. Keep the lobby seat for a short
-    // return to the phone; a player who leaves still frees their process and lobby slot within two minutes.
-    // Run seats keep the existing, stronger lifetime: until the host leaves the run and lobby.
-    internal static readonly TimeSpan BrowserReconnectGrace = TimeSpan.FromMinutes(2);
     private readonly TimeProvider _browserReconnectTime = TimeProvider.System;
     private readonly Dictionary<int, BrowserReconnectPending> _browserReconnectPending = [];
     private long _nextBrowserReconnectTicket;

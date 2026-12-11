@@ -7,14 +7,6 @@ namespace CouchCoop.Mod.Session;
 public sealed partial class HeadlessClientManager
 {
     /// <summary>
-    /// The game argument every couch seat is launched with. Everything that used to travel on the command line
-    /// (<c>-fastmp join</c>, <c>--clientId N</c>) is now environment-driven and re-materialized inside the seat by
-    /// <see cref="Patches.CommandLineOverridePatch"/>. A visible <c>-fastmp</c> is exactly what made a normally
-    /// hosted session look like the local-multiplayer test path, and argv is unreliable in the embedded host.
-    /// </summary>
-    internal const string SeatHeadlessArgument = "--headless";
-
-    /// <summary>
     /// Where a seat writes its log when it was launched with NO user-dir isolation, relative to the HOST's user
     /// directory — which, in exactly that case, is also the seat's.
     /// </summary>
@@ -114,10 +106,6 @@ public sealed partial class HeadlessClientManager
         }
     }
 
-    // A value is passed on only if it is one plain token; anything else would be a command line we did not mean.
-    private static readonly System.Text.RegularExpressions.Regex ForceSteamValue = new(
-        "^[A-Za-z0-9_-]{1,16}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
     /// <summary>
     /// True once any seat on this host has been launched WITHOUT user-dir isolation, i.e. into the host's own
     /// Godot profile.
@@ -130,8 +118,6 @@ public sealed partial class HeadlessClientManager
     /// does not name.
     /// </remarks>
     internal static bool SeatsShareTheHostProfile => Volatile.Read(ref _seatsShareTheHostProfile) != 0;
-
-    private static int _seatsShareTheHostProfile;
 
     /// <summary>
     /// <see cref="SeatLogPath"/> for this host, with its directory created so the seat has somewhere to write
@@ -607,16 +593,6 @@ public sealed partial class HeadlessClientManager
             return (new StreamingSeatLaunch.LanLaunch(), "none");
         }
     }
-
-    /// <summary>
-    /// Puts a seat's spirectl bridge Unix socket in an explicit directory, as <c>spirectl-bridge-slot-N.sock</c>.
-    /// Unset by default, so each seat gets an instance-scoped name in <c>/tmp</c> (see
-    /// <see cref="SpirectlBridgeEndpointEnvironment"/>). Setting it to <c>/tmp</c> restores the legacy shared path.
-    /// Ignored on Windows, whose bridge is a named pipe.
-    /// </summary>
-    internal const string SeatBridgeSocketDirEnvironmentVariable = "COUCHCOOP_SEAT_BRIDGE_SOCKET_DIR";
-
-    private const int MaxUnixSocketPathBytes = HeadlessUserDirSeeder.MaxUnixSocketPathBytes;
 
     /// <summary>
     /// The bridge endpoint a seat of <paramref name="slot"/> is launched with: a Unix socket, or a named pipe on

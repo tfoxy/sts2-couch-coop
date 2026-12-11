@@ -1,47 +1,11 @@
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Connections;
-using System.Diagnostics;
 using System.Globalization;
-using System.IO;
-using System.Net.Http;
 using System.Runtime.InteropServices;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using CouchCoop.MirrorProtocol.Envelopes;
 
 namespace CouchCoop.Mod.Session;
-
-/// <summary>
-/// Abstraction over a spawned headless game process. Exists so the slot-allocation / dedup / reuse /
-/// release bookkeeping in <see cref="HeadlessClientManager"/> can be unit-tested with fakes instead of
-/// spawning real game processes. <see cref="HeadlessClientManager.TryCreate"/> uses the real
-/// <see cref="OsHeadlessProcess"/> implementation.
-/// </summary>
-public interface IHeadlessProcess
-{
-    int Id { get; }
-    bool HasExited { get; }
-    int ExitCode { get; }
-
-    /// <summary>
-    /// Ask the process to shut down cleanly (Linux: SIGTERM). This lets the headless run its normal
-    /// teardown — crucially an ENet disconnect/leave — so the host's netcode drops the peer and no
-    /// phantom lobby player is left behind. Returns true if the signal was delivered.
-    /// </summary>
-    bool RequestGracefulStop();
-
-    /// <summary>Forcibly terminate the process and its children (Linux: SIGKILL). Used as a fallback.</summary>
-    void Kill();
-
-    void Dispose();
-}
-
-internal interface IHeadlessProcessExitSignal
-{
-    Task WaitForExitAsync(CancellationToken cancellationToken);
-    void KillForHostExit() => ((IHeadlessProcess)this).Kill();
-}
 
 /// <summary>
 /// Manages per-browser-player headless game instances. When a non-host browser player joins,
@@ -88,12 +52,22 @@ public sealed partial class HeadlessClientManager : IDisposable
     private const int PortStep = 10;
     private const ulong BaseNetId = 1000UL;
 
+    // A screen lock or refresh should not cold-start a new copy of the game. Keep the lobby seat for a short
+    // return to the phone; a player who leaves still frees their process and lobby slot within two minutes.
+    // Run seats keep the existing, stronger lifetime: until the host leaves the run and lobby.
+    internal static readonly TimeSpan BrowserReconnectGrace = TimeSpan.FromMinutes(2);
+
     // How long to wait for a SIGTERM'd headless to exit on its own (ENet leave + teardown) before
     // escalating to SIGKILL. Generous enough to let an ENet disconnect packet flush to the host,
     // short enough that slot reuse on reconnect isn't noticeably delayed.
     internal static readonly TimeSpan GracefulStopTimeout = TimeSpan.FromSeconds(3);
 
     internal static readonly TimeSpan DefaultSeatShutdownGrace = HeadlessDisconnectExitSequence.ForceExitDelay + TimeSpan.FromSeconds(2.5);
+
+    // A value is passed on only if it is one plain token; anything else would be a command line we did not mean.
+    private static readonly System.Text.RegularExpressions.Regex ForceSteamValue = new(
+        "^[A-Za-z0-9_-]{1,16}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     internal TimeSpan SeatShutdownGrace { get; } = DefaultSeatShutdownGrace;
 
     /// <summary>
@@ -191,6 +165,124 @@ public sealed partial class HeadlessClientManager : IDisposable
     /// </summary>
     internal const double DefaultSeatContactTimeoutSeconds = 60.0;
 
+    /// <summary>
+    /// The connection issue a seat that loaded a different CouchCoop build than its host is reported as.
+    /// Public because the report copy, the host panel's issue mapping and the registry's confirmed-cause rule
+    /// all key on the literal, and three spellings of it would drift.
+    /// </summary>
+    public const string SeatBuildMismatchCode = "seat-build-mismatch";
+
+    /// <summary>A capture refusal has a classic-renderer retry instead of a version or network remedy.</summary>
+    public const string SeatCaptureRefusedCode = "seat-capture-refused";
+
+    /// <summary>
+    /// The connection issue a seat that cannot be shown to be keeping its saves out of the host account's Steam
+    /// Cloud storage is reported as. Public for the same reason as the code above: the report copy, the panel's
+    /// issue mapping and the registry's confirmed-cause rule all key on the literal.
+    /// </summary>
+    /// <remarks>
+    /// ONE CODE FOR BOTH SHAPES, because the player's position is identical in both and so is the remedy: a seat
+    /// that said it could not install the protection (<see cref="HeadlessSeatCloudIsolationGuard.FailureErrorCode"/>),
+    /// and a seat that never said it had. The two are told apart in the DETAIL, which is where a support report
+    /// needs the difference; the friendly copy above it would read the same either way.
+    /// </remarks>
+    public const string SeatCloudIsolationCode = "seat-cloud-isolation-unconfirmed";
+
+    /// <summary>
+    /// The issue a seat is failed with when it JOINED the host's lobby and then never reported to the host at
+    /// all. Public for the same reason as the code above: the report copy and the panel's issue mapping key on
+    /// the literal.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// WHY THIS IS NOT <see cref="SeatCloudIsolationCode"/>, which is what every silent seat used to be called.
+    /// A seat can only appear in the host's lobby because CouchCoop put it there:
+    /// <c>CommandLineOverridePatch.Apply()</c> is what re-materializes <c>fastmp=join</c> inside the seat, and
+    /// <c>HeadlessSeatCloudIsolationGuard.EnforceOrExit()</c> runs BEFORE it and exits the process when the
+    /// protection could not be installed. So host lobby membership PROVES the isolation guard already passed,
+    /// and telling that player their saves might have been touched is not a cautious answer — it is a false one,
+    /// about the one subject where a false alarm costs the most trust.
+    /// </para>
+    /// <para>
+    /// What it does mean is narrower and more useful: the mod started, got as far as joining, and then stopped
+    /// short of <c>HeadlessConnectionReporter.Initialize</c>. Everything between those two points is seat-only
+    /// setup, which is exactly why the host's own game can be running perfectly while this fails — and why the
+    /// remedy named below is the seat's own log and the other mods loaded beside us, not the host's firewall,
+    /// its ports, or the player's network.
+    /// </para>
+    /// </remarks>
+    public const string SeatSilentAfterJoinCode = "seat-silent-after-join";
+
+    /// <summary>
+    /// The issue a seat is failed with when it is demonstrably ALIVE AND SERVING — its browser listener answers
+    /// this host, or it has written the port it bound — and still cannot get a status through the authenticated
+    /// control channel. Public for the same reason as the codes above: the report copy, the panel's issue
+    /// mapping and <c>CouchCoopWebSocketConnection.ClassifyFailedSpawn</c> all key on the literal.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// WHY THIS IS NOT <see cref="SeatSilentAfterJoinCode"/>. That code's copy tells the operator their player's
+    /// game "stopped responding" and its detail names another installed mod as the usual reason. Both are
+    /// reasonable for a seat that went quiet and cannot be reached — and both are FALSE for a seat that is
+    /// answering HTTP on its own port while it says nothing to us. Seen in the field: a seat that
+    /// had joined the host's lobby, bound its port and was still idling normally 74 seconds later, reported to
+    /// the player as a startup timeout. Nothing in that seat stopped, and nothing in it needed disabling.
+    /// </para>
+    /// <para>
+    /// What it does mean is one-directional and local: two processes of the same game, on one computer, over
+    /// 127.0.0.1, and the seat→host direction is not getting through. So the remedy named is the machine's own
+    /// filtering — a proxy, a VPN, security software — and never the player's device, their network or the
+    /// router, none of which are anywhere near this wire.
+    /// </para>
+    /// </remarks>
+    public const string SeatControlBlockedCode = "seat-control-blocked";
+
+    /// <summary>
+    /// The host-service issue a session runs under only when preparing an isolated Godot user directory failed —
+    /// a WARNING, not a failure: co-op works, but every player on this machine shares one settings/save profile.
+    /// A fallback seat still has its own explicit log file. Public for the same reason as the code above: the
+    /// panel's copy keys on the literal.
+    /// </summary>
+    public const string SharedUserDirCode = "host-seat-profile-shared";
+
+    /// <summary>
+    /// The host-service issue raised when the pre-spawn survey finds a FOREIGN owner on a port in the seat range
+    /// and routes the new player around it. A WARNING for the same reason as the code above: the join worked, and
+    /// what the operator is being told is that something else on their machine holds a port this mod needs.
+    /// Public because the panel's copy mapping keys on the literal.
+    /// </summary>
+    public const string SeatPortOccupiedCode = "host-seat-port-occupied";
+
+    /// <summary>
+    /// The detail for a seat that is talking to this host and has not declared the isolation. The seat is running
+    /// SOMETHING — the heartbeat is authenticated — so what this names is the one thing that matters: whatever it
+    /// is running is not code that closed the cloud write paths.
+    /// </summary>
+    internal const string UndeclaredCloudIsolationDetail =
+        "This player's game reported its status to the host without stating that CouchCoop's Steam Cloud save "
+        + "protection is installed in it. A player's game shares the host account's cloud save storage, so one "
+        + "that cannot state it has closed those writes is stopped rather than allowed to join.";
+
+    /// <summary>
+    /// The game argument every couch seat is launched with. Everything that used to travel on the command line
+    /// (<c>-fastmp join</c>, <c>--clientId N</c>) is now environment-driven and re-materialized inside the seat by
+    /// <see cref="Patches.CommandLineOverridePatch"/>. A visible <c>-fastmp</c> is exactly what made a normally
+    /// hosted session look like the local-multiplayer test path, and argv is unreliable in the embedded host.
+    /// </summary>
+    internal const string SeatHeadlessArgument = "--headless";
+
+    private static int _seatsShareTheHostProfile;
+
+    /// <summary>
+    /// Puts a seat's spirectl bridge Unix socket in an explicit directory, as <c>spirectl-bridge-slot-N.sock</c>.
+    /// Unset by default, so each seat gets an instance-scoped name in <c>/tmp</c> (see
+    /// <see cref="SpirectlBridgeEndpointEnvironment"/>). Setting it to <c>/tmp</c> restores the legacy shared path.
+    /// Ignored on Windows, whose bridge is a named pipe.
+    /// </summary>
+    internal const string SeatBridgeSocketDirEnvironmentVariable = "COUCHCOOP_SEAT_BRIDGE_SOCKET_DIR";
+
+    private const int MaxUnixSocketPathBytes = HeadlessUserDirSeeder.MaxUnixSocketPathBytes;
+
 
     // Guards the slot bookkeeping below. ORDERING RULE: nothing may block on the game's main thread while holding
     // this — the main thread takes it too (DescribeSeats on every screen change, Dispose at shutdown), so doing so
@@ -261,6 +353,7 @@ public sealed partial class HeadlessClientManager : IDisposable
     private bool _hostExiting;
     private long _hostExitStarted;
     private Task? _hostExitTask;
+    private Task? _hostCaptureDisarm;
     private readonly WindowsSeatJob _windowsSeatJob = new();
     private EventHandler? _processExitHandler;
     private PosixSignalRegistration? _termSignal;
@@ -286,170 +379,6 @@ public sealed partial class HeadlessClientManager : IDisposable
     /// cases that cannot route around an occupied port.
     /// </summary>
     private const int MaxSurveyedSeatPorts = 8;
-
-    /// <summary>
-    /// Which seat ports are already owned by something else on this computer, measured BEFORE <c>_lock</c> is
-    /// taken and handed to the locked allocation as a plain lookup.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The pre-lock timing is the same rule <see cref="MaxSlot"/> documents, for a different reason: this probe
-    /// does not marshal to the game's main thread, but it CAN block for
-    /// <see cref="SeatPortAvailability.ProbeTimeout"/> per port when a local firewall rule drops the packet
-    /// instead of refusing it — and the main thread takes <c>_lock</c> on every screen change. Probes run
-    /// concurrently so a pathological port costs one timeout for the whole survey, not one each.
-    /// </para>
-    /// <para>
-    /// A slot already running one of OUR seats surveys as occupied (its own listener answers). That is harmless:
-    /// every branch that could act on the result returns earlier for a live process.
-    /// </para>
-    /// </remarks>
-    private async Task<Dictionary<int, string>> SurveySeatPortsAsync(
-        int maxSlot,
-        string? displayName,
-        ulong? targetNetId,
-        CancellationToken cancellationToken)
-    {
-        var slots = new List<int>();
-        void Consider(int slot)
-        {
-            if (slot >= MinSlot && slot <= maxSlot && !slots.Contains(slot)) slots.Add(slot);
-        }
-
-        if (targetNetId is ulong netId && TryNetIdToSlot(netId, maxSlot, out var boundSlot)) Consider(boundSlot);
-        if (NormalizeName(displayName) is { } name)
-        {
-            lock (_lock)
-            {
-                if (_nameToSlot.TryGetValue(name, out var claimed)) Consider(claimed);
-            }
-        }
-
-        for (var slot = MinSlot; slot <= maxSlot && slots.Count < MaxSurveyedSeatPorts; slot++) Consider(slot);
-
-        var probed = await Task.WhenAll(slots.Select(async slot =>
-            (Slot: slot, Owner: await _seatPortProbe(SlotToPort(slot), cancellationToken).ConfigureAwait(false))))
-            .ConfigureAwait(false);
-
-        var occupied = new Dictionary<int, string>();
-        foreach (var (slot, owner) in probed)
-        {
-            if (!string.IsNullOrWhiteSpace(owner)) occupied[slot] = owner;
-        }
-
-        return occupied;
-    }
-
-
-    /// <summary>
-    /// The highest slot currently allocatable: <see cref="MinSlot"/> plus however many seats the live lobby has
-    /// room for, clamped to <see cref="SlotCeiling"/>.
-    /// <para>
-    /// Read FRESH on every use rather than cached at construction, deliberately. The two multiplayer limit mods
-    /// raise the lobby cap at different moments — "Unlimited" rewrites the argument the lobby is built with (right
-    /// from the start), while "Multiplayer Limit Break" writes the field from its own join/connect hooks (so an
-    /// early read still sees the stock 4) — and the host mod is constructed long before either has run. A cached
-    /// cap would pin us to whatever happened to be true at startup.
-    /// </para>
-    /// <para>
-    /// NEVER evaluate this while holding <c>_lock</c>. The probe (CouchCoopLobbyParticipation.MaxCouchSeats) is a
-    /// lobby-cap read that BLOCKS on a marshal to the game's main thread, and the main thread itself takes <c>_lock</c>
-    /// (<see cref="DescribeSeats()"/> via the screen-change session resend, <see cref="Dispose"/> at shutdown) — so a
-    /// probe under the lock is an ABBA deadlock that freezes the whole game. That was the room-load freeze: a room
-    /// change fires the session resend on BOTH the scene-watcher thread and the main thread; the watcher won the
-    /// lock, evaluated this inside it, and parked forever on a main thread that was parked on the lock. Public
-    /// entry points snapshot this once, before locking, and hand the value to their locked helpers.
-    /// </para>
-    /// </summary>
-    private int MaxSlot
-    {
-        get
-        {
-            // UNPROBED (a standalone server, a test) is a different answer from PROBED-AND-UNKNOWN. With no probe
-            // nothing here has ever known the lobby and the stock three seats are the historical behaviour. A
-            // probe that reports null means there is a host but no lobby to ask RIGHT NOW — mid-run, or on the
-            // main menu — and the stock three would then be a cap we invented: the netId-BOUND respawn path is
-            // live exactly then, so assuming three is how a mid-run rejoin by seat 1005 of an eight-player game
-            // used to be refused as "not a seat". With no cap to apply, the guard band is the only real limit,
-            // which is what it is for. Nothing widens the NEW-peer window, which MirrorJoinContext.SpawnAllowed
-            // still shuts whenever there is no lobby.
-            int? seats = null;
-            var probed = false;
-            if (_maxSeatsProbe is not null)
-            {
-                try
-                {
-                    seats = _maxSeatsProbe();
-                    probed = true;
-                }
-                catch (Exception ex)
-                {
-                    // A cap we cannot read must never cost anyone their seat: fall back to the stock three.
-                    CouchCoopLog.Stderr($"max-seats probe failed ({ex.GetType().Name}: {ex.Message}) — assuming {DefaultSeats}.");
-                }
-            }
-
-            return SlotForSeats(seats, probed);
-        }
-    }
-
-    // The top slot for a lobby with room for `seats` couch seats: `probed` says whether anyone asked the lobby at all
-    // (see MaxSlot's remarks for why unprobed and probed-and-unknown differ).
-    private static int SlotForSeats(int? seats, bool probed)
-    {
-        var ceiling = SlotCeiling - MinSlot + 1;
-        var effective = seats ?? (probed ? ceiling : DefaultSeats);
-        return MinSlot - 1 + Math.Clamp(effective, 1, ceiling);
-    }
-
-    /// <summary>
-    /// <see cref="MaxSlot"/> for a caller that has ALREADY read the live lobby's couch-seat room (with the roster, in
-    /// one hop to the main thread) and hands it in, so this asks the game nothing. A manager built with no probe was
-    /// never told there is a lobby to ask and keeps the stock three seats whatever it is handed, exactly as
-    /// <see cref="MaxSlot"/> does; a manager with a probe treats a null answer as "no lobby to ask right now".
-    /// </summary>
-    private int MaxSlotFromCap(int? maxCouchSeats)
-        => _maxSeatsProbe is null ? SlotForSeats(null, probed: false) : SlotForSeats(maxCouchSeats, probed: true);
-
-    /// <summary>
-    /// Whether the host's game is currently INSIDE a run (anything past character select). The one question that
-    /// decides whether a seat whose process is gone may be launched again — see the refusal in
-    /// <see cref="AllocateHeadless"/>.
-    /// <para>
-    /// FALSE on the multiplayer load-saved-run lobby, deliberately and load-bearingly: the host is between runs
-    /// there (no live run, a save waiting to be resumed), and that lobby is the one screen a departed seat
-    /// genuinely CAN rejoin through. Gating on this predicate therefore shuts the mid-run launch without touching
-    /// the rejoin flow that works.
-    /// </para>
-    /// <para>
-    /// Do not evaluate this while holding <c>_lock</c>; public entry points snapshot it before locking and hand the
-    /// value down. The production probe is one typed member read (no state snapshot, no marshal), so today it could
-    /// not deadlock; the discipline stays because the probe is an injected delegate, and one that waited on the
-    /// game's main thread — which takes <c>_lock</c> — would bring back the deadlock <see cref="MaxSlot"/> spells out.
-    /// </para>
-    /// <para>
-    /// A missing probe, or one that throws, reads as NO RUN. The gate exists to refuse a launch the host would
-    /// reject anyway, so guessing "in a run" from an unreadable state would cost a player their seat on a screen
-    /// where nothing was wrong; the game refuses the peer itself if we are wrong the other way.
-    /// </para>
-    /// </summary>
-    private bool RunInProgress
-    {
-        get
-        {
-            if (_runInProgressProbe is null) return false;
-            try
-            {
-                return _runInProgressProbe();
-            }
-            catch (Exception ex)
-            {
-                CouchCoopLog.Stderr(
-                    $"run-in-progress probe failed ({ex.GetType().Name}: {ex.Message}) — assuming no run.");
-                return false;
-            }
-        }
-    }
 
     /// <summary>
     /// Inverse of <see cref="SlotToNetId"/>, with a range check: true only when <paramref name="netId"/> names a
@@ -597,445 +526,6 @@ public sealed partial class HeadlessClientManager : IDisposable
             exe, wrapper, evictStalePeer, maxSeatsProbe, runInProgressProbe, ownedSeatCountChanged);
     }
 
-    // Trim + case-fold display names so reconnects/dedup are stable regardless of incidental
-    // whitespace or capitalization differences from the browser.
-    private static string? NormalizeName(string? name)
-    {
-        var trimmed = name?.Trim();
-        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
-    }
-
-    /// <summary>
-    /// Ensures a headless instance exists for <paramref name="sessionId"/> and returns its
-    /// browser-server port once it responds to HTTP. Returns null if all slots are occupied
-    /// or if the headless process fails to become ready within <see cref="DefaultSeatReadyTimeoutSeconds"/>
-    /// (overridable — see <see cref="SeatReadyTimeoutEnvironmentVariable"/>).
-    /// <para>
-    /// A player's <paramref name="displayName"/> CLAIMS a slot (→ a fixed netId) for the host's lifetime. A
-    /// same-name return reuses that slot: if its headless is still LIVE it is shared as-is — that shared instance
-    /// is the whole mid-run RECONNECT, and it is load-bearing: the browser goes away, the seat's process keeps
-    /// playing (see <see cref="MarkDetached"/>), and the returning browser re-attaches to the peer the run still
-    /// has. If the process is GONE the claim is remembered but a replacement can only be launched between runs;
-    /// see <see cref="RunInProgress"/> and the refusal in <see cref="AllocateHeadless"/>.
-    /// </para>
-    /// <para>
-    /// When <paramref name="allowNewSlot"/> is false, only REUSE of an existing name claim is permitted — a
-    /// brand-new name returns null instead of launching, so no NEW mirror client is instanced mid-run. That flag
-    /// is about a new PLAYER; whether a claimed-but-dead seat may be re-launched is a separate question, answered
-    /// by <see cref="RunInProgress"/> (a launch mid-run is refused on every path).
-    /// </para>
-    /// <para>
-    /// <paramref name="onSlotBound"/> reports <c>(netId, name)</c> the moment this player's slot is bound —
-    /// BEFORE the headless process is launched, and therefore ~20-60s before this method returns (readiness).
-    /// It exists so the caller can register the display-name override for that netId early enough to beat the
-    /// HOST's nameplate: the host writes <c>NRemoteLobbyPlayer</c>'s label ONCE in <c>_Ready()</c> from
-    /// <c>PlatformUtil.GetPlayerNameRaw</c>, whose fallback is the durable <c>mp_names.json</c> roster as the host
-    /// process parsed it at ITS start — i.e. whoever last held this netId, possibly in an earlier session.
-    /// Registering only after readiness (the old behavior) always lost that race, so a NEW joiner's widget kept
-    /// the fallback name. The cure is this early override, not erasing the roster (it is deliberately durable —
-    /// see <see cref="MultiplayerNamesFile"/>): an override always wins where one exists.
-    /// See <see cref="ReportSlotBound"/> for the callback's re-entrancy contract.
-    /// </para>
-    /// <para>
-    /// <paramref name="targetNetId"/> switches slot selection from "by name" to "by SEAT": the slot is
-    /// <c>netId - 1000</c> (<see cref="TryNetIdToSlot"/>) instead of whatever <see cref="AllocateSlotForNewNameLocked"/>
-    /// happens to pick. This is what makes a rejoin THROUGH THE LOAD-SAVED-RUN LOBBY work at all: that lobby
-    /// disconnects any client whose netId is not in the loaded save (<c>NetError.NotInSaveGame</c>), so a headless
-    /// spawned on a name-chosen slot almost never carries the seat's netId and is bounced on arrival, no matter
-    /// how the picker labelled it. Passing the seat's netId here is the whole cure. It does NOT open a rejoin into
-    /// a RUNNING run — nothing does; see <paramref name="runInProgress"/>. Everything else on this method is
-    /// unchanged and applies equally: the slot is still name-CLAIMED (so a later same-name return reuses it), a
-    /// live instance on that slot is still shared rather than respawned, a detach is still cleared, and
-    /// <paramref name="onSlotBound"/> still fires before the launch.
-    /// </para>
-    /// </summary>
-    /// <param name="maxSlot">
-    /// The caller's PRE-LOCK snapshot of <see cref="MaxSlot"/>. Taken by the caller, not here, because the same
-    /// value is needed to decide which seat ports to survey — and both must be settled before <c>_lock</c>.
-    /// </param>
-    /// <param name="runInProgress">
-    /// The caller's PRE-LOCK snapshot of <see cref="RunInProgress"/> — taken by the caller for the same reason
-    /// <paramref name="maxSlot"/> is (see <see cref="RunInProgress"/>).
-    /// True refuses every LAUNCH here; it never touches the reuse of a process that is already running.
-    /// </param>
-    /// <param name="occupiedSeatPorts">
-    /// Seat slots whose browser port already has a foreign owner (see <see cref="SurveySeatPortsAsync"/>). A
-    /// brand-new player is routed around them; a PINNED seat — a netId-bound rejoin, or a returning name whose
-    /// claim is its identity in the host's run — cannot move, so an owner on its port fails the join immediately
-    /// with <see cref="SeatReadinessVerdict.PortTakenCode"/> rather than spawning a seat the browser could never
-    /// reach.
-    /// </param>
-    private HeadlessAllocation? AllocateHeadless(
-        Guid sessionId,
-        string? displayName,
-        CancellationToken ct,
-        int maxSlot,
-        IReadOnlyDictionary<int, string> occupiedSeatPorts,
-        bool runInProgress,
-        bool allowNewSlot = true,
-        Action<ulong, string?>? onSlotBound = null,
-        SeatBrowserRouteMode routeMode = SeatBrowserRouteMode.Direct,
-        ulong? targetNetId = null)
-    {
-        var name = NormalizeName(displayName);
-        int slot;
-        // Set when we respawn on a claimed-but-dead slot (a reconnect): after releasing the lock we force-evict
-        // any stale ENet peer still holding this netId so the respawned headless's same-netId handshake isn't
-        // rejected (IdCollision). Done off the lock — the eviction marshals to the game thread.
-        var evictNetIdAfterSpawn = (ulong?)null;
-        lock (_lock)
-        {
-            if (_disposed || _hostExiting)
-            {
-                if (_hostExiting) CouchCoopLog.Stderr("headless spawn refused: host is exiting");
-                return null;
-            }
-            ReapDeadSlotsLocked();
-
-            // Already assigned to this session (e.g. caller re-entered). A netId-BOUND request short-circuits only
-            // when the session is already on THAT seat — otherwise the viewer picked a different seat on the same
-            // connection and must actually be re-bound, not silently handed their previous instance.
-            if (_sessionToSlot.TryGetValue(sessionId, out slot)
-                && (targetNetId is null || SlotToNetId(slot) == targetNetId.Value))
-            {
-                CancelBrowserReconnectGraceLocked(slot);
-                _detachedSlots.Remove(slot);
-                return new(SlotToPort(slot), NewProcess: false);
-            }
-
-            // Drop dead PROCESS handles for orphaned/crashed headless (Release never ran). KEEPS each slot's
-            // name claim so a same-name reconnect re-spawns on the same slot/netId (see ReapDeadSlotsLocked).
-            ReapDeadSlotsLocked();
-
-            // A netId-BOUND request names its slot outright; a plain request resolves one from the display name.
-            int? boundSlot = null;
-            if (targetNetId is ulong wantedNetId)
-            {
-                if (!TryNetIdToSlot(wantedNetId, maxSlot, out var seatSlot))
-                {
-                    // The caller handed us a netId that is not one of our seats (the host itself, a genuine remote
-                    // player, a garbled id). Refusing here — rather than clamping into range — keeps us from ever
-                    // spawning an instance that impersonates somebody else's peer.
-                    CouchCoopLog.Stderr($"headless netId-bound join rejected: netId={wantedNetId} is not a couch-coop seat");
-                    return null;
-                }
-
-                boundSlot = seatSlot;
-            }
-
-            // Same display name → reuse that player's claimed slot (→ same netId). Take over this session.
-            var reusingClaim = false;
-            if (boundSlot is int seatBoundSlot)
-            {
-                // ---- netId-BOUND path ------------------------------------------------------------------------
-                // The seat, not the name, decides the slot. Everything below mirrors the name-reuse branch (session
-                // takeover, detach clear, live-instance sharing, respawn + stale-peer eviction) — only the SELECTION
-                // differs. The name claim is then (re)pointed at this slot so a later plain same-name return lands
-                // back on the same seat.
-                slot = seatBoundSlot;
-                foreach (var sk in _sessionToSlot.Where(p => p.Value == slot && p.Key != sessionId).Select(p => p.Key).ToList())
-                    _sessionToSlot.Remove(sk);
-                _sessionToSlot[sessionId] = slot;
-                CancelBrowserReconnectGraceLocked(slot);
-                _detachedSlots.Remove(slot);
-
-                // Whether this counts as consuming a NEW slot: an already-claimed seat is a reconnect (always
-                // allowed, exactly as the name-reuse branch is), an unclaimed one is a fresh instance and obeys
-                // allowNewSlot. The caller widens that window for a seat that already exists in the live run or the
-                // loaded save (CouchCoopLobbyParticipation.DescribeMirrorJoinContext) — that is a RESPAWN of an
-                // existing peer, which the game accepts, not a new peer joining mid-run.
-                var seatAlreadyClaimed = _nameToSlot.ContainsValue(slot);
-                if (!seatAlreadyClaimed && !allowNewSlot)
-                {
-                    _sessionToSlot.Remove(sessionId);
-                    return null;
-                }
-
-                reusingClaim = seatAlreadyClaimed;
-                if (name is not null)
-                {
-                    // Re-point the claim: drop any OTHER slot this name held, and any OTHER name holding this slot,
-                    // so the name↔slot map stays a bijection (RemoveNameForSlotLocked / the dictionary do one each).
-                    _nameToSlot.Remove(name);
-                    RemoveNameForSlotLocked(slot);
-                    _nameToSlot[name] = slot;
-                }
-
-                if (_processBySlot.ContainsKey(slot))
-                {
-                    CouchCoopLog.Stderr($"headless reuse (netId-bound) slot={slot} pid={SlotPidLocked(slot)} netId={SlotToNetId(slot)} name={name} newSession={sessionId:N}");
-                    ReportSlotBound(onSlotBound, slot, name);
-                    return new(SlotToPort(slot), NewProcess: false);
-                }
-
-                evictNetIdAfterSpawn = SlotToNetId(slot);
-                CouchCoopLog.Stderr($"headless netId-bound spawn slot={slot} netId={SlotToNetId(slot)} name={name} session={sessionId:N}");
-            }
-            else if (name is not null && _nameToSlot.TryGetValue(name, out var claimedSlot))
-            {
-                slot = claimedSlot;
-                // Detach any OTHER session bound to this slot so its WS-close doesn't kill our (re)used process.
-                foreach (var sk in _sessionToSlot.Where(p => p.Value == slot && p.Key != sessionId).Select(p => p.Key).ToList())
-                    _sessionToSlot.Remove(sk);
-                _sessionToSlot[sessionId] = slot;
-                CancelBrowserReconnectGraceLocked(slot);
-                // The browser is back: this slot is no longer "browser-gone, kept alive mid-run".
-                _detachedSlots.Remove(slot);
-
-                if (_processBySlot.ContainsKey(slot))
-                {
-                    // Headless still live → share it (e.g. a second browser tab with the same name).
-                    CouchCoopLog.Stderr($"headless reuse slot={slot} pid={SlotPidLocked(slot)} name={name} newSession={sessionId:N}");
-                    // Still a BINDING (this session now owns the slot), so report it: the live instance's netId
-                    // may have lost its name override in the meantime (e.g. a lobby disconnect cleared it), and
-                    // re-asserting costs one idempotent action.
-                    ReportSlotBound(onSlotBound, slot, name);
-                    return new(SlotToPort(slot), NewProcess: false);
-                }
-
-                // Claimed but the headless died → re-spawn on the SAME slot (same netId) below, so that BETWEEN
-                // RUNS the returning player presents the identity the lobby (or the loaded save) knows them by.
-                //
-                // THIS IS NOT A MID-RUN REJOIN, and it used to claim it was. The comment here read "so the host's
-                // run-in-progress rejoin accepts this returning player"; the host does no such thing. Observed on
-                // a live host after a seat's process died mid-run and the browser auto-reconnected by name — the
-                // replacement instance was spawned on the same slot, carried the same netId 1002, and the host
-                // refused it on arrival anyway:
-                //
-                //   [StartRunLobby (…)] Client 1002 connected but we are already beginning the run!
-                //   [ENetHost] Disconnecting client 1002, reason: RunInProgress
-                //
-                // 1002 WAS a player in that run. Being the run's own netId is not enough: the host admits peers
-                // while the lobby is up and stops when the run begins, so a process that is not already connected
-                // has no way back in until the host reloads the save. The `runInProgress` gate below is what stops
-                // us from spending ~30s of the player's time launching a seat to be refused.
-                //
-                // Evict any stale peer on this netId after the lock (see evictNetIdAfterSpawn) in case the dead
-                // headless's Release never ran (ungraceful drop / no clean WS close).
-                reusingClaim = true;
-                evictNetIdAfterSpawn = SlotToNetId(slot);
-                CouchCoopLog.Stderr($"headless reconnect slot={slot} netId={SlotToNetId(slot)} name={name} session={sessionId:N}");
-            }
-            else
-            {
-                // No existing claim for this name → serving it would LAUNCH a new headless. Forbidden mid-run
-                // (allowNewSlot:false): the host's run no longer accepts a newly joining peer. The reuse branch
-                // above (an existing claim) is unaffected, so a mid-run RECONNECT still works.
-                if (!allowNewSlot) return null;
-                // New (or anonymous) player → a fully-free slot, else reclaim a claimed-but-dead one. A brand-new
-                // player has no netId to keep, so a slot whose port is already owned by something else is simply
-                // skipped: they join on the next one instead of failing at all.
-                slot = AllocateSlotForNewNameLocked(maxSlot, occupiedSeatPorts);
-                if (slot == 0)
-                {
-                    var pendingSeat = _pendingPeerCleanup
-                        .Where(entry => entry.Key >= MinSlot && entry.Key <= maxSlot
-                            && !_processBySlot.ContainsKey(entry.Key))
-                        .Select(entry => entry.Value)
-                        .FirstOrDefault();
-                    if (pendingSeat is not null)
-                    {
-                        ConnectionRegistry.Shared.Fail(sessionId, "seat-cleanup-pending",
-                            "A previous client still owns a network seat.",
-                            "Retry after the host removes that peer, or restart the host.",
-                            pendingSeat.Reason);
-                    }
-                    // Every slot has a LIVE process. The one refusal a host can actually do something
-                    // about: close a window, or raise the lobby cap.
-                    return null;
-                }
-                _sessionToSlot[sessionId] = slot;
-                if (name is not null) _nameToSlot[name] = slot;
-            }
-
-            // THE MID-RUN LAUNCH GATE. Every branch above that could hand back a LIVE process has already
-            // returned, so reaching this line means we are about to start a new game process and walk it up to
-            // the host's ENet listener. The host will refuse it: once the run begins it disconnects any client
-            // that is not already connected, its own seats included (see the log quoted in the reconnect branch
-            // above). Refusing here instead costs the player a second and an accurate sentence, where letting it
-            // through costs ~30s of "Joining…" and then the generic "check that game and mod versions match".
-            //
-            // Scoped as tightly as the defect: this refuses a LAUNCH, never a REUSE — the mid-run browser
-            // reconnect to a seat whose process is still playing is the load-bearing path here and returns above,
-            // untouched. And RunInProgress reads FALSE on the multiplayer load-saved-run lobby, which is the one
-            // screen a departed seat genuinely can come back through, so that flow stays open too.
-            if (runInProgress)
-            {
-                CouchCoopLog.Stderr(
-                    $"headless spawn refused slot={slot} netId={SlotToNetId(slot)} name={name}: a run is in progress");
-                ConnectionRegistry.Shared.Fail(
-                    sessionId,
-                    HeadlessDisconnectReason.RunInProgressCode,
-                    "The run is already in progress, so this player's game cannot be started for it.",
-                    "The host has to reload the saved run to let this player back in.",
-                    $"No game process is running for netId {SlotToNetId(slot)} and the host refuses any client that "
-                    + "is not already connected once a run has begun, so no new one was launched.");
-                // Unwind exactly as the port-owner refusal below does: drop this session, and keep a claim we did
-                // not create — the player's seat stays theirs for the rejoin once the host reloads the save.
-                _sessionToSlot.Remove(sessionId);
-                if (!reusingClaim) RemoveNameForSlotLocked(slot);
-                return null;
-            }
-
-            // The slot is settled and we are about to SPAWN on it (every reuse branch above has already returned).
-            // If its browser port has a foreign owner, this join cannot work: the host hands the browser
-            // SlotToPort(slot) and probes that same port, and the seat is no longer allowed to walk away from it.
-            // Failing here costs about a second; the alternative is the 75-second deadline and a message that
-            // blames the seat's listener. The brand-new-name branch above has already preferred a free port, so
-            // reaching this line means the slot could not move — a netId-bound rejoin, a returning name whose
-            // claim IS its identity in the host's run, or a lobby in which every seat port is taken.
-            if (occupiedSeatPorts.TryGetValue(slot, out var portOwner))
-            {
-                var verdict = SeatReadinessVerdict.Describe(new SeatReadinessFacts(
-                    ExpectedPort: SlotToPort(slot),
-                    ReportedPort: 0,
-                    PortOwner: portOwner,
-                    HostMember: false,
-                    NativePhase: null,
-                    HeartbeatFresh: false,
-                    ListenerResponding: null,
-                    ProbeFailure: null,
-                    TcpReachability: SeatPortReachability.NotProbed,
-                    ConnectedBrowserCount: 0,
-                    // No seat was spawned on this slot, so nothing has reported arrivals — "has not said",
-                    // which is not the same as "nothing ever reached it" and must not read as one.
-                    SeatViewerArrivals: null,
-                    ElapsedMs: 0,
-                    DeadlineMs: (long)SeatReadyTimeout.TotalMilliseconds));
-                var issue = verdict.Issue;
-                CouchCoopLog.Stderr(
-                    $"headless spawn refused slot={slot} port={SlotToPort(slot)}: {portOwner}");
-                ConnectionRegistry.Shared.Fail(sessionId, issue.Code, issue.Summary, issue.Action, issue.Detail);
-                // Unwind exactly as the launch-refused path does: drop this session, and only forget the claim if
-                // WE just created it — a reconnect's pre-existing claim stays so the player can retry on the same
-                // netId once the port is freed.
-                _sessionToSlot.Remove(sessionId);
-                if (!reusingClaim) RemoveNameForSlotLocked(slot);
-                return null;
-            }
-
-            if (_pendingPeerCleanup.TryGetValue(slot, out var pendingCleanup))
-            {
-                ConnectionRegistry.Shared.Fail(sessionId, "seat-cleanup-pending",
-                    "A previous client still owns this network seat.",
-                    "Retry after the host removes that peer, or restart the host.", pendingCleanup.Reason);
-                _sessionToSlot.Remove(sessionId);
-                if (!reusingClaim) RemoveNameForSlotLocked(slot);
-                return null;
-            }
-
-            // The slot (→ netId) is now bound to this player, on BOTH paths above (a reconnect respawn on an
-            // existing claim, and a brand-new claim). Report it BEFORE the spawn below so the caller's display-name
-            // override is in place while the headless is still loading — the host only builds that player's
-            // NRemoteLobbyPlayer nameplate when the instance completes its ENet handshake, ~10-15s from here.
-            ReportSlotBound(onSlotBound, slot, name);
-
-            // Publish the active roster (this joiner, every other named slot, and the host's published view of
-            // everyone else — see PublishRosterNames) so the headless we're about to launch resolves real display
-            // names instead of raw netIds. Written before the process starts so its NullPlatformUtilStrategy reads
-            // the fresh file at construction.
-            WriteMultiplayerNamesFileLocked(slot, name);
-
-            // The launch is wrapped HERE rather than inside LaunchReal, deliberately: LaunchReal is only
-            // reachable with a real game executable, so failure handling written inside it would be
-            // unreachable from the unit suite. Wrapping `_launcher(slot)` means the FakeProcess harness
-            // exercises both failure shapes — a null return and a throw — which is where the interesting
-            // behaviour is.
-            IHeadlessProcess? proc;
-            try
-            {
-                // A binding callback can initiate teardown reentrantly while this lock is held.
-                if (_disposed || _hostExiting) return null;
-                PrepareConnectionLocked(slot, sessionId, routeMode);
-                proc = _launcher(slot);
-            }
-            catch (Exception launchError)
-            {
-                CouchCoop.Mod.Connections.ConnectionRegistry.Shared.Fail(sessionId, "launch-exception",
-                    "The game process could not be launched.", "Check the game installation and retry. Copy this report if it fails again.", launchError.ToString());
-                ForgetConnectionLocked(slot);
-                // A launcher that THROWS must unwind exactly like one that returns null. Without this the binding
-                // made above survives the failure, and the viewer's very next attempt short-circuits at the top of
-                // this method to `return SlotToPort(slot)` — handing the browser a port that nothing is listening
-                // on, which is a WORSE outcome than the failure it is retrying. Found by the retry leg of
-                // BrowserServerRouteTests.AssertJoinFaultReachesTheViewerAsync; the shipped
-                // KeyNotFoundException (see ApplyMemoryTuning) was exactly such a throw.
-                _sessionToSlot.Remove(sessionId);
-                if (!reusingClaim) RemoveNameForSlotLocked(slot);
-                throw; // the join handler converts this into a visible `joinRejection: "join-failed"`
-            }
-
-            if (proc is null)
-            {
-                // A null launcher result is not always a mystery. When LaunchReal refused for a missing
-                // listener, CouchSeatAvailability names either the known bind failure or a host start that
-                // CouchCoop never observed. A genuine Process.Start null keeps the generic sentence.
-                var (code, summary, action, detail) = CouchSeatAvailability.UnavailableDetail is { } couchSeatRefusal
-                    ? (CouchSeatAvailability.UnavailableCode!,
-                        CouchSeatAvailability.UnavailableCode == CouchSeatAvailability.HostTransportNotStartedCode
-                            ? CouchSeatAvailability.HostTransportNotStartedSummary : CouchSeatAvailability.IssueSummary,
-                        CouchSeatAvailability.UnavailableCode == CouchSeatAvailability.HostTransportNotStartedCode
-                            ? CouchSeatAvailability.HostTransportNotStartedAction : CouchSeatAvailability.IssueAction,
-                        couchSeatRefusal)
-                    : ("launch-refused",
-                        "The game process did not start.",
-                        "Make sure the host lobby is accepting couch players, then retry.",
-                        "The process launcher returned no process handle. No further cause is available.");
-                CouchCoop.Mod.Connections.ConnectionRegistry.Shared.Fail(sessionId, code, summary, action, detail);
-                ForgetConnectionLocked(slot);
-                // Spawn failed: drop this session. Only forget the claim if WE just created it (a new name) —
-                // a reconnect's pre-existing claim is left intact so the player can retry on the same netId.
-                _sessionToSlot.Remove(sessionId);
-                if (!reusingClaim) RemoveNameForSlotLocked(slot);
-                return null;
-            }
-            _processBySlot[slot] = proc;
-            QueueOwnedSeatCountChangedLocked();
-            if (_ownedConnections.TryGetValue(slot, out var owned))
-            {
-                owned.Process = proc;
-                CouchCoop.Mod.Connections.ConnectionRegistry.Shared.BindProcess(sessionId, proc.Id, owned.Generation);
-            }
-        }
-
-        // Reconnect respawn: clear any stale ENet peer on this netId now (off the lock), well before the freshly
-        // spawned headless finishes loading assets and attempts its handshake (~10-15s) — so the host accepts the
-        // same-netId rejoin instead of rejecting it as an IdCollision. No-op if the peer was already evicted.
-        if (evictNetIdAfterSpawn is ulong staleNetId)
-        {
-            try { _evictStalePeer?.Invoke(staleNetId); }
-            catch (Exception ex) { CouchCoopLog.Stderr($"evict stale peer netId={staleNetId} failed: {ex.GetType().Name}: {ex.Message}"); }
-        }
-
-        return new(SlotToPort(slot), NewProcess: true);
-    }
-
-    /// <summary>
-    /// Hand the caller the netId this player just bound, plus the name they bound it with, so a display-name
-    /// override can be registered before the headless exists (see <see cref="EnsureHeadlessAsync"/>).
-    /// <para>
-    /// RE-ENTRANCY CONTRACT — read before wiring a callback: this runs INSIDE <c>_lock</c>, deliberately, because
-    /// the whole point is to fire before <c>_launcher(slot)</c>. A callback therefore MUST NOT (a) re-enter this
-    /// manager (self-deadlock) or (b) block waiting on another thread that can take <c>_lock</c> — notably the
-    /// Godot main thread, which enters <see cref="Dispose"/> at game shutdown. The in-repo caller
-    /// (CouchCoopWebSocketConnection) satisfies (b) by handing its <c>SetClientName</c> action to the thread pool
-    /// instead of blocking on the main-thread marshal. Exceptions are swallowed: a naming callback must never
-    /// abort a join.
-    /// </para>
-    /// </summary>
-    private static void ReportSlotBound(Action<ulong, string?>? onSlotBound, int slot, string? name)
-    {
-        if (onSlotBound is null) return;
-        try
-        {
-            onSlotBound(SlotToNetId(slot), name);
-        }
-        catch (Exception ex)
-        {
-            CouchCoopLog.Stderr($"slot-bound callback netId={SlotToNetId(slot)} failed: {ex.GetType().Name}: {ex.Message}");
-        }
-    }
-
     /// <summary>
     /// True when some display name still CLAIMS the slot that owns <paramref name="netId"/> — i.e. that seat is
     /// reserved for a returning player rather than genuinely gone. <see cref="Release"/> intentionally keeps the
@@ -1137,50 +627,6 @@ public sealed partial class HeadlessClientManager : IDisposable
     }
 
     /// <summary>
-    /// Kill the headless instance owning <paramref name="netId"/> and drop that slot's name claim, returning true
-    /// when a live process was actually killed. This is the ZOMBIE REAP: an instance that is up but has no live ENet
-    /// connection to the host's game can neither play nor be rejoined, and it squats on the slot so that even a
-    /// correctly netId-bound respawn would be short-circuited into sharing the zombie (see the reuse branch of
-    /// <see cref="EnsureHeadlessAsync"/>). Clearing it is what makes the next spawn on this seat clean.
-    /// <para>
-    /// Unlike <see cref="Release"/> — which deliberately KEEPS the name claim so a departing player's netId stays
-    /// reserved for their reconnect — this drops the claim, because the point is to leave nothing of the broken
-    /// instance behind. Sessions still pointing at the slot are dropped so their later <see cref="Release"/> is a
-    /// no-op. No-op (false) for a netId outside the seat guard band or a slot with no process.
-    /// </para>
-    /// <para>
-    /// The range check is the guard band (<see cref="SlotCeiling"/>), NOT the live lobby's current cap: a slot that holds
-    /// a process is what makes a reap meaningful, and asking the cap would cost a hop to the game's main thread for a
-    /// fact this method does not need. (A cap that has shrunk since the seat was spawned no longer hides a zombie there.)
-    /// </para>
-    /// </summary>
-    public bool ReapSeat(ulong netId)
-    {
-        if (!TryNetIdToSlot(netId, SlotCeiling, out var slot))
-        {
-            return false;
-        }
-
-        lock (_lock)
-        {
-            if (_disposed || !_processBySlot.ContainsKey(slot))
-            {
-                return false;
-            }
-
-            CouchCoopLog.Stderr($"reaping stuck headless (up but not connected) slot={slot} netId={netId}");
-            // A reap DROPS the claim, unlike Release.
-            foreach (var sk in _sessionToSlot.Where(p => p.Value == slot).Select(p => p.Key).ToList())
-                _sessionToSlot.Remove(sk);
-            _detachedSlots.Remove(slot);
-            RemoveNameForSlotLocked(slot);
-            // Slot reuse needs immediate termination; a graceful stop would delay it while holding _lock.
-            // A zombie has no ENet leave to flush anyway.
-            return ShutdownSlotLocked(slot, graceful: false);
-        }
-    }
-
-    /// <summary>
     /// Pick a slot for a brand-new (or anonymous) player. Prefers a slot with no live process AND no name claim;
     /// failing that, reclaims a claimed-but-dead slot (evicting that stale claim — the evicted name loses its
     /// reconnect identity). Returns 0 when every slot has a LIVE process. Caller holds <c>_lock</c>.
@@ -1221,717 +667,5 @@ public sealed partial class HeadlessClientManager : IDisposable
         {
             return _nameToSlot.TryGetValue(name, out var slot) ? SlotToNetId(slot) : null;
         }
-    }
-
-    /// <param name="occupiedPortSlots">
-    /// Slots whose browser port already has a foreign owner. Preferred AGAINST, not forbidden: a new player who
-    /// can take another seat should just take it, but when every candidate's port is occupied the honest outcome
-    /// is the named <see cref="SeatReadinessVerdict.PortTakenCode"/> failure the caller raises — not "no seat
-    /// available", which would send the host looking for a window to close.
-    /// </param>
-    private int AllocateSlotForNewNameLocked(int maxSlot, IReadOnlyDictionary<int, string>? occupiedPortSlots = null)
-    {
-        if (occupiedPortSlots is { Count: > 0 })
-        {
-            var free = PickSlotForNewNameLocked(maxSlot, slot => !_pendingPeerCleanup.ContainsKey(slot) && !occupiedPortSlots.ContainsKey(slot));
-            if (free != 0) return free;
-        }
-
-        return PickSlotForNewNameLocked(maxSlot, slot => !_pendingPeerCleanup.ContainsKey(slot));
-    }
-
-    private int PickSlotForNewNameLocked(int maxSlot, Func<int, bool> acceptable)
-    {
-        var claimed = _nameToSlot.Values.ToHashSet();
-        for (var s = MinSlot; s <= maxSlot; s++)
-            if (!_processBySlot.ContainsKey(s) && !claimed.Contains(s) && acceptable(s)) return s;
-        for (var s = MinSlot; s <= maxSlot; s++)
-            if (!_processBySlot.ContainsKey(s) && acceptable(s)) { RemoveNameForSlotLocked(s); return s; }
-        return 0;
-    }
-
-    /// <summary>
-    /// Kills the headless process for <paramref name="sessionId"/> and frees its slot. Returns the freed
-    /// netId (<see cref="SlotToNetId"/>) when it actually kills/frees the slot's process, so the caller can
-    /// evict that now-dead peer from the host's ENet server (the host keeps the peer registered after a
-    /// SIGKILL, so the next headless reusing the netId would fail its ENet join). Returns null when this is
-    /// a no-op: the session has no headless instance, or another session has since taken over the slot
-    /// (same-name reconnect / reuse-transfer — that live instance must NOT be evicted).
-    /// </summary>
-    public ulong? Release(Guid sessionId) => ReleaseForBrowser(sessionId)?.NetId;
-
-    internal PeerCleanupTicket? ReleaseForBrowser(Guid sessionId, long? reconnectTicket = null)
-    {
-        lock (_lock)
-        {
-            if (reconnectTicket is { } ticket && !IsBrowserReconnectCurrentLocked(sessionId, ticket)) return null;
-            _browserAttempts.Remove(sessionId);
-            if (!_sessionToSlot.TryGetValue(sessionId, out var slot)) return null;
-            CancelBrowserReconnectGraceLocked(slot);
-            _sessionToSlot.Remove(sessionId);
-            // Only kill the process if no other session has taken over this slot.
-            if (_sessionToSlot.ContainsValue(slot))
-            {
-                ConnectionRegistry.Shared.RecordDiagnostic(sessionId, "cleanup", "Healthy game retained for another browser using the same seat.");
-                return null;
-            }
-            // KEEP the name→slot claim so the player can reconnect to the SAME netId and land the game's native
-            // mid-run rejoin (the host holds their RunState seat keyed by that netId). The claim is reclaimed for
-            // a different player only if every slot fills up. We still SIGKILL for immediate slot reuse
-            // and return the netId so the caller evicts the now-dead ENet peer, freeing the netId for
-            // the reconnecting headless to reuse.
-            var stopped = ShutdownSlotLocked(slot, graceful: false);
-            ConnectionRegistry.Shared.RecordDiagnostic(sessionId, "cleanup", stopped
-                ? "Owned game terminated after its last lobby browser disconnected."
-                : "Owned game could not be terminated; its seat remains reserved.");
-            if (!stopped) return null;
-            // A retry may arrive before the host-side peer eviction finishes. Reserve this netId until
-            // eviction is confirmed; the callback itself must run outside _lock.
-            if (_evictStalePeer is null) return new PeerCleanupTicket(SlotToNetId(slot), 0);
-            var cleanupTicket = new PeerCleanupTicket(SlotToNetId(slot), ++_nextPeerCleanupTicket);
-            _pendingPeerCleanup[slot] = new(cleanupTicket.Id, "The previous peer has not yet been removed.");
-            return cleanupTicket;
-        }
-    }
-
-    internal void ConfirmPeerCleanup(PeerCleanupTicket ticket)
-    {
-        if (ticket.Id == 0 || !TryNetIdToSlot(ticket.NetId, SlotCeiling, out var slot)) return;
-        lock (_lock)
-            if (_pendingPeerCleanup.TryGetValue(slot, out var pending) && pending.Id == ticket.Id)
-                _pendingPeerCleanup.Remove(slot);
-    }
-
-    internal bool TryBeginPeerCleanup(PeerCleanupTicket ticket)
-    {
-        if (ticket.Id == 0) return true;
-        if (!TryNetIdToSlot(ticket.NetId, SlotCeiling, out var slot)) return false;
-        lock (_lock)
-        {
-            if (!_pendingPeerCleanup.TryGetValue(slot, out var pending)
-                || pending.Id != ticket.Id || pending.InFlight) return false;
-            _pendingPeerCleanup[slot] = pending with { InFlight = true };
-            return true;
-        }
-    }
-
-    internal void PeerCleanupFailed(PeerCleanupTicket ticket, Exception exception)
-    {
-        if (ticket.Id == 0 || !TryNetIdToSlot(ticket.NetId, SlotCeiling, out var slot)) return;
-        lock (_lock)
-            if (_pendingPeerCleanup.TryGetValue(slot, out var pending) && pending.Id == ticket.Id)
-                _pendingPeerCleanup[slot] = pending with { Reason = exception.Message, InFlight = false };
-    }
-
-    // A new join is the only retry trigger. This does not add a timer or a game-state poll.
-    private void RetryPendingPeerCleanup()
-    {
-        if (_evictStalePeer is null) return;
-        KeyValuePair<int, PeerCleanupPending>[] pending;
-        lock (_lock) pending = _pendingPeerCleanup.ToArray();
-        foreach (var (slot, state) in pending)
-        {
-            var ticket = new PeerCleanupTicket(SlotToNetId(slot), state.Id);
-            if (!TryBeginPeerCleanup(ticket)) continue;
-            try
-            {
-                _evictStalePeer(ticket.NetId);
-                ConfirmPeerCleanup(ticket);
-            }
-            catch (Exception exception)
-            {
-                PeerCleanupFailed(ticket, exception);
-                CouchCoopLog.Stderr($"peer cleanup still pending netId={ticket.NetId}: {exception.Message}");
-            }
-        }
-    }
-
-    /// <summary>
-    /// Mark the slot owning <paramref name="sessionId"/> as DETACHED — its browser disconnected DURING A RUN, but
-    /// the headless is intentionally KEPT ALIVE (still ENet-joined to the host's run as its netId) so the browser
-    /// reconnects instantly to the live run. The session is dropped (so a later Release for it is a no-op) but the
-    /// process and name→slot claim are preserved. No-op if another session still owns the slot (e.g. a second tab)
-    /// or the slot has no live process. Called instead of <see cref="Release"/> on a mid-run disconnect.
-    /// </summary>
-    public void MarkDetached(Guid sessionId) => MarkDetached(sessionId, reconnectTicket: null);
-
-    internal void MarkDetached(Guid sessionId, long? reconnectTicket)
-    {
-        lock (_lock)
-        {
-            if (reconnectTicket is { } ticket && !IsBrowserReconnectCurrentLocked(sessionId, ticket)) return;
-            _browserAttempts.Remove(sessionId);
-            if (!_sessionToSlot.TryGetValue(sessionId, out var slot)) return;
-            CancelBrowserReconnectGraceLocked(slot);
-            _sessionToSlot.Remove(sessionId);
-            ConnectionRegistry.Shared.RecordDiagnostic(sessionId, "cleanup", "Healthy game retained during the run so this browser can reconnect.");
-            // Another live session still owns this slot → it's not detached; leave it owned.
-            if (_sessionToSlot.ContainsValue(slot)) return;
-            // Keep the process + name claim alive; remember to reap it when the run ends.
-            if (_processBySlot.ContainsKey(slot))
-            {
-                _detachedSlots.Add(slot);
-                CouchCoopLog.Stderr($"headless detached (kept alive mid-run) slot={slot} pid={SlotPidLocked(slot)} netId={SlotToNetId(slot)}");
-            }
-        }
-    }
-
-    /// <summary>
-    /// Reap every DETACHED slot — kill its kept-alive headless and drop its name claim — and return the freed
-    /// netIds so the caller can evict the (already game-disconnected) ENet peers. Called once the host has left both
-    /// the run and any lobby (the roster observer sees the game on the menu), so kept-alive headless from departed
-    /// browsers don't linger as phantom players into the next lobby. Detached slots whose browser already reconnected were removed from
-    /// the set by <see cref="EnsureHeadlessAsync"/>, so they're untouched.
-    /// </summary>
-    public IReadOnlyList<ulong> ReapDetachedSlots()
-    {
-        lock (_lock)
-        {
-            if (_detachedSlots.Count == 0) return [];
-            var freed = new List<ulong>();
-            foreach (var slot in _detachedSlots.ToList())
-            {
-                CouchCoopLog.Stderr($"reaping detached headless on run-end slot={slot} pid={SlotPidLocked(slot)} netId={SlotToNetId(slot)}");
-                RemoveNameForSlotLocked(slot);
-                if (ShutdownSlotLocked(slot, graceful: false))
-                {
-                    foreach (var session in _sessionToSlot.Where(pair => pair.Value == slot).Select(pair => pair.Key).ToList())
-                        _sessionToSlot.Remove(session);
-                    freed.Add(SlotToNetId(slot));
-                }
-            }
-            _detachedSlots.Clear();
-            return freed;
-        }
-    }
-
-    private void RegisterHostExit()
-    {
-        if (CouchCoopMod.IsHeadlessClient) return;
-        _processExitHandler = (_, _) => Dispose();
-        AppDomain.CurrentDomain.ProcessExit += _processExitHandler;
-        var registration = HostTermSignal.Select(false,
-            CouchCoopMod.EngineAvailable && CouchCoopMod.IsHeadlessDisplay(), RuntimeInformation.IsOSPlatform);
-        if (registration == HostTermSignal.Registration.HostCancel)
-        {
-            var sequence = new HostTermExitSequence(
-                stopSeats: StopHostSeatsAsync,
-                disarm: DisarmHostCaptureAsync,
-                captureEnabled: () => RenderStreamSelf.Enabled,
-                seatCount: CountLiveSeatProcesses,
-                leave: reason => HeadlessProcessExit.Leave(reason, CouchCoopLog.Info, CouchCoopLog.Stderr,
-                    HeadlessProcessExit.PlatformExit, static () => Environment.Exit(0),
-                    HeadlessProcessExit.Select(RuntimeInformation.IsOSPlatform)));
-            _termSignal = HostTermSignal.Register(sequence);
-        }
-        else if (registration == HostTermSignal.Registration.HostQuit)
-        {
-            var sequence = new HostTermQuitSequence(
-                post: GameDeferred.PostQuitReplay,
-                beginExit: CouchCoopMod.BeginHostExit,
-                quit: () =>
-                {
-                    var game = MegaCrit.Sts2.Core.Nodes.NGame.Instance;
-                    if (game is null)
-                    {
-                        CouchCoopLog.Info("windowed host SIGTERM: game unavailable — waiting for the force-exit backstop.");
-                        return;
-                    }
-                    game.Quit();
-                });
-            _termSignal = HostTermSignal.Register(sequence);
-        }
-    }
-
-    private Task? _hostCaptureDisarm;
-
-    private Task DisarmHostCaptureAsync()
-    {
-        BeginHostExit();
-        lock (_lock) return _hostCaptureDisarm ?? Task.CompletedTask;
-    }
-
-    /// <summary>Signals every live seat once without waiting, freeing slots or disposing process handles.</summary>
-    internal void BeginHostExit()
-    {
-        var signalled = 0;
-        lock (_lock)
-        {
-            if (_hostExiting) return;
-            if (CouchCoopMod.EngineAvailable)
-            {
-                // Headless TERM exits directly. Admit its disarm before sealing the queue; the windowed
-                // quit prefix instead starts disarm synchronously on the main thread after sealing it.
-                _hostCaptureDisarm = CouchCoopMod.BeginHostExit(
-                    !CouchCoopMod.HostExiting && RenderStreamSelf.Enabled && CouchCoopMod.IsHeadlessDisplay()
-                        ? RenderStreamCaptureQuit.DisarmDeferredAsync : null);
-            }
-            _hostExiting = true;
-            _phoneTexturePrepareStop.Cancel();
-            _hostExitStarted = Stopwatch.GetTimestamp();
-            foreach (var slot in _browserReconnectPending.Keys.ToArray()) CancelBrowserReconnectGraceLocked(slot);
-            foreach (var process in _processBySlot.Values)
-            {
-                try
-                {
-                    if (process.HasExited) continue;
-                    signalled++;
-                    process.RequestGracefulStop();
-                }
-                catch
-                {
-                    // A failed signal cannot prevent the other seats being asked to stop; their watchdogs remain.
-                }
-            }
-        }
-
-        CouchCoopLog.Stderr($"headless host exit: asked {signalled} seat(s) to stop.");
-    }
-
-    // Keep signal registrations alive until direct exit; Dispose also unregisters them.
-    internal Task StopHostSeatsAsync()
-    {
-        BeginHostExit();
-        lock (_lock) return _hostExitTask ??= Task.Run(FinishHostExitAsync);
-    }
-
-    public void Dispose()
-    {
-        var stop = StopHostSeatsAsync();
-        // Never hold _lock while waiting: ProcessExit, browser teardown and seat status callbacks also take it.
-        stop.GetAwaiter().GetResult();
-        _termSignal?.Dispose();
-        if (_processExitHandler is not null) AppDomain.CurrentDomain.ProcessExit -= _processExitHandler;
-        HeadlessConnectionControl.Shared.StatusChanged -= OnChildStatus;
-    }
-
-    private async Task FinishHostExitAsync()
-    {
-        IHeadlessProcess[] seats;
-        lock (_lock) seats = _processBySlot.Values.ToArray();
-        var remaining = GracefulStopTimeout - Stopwatch.GetElapsedTime(_hostExitStarted);
-        if (remaining > TimeSpan.Zero && seats.Length > 0)
-        {
-            using var deadline = new CancellationTokenSource(remaining);
-            try
-            {
-                await Task.WhenAll(seats.Select(process => WaitForHostSeatExitAsync(process, deadline.Token)))
-                    .WaitAsync(deadline.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { }
-        }
-        // All seats were signalled before any kill. Do not spend another per-seat wait confirming a kill here.
-        foreach (var process in seats)
-        {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    if (process is IHeadlessProcessExitSignal signal) signal.KillForHostExit();
-                    else process.Kill();
-                }
-            }
-            catch (Exception exception) { CouchCoopLog.Stderr("headless host exit kill failed: " + exception.Message); }
-            finally { try { process.Dispose(); } catch { } }
-        }
-        _windowsSeatJob.Dispose();
-        lock (_lock)
-        {
-            _disposed = true;
-            _processBySlot.Clear();
-            _nameToSlot.Clear();
-            _sessionToSlot.Clear();
-            _detachedSlots.Clear();
-            _pendingPeerCleanup.Clear();
-            foreach (var slot in _ownedConnections.Keys.ToArray()) ForgetConnectionLocked(slot);
-            QueueOwnedSeatCountChangedLocked();
-        }
-    }
-
-    private static async Task WaitForHostSeatExitAsync(IHeadlessProcess process, CancellationToken token)
-    {
-        try
-        {
-            if (!process.HasExited && process is IHeadlessProcessExitSignal signal)
-                await signal.WaitForExitAsync(token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch { /* An unusable exit notification still reaches the hard-kill fallback. */ }
-    }
-
-    /// <summary>
-    /// Drop the dead PROCESS handle for any slot whose headless has exited (orphaned/crashed, or its WS torn
-    /// down without reaching <see cref="Release"/>). KEEPS the slot's name→slot claim so a same-name reconnect
-    /// re-spawns on the same slot/netId (the reconnect-identity contract). Caller holds _lock.
-    /// </summary>
-    private void ReapDeadSlotsLocked()
-    {
-        List<int>? dead = null;
-        foreach (var kv in _processBySlot)
-        {
-            bool exited;
-            try { exited = kv.Value.HasExited; }
-            catch { exited = true; } // process handle gone → treat as dead
-            if (exited) (dead ??= []).Add(kv.Key);
-        }
-        if (dead is null) return;
-        foreach (var slot in dead)
-        {
-            CouchCoopLog.Stderr($"headless reaping dead slot={slot}");
-            // Drop any sessions still pointing at this dead slot so their later Release is a no-op. The name
-            // claim is intentionally retained so the player keeps the same netId on reconnect.
-            foreach (var sk in _sessionToSlot.Where(p => p.Value == slot).Select(p => p.Key).ToList())
-                _sessionToSlot.Remove(sk);
-            ShutdownSlotLocked(slot, graceful: false); // already exited; just dispose the handle
-        }
-    }
-
-    /// <summary>
-    /// The OS process id of the seat currently on <paramref name="slot"/>, for the lifecycle log lines that have to
-    /// be reconcilable with an OS-level crash report. <c>headless spawned</c> records the pid once at launch, but a
-    /// seat is REUSED across reconnects and torn down later, so across a long session there was no line tying a pid
-    /// back to the slot it belonged to — which is exactly what defeated an external crash report (issue #3).
-    ///
-    /// Never throws: a seat's identity in a log line is not worth failing a join or a teardown over, and
-    /// <see cref="IHeadlessProcess.Id"/> reads through a handle that can go away underneath us — the surrounding
-    /// process inspection guards the same way. Caller holds <c>_lock</c>.
-    /// </summary>
-    private string SlotPidLocked(int slot)
-    {
-        if (!_processBySlot.TryGetValue(slot, out var proc)) return "none";
-        try { return proc.Id.ToString(CultureInfo.InvariantCulture); }
-        catch { return "unknown"; }
-    }
-
-    /// <summary>
-    /// Stop the process for <paramref name="slot"/> and remove its bookkeeping. When
-    /// <paramref name="graceful"/> is set, first asks the process to leave ENet cleanly (SIGTERM) so
-    /// the host drops its peer (no phantom lobby player) and only escalates to SIGKILL if it doesn't
-    /// exit within <see cref="GracefulStopTimeout"/>. Caller holds _lock; the brief blocking wait runs
-    /// under the lock, which is acceptable on the rare teardown path. Returns false if no such slot.
-    /// </summary>
-    private bool ShutdownSlotLocked(int slot, bool graceful)
-    {
-        if (_hostExiting) return false; // Host exit owns the common deadline and process handles now.
-        CancelBrowserReconnectGraceLocked(slot);
-        if (!_processBySlot.TryGetValue(slot, out var proc)) return false;
-        if (_ownedConnections.TryGetValue(slot, out var owned) && owned.Quarantined)
-        {
-            // A failed termination or peer eviction leaves this slot unsafe to reuse. Keep its process handle and
-            // identity until a later cleanup proves both sides have been released.
-            return false;
-        }
-        try
-        {
-            bool alreadyExited;
-            try { alreadyExited = proc.HasExited; }
-            catch
-            {
-                if (owned is not null) QuarantineLocked(owned, "The client process could not be inspected during shutdown.");
-                return false;
-            }
-
-            if (!alreadyExited && graceful && proc.RequestGracefulStop())
-            {
-                // Poll for a clean exit (the headless flushing its ENet leave to the host). If it
-                // doesn't exit in time, fall through to a hard kill below.
-                var deadline = DateTime.UtcNow + GracefulStopTimeout;
-                while (DateTime.UtcNow < deadline)
-                {
-                    try { if (proc.HasExited) { alreadyExited = true; break; } }
-                    catch { alreadyExited = true; break; }
-                    Thread.Sleep(50);
-                }
-            }
-
-            if (!alreadyExited)
-            {
-                try
-                {
-                    if (!proc.HasExited) proc.Kill();
-                    if (!proc.HasExited)
-                    {
-                        if (owned is not null) QuarantineLocked(owned, "The forced shutdown request did not terminate the client process.");
-                        return false;
-                    }
-                }
-                catch (Exception exception)
-                {
-                    if (owned is not null) QuarantineLocked(owned, $"The forced shutdown request failed: {exception.Message}");
-                    return false;
-                }
-            }
-        }
-        catch
-        {
-            if (owned is not null) QuarantineLocked(owned, "The client shutdown did not complete.");
-            return false;
-        }
-        _processBySlot.Remove(slot);
-        _detachedSlots.Remove(slot);
-        QueueOwnedSeatCountChangedLocked();
-        ForgetConnectionLocked(slot);
-        proc.Dispose();
-        return true;
-    }
-
-    /// <summary>
-    /// Publish process ownership changes without invoking foreign code under <see cref="_lock"/>. A generation
-    /// accompanies the count because an old queued zero may run after a replacement seat has already been added;
-    /// consumers ignore such stale notifications. Detached seats remain in <see cref="_processBySlot"/> and
-    /// therefore continue to demand hosting supervision until they are actually reaped.
-    /// </summary>
-    private void QueueOwnedSeatCountChangedLocked()
-    {
-        var count = _processBySlot.Count;
-        if (count == _publishedOwnedSeatCount)
-        {
-            return;
-        }
-
-        _publishedOwnedSeatCount = count;
-        var generation = ++_ownedSeatDemandGeneration;
-        var callback = _ownedSeatCountChanged;
-        if (callback is null)
-        {
-            return;
-        }
-
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                callback(count, generation);
-            }
-            catch (Exception exception)
-            {
-                CouchCoopLog.Stderr(
-                    $"owned-seat demand callback failed: {exception.GetType().Name}: {exception.Message}");
-            }
-        });
-    }
-
-    /// <summary>
-    /// <see cref="SeatReadyTimeoutEnvironmentVariable"/> resolved to a timeout: unset / blank / unparseable ⇒
-    /// <see cref="DefaultSeatReadyTimeoutSeconds"/>; anything else ⇒ that many seconds, clamped into
-    /// <see cref="MinSeatReadyTimeoutSeconds"/>..<see cref="MaxSeatReadyTimeoutSeconds"/>. Anything that does not
-    /// parse as a plain number of seconds — <c>"sixty"</c>, but also <c>"60s"</c> — falls back to the default
-    /// rather than being guessed at: honouring half of a malformed value would silently give the operator a
-    /// deadline they did not ask for. Pure, so the band is testable without a game install.
-    /// </summary>
-    internal static TimeSpan ParseSeatReadyTimeout(string? raw)
-        => ParseSeatTimeout(raw, DefaultSeatReadyTimeoutSeconds);
-
-    /// <summary>
-    /// <see cref="SeatContactTimeoutEnvironmentVariable"/> resolved to a timeout, on exactly the terms above:
-    /// unset / blank / unparseable ⇒ <see cref="DefaultSeatContactTimeoutSeconds"/>, anything else clamped into
-    /// the same band. One rule for both deadlines, so an operator who has learned one has learned the other.
-    /// </summary>
-    internal static TimeSpan ParseSeatContactTimeout(string? raw)
-        => ParseSeatTimeout(raw, DefaultSeatContactTimeoutSeconds);
-
-    private static TimeSpan ParseSeatTimeout(string? raw, double fallbackSeconds)
-    {
-        if (string.IsNullOrWhiteSpace(raw)
-            || !double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
-            || !double.IsFinite(seconds))
-        {
-            return TimeSpan.FromSeconds(fallbackSeconds);
-        }
-
-        return TimeSpan.FromSeconds(
-            Math.Clamp(seconds, MinSeatReadyTimeoutSeconds, MaxSeatReadyTimeoutSeconds));
-    }
-
-
-    // Read per wait rather than cached: it costs one environment lookup per join, and a cached copy would be one
-    // more thing to reason about on the hot-reload path for no gain.
-    private static TimeSpan SeatReadyTimeout
-        => ParseSeatReadyTimeout(Environment.GetEnvironmentVariable(SeatReadyTimeoutEnvironmentVariable));
-
-    /// <inheritdoc cref="DefaultSeatContactTimeoutSeconds"/>
-    private static TimeSpan SeatContactTimeout
-        => ParseSeatContactTimeout(Environment.GetEnvironmentVariable(SeatContactTimeoutEnvironmentVariable));
-
-    private async Task<int?> WaitForReadyAsync(int slot, Guid sessionId, CancellationToken ct)
-    {
-        var port = SlotToPort(slot);
-        // The headless ENet-joins, preloads ~770 'Common' assets, builds the lobby scene, and only THEN starts its
-        // browser HTTP server. Cold starts (first launch into a freshly isolated user dir, dummy-renderer texture
-        // churn) routinely take 20-30s, and a low-power host (a Steam Deck's 15W, shared with the GPU, while it is
-        // also running the host game) can run well past that while starting perfectly normally — so the deadline is
-        // set against what the phone will wait for, not against a desktop stopwatch. See
-        // DefaultSeatReadyTimeoutSeconds for the number, and SeatReadyTimeoutEnvironmentVariable to override it.
-        var started = DateTimeOffset.UtcNow;
-        var deadline = started + SeatReadyTimeout;
-        while (DateTimeOffset.UtcNow < deadline)
-        {
-            ct.ThrowIfCancellationRequested();
-            lock (_lock)
-            {
-                // Process died or was released while we were waiting. NOTE: a same-name reconnect may
-                // have transferred this slot to another session; only treat it as gone if the SLOT has
-                // no live process — not if this specific session lost ownership (still a valid port).
-                if (_disposed || !_processBySlot.TryGetValue(slot, out var proc)) return null;
-                bool exited;
-                int exitCode = 0;
-                try { exited = proc.HasExited; if (exited) exitCode = proc.ExitCode; }
-                catch { exited = true; }
-                if (exited)
-                {
-                    CouchCoopLog.Stderr($"headless exited early slot={slot} exitCode={exitCode}");
-                    RemoveNameForSlotLocked(slot);
-                    ShutdownSlotLocked(slot, graceful: false);
-                    _sessionToSlot.Remove(sessionId);
-                    return null;
-                }
-            }
-            if ((await _readinessProbe(port, ct).ConfigureAwait(false)).Responding)
-            {
-                CouchCoopLog.Stderr($"headless ready slot={slot} port={port}");
-                return port;
-            }
-
-            await Task.Delay(250, ct).ConfigureAwait(false);
-        }
-
-        // Timeout: kill the process
-        CouchCoopLog.Stderr($"headless startup timeout slot={slot} port={port} — killing.");
-        lock (_lock)
-        {
-            _sessionToSlot.Remove(sessionId);
-            RemoveNameForSlotLocked(slot);
-            ShutdownSlotLocked(slot, graceful: false);
-        }
-        return null;
-    }
-
-    // Real readiness probe: any HTTP response (2xx/4xx/5xx) means the headless's browser server is
-    // listening; only a connection-refused/timeout means it isn't up yet.
-    internal static async Task<SeatListenerProbeResult> DefaultHttpReadinessAsync(int port, CancellationToken ct)
-    {
-        using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(800) };
-        var started = Stopwatch.GetTimestamp();
-        try
-        {
-            using var r = await http.GetAsync($"http://127.0.0.1:{port}/", ct).ConfigureAwait(false);
-            return new SeatListenerProbeResult(true, null, SeatPortReachability.NotProbed);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception exception)
-        {
-            // WHY it failed, not only that it did. "Not responding" on its own fitted three unrelated causes
-            // (see SeatReadinessVerdict), and the difference between a REFUSED connection (nothing is listening
-            // yet) and a DROPPED one (a local firewall rule ate the host's own loopback packet) is exactly the
-            // evidence that tells two of them apart.
-            var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            var socketError = (exception as HttpRequestException)?.InnerException as System.Net.Sockets.SocketException;
-            var cause = socketError is null
-                ? exception.GetType().Name
-                : $"{exception.GetType().Name}/{socketError.SocketErrorCode}";
-            var failure = $"{cause} after {elapsed.ToString(CultureInfo.InvariantCulture)} ms";
-
-            // …and then ONE raw TCP connect, on the failure path only, because the HTTP timeout alone still
-            // fits two very different states. A DROPPED packet never completes the handshake. A listener that is
-            // BOUND BUT WEDGED — accept loop stuck, HTTP server mid-init — completes it from the kernel backlog
-            // and only the read times out. Both print the same TaskCanceledException, so without this the second
-            // one would be reported as a firewall problem on a machine whose firewall is fine. A healthy join
-            // never reaches here, and the connect carries the caller's token so a shutdown is not delayed.
-            var reachability = ct.IsCancellationRequested
-                ? new SeatPortProbe(SeatPortReachability.NotProbed, "not probed: the attempt was cancelled")
-                // ClassificationProbeTimeout, NOT the survey's 250 ms: telling a refusal from a dropped packet
-                // is the entire job here, and on Windows a refusal takes ~2 s to arrive (see that
-                // constant). Under the shorter budget every Windows "nothing is listening" read as a dropped
-                // packet and was reported to the operator as their firewall.
-                : await SeatPortAvailability
-                    .ProbeLoopbackAsync(port, SeatPortAvailability.ClassificationProbeTimeout, ct)
-                    .ConfigureAwait(false);
-
-            return new SeatListenerProbeResult(
-                false, $"{failure}; {reachability.Detail}", reachability.Reachability);
-        }
-    }
-}
-
-/// <summary>
-/// One result of the host's own loopback HTTP probe of a seat's assigned browser port, WITH the reason it
-/// failed. The reason is the point: the probe used to return a bare bool, and the single word "not responding"
-/// that produced was the whole evidence behind a message that fitted a port conflict, a local firewall rule and
-/// a blocked phone equally well.
-/// </summary>
-/// <param name="Responding">Whether anything answered HTTP on the port. Any status code counts.</param>
-/// <param name="Failure">Exception type (and socket error, where there is one) plus elapsed ms; null on success.</param>
-/// <param name="Reachability">
-/// What a raw TCP connect found immediately afterwards — measured only when the HTTP probe failed, and the fact
-/// that separates "this machine is dropping its own packets" from "the listener is there and not serving yet".
-/// <see cref="SeatPortReachability.NotProbed"/> whenever it was not measured, which must never be read as either.
-/// </param>
-internal readonly record struct SeatListenerProbeResult(
-    bool Responding,
-    string? Failure,
-    SeatPortReachability Reachability);
-
-/// <summary>
-/// Real <see cref="IHeadlessProcess"/> over a spawned <see cref="Process"/>. Graceful stop sends SIGTERM
-/// on Unix or signals a Windows streaming seat's event; both enter the seat's bounded exit sequence.
-/// The hard <see cref="Kill"/> terminates the whole tree.
-/// </summary>
-internal sealed class OsHeadlessProcess(Process process, ISeatStopEvent? stopEvent = null)
-    : IHeadlessProcess, IHeadlessProcessExitSignal, IDisposable
-{
-    private const int SIGTERM = 15;
-
-    [DllImport("libc", SetLastError = true)]
-    private static extern int kill(int pid, int sig);
-
-    public int Id => process.Id;
-    public bool HasExited => process.HasExited;
-    public int ExitCode => process.ExitCode;
-    public Task WaitForExitAsync(CancellationToken cancellationToken)
-        => process.WaitForExitAsync(cancellationToken);
-
-    public bool RequestGracefulStop()
-        => RequestGracefulStop(OperatingSystem.IsWindows(), OperatingSystem.IsLinux() || OperatingSystem.IsMacOS());
-
-    internal bool RequestGracefulStop(bool isWindows, bool isUnix)
-    {
-        if (isWindows)
-        {
-            try { return stopEvent?.Set() ?? false; }
-            catch { return false; }
-        }
-        // .NET's Process.Kill() always sends SIGKILL on Unix, which gives the headless no chance to
-        // disconnect from ENet → the host keeps a stale peer (the phantom lobby player). Send SIGTERM
-        // directly so the seat disarms capture and runs its bounded exit sequence instead.
-        if (!isUnix)
-        {
-            return false; // non-Unix: no graceful signal available; caller falls back to Kill().
-        }
-        try
-        {
-            return kill(process.Id, SIGTERM) == 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    public void KillForHostExit()
-    {
-        if (!process.HasExited) process.Kill(entireProcessTree: true);
-    }
-
-    public void Kill()
-    {
-        if (!process.HasExited) process.Kill(entireProcessTree: true);
-        // Process.Kill sends the signal asynchronously. Confirm its result before releasing the owned seat.
-        process.WaitForExit(1000);
-    }
-
-    public void Dispose()
-    {
-        stopEvent?.Dispose();
-        process.Dispose();
     }
 }
