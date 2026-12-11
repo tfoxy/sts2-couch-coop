@@ -680,6 +680,12 @@ if (args is ["couch-play-mode", ..])
     return;
 }
 
+if (args is ["couch-storage", ..])
+{
+    CouchCoopStorageTests.Run();
+    return;
+}
+
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- seat-mods` runs HOST-CHOSEN seat mod selection ALONE: which
 // mods a host may switch off for its seats (never a gameplay mod, never a library a gameplay mod needs), the
 // cascade and what re-enabling brings back, the inventory read from the host's mod_list and the manifests on disk
@@ -1184,6 +1190,7 @@ RunGroup(SeatModBuildTests.Run);
 RunGroup(SeatModSelectionTests.Run);
 // The host-only mode preference, including safe defaults and persistence notifications.
 RunGroup(CouchPlayModeTests.Run);
+RunGroup(CouchCoopStorageTests.Run);
 // Workshop single-payload round: which implementation lane the loader picks for the running game build, and
 // when it refuses. Pure temp directories, no game — up here with the other pure suites, and also reachable
 // alone as `-- lanes`.

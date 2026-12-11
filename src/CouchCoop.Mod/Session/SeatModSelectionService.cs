@@ -50,16 +50,14 @@ internal sealed class SeatModSelectionService : ISeatModSelectionSource
     internal static SeatModSelectionService Shared { get; } = new();
 
     private readonly Func<ISeatLoadedModSource, SeatModInventorySnapshot?> _readInventory;
-    private readonly Func<string?> _storePath;
+    private readonly Func<string?>? _storePath;
     private readonly object _gate = new();
     private ISeatLoadedModSource _loadedMods = NoSeatLoadedMods.Instance;
     private SeatModInventorySnapshot? _inventory;
 
     internal SeatModSelectionService()
-        : this(
-            loaded => SeatModInventory.Read(SeatModInventory.ResolveRoots(), loaded),
-            SeatModSelectionStore.ResolvePath)
     {
+        _readInventory = loaded => SeatModInventory.Read(SeatModInventory.ResolveRoots(), loaded);
     }
 
     /// <param name="readInventory">
@@ -91,12 +89,14 @@ internal sealed class SeatModSelectionService : ISeatModSelectionSource
 
     public IReadOnlyList<SeatModDescriptor> ReadInventory() => Inventory().Mods;
 
-    public IReadOnlySet<string> ReadExplicitlyDisabled() => SeatModSelectionStore.TryRead(_storePath());
+    public IReadOnlySet<string> ReadExplicitlyDisabled()
+        => _storePath is null ? SeatModSelectionStore.Read() : SeatModSelectionStore.TryRead(_storePath());
 
     public void WriteExplicitlyDisabled(IReadOnlyCollection<string> ids)
     {
         ArgumentNullException.ThrowIfNull(ids);
-        SeatModSelectionStore.TryWrite(_storePath(), ids);
+        if (_storePath is null) SeatModSelectionStore.Write(ids);
+        else SeatModSelectionStore.TryWrite(_storePath(), ids);
     }
 
     /// <summary>

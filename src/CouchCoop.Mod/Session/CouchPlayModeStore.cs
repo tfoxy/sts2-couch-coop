@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using CouchCoop.Mod.Contracts;
 
@@ -7,14 +9,14 @@ namespace CouchCoop.Mod.Session;
 /// <summary>Remembers the game machine's couch play choice; unreadable settings default to Off.</summary>
 public static class CouchPlayModeStore
 {
-    internal const string PathEnvironmentVariable = "COUCHCOOP_COUCH_PLAY";
-    private const string FileName = "couch-play.json";
+    internal const string PathEnvironmentVariable = CouchCoopStorage.CouchPlayPathEnvironmentVariable;
+    private const CouchCoopStorage.Key Key = CouchCoopStorage.Key.CouchPlay;
     private static readonly object Gate = new();
     private static CouchPlayMode? _current;
 
     public static CouchPlayMode Current
     {
-        get { lock (Gate) return _current ??= Read(ResolvePath()); }
+        get { lock (Gate) return _current ??= Read(); }
     }
 
     public static event Action<CouchPlayMode>? Changed;
@@ -26,8 +28,8 @@ public static class CouchPlayModeStore
         bool changed;
         lock (Gate)
         {
-            var previous = _current ??= Read(ResolvePath());
-            if (!TryWrite(ResolvePath(), mode)) return false;
+            var previous = _current ??= Read();
+            if (!TryWrite(mode)) return false;
             _current = mode;
             changed = previous != mode;
         }
@@ -35,13 +37,12 @@ public static class CouchPlayModeStore
         return true;
     }
 
-    private static CouchPlayMode Read(string? path)
+    private static CouchPlayMode Read()
     {
-        if (string.IsNullOrWhiteSpace(path)) return CouchPlayMode.Off;
         try
         {
-            using var stream = File.OpenRead(path);
-            using var document = JsonDocument.Parse(stream);
+            using var document = CouchCoopStorage.ReadJson(CouchCoopStorage.Backend, Key);
+            if (document is null) return CouchPlayMode.Off;
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("mode", out var value)
                 || value.ValueKind != JsonValueKind.String) return CouchPlayMode.Off;
@@ -58,15 +59,12 @@ public static class CouchPlayModeStore
         }
     }
 
-    private static bool TryWrite(string? path, CouchPlayMode mode)
+    private static bool TryWrite(CouchPlayMode mode)
     {
-        if (string.IsNullOrWhiteSpace(path)) return false;
         try
         {
-            var directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            using var stream = File.Create(path);
-            using var writer = new Utf8JsonWriter(stream);
+            var buffer = new ArrayBufferWriter<byte>();
+            using var writer = new Utf8JsonWriter(buffer);
             writer.WriteStartObject();
             writer.WriteString("mode", mode switch
             {
@@ -75,7 +73,8 @@ public static class CouchPlayModeStore
                 _ => nameof(CouchPlayMode.Off),
             });
             writer.WriteEndObject();
-            return true;
+            writer.Flush();
+            return CouchCoopStorage.Backend.WriteText(Key, Encoding.UTF8.GetString(buffer.WrittenSpan));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -83,21 +82,7 @@ public static class CouchPlayModeStore
         }
     }
 
-    internal static string? ResolvePath()
-    {
-        var configured = Environment.GetEnvironmentVariable(PathEnvironmentVariable);
-        if (!string.IsNullOrWhiteSpace(configured)) return configured.Trim();
-        try
-        {
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(string.IsNullOrWhiteSpace(local) ? Path.GetTempPath() : local,
-                "SlayTheSpire2", "couch-coop", FileName);
-        }
-        catch (Exception exception) when (exception is ArgumentException or PlatformNotSupportedException)
-        {
-            return null;
-        }
-    }
+    internal static string? ResolvePath() => CouchCoopStorage.Legacy.ResolvePath(Key);
 
     internal static void ResetForTests()
     {

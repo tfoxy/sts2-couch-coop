@@ -1,0 +1,110 @@
+using System.IO;
+using System.Text;
+using System.Text.Json;
+
+namespace CouchCoop.Mod.Session;
+
+internal static class CouchCoopStorage
+{
+    internal enum Key { CouchPlay, QrSelection, SeatMods }
+
+    internal const string CouchPlayPathEnvironmentVariable = "COUCHCOOP_COUCH_PLAY";
+    internal const string QrSelectionPathEnvironmentVariable = "COUCHCOOP_QR_PREFS";
+    internal const string SeatModsPathEnvironmentVariable = "COUCHCOOP_SEAT_MODS";
+
+    internal interface IBackend
+    {
+        string? ReadText(Key key);
+        bool WriteText(Key key, string text);
+        bool Exists(Key key);
+    }
+
+    internal static FileBackend Legacy { get; } = new();
+    internal static IBackend Backend { get; set; } = Legacy;
+
+    internal static JsonDocument? ReadJson(IBackend backend, Key key)
+    {
+        // The stream parser preserves the handling of BOMs and malformed bytes in legacy files.
+        if (backend is FileBackend file) return file.ReadJson(key);
+        return backend.ReadText(key) is { } text ? JsonDocument.Parse(text) : null;
+    }
+
+    internal sealed class FileBackend : IBackend
+    {
+        // JSON stream reads accept a UTF-8 BOM and require UTF-8.
+        private static readonly UTF8Encoding ReadEncoding = new(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
+        private readonly Func<Key, string?> _resolvePath;
+
+        internal FileBackend(Func<string>? localApplicationData = null)
+        {
+            localApplicationData ??= () => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            _resolvePath = key => ResolveDefaultPath(key, localApplicationData);
+        }
+
+        private FileBackend(Func<Key, string?> resolvePath) => _resolvePath = resolvePath;
+
+        internal static FileBackend ForPath(string? path) => new(_ => path);
+
+        internal string? ResolvePath(Key key) => _resolvePath(key);
+
+        public bool Exists(Key key)
+        {
+            var path = ResolvePath(key);
+            return !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+        }
+
+        public string? ReadText(Key key)
+        {
+            using var stream = OpenRead(key);
+            if (stream is null) return null;
+            using var reader = new StreamReader(stream, ReadEncoding, detectEncodingFromByteOrderMarks: false);
+            return reader.ReadToEnd();
+        }
+
+        internal JsonDocument? ReadJson(Key key)
+        {
+            using var stream = OpenRead(key);
+            return stream is null ? null : JsonDocument.Parse(stream);
+        }
+
+        private FileStream? OpenRead(Key key)
+        {
+            var path = ResolvePath(key);
+            return string.IsNullOrWhiteSpace(path) ? null : File.OpenRead(path);
+        }
+
+        public bool WriteText(Key key, string text)
+        {
+            var path = ResolvePath(key);
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            using var stream = File.Create(path);
+            stream.Write(Encoding.UTF8.GetBytes(text));
+            return true;
+        }
+
+        private static string? ResolveDefaultPath(Key key, Func<string> localApplicationData)
+        {
+            var (fileName, variable) = key switch
+            {
+                Key.CouchPlay => ("couch-play.json", CouchPlayPathEnvironmentVariable),
+                Key.QrSelection => ("qr-prefs.json", QrSelectionPathEnvironmentVariable),
+                Key.SeatMods => ("seat-mods.json", SeatModsPathEnvironmentVariable),
+                _ => throw new ArgumentOutOfRangeException(nameof(key)),
+            };
+            var configured = Environment.GetEnvironmentVariable(variable);
+            if (!string.IsNullOrWhiteSpace(configured)) return configured.Trim();
+            try
+            {
+                var local = localApplicationData();
+                return Path.Combine(string.IsNullOrWhiteSpace(local) ? Path.GetTempPath() : local,
+                    "SlayTheSpire2", "couch-coop", fileName);
+            }
+            catch (Exception exception) when (exception is ArgumentException or PlatformNotSupportedException)
+            {
+                return null;
+            }
+        }
+    }
+}

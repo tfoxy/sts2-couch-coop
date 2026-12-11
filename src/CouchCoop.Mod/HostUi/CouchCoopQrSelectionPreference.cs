@@ -1,3 +1,8 @@
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
+using CouchCoop.Mod.Session;
+
 namespace CouchCoop.Mod.HostUi;
 
 /// <summary>A remembered method and network, stored independently even when the pair is unsupported.</summary>
@@ -35,45 +40,46 @@ public sealed record QrSelectionMemory(string Method, string? Host, string? Netw
 public static class CouchCoopQrSelectionPreference
 {
     /// <summary>Overrides the settings file location; also what the unit suite points at a temp path.</summary>
-    public const string PathEnvironmentVariable = "COUCHCOOP_QR_PREFS";
-
-    private const string FileName = "qr-prefs.json";
+    public const string PathEnvironmentVariable = CouchCoopStorage.QrSelectionPathEnvironmentVariable;
+    private const CouchCoopStorage.Key Key = CouchCoopStorage.Key.QrSelection;
 
     private static readonly string[] KnownMethods = ["ipv4", "direct-https", "web", "secure", "mdns", "override"];
 
     /// <summary>Read the remembered pick. Any failure or unknown content answers <see langword="null"/>.</summary>
-    public static QrSelectionMemory? Read() => TryRead(ResolvePath());
+    public static QrSelectionMemory? Read() => Read(CouchCoopStorage.Backend);
 
     /// <summary>Persist the pick. Best-effort: a store we cannot write costs the player one re-pick.</summary>
     public static void Write(QrHostOption option)
     {
         ArgumentNullException.ThrowIfNull(option);
-        TryWrite(ResolvePath(), new QrSelectionMemory(option.MethodToken, option.Adapter?.Address.ToString()));
+        Write(new QrSelectionMemory(option.MethodToken, option.Adapter?.Address.ToString()));
     }
 
-    public static void Write(QrSelectionMemory memory) => TryWrite(ResolvePath(), memory);
+    public static void Write(QrSelectionMemory memory) => Write(CouchCoopStorage.Backend, memory);
 
     internal static QrSelectionMemory? TryRead(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-        {
-            return null;
-        }
+        => Read(CouchCoopStorage.FileBackend.ForPath(path));
 
+    internal static void TryWrite(string? path, QrSelectionMemory memory)
+        => Write(CouchCoopStorage.FileBackend.ForPath(path), memory);
+
+    private static QrSelectionMemory? Read(CouchCoopStorage.IBackend backend)
+    {
         try
         {
-            using var stream = File.OpenRead(path);
-            using var document = System.Text.Json.JsonDocument.Parse(stream);
-            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+            if (!backend.Exists(Key)) return null;
+            using var document = CouchCoopStorage.ReadJson(backend, Key);
+            if (document is null) return null;
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return null;
             }
 
             // The current shape.
             if (document.RootElement.TryGetProperty("selection", out var selection)
-                && selection.ValueKind == System.Text.Json.JsonValueKind.Object
+                && selection.ValueKind == JsonValueKind.Object
                 && selection.TryGetProperty("method", out var method)
-                && method.ValueKind == System.Text.Json.JsonValueKind.String)
+                && method.ValueKind == JsonValueKind.String)
             {
                 var methodValue = method.GetString();
                 if (methodValue is null || !KnownMethods.Contains(methodValue, StringComparer.Ordinal))
@@ -84,40 +90,29 @@ public static class CouchCoopQrSelectionPreference
                 }
 
                 var host = selection.TryGetProperty("host", out var hostProperty)
-                    && hostProperty.ValueKind == System.Text.Json.JsonValueKind.String
+                    && hostProperty.ValueKind == JsonValueKind.String
                         ? hostProperty.GetString()
                         : null;
                 var network = selection.TryGetProperty("network", out var networkProperty)
-                    && networkProperty.ValueKind == System.Text.Json.JsonValueKind.String
+                    && networkProperty.ValueKind == JsonValueKind.String
                         ? networkProperty.GetString() : null;
                 return new QrSelectionMemory(methodValue, string.IsNullOrWhiteSpace(host) ? null : host, network);
             }
 
             return null;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
         {
             return null;
         }
     }
 
-    internal static void TryWrite(string? path, QrSelectionMemory memory)
+    private static void Write(CouchCoopStorage.IBackend backend, QrSelectionMemory memory)
     {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return;
-        }
-
         try
         {
-            var directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            using var stream = File.Create(path);
-            using var writer = new System.Text.Json.Utf8JsonWriter(stream);
+            var buffer = new ArrayBufferWriter<byte>();
+            using var writer = new Utf8JsonWriter(buffer);
             writer.WriteStartObject();
             writer.WriteStartObject("selection");
             writer.WriteString("method", memory.Method);
@@ -129,30 +124,11 @@ public static class CouchCoopQrSelectionPreference
 
             writer.WriteEndObject();
             writer.WriteEndObject();
+            writer.Flush();
+            backend.WriteText(Key, Encoding.UTF8.GetString(buffer.WrittenSpan));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-        }
-    }
-
-    internal static string? ResolvePath()
-    {
-        var configured = System.Environment.GetEnvironmentVariable(PathEnvironmentVariable);
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            return configured.Trim();
-        }
-
-        try
-        {
-            var local = System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData);
-            return string.IsNullOrWhiteSpace(local)
-                ? Path.Combine(Path.GetTempPath(), "SlayTheSpire2", "couch-coop", FileName)
-                : Path.Combine(local, "SlayTheSpire2", "couch-coop", FileName);
-        }
-        catch (Exception exception) when (exception is ArgumentException or PlatformNotSupportedException)
-        {
-            return null;
         }
     }
 }

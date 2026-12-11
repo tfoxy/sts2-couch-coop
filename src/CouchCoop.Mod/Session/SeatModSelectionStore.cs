@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 
 namespace CouchCoop.Mod.Session;
@@ -17,40 +19,39 @@ namespace CouchCoop.Mod.Session;
 /// <para>
 /// EMPTY BY DEFAULT, and empty is what an unreadable, malformed or unknown store returns — a host who has never
 /// picked anything, or whose file is corrupt, gets seats with every mod on, which is exactly what shipped before
-/// this existed. That polarity is the whole safety property, and it is the same one the QR dialog's store
-/// (<c>CouchCoopQrSelectionPreference</c>) is built on; this file copies its shape on purpose: an environment
-/// override for the unit suite, the file beside <c>qr-prefs.json</c>, and a direct <see cref="Utf8JsonWriter"/>
-/// rather than the reflection serializer, because the mod loads into a trimmed game process.
+/// this existed. The JSON uses <see cref="Utf8JsonWriter"/> directly because the mod loads into a trimmed
+/// game process.
 /// </para>
 /// </remarks>
 internal static class SeatModSelectionStore
 {
     /// <summary>Overrides the file location; also what the unit suite points at a temp path.</summary>
-    internal const string PathEnvironmentVariable = "COUCHCOOP_SEAT_MODS";
-
-    private const string FileName = "seat-mods.json";
+    internal const string PathEnvironmentVariable = CouchCoopStorage.SeatModsPathEnvironmentVariable;
+    private const CouchCoopStorage.Key Key = CouchCoopStorage.Key.SeatMods;
 
     // Named for what it holds, so the file explains itself to whoever opens it while debugging a seat.
     private const string ExplicitlyDisabledProperty = "explicitlyDisabled";
 
     /// <summary>Read the explicit set. Any failure or unknown content answers an empty set.</summary>
-    internal static IReadOnlySet<string> Read() => TryRead(ResolvePath());
+    internal static IReadOnlySet<string> Read() => Read(CouchCoopStorage.Backend);
 
     /// <summary>Persist the explicit set. Best-effort: a store we cannot write costs the host one re-pick.</summary>
-    internal static void Write(IReadOnlyCollection<string> ids) => TryWrite(ResolvePath(), ids);
+    internal static void Write(IReadOnlyCollection<string> ids) => Write(CouchCoopStorage.Backend, ids);
 
     internal static IReadOnlySet<string> TryRead(string? path)
+        => Read(CouchCoopStorage.FileBackend.ForPath(path));
+
+    internal static void TryWrite(string? path, IReadOnlyCollection<string> ids)
+        => Write(CouchCoopStorage.FileBackend.ForPath(path), ids);
+
+    private static IReadOnlySet<string> Read(CouchCoopStorage.IBackend backend)
     {
         var empty = new HashSet<string>(SeatModSelectionPlan.IdComparer);
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-        {
-            return empty;
-        }
-
         try
         {
-            using var stream = File.OpenRead(path);
-            using var document = JsonDocument.Parse(stream);
+            if (!backend.Exists(Key)) return empty;
+            using var document = CouchCoopStorage.ReadJson(backend, Key);
+            if (document is null) return empty;
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty(ExplicitlyDisabledProperty, out var list)
                 || list.ValueKind != JsonValueKind.Array)
@@ -77,22 +78,11 @@ internal static class SeatModSelectionStore
         }
     }
 
-    internal static void TryWrite(string? path, IReadOnlyCollection<string> ids)
+    private static void Write(CouchCoopStorage.IBackend backend, IReadOnlyCollection<string> ids)
     {
         ArgumentNullException.ThrowIfNull(ids);
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return;
-        }
-
         try
         {
-            var directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
             // Deduplicated the way ids are compared, and sorted, so the same choice always writes the same bytes.
             var ordered = ids
                 .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -102,8 +92,8 @@ internal static class SeatModSelectionStore
                 .ThenBy(id => id, StringComparer.Ordinal)
                 .ToList();
 
-            using var stream = File.Create(path);
-            using var writer = new Utf8JsonWriter(stream);
+            var buffer = new ArrayBufferWriter<byte>();
+            using var writer = new Utf8JsonWriter(buffer);
             writer.WriteStartObject();
             writer.WriteStartArray(ExplicitlyDisabledProperty);
             foreach (var id in ordered)
@@ -113,32 +103,13 @@ internal static class SeatModSelectionStore
 
             writer.WriteEndArray();
             writer.WriteEndObject();
+            writer.Flush();
+            backend.WriteText(Key, Encoding.UTF8.GetString(buffer.WrittenSpan));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
         }
     }
 
-    internal static string? ResolvePath()
-    {
-        var configured = Environment.GetEnvironmentVariable(PathEnvironmentVariable);
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            return configured.Trim();
-        }
-
-        // The same directory CouchCoopQrSelectionPreference.ResolvePath puts qr-prefs.json in, spelled out
-        // rather than derived from it: deriving it would inherit that store's own test override.
-        try
-        {
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return string.IsNullOrWhiteSpace(local)
-                ? Path.Combine(Path.GetTempPath(), "SlayTheSpire2", "couch-coop", FileName)
-                : Path.Combine(local, "SlayTheSpire2", "couch-coop", FileName);
-        }
-        catch (Exception exception) when (exception is ArgumentException or PlatformNotSupportedException)
-        {
-            return null;
-        }
-    }
+    internal static string? ResolvePath() => CouchCoopStorage.Legacy.ResolvePath(Key);
 }
