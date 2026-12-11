@@ -8,7 +8,10 @@ using System.Net.Sockets;
 using System.Text;
 using System.Net.WebSockets;
 using CouchCoop.Mod.Audio.Render;
+using CouchCoop.Mod.Audio.Seat;
+using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Runtime;
+using CouchCoop.Mod.Session;
 
 internal static class AudioHostServiceTests
 {
@@ -18,6 +21,8 @@ internal static class AudioHostServiceTests
         CacheBoundsAndQuotaFallback();
         await RouteHeadersAndRefusals();
         await AudioOffHasNoRoutes();
+        await HostAudioEventLaneFollowsAccess();
+        await SeatAudioEventLaneStillUsesSeatRoute();
         await RenderLaneValidationAndDedup();
         await PlayOverloadRefusesWithoutClosing();
         await PolicyCloseIsLastFrame();
@@ -264,9 +269,12 @@ internal static class AudioHostServiceTests
         try
         {
             Environment.SetEnvironmentVariable("COUCHCOOP_AUDIO", "off");
+            using var service = new AudioService("unused", () => new FakeBackend(), banksetOverride: new string('a', 32));
             await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root), new MissingAssets(),
-                bindAddress: IPAddress.Loopback, preferredPort: 0, isHeadlessClient: false);
+                bindAddress: IPAddress.Loopback, preferredPort: 0, isHeadlessClient: false,
+                injectedAudioService: service, hostBrowserAccess: new TestHostBrowserAccess());
             Uri address = await server.StartAsync();
+            await RequireAudioUpgradeRefused(address, "/ws?lane=audio", "503 ServiceUnavailable", "audio-unavailable");
             using var client = new TcpClient();
             await client.ConnectAsync(IPAddress.Loopback, address.Port);
             await using var connection = client.GetStream();
@@ -281,6 +289,102 @@ internal static class AudioHostServiceTests
             Environment.SetEnvironmentVariable("COUCHCOOP_AUDIO", original);
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static async Task HostAudioEventLaneFollowsAccess()
+    {
+        using var service = new AudioService("unused", () => new FakeBackend(), banksetOverride: new string('a', 32));
+        var access = new TestHostBrowserAccess(allowed: false);
+        await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(AppContext.BaseDirectory), new MissingAssets(),
+            bindAddress: IPAddress.Loopback, preferredPort: 0, isHeadlessClient: false,
+            injectedAudioService: service, hostBrowserAccess: access);
+        var address = await server.StartAsync();
+        const string route = "/ws?lane=audio";
+        await RequireAudioUpgradeRefused(address, route, "503 ServiceUnavailable", "audio-unavailable");
+
+        access.Set(true);
+        using var socket = new ClientWebSocket();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await socket.ConnectAsync(new UriBuilder(address) { Scheme = "ws", Path = "/ws", Query = "lane=audio" }.Uri,
+            deadline.Token);
+        if (!(await ReceiveText(socket)).Contains("\"kind\":\"volumes\""))
+            throw new Exception("Host audio lane did not send a volume snapshot");
+
+        access.Set(false, HostBrowserAccessReasons.Transition);
+        await RequireAudioUpgradeRefused(address, route, "503 ServiceUnavailable", "audio-unavailable");
+        access.Set(true);
+        SeatAudioFeed.SetMaster(0.5f);
+        if (!(await ReceiveText(socket)).Contains("\"master\":0.5"))
+            throw new Exception("Host audio lane did not survive the transition");
+
+        access.Set(false, HostBrowserAccessReasons.MenuOpen);
+        access.Set(true);
+        try
+        {
+            var result = await socket.ReceiveAsync(new byte[2048].AsMemory(), deadline.Token);
+            if (result.MessageType != WebSocketMessageType.Close)
+                throw new Exception("Host audio lane stayed open after the hard revocation");
+        }
+        catch (WebSocketException error) when (error.WebSocketErrorCode == WebSocketError.ConnectionClosedPrematurely) { }
+
+        await HostAudioPolicyCloseFollowsAccess(address, access);
+    }
+
+    private static async Task HostAudioPolicyCloseFollowsAccess(Uri address, TestHostBrowserAccess access)
+    {
+        using var client = new TcpClient();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await client.ConnectAsync(IPAddress.Loopback, address.Port, deadline.Token);
+        await using var stream = client.GetStream();
+        await UpgradeRawAudioSocketAsync(stream, "/ws?lane=audio", deadline.Token);
+        if (await ReadServerFrame(stream, deadline.Token) is not { Opcode: 1 })
+            throw new Exception("Host audio lane did not send its initial snapshot");
+
+        await WriteClientFrame(stream, 2, [0], deadline.Token);
+        if (await ReadServerFrame(stream, deadline.Token) is not { Opcode: 8, Payload: { Length: >= 2 } payload } ||
+            System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(payload) != (int)WebSocketCloseStatus.PolicyViolation)
+            throw new Exception("Host audio lane did not send a policy close");
+
+        access.Set(false, HostBrowserAccessReasons.MenuOpen);
+        using var closeDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        if (await stream.ReadAsync(new byte[1], closeDeadline.Token) != 0)
+            throw new Exception("Host audio lane sent more data after the hard revocation");
+    }
+
+    private static async Task SeatAudioEventLaneStillUsesSeatRoute()
+    {
+        using var manager = new HeadlessClientManager(launcher: _ => null, registerProcessExit: false);
+        await using var host = new CouchCoopBrowserServer(new StaticSpaFileProvider(AppContext.BaseDirectory), new MissingAssets(),
+            bindAddress: IPAddress.Loopback, preferredPort: 0, isHeadlessClient: false, headlessManager: manager,
+            hostBrowserAccess: new TestHostBrowserAccess(allowed: false));
+        await RequireAudioUpgradeRefused(await host.StartAsync(), "/ws?seat=expired&lane=audio", "410 Gone", "seat-route-expired");
+
+        await using var seat = new CouchCoopBrowserServer(new StaticSpaFileProvider(AppContext.BaseDirectory), new MissingAssets(),
+            bindAddress: IPAddress.Loopback, preferredPort: 0, isHeadlessClient: true,
+            hostBrowserAccess: new TestHostBrowserAccess(allowed: false));
+        var address = await seat.StartAsync();
+        using var socket = new ClientWebSocket();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await socket.ConnectAsync(new UriBuilder(address) { Scheme = "ws", Path = "/ws", Query = "seat=routed&lane=audio" }.Uri,
+            deadline.Token);
+        if (!(await ReceiveText(socket)).Contains("\"kind\":\"volumes\""))
+            throw new Exception("Routed seat audio lane did not send a volume snapshot");
+        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", deadline.Token);
+    }
+
+    private static async Task RequireAudioUpgradeRefused(Uri address, string route, string status, string code)
+    {
+        using var client = new TcpClient();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await client.ConnectAsync(IPAddress.Loopback, address.Port, deadline.Token);
+        await using var stream = client.GetStream();
+        await stream.WriteAsync(Encoding.ASCII.GetBytes($"GET {route} HTTP/1.1\r\nHost: localhost\r\n" +
+            "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"), deadline.Token);
+        using var reader = new StreamReader(stream);
+        var response = await reader.ReadToEndAsync(deadline.Token);
+        if (!response.StartsWith($"HTTP/1.1 {status}", StringComparison.Ordinal) || !response.Contains(code))
+            throw new Exception($"Expected {status} and {code} for {route}, got {response}");
     }
 
     private sealed class MissingAssets : ICouchCoopAssetHttpAdapter
@@ -499,17 +603,7 @@ internal static class AudioHostServiceTests
             await client.ConnectAsync(IPAddress.Loopback, address.Port);
             await using var stream = client.GetStream();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await stream.WriteAsync(Encoding.ASCII.GetBytes("GET /audio HTTP/1.1\r\nHost: localhost\r\n" +
-                "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
-                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"), deadline.Token);
-            string headers = "";
-            byte[] one = new byte[1];
-            while (!headers.EndsWith("\r\n\r\n"))
-            {
-                await stream.ReadExactlyAsync(one, deadline.Token);
-                headers += (char)one[0];
-            }
-            if (!headers.StartsWith("HTTP/1.1 101")) throw new Exception("Audio upgrade failed");
+            await UpgradeRawAudioSocketAsync(stream, "/audio", deadline.Token);
             string key = "event:/sfx/close_order", id = SoundKey.Id(key);
             await WriteClientFrame(stream, 1, Encoding.UTF8.GetBytes($"{{\"kind\":\"play\",\"keyId\":\"{id}\",\"key\":\"{key}\"}}"), deadline.Token);
             bool streaming = false;
@@ -539,6 +633,21 @@ internal static class AudioHostServiceTests
             if (!closed || binaryFrames == 0) throw new Exception("Expected a streaming take and policy close");
         }
         finally { release.Set(); Directory.Delete(root, recursive: true); }
+    }
+
+    private static async Task UpgradeRawAudioSocketAsync(Stream stream, string route, CancellationToken token)
+    {
+        await stream.WriteAsync(Encoding.ASCII.GetBytes($"GET {route} HTTP/1.1\r\nHost: localhost\r\n" +
+            "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"), token);
+        string headers = "";
+        byte[] one = new byte[1];
+        while (!headers.EndsWith("\r\n\r\n"))
+        {
+            await stream.ReadExactlyAsync(one, token);
+            headers += (char)one[0];
+        }
+        if (!headers.StartsWith("HTTP/1.1 101")) throw new Exception($"Audio upgrade failed for {route}");
     }
 
     private static async Task WriteClientFrame(Stream stream, byte opcode, byte[] payload, CancellationToken token)

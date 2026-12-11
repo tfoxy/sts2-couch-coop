@@ -103,6 +103,7 @@ export type MainToWorker =
   | { kind: "port"; port: MessagePort; sampleRate: number }
   | { kind: "start"; epoch: number; seatUrl: string }
   | { kind: "seat"; epoch: number; seatUrl: string }
+  | { kind: "reopen-seat-lane"; epoch: number }
   | { kind: "stop"; epoch: number }
   | { kind: "probe-clock" }
   | { kind: "asset-token"; token: string }
@@ -114,6 +115,7 @@ export type MainToWorker =
 export type WorkerToMain =
   | { kind: "ready" }
   | { kind: "unavailable"; epoch: number }
+  | { kind: "seat-lane-closed"; epoch: number }
   | { kind: "fallback"; reason: string }
   | { kind: "tmpsfx-decode"; epoch: number; path: string; url: string; cue: SinkCueParams }
   | ({ kind: "diag" } & AudioDiagPayload)

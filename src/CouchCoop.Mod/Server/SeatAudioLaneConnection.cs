@@ -9,12 +9,13 @@ using CouchCoop.MirrorProtocol.Envelopes;
 
 namespace CouchCoop.Mod.Server;
 
-/// <summary>A dedicated, seat-terminated audio socket with no scene send gate.</summary>
+/// <summary>A dedicated audio event socket for a seat or the host's own view.</summary>
 internal static class SeatAudioLaneConnection
 {
     internal const int MaxInboundBytes = 1024;
 
-    internal static async Task AcceptAsync(Stream stream, CouchCoopHttpRequest request, CancellationToken cancellationToken)
+    internal static async Task AcceptAsync(Stream stream, CouchCoopHttpRequest request,
+        CancellationToken cancellationToken, bool host = false)
     {
         if (!request.IsWebSocketUpgrade || string.IsNullOrWhiteSpace(request.Header("Sec-WebSocket-Key")))
         {
@@ -22,7 +23,7 @@ internal static class SeatAudioLaneConnection
                 "invalid-websocket-upgrade", "Missing required WebSocket upgrade headers.", cancellationToken).ConfigureAwait(false);
             return;
         }
-        using var subscription = await SeatAudioFeed.OpenAsync().ConfigureAwait(false);
+        using var subscription = await SeatAudioFeed.OpenAsync(host).ConfigureAwait(false);
         var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(
             request.Header("Sec-WebSocket-Key")!.Trim() + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
         await HttpResponseWriter.WriteRawAsync(stream, 101, "Switching Protocols",
@@ -42,13 +43,13 @@ internal static class SeatAudioLaneConnection
                 var result = await socket.ReceiveAsync(buffer.AsMemory(), stop.Token).ConfigureAwait(false);
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
-                    await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None)
+                    await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", cancellationToken)
                         .ConfigureAwait(false);
                     break;
                 }
                 if (result.MessageType != WebSocketMessageType.Text || !result.EndOfMessage || result.Count > MaxInboundBytes)
                 {
-                    await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "invalid-audio-message", CancellationToken.None)
+                    await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "invalid-audio-message", cancellationToken)
                         .ConfigureAwait(false);
                     break;
                 }

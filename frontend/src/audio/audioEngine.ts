@@ -79,6 +79,7 @@ function createOffThreadAudioEngine(options: Extract<AudioEngineFacadeOptions, {
   let worklet: WorkletWithDiag | null = null;
   let epoch = 0;
   let running = false, disposed = false;
+  let seatLaneClosed = true;
   let currentSeatUrl = options.seatUrl;
   let seatWork = new AbortController();
   let sentAssetToken = assetVersion() ?? "";
@@ -193,6 +194,12 @@ function createOffThreadAudioEngine(options: Extract<AudioEngineFacadeOptions, {
       case "sink": return onSinkCommand(msg.cmd);
       case "diag": ring.ingest(msg.events); return;
       case "unavailable": if (msg.epoch === epoch) { options.onUnavailable?.(); handle.stop(); } return;
+      case "seat-lane-closed":
+        if (msg.epoch === epoch && running) {
+          seatLaneClosed = true;
+          options.onSeatLaneClosed?.();
+        }
+        return;
       case "fallback": switchToMain(msg.reason); return;
       case "tmpsfx-decode": void decodeTmpSfx(msg); return;
       case "ready": record("worker-ready"); return;
@@ -273,6 +280,7 @@ function createOffThreadAudioEngine(options: Extract<AudioEngineFacadeOptions, {
       epoch++;
       if (seatWork.signal.aborted) seatWork = new AbortController();
       running = true;
+      seatLaneClosed = false;
       fenceSink();
       mainSink?.startKeepAlive();
       syncAssetToken();
@@ -285,8 +293,16 @@ function createOffThreadAudioEngine(options: Extract<AudioEngineFacadeOptions, {
       seatWork.abort(); seatWork = new AbortController();
       fenceSink();
       currentSeatUrl = url;
+      if (running) seatLaneClosed = false;
       syncAssetToken();
       post({ kind: "seat", epoch, seatUrl: url });
+    },
+    reopenSeatLane() {
+      if (delegate) return delegate.reopenSeatLane();
+      if (!running || hidden() || !seatLaneClosed) return false;
+      seatLaneClosed = false;
+      post({ kind: "reopen-seat-lane", epoch });
+      return true;
     },
     stop() {
       if (delegate) return delegate.stop();

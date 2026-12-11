@@ -1,5 +1,6 @@
 using System.Net;
 using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
 
 namespace CouchCoop.Mod.Server;
@@ -33,19 +34,25 @@ public sealed partial class CouchCoopBrowserServer
             return;
         }
 
-        if (_isHeadlessClient && Environment.GetEnvironmentVariable("COUCHCOOP_AUDIO") != "off"
-            && request.Path == "/ws" && request.QueryValues.GetValueOrDefault("lane") == "audio")
+        if (request.Path == "/ws" && request.QueryValues.GetValueOrDefault("lane") == "audio")
         {
-            await SeatAudioLaneConnection.AcceptAsync(stream, request, cancellationToken).ConfigureAwait(false);
-            return;
+            if (!_isHeadlessClient)
+            {
+                await AcceptHostAudioLaneAsync(stream, request, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            if (Environment.GetEnvironmentVariable("COUCHCOOP_AUDIO") != "off")
+            {
+                await SeatAudioLaneConnection.AcceptAsync(stream, request, cancellationToken).ConfigureAwait(false);
+                return;
+            }
         }
 
         if (request.Path == "/audio")
         {
             var audio = AudioService();
             if (audio is null)
-                await HttpResponseWriter.WriteJsonErrorAsync(stream, HttpStatusCode.ServiceUnavailable,
-                    "audio-unavailable", "Audio rendering is unavailable.", cancellationToken).ConfigureAwait(false);
+                await RefuseAudioUpgradeAsync(stream, cancellationToken).ConfigureAwait(false);
             else
                 await AudioRenderLaneConnection.AcceptAsync(stream, request, audio, cancellationToken).ConfigureAwait(false);
             return;
@@ -111,4 +118,39 @@ public sealed partial class CouchCoopBrowserServer
                 _lifecycleDiagnostics?.RecordSocketEvent(diagnosticVisit, closedRole, "close");
         }
     }
+
+    private async Task AcceptHostAudioLaneAsync(Stream stream, CouchCoopHttpRequest request, CancellationToken token)
+    {
+        var access = HostBrowserAccess;
+        if (request.QueryValues.ContainsKey("seat") || access is null
+            || access.State is not { Allowed: true } admitted || AudioService() is null)
+        {
+            await RefuseAudioUpgradeAsync(stream, token).ConfigureAwait(false);
+            return;
+        }
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        // Room transitions suspend admission but preserve existing audio lanes.
+        void AccessChanged(HostBrowserAccessState state)
+        {
+            if (state.SceneResetGeneration <= admitted.SceneResetGeneration) return;
+            try { stop.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        access.Changed += AccessChanged;
+        try
+        {
+            // A hard revocation can race the subscription, even if access has already been granted again.
+            if (access.State.SceneResetGeneration > admitted.SceneResetGeneration)
+                await RefuseAudioUpgradeAsync(stream, token).ConfigureAwait(false);
+            else
+                await SeatAudioLaneConnection.AcceptAsync(stream, request, stop.Token, host: true).ConfigureAwait(false);
+        }
+        finally { access.Changed -= AccessChanged; }
+    }
+
+    private static Task RefuseAudioUpgradeAsync(Stream stream, CancellationToken token) =>
+        HttpResponseWriter.WriteJsonErrorAsync(stream, HttpStatusCode.ServiceUnavailable,
+            "audio-unavailable", "Audio rendering is unavailable.", token);
 }

@@ -1338,9 +1338,13 @@ export function buildSeatMirrorWebSocketUrl(
   return wsUrl.toString();
 }
 
-/** Host-authoritative endpoints for the optional seat audio engine. */
+/** Host-authoritative endpoints for the optional audio engine. */
 export function buildAudioRenderWebSocketUrl(pageHref: string = window.location.href): string {
   return hostWsUrl("/audio", pageHref);
+}
+
+export function buildAudioHostWebSocketUrl(pageHref: string = window.location.href): string {
+  return hostWsUrl("/ws?lane=audio", pageHref);
 }
 
 export function buildAudioSeatWebSocketUrl(

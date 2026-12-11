@@ -248,6 +248,7 @@ if (args is ["audio", ..])
     StreamLaneSubscriptionTests.Run();
     await AudioHostServiceTests.RunAsync();
     await SeatAudioFeedTests.RunAsync();
+    await HostAudioReportTests.RunAsync();
     await GrcAudioCueTests.RunAsync();
     await GrcAudioHostTests.RunAsync();
     await SeatAudioLaneConnectionTests.RunAsync();
@@ -1069,6 +1070,7 @@ if (args is ["beta-targets", ..])
     Leg(nameof(StreamEnergyPlacementTests), StreamEnergyPlacementTests.TargetsResolve);
     Leg(nameof(HostMusicStateTests), HostMusicStateTests.TargetsResolve);
     Leg(nameof(SeatAudioFeedTests), SeatAudioFeedTests.TargetsResolve);
+    Leg(nameof(HostAudioReportTests), HostAudioReportTests.TargetsResolve);
     // The seat's Steam-Cloud write paths. Same standing as the FMOD forwards above, and the same consequence if
     // a member moves and nobody notices — except that here the damage lands in the player's own save storage.
     Leg(nameof(SeatCloudSaveIsolationTargetsTests), SeatCloudSaveIsolationTargetsTests.Run);

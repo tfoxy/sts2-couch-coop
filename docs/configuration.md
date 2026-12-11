@@ -270,13 +270,15 @@ establishes that a seat can join.
 ### Seat audio
 
 The mirror's **Audio** setting starts off. When enabled, a seat viewer hears that seat's SFX, music,
-ambience, loops and debug MP3 sounds at its own in-game volumes. A host-view connection has no audio lane.
+ambience, loops and debug MP3 sounds at its own in-game volumes. In the host view, **Audio** plays the
+host's own game at the host's in-game volumes. The host's `/ws?lane=audio` event lane accepts connections
+while host browser access is allowed.
 `COUCHCOOP_AUDIO=off` disables the audio reporters and private renderer for the session while keeping the
 headless seat's existing FMOD mute and shutdown behavior. `COUCHCOOP_AUDIO_RENDER_WORKERS` selects one or two
 private SFX take workers (default one).
 
-The browser connects to the host's `/audio` render WebSocket and to the seat's relayed
-`/ws?seat=<route-id>&lane=audio` WebSocket. The seat route id is the opaque id the mirror connection already
+The browser connects to the host's `/audio` render WebSocket. Seat viewers receive their audio events on the
+relayed `/ws?seat=<route-id>&lane=audio` WebSocket. The seat route id is the opaque id the mirror connection already
 uses; it is not the player's id or a seat port. SFX takes are served immutably under `/audio/take/…`, with a
 ready-key index at `/audio/takes` and validated debug MP3 bytes under `/audio/tmpsfx/…`. SFX takes live in a
 64 MiB memory LRU and, when quota permits, in the on-disk cache below. Music and ambience are streamed and never

@@ -291,7 +291,7 @@ describe("MirrorApp — join state in the page URL", () => {
     const firstUnlock = new Promise<boolean>(resolve => { resolveUnlock = resolve; });
     const engine = {
       unlock: vi.fn().mockReturnValueOnce(firstUnlock).mockResolvedValue(true),
-      start: vi.fn(), stop: vi.fn(), dispose: vi.fn(), setSeatUrl: vi.fn()
+      start: vi.fn(), stop: vi.fn(), dispose: vi.fn(), setSeatUrl: vi.fn(), reopenSeatLane: vi.fn(() => false)
     };
     const createEngine = vi.spyOn(audioEngineModule, "createAudioEngine").mockReturnValue(engine);
     try {
@@ -333,9 +333,15 @@ describe("MirrorApp — join state in the page URL", () => {
     }
   });
 
-  it("opens and retries a shared seat on the host port while retaining the host socket", async () => {
+  it("retries a shared seat on the host port while retaining the host socket and audio engine", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const engine = {
+      unlock: vi.fn().mockResolvedValue(true), start: vi.fn(), stop: vi.fn(), dispose: vi.fn(),
+      setSeatUrl: vi.fn(), reopenSeatLane: vi.fn(() => false)
+    };
+    const createEngine = vi.spyOn(audioEngineModule, "createAudioEngine").mockReturnValue(engine);
     try {
+      mirrorSettings.audio = true;
       MockWebSocket.failSharedSeat = true;
       mountAt("");
       await settle();
@@ -351,6 +357,10 @@ describe("MirrorApp — join state in the page URL", () => {
       expect(new URL(firstSeat.url).searchParams.get("seat")).toBe("opaque-token");
       expect(host.readyState).toBe(MockWebSocket.OPEN);
       expect(host.sentOfType("join")).toHaveLength(1);
+      expect(createEngine).toHaveBeenCalledOnce();
+      document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      await settle();
+      expect(engine.start).toHaveBeenCalledOnce();
 
       vi.advanceTimersByTime(RECONNECT_BASE_DELAY_MS);
       await settle();
@@ -359,7 +369,11 @@ describe("MirrorApp — join state in the page URL", () => {
       expect(retriedSeat.url).toBe(firstSeat.url);
       expect(host.readyState).toBe(MockWebSocket.OPEN);
       expect(host.sentOfType("join")).toHaveLength(1);
+      expect(createEngine).toHaveBeenCalledOnce();
+      expect(engine.setSeatUrl).not.toHaveBeenCalled();
+      expect(engine.dispose).not.toHaveBeenCalled();
     } finally {
+      createEngine.mockRestore();
       vi.useRealTimers();
     }
   });

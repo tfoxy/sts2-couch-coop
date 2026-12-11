@@ -56,6 +56,64 @@ const priorUrl = location.href;
 afterEach(() => { history.replaceState({}, "", priorUrl); });
 
 describe("audio engine facade", () => {
+  it.each(["main", "worker", "worklet"])("reopens only the closed seat lane while running on %s", async (path) => {
+    const r = rig();
+    const worker = inProcessWorker(r.Ctor, r.fetcher as unknown as typeof fetch);
+    const [port] = createFakeWorkerChannelPair();
+    const onSeatLaneClosed = vi.fn();
+    const engine = createAudioEngine({ ...r.base, seatUrl: "ws://host/ws?lane=audio",
+      pathEnv: env(`?audioPath=${path}`), createWorker: worker.factory,
+      createWorkletSink: async () => ({
+        workerPort: port as unknown as MessagePort, post: vi.fn(), dispose: vi.fn()
+      }), onSeatLaneClosed });
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      expect(engine.reopenSeatLane()).toBe(false);
+      expect(r.sockets).toHaveLength(0);
+      await engine.unlock();
+      expect(engine.reopenSeatLane()).toBe(false);
+      expect(r.sockets).toHaveLength(0);
+      engine.start();
+      await settle();
+      if (path !== "main") expect(worker.state.toWorker.find(message => message.kind === "init"))
+        .toMatchObject({ sinkMode: path === "worklet" ? "port" : "post" });
+      const [seat, render] = r.sockets;
+      seat.emit("open");
+      render.emit("open");
+      seat.emit("message", JSON.stringify({ ...SNAPSHOT, bgm: 0 }));
+      const lastLaneRequest = () => render.sent.map(message => JSON.parse(message)).filter(message => message.kind === "lanes").at(-1);
+      expect(lastLaneRequest()).toMatchObject({ music: false, ambience: true, loops: true });
+      expect(engine.reopenSeatLane()).toBe(false);
+
+      seat.emit("close");
+      await settle();
+      expect(onSeatLaneClosed).toHaveBeenCalledOnce();
+      visibility.mockReturnValue("hidden");
+      expect(engine.reopenSeatLane()).toBe(false);
+      visibility.mockReturnValue("visible");
+      expect(engine.reopenSeatLane()).toBe(true);
+      expect(engine.reopenSeatLane()).toBe(false);
+      await settle();
+      expect(r.sockets.map(socket => socket.url)).toEqual(["ws://host/ws?lane=audio", "ws://host/audio", "ws://host/ws?lane=audio"]);
+      expect(render.readyState).toBe(FakeSocket.OPEN);
+      expect(lastLaneRequest()).toMatchObject({ music: false, ambience: true, loops: true });
+      const reopened = r.sockets[2];
+      reopened.emit("open");
+      reopened.emit("message", JSON.stringify({ kind: "volumes", sfx: 0 }));
+      expect(lastLaneRequest()).toMatchObject({ music: false, ambience: true, loops: false });
+
+      engine.stop();
+      await settle();
+      reopened.emit("close");
+      expect(engine.reopenSeatLane()).toBe(false);
+      expect(onSeatLaneClosed).toHaveBeenCalledOnce();
+      expect(r.sockets).toHaveLength(3);
+    } finally {
+      engine.dispose();
+      visibility.mockRestore();
+    }
+  });
+
   it("keeps today's engine when no path is requested", () => {
     const r = rig();
     const createWorker = vi.fn();

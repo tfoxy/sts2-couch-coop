@@ -19,11 +19,11 @@ public static class SeatAudioFeed
     private static float? _master, _bgm, _sfx, _ambience, _godotMasterDb, _godotSfxDb;
 
 
-    public static async Task<Subscription> OpenAsync()
-        => Subscribe(await ReadInitialVolumesAsync().ConfigureAwait(false));
+    public static async Task<Subscription> OpenAsync(bool host = false)
+        => Subscribe(await ReadInitialVolumesAsync(host).ConfigureAwait(false), host);
 
     // One on-demand read on lane open, marshalled off the socket thread. The save singleton can enter Godot.
-    private static async Task<SeatAudioVolumes> ReadInitialVolumesAsync()
+    private static async Task<SeatAudioVolumes> ReadInitialVolumesAsync(bool host)
     {
         if (!CouchCoopMod.EngineAvailable || CouchCoopMod.HostExiting) return new SeatAudioVolumes();
         var result = new TaskCompletionSource<SeatAudioVolumes>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,7 +35,7 @@ public static class SeatAudioFeed
                 {
                     var prefs = SaveManager.Instance?.SettingsSave;
                     var audio = AudioServer.Singleton;
-                    var master = audio.GetBusIndex("Master");
+                    var master = host ? -1 : audio.GetBusIndex("Master");
                     var sfx = audio.GetBusIndex("SFX");
                     result.TrySetResult(new SeatAudioVolumes(
                         prefs?.VolumeMaster, prefs?.VolumeBgm, prefs?.VolumeSfx, prefs?.VolumeAmbience,
@@ -62,7 +62,7 @@ public static class SeatAudioFeed
             + ticks % Stopwatch.Frequency * 1_000_000 / Stopwatch.Frequency;
     }
 
-    public static Subscription Subscribe(SeatAudioVolumes initial)
+    public static Subscription Subscribe(SeatAudioVolumes initial, bool host = false)
     {
         lock (Gate)
         {
@@ -70,7 +70,7 @@ public static class SeatAudioFeed
             _bgm = initial.Bgm;
             _sfx = initial.Sfx;
             _ambience = initial.Ambience;
-            _godotMasterDb = initial.GodotMasterDb;
+            _godotMasterDb = InitialGodotMasterDb(initial, host);
             _godotSfxDb = initial.GodotSfxDb;
             var subscription = new Subscription(new SeatAudioVolumes(_master, _bgm, _sfx, _ambience,
                 _godotMasterDb, _godotSfxDb, Snapshot: true));
@@ -78,6 +78,13 @@ public static class SeatAudioFeed
             Volatile.Write(ref _subscriberCount, Subscribers.Count);
             return subscription;
         }
+    }
+
+    private static float? InitialGodotMasterDb(SeatAudioVolumes initial, bool host)
+    {
+        if (!host) return initial.GodotMasterDb;
+        // The host's focus mute must not affect browser listeners.
+        return initial.Master is { } master ? Mathf.LinearToDb(master * master) : null;
     }
 
     internal static void SetMaster(float value) => SetVolume(value, 0);

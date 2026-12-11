@@ -20,7 +20,7 @@ import SettingsPanel from "@/mirror/SettingsPanel.vue";
 import MirrorConfirmButton from "@/mirror/MirrorConfirmButton.vue";
 import MirrorHandRaiseButton from "@/mirror/MirrorHandRaiseButton.vue";
 import MirrorView from "@/mirror/MirrorView.vue";
-import { useMirrorAudio } from "@/mirror/mirrorApp/useMirrorAudio";
+import { useMirrorAudio, type AudioRoute } from "@/mirror/mirrorApp/useMirrorAudio";
 import { useMirrorRenderer } from "@/mirror/mirrorApp/useMirrorRenderer";
 import { renderStreamContext } from "@/mirror/renderStreamAvailability";
 import { rendererComparisonViewRevision } from "@/mirror/rendererComparison";
@@ -248,7 +248,7 @@ const hostSession = shallowRef<BrowserSessionEnvelope | null>(null);
 // True only after the host assigns us a headless game instance and we've reconnected to it.
 // Prevents the host's scene stream from showing before the player has joined.
 const joined = ref(false);
-const audioRoute = ref<string | number | null>(null);
+const audioRoute = ref<AudioRoute>(null);
 // Direct-view (watch the HOST's own stream in place, no redirect): set by the server's `directView` directive
 // for a singleplayer run or a host/watch-only selection. Kept SEPARATE from `joined` because the two differ
 // everywhere else (no redirect, no `?name=` stamp, a SHARED host socket) — the server-settings channel is the one
@@ -689,6 +689,7 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
         hostOnlyViewRequested = false;
         hostViewRequested = false;
         directView.value = false;
+        audioRoute.value = null;
         presentationTarget.value = null;
         viewIntent.value = expectedUrlName.kind === "seat" ? "player"
           : expectedUrlName.kind === "host" ? "host" : "unassigned";
@@ -856,6 +857,7 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
       // (and any escalated notice) ends here too.
       reconnectState.value = reconnectStateAfterViewRestored();
       directView.value = true;
+      if (audioRoute.value?.kind !== "host") audioRoute.value = { kind: "host" };
       // Apply current settings to the observed (host) socket now, so a direct-view viewer's toggles take effect
       // immediately — mirroring the joined push. Caveats, both documented in the panel copy: (a) the levers act on
       // the HOST's OWN game here, so a freeze is VISIBLE on the host's screen (the panel drops its "doesn't change
@@ -1282,7 +1284,9 @@ watch(pendingName, (name) => {
 // Shared by the redirect and by the hold's retry so the two cannot build a different URL — the query is rebuilt
 // from the CURRENT settings each time, so a viewer who changed one while waiting gets it honoured on the retry.
 function openSeatView(target: string | number): void {
-  audioRoute.value = target;
+  if (audioRoute.value?.kind !== "seat" || audioRoute.value.route !== target) {
+    audioRoute.value = { kind: "seat", route: target };
+  }
   activeClient = makeClient(
     buildSeatMirrorWebSocketUrl(
       target,
@@ -1303,7 +1307,7 @@ function openSeatView(target: string | number): void {
 }
 
 const { audioUnavailable, stopAudioEngine, unlockAudioFromGesture, onAudioVisibilityChange } =
-  useMirrorAudio({ joined, directView, audioRoute, rendererSession, reproParams });
+  useMirrorAudio({ joined, directView, audioRoute, rendererSession, hostAccess, reproParams });
 
 // THE HOLD. This device's seat socket never opened; keep the seat and retry its route instead of restarting the
 // join (see `seatViewTarget` for the 32-launch loop that teardown produced).
@@ -1363,6 +1367,7 @@ function handleActiveClientDrop(): void {
   // from a game that is gone, and re-running the dance from scratch is what makes the fallback self-healing.
   joined.value = false;
   directView.value = false;
+  audioRoute.value = null;
   pendingName.value = null;
   joinSession.value = null;
   hostSession.value = null;

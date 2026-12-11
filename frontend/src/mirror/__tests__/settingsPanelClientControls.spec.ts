@@ -138,16 +138,17 @@ describe("SettingsPanel — latency overlay toggle", () => {
   });
 });
 
-describe("SettingsPanel — seat audio toggle", () => {
-  it("defaults off without a URL override and unlocks from the enabling trusted click", async () => {
+describe("SettingsPanel — audio toggle", () => {
+  it.each([false, true])("enables and unlocks audio from the trusted click (direct view: %s)", async (directView) => {
     expect(createMirrorSettings(quality(), "?audio=on", { storage: null }).audio).toBe(false);
-    const wrapper = mountPanel();
-    const box = wrapper.get('[data-testid="mirror-audio"]');
-    expect((box.element as HTMLInputElement).checked).toBe(false);
-    (box.element as HTMLInputElement).click();
+    const wrapper = mount(SettingsPanel, { props: { latency, directView } });
+    const box = wrapper.get<HTMLInputElement>('[data-testid="mirror-audio"]');
+    expect(box.element.disabled).toBe(false);
+    expect(box.element.checked).toBe(false);
+    box.element.click();
     await Promise.resolve();
     expect(mirrorSettings.audio).toBe(true);
-    expect((box.element as HTMLInputElement).checked).toBe(true);
+    expect(box.element.checked).toBe(true);
     expect(wrapper.emitted("audioGesture")).toHaveLength(1);
     expect(readStoredMirrorSettings().audio).toBe(true);
   });

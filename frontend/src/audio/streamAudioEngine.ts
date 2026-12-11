@@ -187,6 +187,7 @@ export function createStreamAudioEngine(options: StreamAudioOptions): AudioEngin
     },
     // The app recreates this handle when the seat or its audio credential changes.
     setSeatUrl() { stop(); },
+    reopenSeatLane() { return false; },
     stop,
     dispose() { if (disposed) return; disposed = true; stop(); unlocker.dispose(); }
   };

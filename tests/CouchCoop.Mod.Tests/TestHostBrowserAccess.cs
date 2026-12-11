@@ -17,7 +17,9 @@ internal sealed class TestHostBrowserAccess(bool allowed = true) : IHostBrowserA
     public bool IsAllowed(long generation) => State is { Allowed: true } state && state.Generation == generation;
     public void Set(bool allowed, string reason = "menu-open")
     {
-        var next = new HostBrowserAccessState(allowed, allowed ? "allowed" : reason, State.Generation + 1, State.SceneResetGeneration + (allowed ? 0 : 1));
+        var hard = !allowed && reason != HostBrowserAccessReasons.Transition;
+        var next = new HostBrowserAccessState(allowed, allowed ? "allowed" : reason, State.Generation + 1,
+            State.SceneResetGeneration + (hard ? 1 : 0));
         Volatile.Write(ref _state, next);
         Changed?.Invoke(next);
     }

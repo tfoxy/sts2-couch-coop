@@ -7,7 +7,7 @@ using MegaCrit.Sts2.Core.Nodes;
 
 namespace CouchCoop.Mod.Patches;
 
-/// <summary>Reports Godot TmpSfx after the seat has drawn its pitch.</summary>
+/// <summary>Reports Godot TmpSfx after the game has drawn its pitch.</summary>
 internal static class SeatAudioReportPatch
 {
     private static bool _applied;

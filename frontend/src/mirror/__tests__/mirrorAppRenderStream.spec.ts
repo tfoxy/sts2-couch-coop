@@ -21,7 +21,8 @@ const fake = vi.hoisted(() => ({
 const audio = vi.hoisted(() => {
   const engines: Array<{ kind: string; options: Record<string, unknown>; handle: import("@/audio/audioEngine").AudioEngineHandle }> = [];
   const create = (kind: string, options: Record<string, unknown>) => {
-    const handle = { unlock: vi.fn(async () => true), start: vi.fn(), stop: vi.fn(), dispose: vi.fn(), setSeatUrl: vi.fn() };
+    const handle = { unlock: vi.fn(async () => true), start: vi.fn(), stop: vi.fn(), dispose: vi.fn(),
+      setSeatUrl: vi.fn(), reopenSeatLane: vi.fn(() => false) };
     engines.push({ kind, options, handle });
     return handle;
   };
@@ -3483,6 +3484,79 @@ describe("MirrorApp — the stage chunk fails to load", () => {
 describe("MirrorApp — stream audio toggle", () => {
   const descriptor = { url: "ws://127.0.0.1:13366/render-stream", resourceBase: "http://127.0.0.1:13366",
     token: "c".repeat(64), protocol: 19, audio: { token: "d".repeat(64) } };
+
+  it.each(["mirror", "stream"] as const)("uses the legacy host audio lane in direct view with %s", async (renderer) => {
+    streamAvailable();
+    mirrorSettings.renderer = renderer;
+    mirrorSettings.audio = true;
+    app = mount(MirrorApp);
+    await settle();
+    // A host view must stay on legacy audio even if the descriptor includes a stream audio token.
+    latest().emit(sessionMessage({ directView: true, renderStream: descriptor, rendererState: { state: "armed" } }));
+    await settle();
+    expect(mirrorSettings.runtimeRenderer).toBe(renderer);
+    expect(audio.engines).toHaveLength(1);
+    const [engine] = audio.engines;
+    expect(engine.kind).toBe("legacy");
+    const url = new URL(String(engine.options.seatUrl));
+    expect(url.pathname + url.search).toBe("/ws?lane=audio");
+    expect(engine.handle.unlock).not.toHaveBeenCalled();
+    document.dispatchEvent(new Event("pointerdown"));
+    await settle();
+    expect(engine.handle.start).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("reopens host audio after a grant and close (grant first: %s)", async (grantFirst) => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      mirrorSettings.audio = true;
+      app = mount(MirrorApp);
+      await settle();
+      const host = latest();
+      host.emit(sessionMessage({ directView: true }));
+      const [engine] = audio.engines;
+      const closeLane = engine.options.onSeatLaneClosed as () => void;
+      const reopen = vi.mocked(engine.handle.reopenSeatLane);
+      const access = (allowed: boolean, generation: number) => host.emit({ type: "host-access",
+        hostAccess: { allowed, generation, reason: allowed ? "allowed" : "menu-open" } });
+
+      access(true, 1);
+      expect(reopen).not.toHaveBeenCalled();
+      document.dispatchEvent(new Event("pointerdown"));
+      await settle();
+      expect(engine.handle.start).toHaveBeenCalledOnce();
+      access(false, 2);
+      if (grantFirst) {
+        access(true, 3);
+        expect(reopen).toHaveBeenCalledOnce(); // The lane is still open when the grant reaches the app.
+        reopen.mockReturnValueOnce(true);
+        closeLane();
+      } else {
+        closeLane();
+        expect(reopen).not.toHaveBeenCalled();
+        reopen.mockReturnValueOnce(true);
+        access(true, 3);
+      }
+      expect(reopen).toHaveBeenCalledTimes(grantFirst ? 2 : 1);
+      closeLane();
+      expect(reopen).toHaveBeenCalledTimes(grantFirst ? 2 : 1);
+      expect(engine.handle.start).toHaveBeenCalledOnce();
+      expect(engine.handle.setSeatUrl).not.toHaveBeenCalled();
+      expect(audio.engines).toHaveLength(1);
+
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      access(true, 4);
+      closeLane();
+      expect(engine.handle.stop).toHaveBeenCalledOnce();
+      expect(reopen).toHaveBeenCalledTimes(grantFirst ? 2 : 1);
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      document.dispatchEvent(new Event("pointerdown"));
+      await settle();
+      expect(engine.handle.start).toHaveBeenCalledTimes(2);
+    } finally { visibility.mockRestore(); }
+  });
 
   it("arms audio synchronously and releases both document listeners on unmount", async () => {
     const addListener = vi.spyOn(document, "addEventListener");

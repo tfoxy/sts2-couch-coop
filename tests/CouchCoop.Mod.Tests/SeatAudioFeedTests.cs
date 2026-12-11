@@ -10,10 +10,33 @@ internal static class SeatAudioFeedTests
     {
         NoSubscriberAllocatesNothing();
         await UnrenderableSfxIsDroppedAsync();
+        await HostSnapshotIgnoresFocusMuteAsync();
         await SnapshotGatingAndStaleDropAsync();
         await BoundedQueueDropsOldestAsync();
         TargetsResolve();
         Console.WriteLine("seat audio feed: ok");
+    }
+
+    private static async Task HostSnapshotIgnoresFocusMuteAsync()
+    {
+        const float master = 0.5f;
+        var muted = new SeatAudioVolumes(master, 1, 1, 1, float.NegativeInfinity, 0);
+        using (var seat = SeatAudioFeed.Subscribe(muted))
+            Require(seat.Snapshot.GodotMasterDb == float.NegativeInfinity, "seat snapshot uses the live master bus");
+
+        var expectedDb = 20 * MathF.Log10(master * master);
+        using var first = SeatAudioFeed.Subscribe(muted with { GodotMasterDb = expectedDb }, host: true);
+        using var second = SeatAudioFeed.Subscribe(muted, host: true);
+        Require(second.Snapshot.GodotMasterDb is { } actualDb && MathF.Abs(actualDb - expectedDb) < 0.001f,
+            "host snapshot uses the saved master gain even when the live bus is muted");
+
+        const string path = "res://debug_audio/test.mp3";
+        SeatAudioFeed.TmpSfx(path, 1, 1);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        Require(await first.ReadAsync(deadline.Token) is SeatAudioTmpSfx { ResPath: path },
+            "a second host subscription during focus mute keeps debug MP3 events flowing");
+        Require(await second.ReadAsync(deadline.Token) is SeatAudioTmpSfx { ResPath: path },
+            "the new host subscriber receives debug MP3 events during focus mute");
     }
 
     private static void NoSubscriberAllocatesNothing()

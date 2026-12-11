@@ -188,7 +188,7 @@ function retryCanvas(): void { selectStage("canvas"); }
 
 function unlockAudioOnClick(event: MouseEvent): void {
   const input = event.currentTarget as HTMLInputElement | null;
-  if (!input || props.directView) return;
+  if (!input) return;
   // The trusted click itself is the unlock gesture. Read the checkbox's pre-activation value so the
   // preference and AudioContext update in this gesture; let the browser complete the checkbox action.
   audio.value = input.checked;
@@ -616,7 +616,7 @@ onBeforeUnmount(() => setHelpListeners(false));
         </div>
         <div class="settings-item">
           <label class="settings-row">
-            <input type="checkbox" v-model="audio" :disabled="directView" data-testid="mirror-audio" @click="unlockAudioOnClick" />
+            <input type="checkbox" v-model="audio" data-testid="mirror-audio" @click="unlockAudioOnClick" />
             <span>{{ t('settings.audio') }}</span>
           </label>
           <SettingsHelpTip

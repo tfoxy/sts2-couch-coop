@@ -27,9 +27,18 @@ export type AudioEngineOptions = {
   fetcher?: typeof fetch; WebSocketCtor?: typeof WebSocket;
   audioEnv?: AudioUnlockEnv;
   onUnavailable?: () => void;
+  onSeatLaneClosed?: () => void;
 } & ({ mode?: "full"; renderUrl: string; indexUrl: string } |
   { mode: "tmpsfx-only"; renderUrl?: never; indexUrl?: never });
-export interface AudioEngineHandle { unlock(): Promise<boolean>; start(): void; setSeatUrl(url: string): void; stop(): void; dispose(): void; }
+export interface AudioEngineHandle {
+  unlock(): Promise<boolean>;
+  start(): void;
+  setSeatUrl(url: string): void;
+  /** Returns true when a running engine starts a new connection to its audio event lane. */
+  reopenSeatLane(): boolean;
+  stop(): void;
+  dispose(): void;
+}
 
 /**
  * Seams the facade (audioEngine.ts) uses when it hands a viewer back to this engine after a worker/worklet
@@ -350,7 +359,10 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
     const seatConnectionId = ++nextAudioConnectionId;
     seat = openSeatAudioLane(currentSeatUrl, (event, callbackOrder) => {
       if (epoch === seatEpoch) void onSeatEvent(event, seatConnectionId, callbackOrder);
-    }, options.WebSocketCtor, audioDiagnosticsEnabled ? recordDiagnostic : undefined, seatConnectionId);
+    }, options.WebSocketCtor, audioDiagnosticsEnabled ? recordDiagnostic : undefined, seatConnectionId, () => {
+      seat = null;
+      options.onSeatLaneClosed?.();
+    });
   };
   const openRender = (): void => {
     if (options.mode === "tmpsfx-only") return;
@@ -449,6 +461,11 @@ export function createMainAudioEngine(options: MainAudioEngineOptions): AudioEng
         openSeat(); openRender();
         updateLaneGains();
       }
+    },
+    reopenSeatLane() {
+      if (!running || seat || (typeof document !== "undefined" && document.visibilityState !== "visible")) return false;
+      openSeat();
+      return true;
     },
     stop,
     dispose() { if (disposed) return; disposed = true; stop(); unlocker?.dispose(); context = null; }

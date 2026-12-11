@@ -32,8 +32,9 @@ after a fresh authorized snapshot is presented. Destinations outside the selecte
 clear the view and show an unavailable message; a separate monotonic scene-reset generation preserves that clear
 across rapid updates.
 A host playing through a browser must close a blocked native menu on the game machine. Separate player instances retain their own controls; shared assets,
-seat audio, joining, and session coordination remain available. A frame whose transmission began before revocation
-may finish arriving, and previously received frames cannot be erased from a client. This restriction does not add
+seat audio, joining, and session coordination remain available. The host audio event lane accepts connections
+while host browser access is allowed and closes them on a hard revocation. A frame whose transmission began
+before revocation may finish arriving, and previously received frames cannot be erased from a client. This restriction does not add
 passwords, kick controls, or protection against interference on permitted screens.
 
 Access monitoring runs only while a browser requests the host view, including a temporarily blocked viewer.
@@ -97,6 +98,7 @@ Current limits:
 | Host audio lane acknowledgements | Credit must be armed; cumulative integer frames in 0–2^53, nondecreasing and no greater than sent; violations close with `invalid-audio-ack` |
 | Host audio take requests | 8 concurrent per socket; extra requests are refused, the socket stays open |
 | Seat audio WebSocket inbound | Text only, 1 KiB/message; hello and acknowledgement only |
+| Host audio event WebSocket (`/ws?lane=audio`) | Same inbound limits as seat audio. Sends audio events only. |
 | Audio outbound queue | 2 seconds/client; lane blocks are dropped before current sounds |
 | SFX take | One-shot SFX bus only; at most 10 seconds, with a fade at the cap |
 | SFX take memory cache | 64 MiB LRU; disk writes share the managed cache quota and free-space reserve |

@@ -108,6 +108,7 @@ export class AudioTransportCore {
         return;
       case "start": return this.startSession(msg.epoch, msg.seatUrl);
       case "seat": return this.switchSeat(msg.epoch, msg.seatUrl);
+      case "reopen-seat-lane": if (this.running && msg.epoch === this.epoch && !this.seat) this.openSeat(); return;
       case "stop": return this.stopSession(msg.epoch);
       case "probe-clock": if (this.running) this.render?.probeClock(); return;
       case "asset-token": this.assetToken = msg.token; return;
@@ -286,22 +287,29 @@ export class AudioTransportCore {
     }, 0);
   }
 
+  private openSeat(): void {
+    const epoch = this.epoch;
+    const seatConnectionId = ++this.nextConnectionId;
+    this.seat = openSeatAudioLane(this.seatUrl, (event, callbackOrder) => {
+      if (epoch === this.epoch) void this.onSeatEvent(event, seatConnectionId, callbackOrder);
+    }, this.deps.WebSocketCtor, this.markLane, seatConnectionId, () => {
+      this.seat = null;
+      this.deps.postMain({ kind: "seat-lane-closed", epoch });
+    });
+  }
+
   private openLanes(): void {
     const init = this.init;
     if (!init) return;
+    this.openSeat();
     const epoch = this.epoch;
-    const seatConnectionId = ++this.nextConnectionId;
     const renderConnectionId = ++this.nextConnectionId;
-    const mark = this.markLane;
-    this.seat = openSeatAudioLane(this.seatUrl, (event, callbackOrder) => {
-      if (epoch === this.epoch) void this.onSeatEvent(event, seatConnectionId, callbackOrder);
-    }, this.deps.WebSocketCtor, mark, seatConnectionId);
     this.render = openRenderLane<AudioFrameView>(init.renderUrl,
       (frame, callbackOrder) => { if (epoch === this.epoch) this.onFrame(frame, renderConnectionId, callbackOrder); },
       (message, callbackOrder) => { if (epoch === this.epoch) this.onRenderMessage(message, renderConnectionId, callbackOrder); },
       this.deps.WebSocketCtor, () => {
         if (epoch === this.epoch) this.deps.postMain({ kind: "unavailable", epoch });
-      }, mark, renderConnectionId, { decode: decodeAudioFrameView, now: this.now });
+      }, this.markLane, renderConnectionId, { decode: decodeAudioFrameView, now: this.now });
     this.render.request(this.desiredLanes);
   }
 
