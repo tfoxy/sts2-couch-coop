@@ -24,25 +24,10 @@ public static partial class CouchCoopQrHostPanelController
         return screens;
     }
 
-    /// <summary>
-    /// Read the two engine facts the gate needs, per screen, plus whether the current-screen seam could answer
-    /// at all. The returned list is index-aligned with <paramref name="screens"/>.
-    /// </summary>
+    /// <summary>Survey visibility and current-screen status in the same order as <paramref name="screens"/>.</summary>
     /// <remarks>
-    /// <para>
-    /// <c>Sts2ScreenContext.Current</c> is resolved ONCE per evaluation and compared by reference — which is
-    /// exactly what <c>Sts2ScreenContext.IsCurrent</c> does per call — because the evaluation also has to
-    /// distinguish "this screen is not the current one" from "the seam cannot tell me what the current one is".
-    /// Only the first is a reason to skip work; the second is the fallback, and asking per screen would throw
-    /// that distinction away.
-    /// </para>
-    /// <para>
-    /// CALLERS MUST BE AT A FRAME BOUNDARY — i.e. inside the <see cref="ScheduleScan"/> timer callback, which
-    /// is the only caller. Resolving the current screen from within a game callback (a <c>_Ready</c> postfix,
-    /// the active-screen event) reads <c>ActiveScreenContext</c> mid-transition and faults; the <c>catch</c>
-    /// below does not help, because this runtime cannot turn that fault into a managed exception. See
-    /// <see cref="WakeEvaluation"/> for the full account.
-    /// </para>
+    /// Resolve the current screen once so an unavailable answer can trigger fallback.
+    /// Call at a frame boundary because screen-transition callbacks can expose incomplete state.
     /// </remarks>
     private static List<LobbyScreenFacts> Survey(List<Node> screens, out bool currentScreenKnown)
     {
@@ -74,14 +59,11 @@ public static partial class CouchCoopQrHostPanelController
     /// <summary>One evaluation. Returns whether the bounded tick chain should keep running.</summary>
     private static bool Evaluate()
     {
-        // FIRST, and infallible: prune freed screens and take the occupancy answer before any Godot call
-        // that could throw, so "should I keep ticking?" is never decided by a transient fault.
+        // Prune and check occupancy first so a failed screen read cannot prevent parking an empty scan.
         var ids = Screens.Live();
         if (ids.Count == 0)
         {
-            // No lobby in the tree at all is an unmount as far as the alert is concerned, and this is the
-            // early return the rest of the evaluation takes on the main menu and mid-run — so the latch has
-            // to be re-armed HERE, not only below.
+            // An empty registry ends the current presentation and re-arms the transport alert.
             SetSoloEntryPresented(false);
             GateFactsCache.Invalidate();
             DecideHostTransportAlert(null);
@@ -94,11 +76,7 @@ public static partial class CouchCoopQrHostPanelController
 
         if (!plan.PullState)
         {
-            // Nothing is both visible and current, so there is no lobby whose gate facts could be decided; what
-            // was remembered describes a lobby the player is no longer on, and the next one reads afresh. Hidden
-            // screens still give up their panels: removal is keyed on VISIBILITY, exactly as before, so a lobby
-            // parked visible under a modal keeps its panel (and with it CouchCoop's own open dialog, which is that
-            // panel's child).
+            // Invalidate the cached facts and remove hidden panels. Visible panels keep their open dialogs.
             GateFactsCache.Invalidate();
             for (var index = 0; index < screens.Count; index++)
             {
@@ -124,21 +102,14 @@ public static partial class CouchCoopQrHostPanelController
             return plan.KeepTicking;
         }
 
-        // A lobby screen is the screen the player is on. The gate facts come from the last push (see the class
-        // remarks): read now if something pushed since, otherwise the remembered answer. A heartbeat tick with
-        // nothing pushed reads nothing from the game here.
         var snapshot = CouchCoopMod.HostUiSnapshot;
         var gateFacts = ResolveGateFacts(screens, facts, currentScreenKnown);
-        // Keep the QR entry point reachable when the browser listener failed. The dialog's empty state
-        // names that failure; hiding the only host-facing explanation stranded controller users in the lobby.
+        // Keep the QR entry reachable so the dialog can explain a listener failure.
         var solo = CouchCoopLobbyHostGate.IsSoloLobby(gateFacts);
         var shouldShow = CouchCoopLobbyHostGate.IsHostLobby(gateFacts) || solo;
         var evaluation = CouchCoopLobbyHostGate.Classify(gateFacts);
-        // A host lobby is on screen: arm the LAN/WAN services that no longer start at mod init. Raised on
-        // IsHostLobby (not ShouldShow) so a host whose listener failed to bind still gets them — and never
-        // on a singleplayer lobby, which is the whole point of gating here rather than at the mount patch.
-        // The subscriber is idempotent and self-latching, so re-raising it every tick is harmless; keeping
-        // the raise unconditional means there is no "already armed?" flag here to fall out of sync.
+        // Report discovery demand on each multiplayer host lobby evaluation.
+        // Discovery starts only after the browser listener binds.
         if (CouchCoopLobbyHostGate.IsHostLobby(gateFacts))
         {
             try
@@ -168,9 +139,7 @@ public static partial class CouchCoopQrHostPanelController
                 // Index-aligned with `screens` by construction: Survey emits one fact per screen, in order.
                 var screenFacts = facts[index];
 
-                // A lobby parked visible UNDERNEATH the current screen is left entirely alone — panel
-                // included. See LobbyEvaluationPlanner.IsParkedUnderAnotherScreen for why removal must not
-                // follow "not current".
+                // Preserve the panel and any open dialog while this lobby is covered.
                 if (LobbyEvaluationPlanner.IsParkedUnderAnotherScreen(screenFacts, currentScreenKnown))
                 {
                     continue;
@@ -188,10 +157,7 @@ public static partial class CouchCoopQrHostPanelController
             }
             catch (Exception exception)
             {
-                // PER SCREEN, deliberately. One stale node used to throw out of the whole tick, and since
-                // the next tick walks the same tree it threw again — for the rest of the process, with both
-                // panels gone and surviving main-menu round trips. Isolating a screen keeps its siblings
-                // working and lets the next tick re-install once the stale node has actually gone.
+                // Isolate stale screens so their siblings can still be evaluated this tick.
                 CouchCoopLog.Stderr(
                     $"qr host panel screen scan failed: {exception.GetType().Name}: {exception.Message}");
             }
@@ -202,17 +168,8 @@ public static partial class CouchCoopQrHostPanelController
         return true;
     }
 
-    /// <summary>
-    /// The gate facts for the lobby screen this evaluation is about: remembered, or read through
-    /// <see cref="CouchCoopGameFacts"/> when something pushed since the last read.
-    /// </summary>
-    /// <remarks>
-    /// The screen handed to the reader is the one <see cref="Survey"/> already found current, so the game's current
-    /// screen is resolved once per evaluation and no second seam is consulted. When the current-screen seam could not
-    /// answer (<paramref name="currentScreenKnown"/> false: the existing safety valve) there is no push to mark, so the
-    /// facts are read on every evaluation exactly as that valve always pulled — with the typed reader in place of
-    /// the old state snapshot.
-    /// </remarks>
+    /// <summary>Reuse cached typed gate facts while the same lobby is current and its facts are fresh.</summary>
+    /// <remarks>Read on every eligible evaluation when screen context is unavailable.</remarks>
     private static GateFacts? ResolveGateFacts(
         List<Node> screens,
         List<LobbyScreenFacts> facts,
@@ -289,22 +246,12 @@ public static partial class CouchCoopQrHostPanelController
         return mounted;
     }
 
-    /// <summary>
-    /// Runs the once-per-mount latch and pops the alert on the evaluation it says to.
-    /// </summary>
-    /// <param name="mounted">
-    /// The visible host-lobby panel, or <see langword="null"/> for "no host lobby on screen" — which
-    /// re-arms the latch, so backing out to the menu and coming back shows the alert again.
-    /// </param>
-    /// <remarks>
-    /// NOT called at all when a lobby is visible but not current (<see cref="LobbyAlertUpdate.Hold"/>): a modal
-    /// opening over the lobby is not an unmount, and passing null there would re-arm the latch and pop the alert
-    /// again every time the player closed a dialog.
-    /// </remarks>
+    /// <summary>Show the transport alert once per host lobby mount.</summary>
+    /// <param name="mounted">The visible host panel, or <see langword="null"/> to re-arm the alert.</param>
+    /// <remarks>Skip this update while a modal covers the lobby so its dismissal leaves the alert latched.</remarks>
     private static void DecideHostTransportAlert(CouchCoopQrHostPanel? mounted)
     {
-        // A panel that went stale between install and here is NOT a mount: treating it as one would both
-        // throw on ShowHostTransportAlert and burn the once-per-mount latch on an alert nobody saw.
+        // Re-arm if the panel was freed before it could show the alert.
         if (mounted is not null && !GodotObject.IsInstanceValid(mounted))
         {
             mounted = null;

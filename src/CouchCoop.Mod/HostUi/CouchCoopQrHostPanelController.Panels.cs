@@ -7,17 +7,8 @@ namespace CouchCoop.Mod.HostUi;
 
 public static partial class CouchCoopQrHostPanelController
 {
-    /// <summary>
-    /// Whether a panel already found on a screen can be driven this tick.
-    /// </summary>
-    /// <remarks>
-    /// <c>GetNodeOrNull</c> will happily hand back a node that has already been <c>QueueFree</c>d (the free
-    /// lands at the end of the frame) or whose native half has gone, and touching one throws
-    /// <see cref="ObjectDisposedException"/> out of the tick. Answering NO drops the stale reference and
-    /// installs NOTHING this tick — adding a replacement while the dying node still holds the contracted
-    /// node name would get the newcomer renamed by Godot, breaking the name contract that both the live
-    /// probe and the mirror stream-skip stamp depend on. The next tick, 0.25s later, installs it cleanly.
-    /// </remarks>
+    /// <summary>Whether the existing panel can be used on this tick.</summary>
+    /// <remarks>Wait for a queued panel to be freed before reusing its contracted node name.</remarks>
     private static bool IsUsablePanel(Node? panel)
         => panel is not null && GodotObject.IsInstanceValid(panel) && !panel.IsQueuedForDeletion();
 
@@ -61,9 +52,7 @@ public static partial class CouchCoopQrHostPanelController
                 return null;
             }
 
-            // Stamp BEFORE AddChild: spirectl's scene watcher can observe the node the moment it enters
-            // the tree, so a stamp applied afterwards races a keyframe and the button could reach a
-            // phone — where tapping it would open this dialog on the host's TV.
+            // Stamp before attachment so the scene watcher always excludes the host-only panel.
             try
             {
                 CouchCoopStreamSkip.Stamp(panel);
@@ -163,23 +152,9 @@ public static partial class CouchCoopQrHostPanelController
             _ => null,
         };
 
-    /// <summary>
-    /// Every lobby screen under <paramref name="root"/>, skipping nodes that have gone stale.
-    /// </summary>
+    /// <summary>Find lobby screens in pre-order for startup seeding or shutdown cleanup.</summary>
     /// <remarks>
-    /// <para>
-    /// TWO CALLERS, BOTH ONE-SHOT: the startup seed in <see cref="Initialize"/> and the shutdown sweep. This
-    /// used to run on every 0.25s tick, which is the idle cost the mount patch removed — do not put it back
-    /// on the timer. It is kept for the seed because a screen readied before the patch landed has no other
-    /// way to be found, and that case is worth one walk per process.
-    /// </para>
-    /// An explicit stack rather than the recursive iterator this replaces, for one reason: a single freed
-    /// node anywhere in the tree threw <see cref="ObjectDisposedException"/> out of the walk, which aborted
-    /// the tick before any panel could be installed — and because every tick re-walks from the same root, it
-    /// aborted every LATER tick too, so both panels stayed gone for the rest of the process. C# forbids
-    /// <c>yield return</c> inside a <c>try</c>/<c>catch</c>, so the walk cannot be both lazy and defensive;
-    /// it is now eager and swallows a bad node in favour of its siblings. Children are pushed in reverse so
-    /// the pop order stays the original pre-order DFS (the FIRST screen found hosts the transport alert).
+    /// Skip stale nodes so they cannot block discovery. Preserve traversal order because the first panel hosts the alert.
     /// </remarks>
     private static List<Node> FindLobbyScreens(Node root)
     {
@@ -236,16 +211,8 @@ public static partial class CouchCoopQrHostPanelController
                 or "MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NMultiplayerLoadGameScreen";
     }
 
-    /// <summary>
-    /// Whether the screen the player is on right now is one of the registered lobby screens. Every id in
-    /// <see cref="Screens"/> already passed <see cref="IsLobbyScreen"/> at mount time, so this adds no new
-    /// screen-type knowledge — it only asks which of the already-known screens is current.
-    /// </summary>
-    /// <remarks>
-    /// CALLERS MUST BE AT A FRAME BOUNDARY, same rule as <see cref="Survey"/> and for the same reason — see
-    /// <see cref="WakeEvaluation"/>'s remarks (lines 368-378). Do not call this synchronously from inside a game
-    /// screen-transition callback.
-    /// </remarks>
+    /// <summary>Whether a registered lobby screen is current.</summary>
+    /// <remarks>Call at a frame boundary because reading screen context mid-transition can crash the game.</remarks>
     internal static bool IsAnyLobbyScreenCurrent()
     {
         foreach (var id in Screens.Live())

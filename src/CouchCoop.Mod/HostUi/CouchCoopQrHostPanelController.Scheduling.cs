@@ -7,15 +7,7 @@ namespace CouchCoop.Mod.HostUi;
 
 public static partial class CouchCoopQrHostPanelController
 {
-    /// <summary>
-    /// Take the game's "the active screen may have changed" event, if it is there.
-    /// </summary>
-    /// <remarks>
-    /// Runs once, from <see cref="Initialize"/>, which is latched — so the fallback line below is logged at most
-    /// once per process. <c>SubscribeUpdated</c> is documented to return null rather than throw when the seam is
-    /// unavailable; the catch is belt-and-braces, because a throw escaping here would cost the seed walk and
-    /// every later arm.
-    /// </remarks>
+    /// <summary>Subscribe once at initialization, preserving the fallback if the event is unavailable.</summary>
     private static void SubscribeScreenContext()
     {
         IDisposable? subscription = null;
@@ -39,39 +31,19 @@ public static partial class CouchCoopQrHostPanelController
         _screenContextSubscribed = subscription is not null;
         if (subscription is null)
         {
-            // THE SAFETY VALVE, and the one line that tells you it opened. Without the event nothing would wake
-            // an evaluation, so the current-screen gate is abandoned wholesale and the 0.25s chain reverts to
-            // running unconditionally while a screen is registered — the pre-change behaviour, cost and all.
+            // Keep evaluating registered screens when the event needed to wake a parked scan is unavailable.
             CouchCoopLog.Stderr(
                 "qr host panel screen context unavailable: falling back to the unconditional 0.25s scan");
         }
     }
 
-    /// <summary>The game says the screen on top may have changed.</summary>
-    /// <remarks>
-    /// Raised from inside the game's own screen transition, so this must not ask the game anything — see
-    /// <see cref="WakeEvaluation"/>. It schedules; the frame boundary is what makes the answer safe to read.
-    /// </remarks>
+    /// <summary>Defer evaluation until the screen transition completes.</summary>
     private static void OnScreenContextUpdated() => WakeEvaluation();
 
-    /// <summary>A registered lobby screen was shown or hidden (Godot's <c>visibility_changed</c>).</summary>
-    /// <remarks>
-    /// Only the SHOWN direction needs this: while a lobby screen is current the tick chain is running, so every
-    /// transition away from that state — hidden, freed, or no longer current — is already seen by its next tick.
-    /// Handling both directions keeps the handler free of that reasoning and costs nothing, because a wake with
-    /// a chain already running returns immediately.
-    /// </remarks>
+    /// <summary>Wake on visibility changes so a lobby becoming visible can restart a parked scan.</summary>
     private static void OnLobbyScreenVisibilityChanged() => WakeEvaluation();
 
-    /// <summary>
-    /// Connect a newly registered screen's visibility signal.
-    /// </summary>
-    /// <remarks>
-    /// Connected exactly once per registration (<see cref="LobbyScreenRegistry.Add"/> reports whether the id was
-    /// new), and never disconnected on the live path: freeing the node drops the connection with it, which is
-    /// also why the registry's liveness probe is "not freed" rather than "in the tree". The handler is static, so
-    /// the connection holds no reference back to anything that could keep a screen alive.
-    /// </remarks>
+    /// <summary>Connect visibility once per registration. Freeing the screen drops the connection.</summary>
     private static void ConnectVisibility(Node screen)
     {
         if (screen is not CanvasItem canvasItem)
@@ -92,14 +64,7 @@ public static partial class CouchCoopQrHostPanelController
         }
     }
 
-    /// <summary>
-    /// Forget every visibility connection this controller made, for the screens that still exist.
-    /// </summary>
-    /// <remarks>
-    /// Paired exactly with <see cref="ConnectVisibility"/>: the registry is connected on <c>Add</c> and cleared
-    /// only by <see cref="Shutdown"/>, so the ids surviving <see cref="LobbyScreenRegistry.Live"/> here are
-    /// precisely the live screens that were connected.
-    /// </remarks>
+    /// <summary>Disconnect live registered screens before shutdown clears the registry.</summary>
     private static void DisconnectVisibility()
     {
         foreach (var id in Screens.Live())
@@ -120,40 +85,13 @@ public static partial class CouchCoopQrHostPanelController
         }
     }
 
-    /// <summary>
-    /// A wake: schedule ONE evaluation on the next processed frame, unless a chain is already running.
-    /// </summary>
+    /// <summary>Schedule one evaluation on the next processed frame if no scan is running.</summary>
     /// <remarks>
-    /// <para>
-    /// A WAKE ASKS THE ENGINE NOTHING. It takes the two answers it already owns — is a chain running, is the
-    /// registry occupied — and schedules the deferred evaluation. Whether a lobby is actually current is
-    /// <see cref="Evaluate"/>'s question, answered one frame later, and a wake that turns out to have found
-    /// nothing costs exactly one evaluation that parks itself.
-    /// </para>
-    /// <para>
-    /// WHY THE CURRENT-SCREEN PRE-CHECK IS GONE, and it must not come back. Every wake source fires from
-    /// inside the game: the mount postfix runs within the screen's own <c>_Ready</c>, and the game raises its
-    /// active-screen event mid-transition. Resolving <c>Sts2ScreenContext.Current</c> there reaches into
-    /// <c>ActiveScreenContext</c> while the game is still assigning the current screen — during main-menu load
-    /// the character-select <c>_Ready</c> runs underneath <c>NSceneContainer.SetCurrentScene</c>, so the
-    /// answer does not exist yet and the read is a null dereference. In this runtime that is NOT a catchable
-    /// <see cref="NullReferenceException"/>: the signal-handler chain is broken, so it takes the process down
-    /// with a bare kernel <c>segfault … in memfd:doublemapper</c> and no managed stack. The <c>try</c> below
-    /// cannot save it and neither can the one in <see cref="Survey"/>. Deferring by a frame is the fix —
-    /// <see cref="WakeSeconds"/> already existed for exactly this reason, and the pre-check defeated it.
-    /// </para>
-    /// <para>
-    /// Nothing is skipped by scheduling unconditionally. The chain is running whenever a lobby screen is
-    /// visible and current, so every transition OUT of that state is observed by its next tick; a wake only
-    /// ever has to catch a transition INTO it, and <see cref="_scanScheduled"/> coalesces a burst of events
-    /// into one evaluation.
-    /// </para>
+    /// Leave screen and gate reads to the evaluation. Reading screen context mid-transition can crash the game.
     /// </remarks>
     private static void WakeEvaluation()
     {
-        // FIRST, and before the coalescing latch below can return: every wake is a push saying the gate facts may
-        // have changed, and a wake dropped because a chain is already running must still make that chain's next
-        // evaluation read them. Marking asks the engine nothing.
+        // Mark facts dirty even if a scheduled scan will handle this wake.
         GateFactsCache.MarkDirty();
 
         try
@@ -185,11 +123,7 @@ public static partial class CouchCoopQrHostPanelController
         }
     }
 
-    /// <summary>Liveness probe for <see cref="Screens"/>: has this node been freed?</summary>
-    /// <remarks>
-    /// NOT "is it in the tree" — see <see cref="LobbyScreenRegistry"/> for why a hidden or detached screen
-    /// must keep its entry.
-    /// </remarks>
+    /// <summary>Keep valid registered screens even while they are hidden or detached.</summary>
     private static bool IsAliveNode(ulong id)
     {
         try
@@ -218,10 +152,7 @@ public static partial class CouchCoopQrHostPanelController
         ScheduleScan(root, WakeSeconds);
     }
 
-    /// <summary>
-    /// Mark the chain stopped so the next mount can start a fresh one. Returns whether the chain had reached a
-    /// current lobby, which is what makes this park worth a log line.
-    /// </summary>
+    /// <summary>Stop the chain so a later wake can restart it. Return whether to log the stop.</summary>
     private static bool ParkScan()
     {
         lock (Gate)
@@ -271,9 +202,7 @@ public static partial class CouchCoopQrHostPanelController
                 return;
             }
 
-            // Default TRUE on a throw: a transient fault must not park the chain permanently, which would
-            // cost the lobby its panels for the rest of the process. The occupancy answer that CAN park it
-            // is taken inside Evaluate, before anything fallible runs.
+            // Keep the chain alive by default so a transient fault cannot strand the panel.
             var keepTicking = true;
             try
             {
@@ -281,15 +210,10 @@ public static partial class CouchCoopQrHostPanelController
             }
             catch (Exception exception)
             {
-                // A throw here would kill the timer chain and with it every future evaluation, so the panel
-                // would never appear again this session. Log and keep the loop alive instead.
                 CouchCoopLog.Stderr($"qr host panel scan tick failed: {exception.GetType().Name}: {exception.Message}");
             }
 
-            // The first evaluation to find a current lobby announces the chain; the rest say nothing. A wake
-            // arms unconditionally (see WakeEvaluation), so most chains are one evaluation that parks again
-            // immediately — logging those would put a line pair on stderr for every map open, submenu push and
-            // screen change in the game.
+            // Log the first continuing tick so one-off wakes stay quiet.
             if (keepTicking)
             {
                 bool announce;
@@ -306,10 +230,7 @@ public static partial class CouchCoopQrHostPanelController
             }
             else
             {
-                // No lobby screen is current any more: stop ticking entirely. This is the idle state an
-                // unmodded game is being compared against — a wake restarts the chain. Both reasons are
-                // logged because they are different bugs when one of them is wrong: an empty registry means
-                // the screens were freed, a non-current one means the player navigated away.
+                // A wake restarts the scan. Log whether the registry emptied or the lobby stopped being current.
                 if (ParkScan())
                 {
                     CouchCoopLog.Stderr(Screens.IsOccupied
