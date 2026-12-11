@@ -605,7 +605,7 @@ public sealed partial class HeadlessClientManager
     private void CaptureConnectionLogsLocked(int slot, string? hostLogPath, string? clientLogPath)
     {
         if (_ownedConnections.TryGetValue(slot, out var owned))
-            owned.Logs = ConnectionAttemptLogs.CaptureStart(hostLogPath, clientLogPath);
+            owned.Logs = ConnectionAttemptLogs.CaptureSeatSpawn(hostLogPath, clientLogPath);
     }
 
     /// <summary>

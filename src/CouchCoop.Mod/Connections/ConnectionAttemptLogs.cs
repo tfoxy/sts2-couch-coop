@@ -2,7 +2,7 @@ using Spirectl.Sts2.Core.Logging;
 
 namespace CouchCoop.Mod.Connections;
 
-/// <summary>Captures only log content appended after a connection attempt began.</summary>
+/// <summary>Captures relevant log content for a connection attempt.</summary>
 public sealed class ConnectionAttemptLogs
 {
     private readonly LogStart _host;
@@ -16,6 +16,13 @@ public sealed class ConnectionAttemptLogs
 
     public static ConnectionAttemptLogs CaptureStart(string? hostPath, string? clientPath)
         => new(Capture(hostPath), Capture(clientPath));
+
+    public static ConnectionAttemptLogs CaptureSeatSpawn(string? hostPath, string? clientPath)
+    {
+        var client = Capture(clientPath);
+        // A new seat can write the same startup prefix. Use the old EOF only to identify an untouched file.
+        return new(Capture(hostPath), new(client.Path, null, PreSpawnStamp: client.Checkpoint));
+    }
 
     public static ConnectionAttemptLogs CaptureAvailable(string? hostPath, string? clientPath)
         => new(new(hostPath, null), new(clientPath, null));
@@ -40,6 +47,8 @@ public sealed class ConnectionAttemptLogs
     private static ConnectionLogExcerpt Read(string source, LogStart start, bool seat)
     {
         if (start.Path is null) return new(source, "unavailable", "No log path was configured.");
+        if (start.PreSpawnStamp is { } stamp && stamp == Capture(start.Path).Checkpoint)
+            return new(source, "unavailable", "The client game exited before opening its log file.");
         var result = new GodotLogReader().Read(new GodotLogReadRequest(start.Path, MaxBytes: GodotLogReader.HardMaximumBytes, Checkpoint: start.Checkpoint, ReadTail: true));
         if (result.Unavailable) return new(source, "unavailable", "The log could not be read.");
         var kept = result.Entries
@@ -74,12 +83,8 @@ public sealed class ConnectionAttemptLogs
     private const string HandshakeLogToken = "HandshakeManager";
 
     /// <summary>
-    /// Whether a player's-game line marks how far that game's own startup got: Steam, which mods it loaded or
-    /// skipped, and CouchCoop's loader checkpoints. None of them is an error, but a seat that is stopped before it
-    /// says anything to the host leaves no other trace, and these lines are what tell its three explanations apart:
-    /// a game still booting when the deadline came, a game that skipped CouchCoop, and a game where CouchCoop
-    /// loaded and then went quiet. Seat logs only; the host's own log is past its startup by the time a player
-    /// joins.
+    /// Whether a seat's log line marks its progress through startup, mod loading, or the multiplayer join.
+    /// Keep these milestones so a failed attempt shows how far the seat got, even when it logged no error.
     /// </summary>
     internal static bool IsSeatStartupLine(string line)
     {
@@ -94,10 +99,13 @@ public sealed class ConnectionAttemptLogs
         "Skipping loading mod",
         "Loading assembly DLL",
         "RUNNING MODDED",
+        "[Startup] Time to main menu",
+        "[JoinFlow]",
+        "[ENetClient]",
         CouchCoop.Mod.Session.CouchCoopLog.Line("loader-"),
         CouchCoop.Mod.Session.CouchCoopLog.Line("mod-init"),
         CouchCoop.Mod.Session.CouchCoopLog.Line("harmony-probe-complete"),
     ];
 
-    private sealed record LogStart(string? Path, GodotLogCheckpoint? Checkpoint);
+    private sealed record LogStart(string? Path, GodotLogCheckpoint? Checkpoint, GodotLogCheckpoint? PreSpawnStamp = null);
 }

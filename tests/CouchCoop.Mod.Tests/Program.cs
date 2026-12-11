@@ -317,6 +317,7 @@ if (args is [BrowserServerRouteTests.RenderStreamSeatChildVerb, ..])
 if (args is ["host-guards", ..])
 {
     NetTransportPatchTargetsTests.Run();
+    CommandLineOverrideTests.Run();
     HostPeerRoutingTests.Run();
     HostTransportCapacityTests.Run();
     SavedRunLoadLobbyIdentityTests.PeerCleanupRoutes();

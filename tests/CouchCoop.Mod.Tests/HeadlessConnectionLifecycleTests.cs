@@ -35,6 +35,8 @@ internal static class HeadlessConnectionLifecycleTests
         await ASilentSeatThatIsStillServingBlamesTheControlChannel();
         await ASilentSeatOnTheSharedRelayOutsideTheLobbyCarriesItsEvidence();
         await ASilentSeatOnTheSharedRelayThatJoinedKeepsTheAfterJoinIssue();
+        await ARelayReadySeatThatNeverJoinsReportsStartupTimeout();
+        SharedReadyTimeoutUsesTheLastSeatStatus();
         await ASeatWhoseReportIsBlockedStillJoinsThroughItsStatusFile();
         await EarlyProcessExitFailsTheAttempt();
         DefaultSeatShutdownGraceOutlastsTheSeatBackstop();
@@ -799,8 +801,102 @@ internal static class HeadlessConnectionLifecycleTests
                     "…and dies on the contact deadline rather than the readiness one");
             });
             row = ConnectionRegistry.Shared.Snapshot().Rows.Single(entry => entry.Id == id);
+            var report = ConnectionRegistry.Shared.BuildReport(id) ?? "";
+            var readiness = report.Split('\n').Single(line => line.StartsWith("join readiness: ", StringComparison.Ordinal));
+            Assert(readiness.Contains("channel=none.", StringComparison.Ordinal),
+                $"a silent relay seat has no delivering channel (got '{readiness.TrimEnd()}')");
             Assert(process.Killed, "the silent relay seat is actually terminated");
             return (row, Volatile.Read(ref probes));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(HeadlessClientManager.SeatContactTimeoutEnvironmentVariable, priorContact);
+            Environment.SetEnvironmentVariable(HeadlessClientManager.SeatReadyTimeoutEnvironmentVariable, priorReady);
+            CleanupControl(id);
+            ConnectionRegistry.Shared.Clear();
+        }
+    }
+
+    private static void SharedReadyTimeoutUsesTheLastSeatStatus()
+    {
+        var starting = new HeadlessConnectionStatus(1, "starting", null, null, 0,
+            CloudSaveIsolated: true, RelayReady: true);
+        var control = new HeadlessConnectionControlSnapshot(2, 1, Guid.Empty, starting, null, null, false);
+        var noRelay = HeadlessClientManager.ClassifySharedReadyTimeout(
+            control with { Status = starting with { RelayReady = false } }, fresh: true, member: false);
+        Assert(noRelay.Code == "seat-relay-not-ready", "a seat that never confirms the relay reports a relay timeout");
+
+        var stale = HeadlessClientManager.ClassifySharedReadyTimeout(control, fresh: false, member: false);
+        Assert(stale.Code == "child-status-lost", "a ready relay with a stale heartbeat reports lost child status");
+
+        var noIsolation = HeadlessClientManager.ClassifySharedReadyTimeout(
+            control with { Status = starting with { CloudSaveIsolated = false } }, fresh: true, member: false);
+        Assert(noIsolation.Code == SeatReadinessVerdict.StillStartingCode
+                && noIsolation.Detail?.Contains("cloudIsolated=False", StringComparison.Ordinal) == true,
+            "a fresh relay without cloud isolation reports a startup check timeout");
+
+        var noJoin = HeadlessClientManager.ClassifySharedReadyTimeout(control, fresh: true, member: false);
+        Assert(noJoin.Code == SeatReadinessVerdict.StillStartingCode
+                && noJoin.Detail?.Contains("'starting'", StringComparison.Ordinal) == true,
+            "a fresh relay outside the lobby names the starting phase in its startup timeout");
+
+        var joining = HeadlessClientManager.ClassifySharedReadyTimeout(
+            control with { Status = starting with { NativePhase = "connecting" } }, fresh: true, member: false);
+        Assert(joining.Code == SeatReadinessVerdict.StillStartingCode
+                && joining.Detail?.Contains("phase=Connecting", StringComparison.Ordinal) == true,
+            "a fresh relay that started joining reports the Connecting phase in its startup timeout");
+
+        var member = HeadlessClientManager.ClassifySharedReadyTimeout(
+            control with { Status = starting with { NativePhase = "mod-init" } }, fresh: true, member: true);
+        Assert(member.Code == SeatReadinessVerdict.StillStartingCode
+                && member.Detail?.Contains("Host lobby membership was confirmed", StringComparison.Ordinal) == true,
+            "a seat already in the lobby with an unready phase reports a startup check timeout");
+    }
+
+    private static async Task ARelayReadySeatThatNeverJoinsReportsStartupTimeout()
+    {
+        var priorContact = Environment.GetEnvironmentVariable(HeadlessClientManager.SeatContactTimeoutEnvironmentVariable);
+        var priorReady = Environment.GetEnvironmentVariable(HeadlessClientManager.SeatReadyTimeoutEnvironmentVariable);
+        var id = BeginAttempt();
+        try
+        {
+            Environment.SetEnvironmentVariable(HeadlessClientManager.SeatContactTimeoutEnvironmentVariable, "1");
+            Environment.SetEnvironmentVariable(HeadlessClientManager.SeatReadyTimeoutEnvironmentVariable, "2");
+            var facts = new CouchCoopGameFactsTests.FakeFacts
+            {
+                RosterRead = () => new CouchCoop.Mod.Contracts.RosterFacts(
+                    CouchCoop.Mod.Contracts.RosterRootScenes.CharacterSelect,
+                    new CouchCoop.Mod.Contracts.RosterLobby("host", "p:1", false, [], []),
+                    null),
+            };
+            var process = new FakeProcess(45);
+            using var manager = new HeadlessClientManager(slot =>
+            {
+                const string Token = "starting-relay-token";
+                var control = HeadlessConnectionControl.Shared.Snapshot().Single(entry => entry.Slot == slot);
+                RegisterKnown(control, id, Token);
+                var heartbeat = HeadlessConnectionControl.Shared.Observe(Token, control.Generation,
+                    new HeadlessConnectionStatus(1, "starting", null, null, 0, CloudSaveIsolated: true, RelayReady: true));
+                Assert(heartbeat.Accepted, "the fake seat's HTTP heartbeat is accepted");
+                return process;
+            }, readinessProbe: null, sharedRelay: true, registerProcessExit: false);
+            manager.ConfigureConnectionMonitoring(_ => false, () => 12345);
+
+            await CouchCoopGameFactsTests.WithSourceAsync(facts, async () =>
+            {
+                var result = await manager.EnsureHeadlessAsync(id, "starting-relay", CancellationToken.None)
+                    .WaitAsync(TimeSpan.FromSeconds(20));
+                Assert(result is null, "a relay-ready seat that never joins is not redirected to");
+            });
+            var row = ConnectionRegistry.Shared.Snapshot().Rows.Single(entry => entry.Id == id);
+            Assert(row.Issue?.Code == SeatReadinessVerdict.StillStartingCode,
+                $"a relay-ready seat that never began joining reports a startup timeout (got {row.Issue?.Code})");
+
+            var report = ConnectionRegistry.Shared.BuildReport(id) ?? "";
+            var readiness = report.Split('\n').Single(line => line.StartsWith("join readiness: ", StringComparison.Ordinal));
+            Assert(readiness.Contains("member=False; status=True; fresh=True; relay=True; cloudIsolated=True; phase=starting; channel=http.",
+                StringComparison.Ordinal), $"join readiness records the heartbeat and membership facts (got '{readiness.TrimEnd()}')");
+            Assert(process.Killed, "the seat is stopped at the readiness deadline");
         }
         finally
         {

@@ -242,12 +242,13 @@ internal static class NetTransportPatchTargetsTests
 
         Assert(missing.Count == 0,
             $"every CommandLineOverridePatch target resolves (missing: {string.Join("; ", missing)})");
-        // GetValue is a trivial wrapper around TryGetValue and a prime inlining candidate; all three entry points
-        // must be patched or a seat can lose its faked clientId depending on what the JIT did.
+        var argsField = CommandLineOverridePatch.ResolveArgsField();
+        Assert(argsField is { IsStatic: true } && typeof(IDictionary<string, string?>).IsAssignableFrom(argsField.FieldType),
+            $"CommandLineHelper.{CommandLineOverridePatch.ArgsFieldName} resolves to a static string dictionary");
+        // Keep all three prefixes for lookups that reach the patched methods.
         Assert(CommandLineOverridePatch.Targets.Any(t => t.Name == "HasArg"), "HasArg is patched");
         Assert(CommandLineOverridePatch.Targets.Any(t => t.Name == "TryGetValue"), "TryGetValue is patched");
-        Assert(CommandLineOverridePatch.Targets.Any(t => t.Name == "GetValue"),
-            "GetValue is patched too (inlining defence — it just wraps TryGetValue)");
+        Assert(CommandLineOverridePatch.Targets.Any(t => t.Name == "GetValue"), "GetValue is patched");
     }
 
     private static void HostTransportTargetsResolve()

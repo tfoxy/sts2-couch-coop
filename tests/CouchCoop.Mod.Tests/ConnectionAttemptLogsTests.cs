@@ -5,6 +5,8 @@ namespace CouchCoop.Mod.Tests;
 
 internal static class ConnectionAttemptLogsTests
 {
+    private const string MainMenuMilestone = "[Startup] Time to main menu";
+
     public static async Task Run()
     {
         var root = Path.Combine(Path.GetTempPath(), "couch-attempt-logs-" + Guid.NewGuid());
@@ -70,7 +72,53 @@ internal static class ConnectionAttemptLogsTests
             Assert(ConnectionAttemptLogs.IsSeatStartupLine("[INFO] Skipping loading mod couchcoop, it is disabled")
                     && ConnectionAttemptLogs.IsSeatStartupLine("[INFO]  --- RUNNING MODDED! --- Loaded 1 mods (1 total)"),
                 "a skipped CouchCoop and the loaded-mod count are milestones too");
+
+            await SeatSpawnReadsStartupFromAnIdenticalPrefix(root, Startup);
+            await SeatSpawnRejectsAnUntouchedPriorLog(root);
+            foreach (var token in new[] { MainMenuMilestone, "[JoinFlow]", "[ENetClient]" })
+                Assert(ConnectionAttemptLogs.IsSeatStartupLine($"[INFO] {token} join milestone"),
+                    $"'{token}' is a seat startup milestone");
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    private static async Task SeatSpawnReadsStartupFromAnIdenticalPrefix(string root, string startup)
+    {
+        var host = Path.Combine(root, "spawn-host.log");
+        var seat = Path.Combine(root, "spawn-seat.log");
+        const string Filler = "[INFO] Loading unrelated resources in the seat\n";
+        var priorGeneration = startup + string.Concat(Enumerable.Repeat(Filler, 70));
+        File.WriteAllText(host, "[ERROR] old host error\n");
+        File.WriteAllText(seat, priorGeneration);
+        var logs = ConnectionAttemptLogs.CaptureSeatSpawn(host, seat);
+
+        File.AppendAllText(host, "[ERROR] new host error\n");
+        File.WriteAllText(seat, priorGeneration + string.Concat(Enumerable.Repeat(Filler, 128))
+            + $"[INFO] {MainMenuMilestone} (Godot ticks): 27857ms\n");
+
+        var result = await logs.ReadErrorsAsync();
+        var seatResult = result.Single(log => log.Source == "client");
+        Assert(seatResult.Status == "no-errors, startup",
+            $"the new seat log is read as startup without a rotation (got '{seatResult.Status}')");
+        foreach (var line in new[] { "loader-entry", "mod-init", MainMenuMilestone })
+            Assert(seatResult.Text.Contains(line, StringComparison.Ordinal),
+                $"the new seat log includes '{line}' even when its prefix matches the previous log");
+
+        var hostResult = result.Single(log => log.Source == "host");
+        Assert(hostResult.Status == "errors"
+                && hostResult.Text.Contains("new host error", StringComparison.Ordinal)
+                && !hostResult.Text.Contains("old host error", StringComparison.Ordinal),
+            "the host log still starts at its pre-spawn EOF");
+    }
+
+    private static async Task SeatSpawnRejectsAnUntouchedPriorLog(string root)
+    {
+        var seat = Path.Combine(root, "untouched-seat.log");
+        File.WriteAllText(seat, "[ERROR] previous seat failed\n");
+        var logs = ConnectionAttemptLogs.CaptureSeatSpawn(null, seat);
+
+        var result = (await logs.ReadErrorsAsync()).Single(log => log.Source == "client");
+        Assert(result.Status == "unavailable" && result.Text == "The client game exited before opening its log file.",
+            "an untouched prior log is unavailable for this spawn and contributes no old errors");
     }
 }

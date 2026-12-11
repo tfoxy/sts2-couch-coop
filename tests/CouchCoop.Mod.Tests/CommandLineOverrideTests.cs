@@ -18,6 +18,8 @@ internal static class CommandLineOverrideTests
         SeatGetsJoinAndClientId();
         BlankClientIdIsOmitted();
         ClientIdIsTrimmed();
+        HostOverridesLeaveRealArgsUntouched();
+        SeatOverridesWriteNewArgsAndReplaceStaleArgs();
     }
 
     private static void HostGetsNoOverridesAtAll()
@@ -53,6 +55,35 @@ internal static class CommandLineOverrideTests
     {
         var table = CommandLineOverridePatch.BuildOverrides(isHeadlessClient: true, clientId: " 1004\n");
         Assert(table["clientId"] == "1004", "the netId is trimmed (env values pick up stray whitespace)");
+    }
+
+    private static void HostOverridesLeaveRealArgsUntouched()
+    {
+        var args = new Dictionary<string, string?> { ["force-steam"] = null, ["fastmp"] = "host" };
+        var overrides = CommandLineOverridePatch.BuildOverrides(isHeadlessClient: false, clientId: "1002");
+        CommandLineOverridePatch.ApplyOverridesToDictionary(args, overrides);
+        Assert(args.Count == 2 && args["fastmp"] == "host" && args["force-steam"] is null,
+            "empty host overrides leave the real arguments untouched");
+    }
+
+    private static void SeatOverridesWriteNewArgsAndReplaceStaleArgs()
+    {
+        var overrides = CommandLineOverridePatch.BuildOverrides(isHeadlessClient: true, clientId: "1003");
+        var empty = new Dictionary<string, string?>();
+        CommandLineOverridePatch.ApplyOverridesToDictionary(empty, overrides);
+        Assert(empty.TryGetValue("fastmp", out var fastmp) && fastmp == "join"
+                && empty.TryGetValue("clientId", out var clientId) && clientId == "1003",
+            "the seat join arguments are written when absent");
+
+        var args = new Dictionary<string, string?>
+        {
+            ["fastmp"] = "host",
+            ["clientId"] = "1004",
+            ["force-steam"] = null,
+        };
+        CommandLineOverridePatch.ApplyOverridesToDictionary(args, overrides);
+        Assert(args.Count == 3 && args["fastmp"] == "join" && args["clientId"] == "1003" && args["force-steam"] is null,
+            "the seat replaces stale join arguments and preserves unrelated arguments");
     }
 
     private static void Assert(bool condition, string label)

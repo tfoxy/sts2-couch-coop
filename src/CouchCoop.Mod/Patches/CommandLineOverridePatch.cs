@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using CouchCoop.Mod.Session;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Helpers;
@@ -28,10 +29,8 @@ namespace CouchCoop.Mod.Patches;
 /// long-standing <c>OS.GetCmdlineArgs</c> gotcha) and, more importantly, a launcher-visible <c>-fastmp</c> is
 /// indistinguishable from the user having asked for the local-multiplayer test path.</para>
 ///
-/// <para><b>Three prefixes, on purpose.</b> <c>GetValue</c> is a thin wrapper around <c>TryGetValue</c> and is a
-/// prime inlining candidate; patching all three of <c>HasArg</c>, <c>TryGetValue</c> and <c>GetValue</c> means
-/// the override survives whichever one the JIT decides to keep. They agree by construction — all three read the
-/// same table.</para>
+/// <para>The seat seeds the game's argument table so inlined lookups see the overrides. The three prefixes
+/// also provide those values for calls that reach the patched methods.</para>
 ///
 /// <para><see cref="Apply"/> is called unconditionally (the patch must be installed before the game first touches
 /// <c>PlatformUtil</c>), but the table is built from the environment: on a host it is empty and all three prefixes
@@ -47,6 +46,10 @@ internal static class CommandLineOverridePatch
 
     /// <summary>Env var carrying the seat's netId; becomes the fake <c>clientId</c> arg.</summary>
     internal const string ClientIdEnvVar = "COUCHCOOP_CLIENT_ID";
+
+    internal const string ArgsFieldName = "_args";
+
+    internal static FieldInfo? ResolveArgsField() => AccessTools.Field(typeof(CommandLineHelper), ArgsFieldName);
 
     /// <summary>The live override table. Empty on a host — every lookup then falls through to the real argv.</summary>
     private static IReadOnlyDictionary<string, string?> _overrides =
@@ -86,6 +89,15 @@ internal static class CommandLineOverridePatch
         return table;
     }
 
+    internal static void ApplyOverridesToDictionary(
+        IDictionary<string, string?> target, IReadOnlyDictionary<string, string?> overrides)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(overrides);
+        foreach (var (key, value) in overrides)
+            target[key] = value;
+    }
+
     internal static void Apply()
     {
         lock (_sync)
@@ -97,10 +109,38 @@ internal static class CommandLineOverridePatch
                 CouchCoopMod.IsHeadlessClient,
                 Environment.GetEnvironmentVariable(ClientIdEnvVar));
 
+            if (_overrides.Count > 0 && CouchCoopMod.EngineAvailable)
+                SeedSeatArgs();
+
             var harmony = new Harmony("com.couchcoop.commandline-override");
             Patch(harmony, "HasArg", [typeof(string)], nameof(PrefixHasArg));
             Patch(harmony, "TryGetValue", [typeof(string), typeof(string).MakeByRefType()], nameof(PrefixTryGetValue));
             Patch(harmony, "GetValue", [typeof(string)], nameof(PrefixGetValue));
+        }
+    }
+
+    private static void SeedSeatArgs()
+    {
+        try
+        {
+            RuntimeHelpers.RunClassConstructor(typeof(CommandLineHelper).TypeHandle);
+            var field = ResolveArgsField() ?? throw new MissingFieldException(nameof(CommandLineHelper), ArgsFieldName);
+            if (field.GetValue(null) is not IDictionary<string, string?> args)
+                throw new InvalidOperationException("The game argument table is not a string dictionary.");
+
+            ApplyOverridesToDictionary(args, _overrides);
+            foreach (var (key, value) in _overrides)
+            {
+                if (!args.TryGetValue(key, out var actual) || actual != value)
+                    throw new InvalidOperationException($"The game argument table did not retain '{key}'.");
+            }
+        }
+        catch (Exception ex)
+        {
+            CouchCoopPatchDiagnostics.PatchFailed(
+                nameof(CommandLineOverridePatch),
+                $"Seeding the headless seat arguments failed ({ex.GetType().Name}: {ex.Message}).",
+                costsCoop: true);
         }
     }
 

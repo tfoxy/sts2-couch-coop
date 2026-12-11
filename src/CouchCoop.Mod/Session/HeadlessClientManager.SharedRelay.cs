@@ -47,12 +47,13 @@ public sealed partial class HeadlessClientManager
             }
 
             var member = signals.Member;
+            var fresh = status is not null && Fresh(status);
             var elapsed = Stopwatch.GetElapsedTime(started);
             if (status?.Status is { } report)
             {
                 if (report.NativePhase.Equals("Connecting", StringComparison.OrdinalIgnoreCase))
                     ApplyToAttempt(sessionId, owned, registry => registry.Advance(sessionId, ConnectionStage.Joining));
-                if (member && Fresh(status) && report.RelayReady && report.CloudSaveIsolated
+                if (member && fresh && report.RelayReady && report.CloudSaveIsolated
                     && report.NativePhase is "Connecting" or "starting")
                 {
                     owned.HasJoined = true;
@@ -81,23 +82,60 @@ public sealed partial class HeadlessClientManager
                 owned.Failure ??= await ClassifySilentSeatAsync(owned, logicalPort, member, contact, cancellationToken)
                     .ConfigureAwait(false);
             }
+            var channel = status is null || status.AcceptedCount == 0
+                ? "none"
+                : status.LastChannel.ToString().ToLowerInvariant();
+            ApplyToAttempt(sessionId, owned, registry => registry.RecordDiagnostic(sessionId, "join readiness",
+                $"Waiting for seat readiness; member={member}; status={status is not null}; fresh={fresh}; "
+                + $"relay={status?.Status?.RelayReady == true}; cloudIsolated={status?.Status?.CloudSaveIsolated == true}; "
+                + $"phase={status?.Status?.NativePhase ?? "none"}; channel={channel}."));
             if (elapsed >= ready)
-                owned.Failure ??= new ConnectionIssue("seat-relay-not-ready",
-                    "This player's game could not open its browser relay.",
-                    "Retry the connection and copy this report if it repeats.",
-                    "The private browser relay or host lobby membership was not confirmed before the seat readiness deadline.");
+                owned.Failure ??= ClassifySharedReadyTimeout(status, fresh, member);
             if (owned.Failure is not null)
             {
                 await StopFailedConnectionAsync(owned).ConfigureAwait(false);
                 return null;
             }
-            ApplyToAttempt(sessionId, owned, registry => registry.RecordDiagnostic(sessionId, "join readiness",
-                $"Waiting for private browser relay; member={member}; status={status is not null}; relay={status?.Status?.RelayReady == true}."));
             var remaining = ready - elapsed;
             if (status?.Status is null && contact - elapsed < remaining) remaining = contact - elapsed;
             await signals.WaitAsync(remaining, cancellationToken).ConfigureAwait(false);
         }
         return null;
+    }
+
+    internal static ConnectionIssue ClassifySharedReadyTimeout(HeadlessConnectionControlSnapshot? status, bool fresh, bool member)
+    {
+        const string Retry = "Retry the connection and copy this report if it repeats.";
+        var report = status?.Status;
+        if (report?.RelayReady != true)
+            return new("seat-relay-not-ready",
+                "This player's game could not open its browser relay.", Retry,
+                "The private browser relay was not confirmed before the seat readiness deadline.");
+
+        if (!fresh)
+            return new("child-status-lost",
+                "The client game stopped responding to the host.",
+                "Retry the connection. Copy this report if the client becomes unresponsive again.",
+                "The client game opened its private browser relay, but its control heartbeat went stale before host lobby membership was confirmed.");
+
+        if (!report.CloudSaveIsolated)
+            return new(SeatReadinessVerdict.StillStartingCode,
+                "This player's game did not finish startup checks before the deadline.", Retry,
+                "The client game opened its private browser relay, but did not confirm cloud save isolation (cloudIsolated=False) before the seat readiness deadline.");
+
+        if (member)
+            return new(SeatReadinessVerdict.StillStartingCode,
+                "This player's game did not finish startup checks before the deadline.", Retry,
+                $"Host lobby membership was confirmed, but native phase '{report.NativePhase}' did not confirm readiness before the deadline.");
+
+        if (report.NativePhase.Equals("Connecting", StringComparison.OrdinalIgnoreCase))
+            return new(SeatReadinessVerdict.StillStartingCode,
+                "This player's game could not finish joining the host lobby.", Retry,
+                "The client game opened its private browser relay and started joining (phase=Connecting), but host lobby membership was not confirmed before the seat readiness deadline.");
+
+        return new(SeatReadinessVerdict.StillStartingCode,
+            "This player's game started its relay, but never began joining the host lobby.", Retry,
+            $"The client game opened its private browser relay, yet remained in native phase '{report.NativePhase}' without starting a multiplayer join before the seat readiness deadline.");
     }
 
     private async Task MonitorSharedConnectionAsync(OwnedConnection owned)
