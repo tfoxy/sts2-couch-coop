@@ -114,6 +114,8 @@ export interface RenderQuality {
   ios: boolean;
   /** Whether the GPU suggests starting with a synchronized canvas. Explicit choices can override this default. */
   lowLatencyCanvasSeedOff?: boolean;
+  /** Whether the GPU suggests a 16-bit float drawing buffer behind the low-latency canvas. */
+  lowLatencyFloatBufferSeedOn?: boolean;
   /** Where the tier came from, for diagnostics. `stored` is this viewer's own panel choice, which — like
    *  `query` — takes the device out of auto-detection (see isAdaptiveEligible). */
   source: "debug" | "query" | "stored" | "auto" | "default" | "stage";
@@ -151,6 +153,7 @@ export const STATIC_PARTICLE_SCALE_MOBILE = 0.25;
 type TierConfig = Omit<
   RenderQuality,
   "tier" | "source" | "staticShaderScale" | "staticParticleScale" | "ios" | "lowLatencyCanvasSeedOff"
+  | "lowLatencyFloatBufferSeedOn"
 >;
 
 // GPU renderer substrings that indicate an integrated / mobile / old GPU likely to be fill-bound by
@@ -164,6 +167,10 @@ const WEAK_GPU_RE =
 // when the browser hides the device model and OS version, including when a tablet requests a desktop site.
 const BROKEN_DESYNC_GPU_RE =
   /\bmali-(?:t\d+|g\d{2}|g[3-7]10|[234]\d\d)\b|\bpowervr\b|\bimagination\b|\bimg\s+[a-z]{2,4}-\d/i;
+
+// Some displays show corrupt tiles where a single-buffered desynchronized canvas changes while it is scanned out,
+// but read a 16-bit float drawing buffer cleanly. Listed only where that was seen; other GPUs keep the default buffer.
+const FLOAT_DESYNC_BUFFER_GPU_RE = /\bmali-g615\b/i;
 
 export interface RenderQualitySignals {
   search: string;
@@ -326,6 +333,16 @@ export function shadersSeedOff(quality: RenderQuality): boolean {
 
 export function lowLatencyCanvasSeedOff(quality: RenderQuality): boolean {
   return quality.lowLatencyCanvasSeedOff === true;
+}
+
+export function lowLatencyFloatBufferSeedOn(quality: RenderQuality): boolean {
+  return quality.lowLatencyFloatBufferSeedOn === true;
+}
+
+/** The Rust canvas stage cannot ask for another drawing buffer, so it starts synchronized wherever the stream's
+ *  low-latency canvas would need one. */
+export function rustDesyncSeedOff(quality: RenderQuality): boolean {
+  return lowLatencyCanvasSeedOff(quality) || lowLatencyFloatBufferSeedOn(quality);
 }
 
 /** A tier name, or null for anything else (an unknown or retired name falls back like any other bad value). */
@@ -549,6 +566,7 @@ export function resolveRenderQuality(signals: RenderQualitySignals): RenderQuali
     // deliberately nothing the tier resolution above produces.
     ios: signals.ios === true,
     lowLatencyCanvasSeedOff: Boolean(signals.gpu.renderer && BROKEN_DESYNC_GPU_RE.test(signals.gpu.renderer)),
+    lowLatencyFloatBufferSeedOn: Boolean(signals.gpu.renderer && FLOAT_DESYNC_BUFFER_GPU_RE.test(signals.gpu.renderer)),
     ...applyOverrides(tierConfig(tier), signals.search),
     ...staticScales(signals)
   };

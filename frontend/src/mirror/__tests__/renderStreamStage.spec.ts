@@ -151,6 +151,7 @@ beforeEach(() => {
   mirrorSettings.streamCompressedTextures = false;
   pinMainThreadReceiver();
   mirrorSettings.streamLowLatencyCanvas = false;
+  mirrorSettings.streamLowLatencyFloatBuffer = false;
   mirrorSettings.raiseHandCards = false;
   mirrorSettings.uiScaling = false;
   mirrorSettings.raiseHeldCard = false;
@@ -780,6 +781,15 @@ describe("RenderStreamStage", () => {
       expect(plain).toHaveBeenCalledTimes(thread === "worker" ? 2 : 3);
       expect(clients[2].options.lowLatencyCanvas).toBe(true);
       expect(clients[2].options).not.toHaveProperty("textureTranscoder");
+      expect(clients[2].options).not.toHaveProperty("lowLatencyContext");
+
+      // The drawing buffer is a context attribute too: it needs a fresh canvas.
+      const lastCanvas = wrapper!.get("canvas").element;
+      mirrorSettings.streamLowLatencyFloatBuffer = true;
+      await flushPromises();
+      expect(clients[2].disposed).toBe(true);
+      expect(wrapper!.get("canvas").element).not.toBe(lastCanvas);
+      expect(clients[3].options).toMatchObject({ lowLatencyCanvas: true, lowLatencyContext: { drawingBuffer: "rgba16f" } });
     });
 
     it.each([false, true])("keeps client cards on the plain client with the worker enabled (low latency=%s)", async (lowLatency) => {
@@ -1524,6 +1534,17 @@ describe("RenderStreamStage", () => {
         const third = clients.length;
         mountStage();
         expect(clients[third].options).toMatchObject({ lowLatencyGate: true });
+        expect(clients[third].options).not.toHaveProperty("lowLatencyContext");
+        wrapper!.unmount();
+        window.history.replaceState(null, "", "?lowLatencyAlpha=0&lowLatencyBuffer=rgba16f");
+        const fourth = clients.length;
+        mountStage();
+        expect(clients[fourth].options).toMatchObject({ lowLatencyContext: { alpha: false, drawingBuffer: "rgba16f" } });
+        wrapper!.unmount();
+        window.history.replaceState(null, "", "?lowLatencyAlpha=maybe&lowLatencyBuffer=rgb565");
+        const fifth = clients.length;
+        mountStage();
+        expect(clients[fifth].options).not.toHaveProperty("lowLatencyContext");
       } finally {
         window.history.replaceState(null, "", "/");
       }

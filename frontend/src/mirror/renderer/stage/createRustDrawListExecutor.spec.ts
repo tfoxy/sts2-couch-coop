@@ -1270,11 +1270,14 @@ describe("rustPresent executor present modes", () => {
     "export function encodeRustPatch(){return null};export function encodeRustResources(){return new Uint8Array(0)}";
 
   it.each([
-    [false, "preserved-desync"],
-    [true, "preserved"]
-  ] as const)("uses the device default through createWithPresent (desync seed off: %s)", async (seedOff, mode) => {
+    [false, false, "preserved-desync"],
+    [true, false, "preserved"],
+    [false, true, "preserved"]
+  ] as const)("uses the device default through createWithPresent (desync seed off: %s, float buffer: %s)",
+    async (seedOff, floatBuffer, mode) => {
     window.history.replaceState({}, "", "/");
-    __setRenderQualityForTest({ ...renderQuality(), lowLatencyCanvasSeedOff: seedOff });
+    __setRenderQualityForTest({ ...renderQuality(), lowLatencyCanvasSeedOff: seedOff,
+      lowLatencyFloatBufferSeedOn: floatBuffer });
     const calls: Array<{ method: string; mode?: string }> = [];
     const engine = presentEngine();
     (globalThis as Record<string, unknown>).__rustProjectionTest = {

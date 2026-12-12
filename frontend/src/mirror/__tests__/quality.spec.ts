@@ -6,10 +6,12 @@ import {
   detectedRenderQualityTier,
   isAdaptiveEligible,
   lowLatencyCanvasSeedOff,
+  lowLatencyFloatBufferSeedOn,
   parseRenderQualityTier,
   particlesHardOff,
   particlesSeedOff,
   renderQuality,
+  rustDesyncSeedOff,
   resolveRenderQuality,
   rustCanvasRenderQuality,
   shadersHardOff,
@@ -417,6 +419,23 @@ describe("shadersSeedOff / particlesSeedOff (the iOS seed)", () => {
       vi.stubGlobal("window", { location: { search: "" } });
       expect([userAgent, maxTouchPoints, renderQuality().ios]).toEqual([userAgent, maxTouchPoints, expected]);
     }
+  });
+});
+
+describe("low-latency float buffer device default", () => {
+  it.each([
+    ["ANGLE (ARM, Mali-G615 MC2, Vulkan 1.3)", true],
+    ["Mali-G615", true],
+    ["Mali-G715", false],
+    ["Mali-G52 MC2", false],
+    ["Adreno (TM) 730", false],
+    ["Apple GPU", false],
+    ["", false]
+  ] as const)("seeds the float buffer for %j: %s, and starts the Rust stage synchronized there", (renderer, on) => {
+    const quality = resolveRenderQuality(signals({ gpu: { ...STRONG_GPU, renderer }, mobile: true }));
+    expect(lowLatencyFloatBufferSeedOn(quality)).toBe(on);
+    expect(rustDesyncSeedOff(quality)).toBe(on || lowLatencyCanvasSeedOff(quality));
+    expect(rustDesyncSeedOff(rustCanvasRenderQuality(quality))).toBe(rustDesyncSeedOff(quality));
   });
 });
 

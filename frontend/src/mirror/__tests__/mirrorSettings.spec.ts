@@ -416,6 +416,17 @@ describe("createMirrorSettings — URL overrides", () => {
     expect(build(quality(), "", fakeStorage({ streamLowLatencyCanvas: "false" })).streamLowLatencyCanvas).toBe(true);
   });
 
+  it("seeds the low-latency float buffer from the device and keeps a saved choice", () => {
+    const storage = fakeStorage();
+    expect(build(quality({ lowLatencyFloatBufferSeedOn: true }), "", storage).streamLowLatencyFloatBuffer).toBe(true);
+    expect(build(quality(), "", storage).streamLowLatencyFloatBuffer).toBe(false);
+    expect(storage.raw()).toBeNull();
+    for (const saved of [true, false]) {
+      const stored = fakeStorage({ streamLowLatencyFloatBuffer: saved });
+      expect(build(quality({ lowLatencyFloatBufferSeedOn: !saved }), "", stored).streamLowLatencyFloatBuffer).toBe(saved);
+    }
+  });
+
   it.each([
     ["1", true], ["0", false], ["on", true], ["off", false]
   ] as const)("applies ?lowLatencyCanvas=%s over the device default and storage without saving", (value, enabled) => {

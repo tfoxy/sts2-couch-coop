@@ -398,7 +398,7 @@ const textureTranscoder = computed(() => mirrorSettings.streamCompressedTextures
 function extensionsKey(): string {
   return [props.presentationEpoch, props.sendInput !== undefined,
     mirrorSettings.streamClientTweens, textureTranscoder.value?.wasmUrl, useWorkerClient(),
-    mirrorSettings.streamLowLatencyCanvas].join("|");
+    mirrorSettings.streamLowLatencyCanvas, mirrorSettings.streamLowLatencyFloatBuffer].join("|");
 }
 
 function mountClient(): void {
@@ -496,6 +496,7 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
       canvas,
       core: props.core,
       lowLatencyCanvas: mirrorSettings.streamLowLatencyCanvas,
+      ...(mirrorSettings.streamLowLatencyFloatBuffer ? { lowLatencyContext: { drawingBuffer: "rgba16f" as const } } : {}),
       // Seats keep /18 and later with or without client tweens; /17 opts out through /16.
       endpoint: { ...clientEndpoint, protocol },
       ...(recorder ? { recorder } : {}),
@@ -614,8 +615,14 @@ function noteLocalInput(): void {
 // `?lowLatencyGate=1|0` turns the client's GPU-fence draw gate on or off (the client's default is off);
 // `?measureGpuLag=1` reports per-draw GPU lag on a normal canvas too, so both modes can be compared on the same
 // frames. `?damageRegionsMax=`, `?damageAreaMax=` and `?damageCallsMax=` (`off` = no limit) override the damage
-// planner's partial-plan limits for A/B measurements; the pixels stay the same.
-function lowLatencyQaOptions(): Pick<RenderStreamClientOptions, "lowLatencyGate" | "measureGpuLag" | "damageLimits"> {
+// planner's partial-plan limits for A/B measurements; the pixels stay the same. `?lowLatencyAlpha=0|1` and
+// `?lowLatencyBuffer=rgba8|srgb8a8|rgba16f` ask the low-latency canvas for an opaque context or another drawing-buffer
+// format, for displays that corrupt a single-buffered canvas; `__renderStreamStats().lowLatencyContext` says what was
+// granted.
+function lowLatencyQaOptions(): Pick<
+  RenderStreamClientOptions,
+  "lowLatencyGate" | "measureGpuLag" | "damageLimits" | "lowLatencyContext"
+> {
   try {
     const params = new URLSearchParams(window.location.search);
     const gate = params.get("lowLatencyGate");
@@ -627,6 +634,12 @@ function lowLatencyQaOptions(): Pick<RenderStreamClientOptions, "lowLatencyGate"
     const regions = limit("damageRegionsMax");
     const area = limit("damageAreaMax");
     const calls = params.get("damageCallsMax") === "off" ? null : limit("damageCallsMax");
+    const alpha = params.get("lowLatencyAlpha");
+    const buffer = params.get("lowLatencyBuffer");
+    const lowLatencyContext: NonNullable<RenderStreamClientOptions["lowLatencyContext"]> = {
+      ...(alpha === "0" || alpha === "1" ? { alpha: alpha === "1" } : {}),
+      ...(buffer === "rgba8" || buffer === "srgb8a8" || buffer === "rgba16f" ? { drawingBuffer: buffer } : {})
+    };
     const damageLimits: NonNullable<RenderStreamClientOptions["damageLimits"]> = {
       ...(regions !== undefined ? { regionsMax: Math.round(regions) } : {}),
       ...(area !== undefined ? { areaMax: area } : {}),
@@ -635,7 +648,8 @@ function lowLatencyQaOptions(): Pick<RenderStreamClientOptions, "lowLatencyGate"
     return {
       ...(gate === "0" || gate === "1" ? { lowLatencyGate: gate === "1" } : {}),
       ...(params.get("measureGpuLag") === "1" ? { measureGpuLag: true } : {}),
-      ...(Object.keys(damageLimits).length > 0 ? { damageLimits } : {})
+      ...(Object.keys(damageLimits).length > 0 ? { damageLimits } : {}),
+      ...(Object.keys(lowLatencyContext).length > 0 ? { lowLatencyContext } : {})
     };
   } catch {
     return {};

@@ -180,6 +180,8 @@
   "settings.help.streamReceiverWorker": "Traite le flux dans un thread distinct si le navigateur le permet. Modifier ce réglage reconnecte le flux.",
   "settings.streamLowLatencyCanvas": "Affichage à faible latence",
   "settings.help.streamLowLatencyCanvas": "Les réactions aux appuis et aux glissements s’affichent plus vite. Désactivez cette option si l’image se fige. Le flux se reconnecte lorsque vous modifiez ce réglage.",
+  "settings.streamLowLatencyFloatBuffer": "Corriger les artefacts de l’affichage à faible latence",
+  "settings.help.streamLowLatencyFloatBuffer": "Utilise un tampon d’image plus précis pour l’affichage à faible latence. Activez cette option si des points ou des blocs blancs clignotent là où l’image change. Utilise davantage de mémoire graphique. Le flux se reconnecte lorsque vous modifiez ce réglage.",
   "settings.help.streamClientDecor": "Le navigateur anime les anneaux de l’orbe d’énergie et les flammes des bougies selon sa propre horloge. Ils peuvent donc ne pas correspondre au jeu image par image. Toutes les pages qui regardent cet emplacement doivent activer ce réglage.",
   "settings.help.streamClientTweens": "Lisse uniquement les mouvements interpolés dans le navigateur, pas toutes les animations. La lecture peut ne pas correspondre au jeu image par image.",
   "settings.help.streamCompressedTextures": "Utilise les textures compressées de l’hôte lorsqu’elles sont disponibles pour économiser la mémoire graphique.",

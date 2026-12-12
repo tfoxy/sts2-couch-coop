@@ -51,6 +51,7 @@ import {
 import {
   effectModeOverride,
   lowLatencyCanvasSeedOff,
+  lowLatencyFloatBufferSeedOn,
   parseRenderQualityTier,
   rustCanvasRenderQuality,
   particlesHardOff,
@@ -256,6 +257,8 @@ export interface MirrorSettings {
   streamClientTweens: boolean;
   streamReceiverWorker: boolean;
   streamLowLatencyCanvas: boolean;
+  /** Ask the low-latency canvas for a 16-bit float drawing buffer. */
+  streamLowLatencyFloatBuffer: boolean;
   /** Effective capture state, adopted on every seat session; never a saved vote. */
   streamDecorFrozen: boolean;
   streamIntentsFrozen: boolean;
@@ -452,6 +455,7 @@ export type PersistedSettingKey =
   | "streamClientTweens"
   | "streamReceiverWorker"
   | "streamLowLatencyCanvas"
+  | "streamLowLatencyFloatBuffer"
   | "safeAreaPaddingEnabled"
   | "stretchEnabled"
   | "raiseHeldCard"
@@ -489,6 +493,7 @@ export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
   "streamClientTweens",
   "streamReceiverWorker",
   "streamLowLatencyCanvas",
+  "streamLowLatencyFloatBuffer",
   "safeAreaPaddingEnabled",
   "stretchEnabled",
   "raiseHeldCard",
@@ -626,6 +631,7 @@ const STORED_VALIDATORS: { [K in PersistedSettingKey]: (raw: unknown) => MirrorS
   streamClientTweens: boolValue,
   streamReceiverWorker: boolValue,
   streamLowLatencyCanvas: boolValue,
+  streamLowLatencyFloatBuffer: boolValue,
   safeAreaPaddingEnabled: boolValue,
   stretchEnabled: boolValue,
   raiseHeldCard: boolValue,
@@ -1010,6 +1016,7 @@ export function createMirrorSettings(
       : urlOffFlag(params, "receiverWorker") ?? saved.streamReceiverWorker ?? false,
     streamLowLatencyCanvas: params.get("lowLatencyCanvas") === "0" ? false
       : urlOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas ?? !lowLatencyCanvasSeedOff(quality),
+    streamLowLatencyFloatBuffer: saved.streamLowLatencyFloatBuffer ?? lowLatencyFloatBufferSeedOn(quality),
     streamDecorFrozen: false,
     streamIntentsFrozen: false,
     effectModePinned: false,

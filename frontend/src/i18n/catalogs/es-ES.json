@@ -180,6 +180,8 @@
   "settings.help.streamReceiverWorker": "Procesa la transmisión en un hilo aparte si el navegador lo admite. Al cambiar esta opción, se vuelve a conectar la transmisión.",
   "settings.streamLowLatencyCanvas": "Renderizado de baja latencia",
   "settings.help.streamLowLatencyCanvas": "Muestra antes la respuesta al tocar y arrastrar. Desactiva esta opción si la imagen se queda congelada. Al cambiar esta opción, se vuelve a conectar la transmisión.",
+  "settings.streamLowLatencyFloatBuffer": "Corregir fallos del renderizado de baja latencia",
+  "settings.help.streamLowLatencyFloatBuffer": "Usa un búfer de imagen de mayor precisión para el renderizado de baja latencia. Activa esta opción si parpadean puntos o bloques blancos donde cambia la imagen. Usa más memoria gráfica. Al cambiar esta opción, se vuelve a conectar la transmisión.",
   "settings.help.streamClientDecor": "El navegador anima los anillos del orbe de energía y las llamas de las velas con su propio reloj. Es posible que no coincidan con el juego fotograma a fotograma. Todas las páginas que estén viendo esta plaza deben activar este ajuste.",
   "settings.help.streamClientTweens": "Suaviza solo los movimientos interpolados en el navegador, no todas las animaciones. La reproducción puede no coincidir fotograma a fotograma con el juego.",
   "settings.help.streamCompressedTextures": "Usa texturas comprimidas del anfitrión cuando están disponibles para ahorrar memoria gráfica.",

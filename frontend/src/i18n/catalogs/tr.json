@@ -180,6 +180,8 @@
   "settings.help.streamReceiverWorker": "Tarayıcı destekliyorsa yayını ayrı bir iş parçacığında işler. Bu ayarı değiştirmek yayını yeniden bağlar.",
   "settings.streamLowLatencyCanvas": "Düşük gecikmeli çizim",
   "settings.help.streamLowLatencyCanvas": "Dokunma ve sürüklemelerin sonucu ekranda daha çabuk görünür. Görüntü donarsa bu ayarı kapatın. Bu ayarı değiştirdiğinizde yayına yeniden bağlanılır.",
+  "settings.streamLowLatencyFloatBuffer": "Düşük gecikmeli çizimdeki bozulmaları düzelt",
+  "settings.help.streamLowLatencyFloatBuffer": "Düşük gecikmeli çizim için daha hassas bir görüntü arabelleği kullanır. Görüntünün değiştiği yerlerde beyaz noktalar veya bloklar yanıp sönüyorsa bu ayarı açın. Daha fazla grafik belleği kullanır. Bu ayarı değiştirdiğinizde yayına yeniden bağlanılır.",
   "settings.help.streamClientDecor": "Tarayıcı, enerji küresinin halkalarını ve mum alevlerini kendi saatine göre canlandırır. Bu nedenle oyunla kare kare eşleşmeyebilirler. Bu oyuncuyu izleyen tüm sayfalarda bu ayar etkinleştirilmelidir.",
   "settings.help.streamClientTweens": "Tarayıcıda yalnızca ara değerlemeli hareketleri yumuşatır, her animasyonu değil. Oynatma, oyunla kare kare eşleşmeyebilir.",
   "settings.help.streamCompressedTextures": "Grafik belleğinden tasarruf etmek için mevcut olduğunda sunucudan gelen sıkıştırılmış dokuları kullanır.",

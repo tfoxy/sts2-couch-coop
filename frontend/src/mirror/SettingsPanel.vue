@@ -233,6 +233,7 @@ function qualityLabel(choice: QualityChoice): string {
 const renderBlocked = computed(() => canvasActive.value || streamActive.value);
 const streamReceiverWorker = bind("streamReceiverWorker");
 const streamLowLatencyCanvas = bind("streamLowLatencyCanvas");
+const streamLowLatencyFloatBuffer = bind("streamLowLatencyFloatBuffer");
 const streamPacing = computed<StreamPacing>({
   get: () => settings.streamPacing,
   set: (value) => {
@@ -426,6 +427,7 @@ type HelpId =
   | "streamPacing"
   | "streamReceiverWorker"
   | "streamLowLatencyCanvas"
+  | "streamLowLatencyFloatBuffer"
   | "refreshRate"
   | "tweenReplay"
   | "freezeParticles"
@@ -452,6 +454,7 @@ const HELP_KEYS: Record<HelpId, import("@/i18n").MessageKey> = {
   streamPacing: "settings.help.streamPacing",
   streamReceiverWorker: "settings.help.streamReceiverWorker",
   streamLowLatencyCanvas: "settings.help.streamLowLatencyCanvas",
+  streamLowLatencyFloatBuffer: "settings.help.streamLowLatencyFloatBuffer",
   streamStaticBgMode: "settings.help.streamStaticBgMode",
   refreshRate: "settings.help.refreshRate", tweenReplay: "settings.help.tweenReplay",
   freezeParticles: "settings.help.freezeParticles", freezeSpines: "settings.help.freezeSpines",
@@ -735,6 +738,13 @@ onBeforeUnmount(() => setHelpListeners(false));
             <span>{{ t('settings.streamLowLatencyCanvas') }}</span>
           </label>
           <SettingsHelpTip v-bind="help('streamLowLatencyCanvas', t('settings.streamLowLatencyCanvas'))" />
+        </div>
+        <div v-if="streamActive && streamLowLatencyCanvas" class="settings-item">
+          <label class="settings-row">
+            <input type="checkbox" v-model="streamLowLatencyFloatBuffer" data-testid="mirror-stream-low-latency-float-buffer" />
+            <span>{{ t('settings.streamLowLatencyFloatBuffer') }}</span>
+          </label>
+          <SettingsHelpTip v-bind="help('streamLowLatencyFloatBuffer', t('settings.streamLowLatencyFloatBuffer'))" />
         </div>
         <div v-if="streamActive" class="settings-item">
           <label class="settings-row settings-row-select">

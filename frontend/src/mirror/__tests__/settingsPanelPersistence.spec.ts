@@ -278,6 +278,36 @@ describe("SettingsPanel — saving a viewer's choices", () => {
     }
   });
 
+  it("offers the low-latency float buffer only while low-latency drawing is on, and saves it", async () => {
+    const previous = {
+      renderer: mirrorSettings.runtimeRenderer,
+      lowLatency: mirrorSettings.streamLowLatencyCanvas,
+      floatBuffer: mirrorSettings.streamLowLatencyFloatBuffer
+    };
+    mirrorSettings.runtimeRenderer = "stream";
+    mirrorSettings.streamLowLatencyCanvas = false;
+    mirrorSettings.streamLowLatencyFloatBuffer = false;
+    const wrapper = mountPanel();
+    const row = '[data-testid="mirror-stream-low-latency-float-buffer"]';
+    try {
+      expect(wrapper.find(row).exists()).toBe(false);
+      mirrorSettings.streamLowLatencyCanvas = true;
+      await wrapper.vm.$nextTick();
+      await wrapper.get('[data-testid="mirror-help-streamLowLatencyFloatBuffer"]').trigger("click");
+      expect(wrapper.get('[data-testid="mirror-help-bubble-streamLowLatencyFloatBuffer"]').text())
+        .toBe(en["settings.help.streamLowLatencyFloatBuffer"]);
+      await wrapper.get<HTMLInputElement>(row).setValue(true);
+      expect(mirrorSettings.streamLowLatencyFloatBuffer).toBe(true);
+      expect(saved()).toEqual({ streamLowLatencyFloatBuffer: true });
+      expect(serverSettingsPayload(mirrorSettings)).not.toHaveProperty("streamLowLatencyFloatBuffer");
+    } finally {
+      wrapper.unmount();
+      mirrorSettings.runtimeRenderer = previous.renderer;
+      mirrorSettings.streamLowLatencyCanvas = previous.lowLatency;
+      mirrorSettings.streamLowLatencyFloatBuffer = previous.floatBuffer;
+    }
+  });
+
   it("saves the two SERVER-tied preferences: refresh rate (slider AND preset) and tween replay", async () => {
     const wrapper = mountPanel();
     await wrapper.get('input[type="range"]').setValue(37);
