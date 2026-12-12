@@ -45,15 +45,26 @@ internal static class RenderStreamSelf
         private readonly RenderCaptureLoadProbe _loadProbe = captureLoadProbe ?? RenderCaptureLoadProbe.Shared;
         private bool _loaded;
         private bool _pending;
+        private long _pendingPost;
         private bool _stopped;
 
-        internal void CouchUsed(Action<Action> defer)
+        internal void CouchUsed(Action<Action, Action> defer)
         {
+            long post;
             lock (_gate)
             {
                 if (_loaded || _pending || _stopped) return;
                 _pending = true;
+                post = ++_pendingPost;
             }
+            void Dropped()
+            {
+                lock (_gate)
+                {
+                    if (_pendingPost == post) _pending = false;
+                }
+            }
+
             try
             {
                 RenderStreamWarmup.Start();
@@ -61,6 +72,7 @@ internal static class RenderStreamSelf
                 {
                     lock (_gate)
                     {
+                        if (!_pending || _pendingPost != post) return;
                         _pending = false;
                         if (_stopped) return;
                         try
@@ -70,11 +82,11 @@ internal static class RenderStreamSelf
                         }
                         catch (Exception exception) { Report(exception); }
                     }
-                });
+                }, Dropped);
             }
             catch (Exception exception)
             {
-                lock (_gate) _pending = false;
+                Dropped();
                 Report(exception);
             }
         }

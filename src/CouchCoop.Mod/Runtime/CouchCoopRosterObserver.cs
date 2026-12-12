@@ -45,10 +45,11 @@ public sealed class CouchCoopRosterObserver : IDisposable
 
     private readonly Func<Action, IDisposable?> _subscribeSignals;
     private readonly Func<RosterFacts?> _read;
-    private readonly Action<Action> _scheduleNextFrame;
+    private readonly Action<Action, Action> _scheduleNextFrame;
     private readonly Action<RosterFacts?> _onRoster;
     private IDisposable? _signals;
-    private int _dirty;
+    private long _pendingArm;
+    private long _nextArm;
     private int _started;
     private int _disposed;
     private long _reads;
@@ -56,7 +57,7 @@ public sealed class CouchCoopRosterObserver : IDisposable
     internal CouchCoopRosterObserver(
         Func<Action, IDisposable?> subscribeSignals,
         Func<RosterFacts?> read,
-        Action<Action> scheduleNextFrame,
+        Action<Action, Action> scheduleNextFrame,
         Action<RosterFacts?> onRoster)
     {
         _subscribeSignals = subscribeSignals ?? throw new ArgumentNullException(nameof(subscribeSignals));
@@ -132,27 +133,35 @@ public sealed class CouchCoopRosterObserver : IDisposable
     /// <summary>A signal: the roster may have changed. Safe from any thread, including a game callback.</summary>
     internal void Wake()
     {
-        if (Volatile.Read(ref _disposed) != 0 || Interlocked.Exchange(ref _dirty, 1) != 0)
+        if (Volatile.Read(ref _disposed) != 0) return;
+        var arm = Interlocked.Increment(ref _nextArm);
+        if (Interlocked.CompareExchange(ref _pendingArm, arm, 0) != 0)
         {
-            return; // stopped, or a read is already pending and will see whatever this signal saw
+            return; // a read is already pending and will see whatever this signal saw
         }
 
         try
         {
-            _scheduleNextFrame(Evaluate);
+            _scheduleNextFrame(() => Evaluate(arm), () => Dropped(arm));
         }
         catch (Exception exception)
         {
             // The next signal must be able to arm a read, so give the mark back.
-            Interlocked.Exchange(ref _dirty, 0);
+            Interlocked.CompareExchange(ref _pendingArm, 0, arm);
             CouchCoopLog.Stderr($"roster observer scheduling failed: {exception.GetType().Name}: {exception.Message}");
         }
     }
 
-    private void Evaluate()
+    private void Dropped(long arm)
+    {
+        if (Interlocked.CompareExchange(ref _pendingArm, 0, arm) == arm)
+            CouchCoopLog.Stderr("roster observer scheduling failed: next-frame post dropped");
+    }
+
+    private void Evaluate(long arm)
     {
         // Clear the mark BEFORE reading: a signal that lands during the read must arm the next one.
-        Interlocked.Exchange(ref _dirty, 0);
+        if (Interlocked.CompareExchange(ref _pendingArm, 0, arm) != arm) return;
         if (Volatile.Read(ref _disposed) != 0)
         {
             return;

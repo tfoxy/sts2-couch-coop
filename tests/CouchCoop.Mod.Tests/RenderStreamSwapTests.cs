@@ -37,6 +37,8 @@ internal static class RenderStreamSwapTests
             MirrorAndStandardArmKeepTheirPresentation,
             WindowedHostQrOpeningLoadsDetachedOnce,
             WindowedHostBrowserConnectionLoadsDetachedOnce,
+            WindowedHostCaptureDropAllowsNextUse,
+            WindowedHostCaptureLateWorkLeavesNextUsePending,
             WindowedHostRequestBeforeDeferredLoadAttachesOnce,
             WindowedHostQuitBeforeUseOrWhileLeanDoesNotLoad,
             WindowedHostLoadsThenAttachesOnLaterRequests,
@@ -116,7 +118,7 @@ internal static class RenderStreamSwapTests
     {
         var frames = new Queue<Action>();
         using var f = new Fixture(windowedHost: true, deferredLoad: true);
-        void Used() => f.Deferred!.CouchUsed(frames.Enqueue);
+        void Used() => f.Deferred!.CouchUsed((work, _) => frames.Enqueue(work));
         CouchCoopQrDialog.NoteVisibilityChanged(false, Used);
         Assert(frames.Count == 0 && f.LoadCalls == 0, "mounting a closed join dialog does no capture work");
         CouchCoopQrDialog.NoteVisibilityChanged(true, Used);
@@ -141,7 +143,7 @@ internal static class RenderStreamSwapTests
         var runtime = new BrowserServerRouteTests.RecordingSpirectlRuntime().NewEnvelopeFactory().RuntimeHost;
         var host = new HotReloadableBrowserServerHost(runtime, ".")
         {
-            CaptureFirstUse = () => f.Deferred!.CouchUsed(frames.Enqueue),
+            CaptureFirstUse = () => f.Deferred!.CouchUsed((work, _) => frames.Enqueue(work)),
         };
         var report = host.CreateBrowserDemandReporter();
         report(0, 1);
@@ -162,11 +164,42 @@ internal static class RenderStreamSwapTests
         host.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
 
+    private static void WindowedHostCaptureDropAllowsNextUse()
+    {
+        var frames = new Queue<(Action Work, Action OnDropped)>();
+        using var f = new Fixture(windowedHost: true, deferredLoad: true);
+        void Used() => f.Deferred!.CouchUsed((work, drop) => frames.Enqueue((work, drop)));
+        Used();
+        frames.Dequeue().OnDropped();
+        Assert(f.LoadCalls == 0 && frames.Count == 0, "a dropped post neither loads nor retries capture");
+        Used();
+        Assert(frames.Count == 1 && f.LoadCalls == 0, "the next couch use queues another load");
+        frames.Dequeue().Work();
+        Assert(f.LoadCalls == 1 && f.Capture.CurrentAttachmentState == "detached",
+            "the new post loads capture detached");
+    }
+
+    private static void WindowedHostCaptureLateWorkLeavesNextUsePending()
+    {
+        var frames = new Queue<(Action Work, Action OnDropped)>();
+        using var f = new Fixture(windowedHost: true, deferredLoad: true);
+        void Used() => f.Deferred!.CouchUsed((work, drop) => frames.Enqueue((work, drop)));
+        Used();
+        var old = frames.Dequeue();
+        old.OnDropped();
+        Used();
+        old.Work();
+        Used();
+        Assert(f.LoadCalls == 0 && frames.Count == 1, "late work cannot load or clear the newer post");
+        frames.Dequeue().Work();
+        Assert(f.LoadCalls == 1, "the newer post still loads capture");
+    }
+
     private static void WindowedHostRequestBeforeDeferredLoadAttachesOnce()
     {
         var frames = new Queue<Action>();
         using var f = new Fixture(windowedHost: true, deferredLoad: true);
-        f.Deferred!.CouchUsed(frames.Enqueue);
+        f.Deferred!.CouchUsed((work, _) => frames.Enqueue(work));
         f.Arm();
         frames.Dequeue()();
         Assert(f.LoadCalls == 1 && f.Capture.AttachCalls == 1 && f.Capture.ArmCalls == 1,
@@ -179,7 +212,7 @@ internal static class RenderStreamSwapTests
         {
             var frames = new Queue<Action>();
             using var f = new Fixture(windowedHost: true, deferredLoad: true);
-            if (state != "unused") f.Deferred!.CouchUsed(frames.Enqueue);
+            if (state != "unused") f.Deferred!.CouchUsed((work, _) => frames.Enqueue(work));
             if (state is "lean" or "detached") frames.Dequeue()();
             if (state == "detached")
             {
@@ -194,7 +227,7 @@ internal static class RenderStreamSwapTests
                 stopRenderer: () => { f.Deferred!.Stop(); f.Swap.Dispose(); });
             Assert(sequence.BeforeQuit(true, () => { }, captureAttached: false), $"{state} quit proceeds immediately");
             while (frames.TryDequeue(out var callback)) callback();
-            f.Deferred!.CouchUsed(frames.Enqueue);
+            f.Deferred!.CouchUsed((work, _) => frames.Enqueue(work));
             f.Swap.Request("late", true);
             Assert(f.LoadCalls == loads && frames.Count == 0 && f.Deferred.EnsureLoaded() == "capture-stopped",
                 $"{state} quit cancels pending first use and fences later loads");

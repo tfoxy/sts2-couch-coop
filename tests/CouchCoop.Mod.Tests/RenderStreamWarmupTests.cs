@@ -36,8 +36,8 @@ internal static class RenderStreamWarmupTests
         Assert(!RenderStreamWarmup.Completion.IsCompleted, "no work before explicit use");
         var deferred = new List<Action>();
         var capture = new RenderStreamSelf.DeferredCapture("unused", _ => throw new InvalidOperationException("load ran"));
-        capture.CouchUsed(deferred.Add);
-        capture.CouchUsed(deferred.Add);
+        capture.CouchUsed((work, _) => deferred.Add(work));
+        capture.CouchUsed((work, _) => deferred.Add(work));
         Assert(deferred.Count == 1, "explicit use queues one capture load without executing it");
         Assert(!RenderStreamWarmup.Start(), "a second Start does nothing, including while pending");
         var result = await RenderStreamWarmup.Completion.WaitAsync(TimeSpan.FromSeconds(30));

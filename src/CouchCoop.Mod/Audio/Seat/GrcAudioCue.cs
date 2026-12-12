@@ -73,7 +73,7 @@ public static unsafe class GrcAudioCue
     }
 
     internal static void Armed(string viewToken, string? evidence, Func<string, string> readFile,
-        Action<Action> defer, Func<SeatAudioVolumes> initialVolumes)
+        Action<Action, Action> defer, Func<SeatAudioVolumes> initialVolumes)
     {
         var binding = Volatile.Read(ref _binding);
         if (binding is null) return;
@@ -81,12 +81,19 @@ public static unsafe class GrcAudioCue
         binding.Reset();
         var token = ReadCredential(evidence, viewToken, readFile);
         Volatile.Write(ref _credential, token is null ? null : new(viewToken, token));
-        // The signal callback never reads game state. One deferred snapshot, then typed volume reporters own deltas.
-        defer(() =>
+        // Defer the initial game read. A dropped snapshot gets one more post so this arm can become ready.
+        void Snapshot()
         {
             if (Volatile.Read(ref _arm) != arm) return;
             var volumes = initialVolumes();
             binding.SetInitialVolumes(volumes.Master ?? 1, volumes.Bgm ?? 1, volumes.Sfx ?? 1, volumes.Ambience ?? 1);
+        }
+
+        defer(Snapshot, () =>
+        {
+            if (Volatile.Read(ref _arm) != arm) return;
+            try { defer(Snapshot, static () => CouchCoopLog.Stderr("seat audio volume snapshot retry dropped")); }
+            catch (Exception exception) { CouchCoopLog.Stderr($"seat audio volume snapshot retry failed: {exception.Message}"); }
         });
     }
 

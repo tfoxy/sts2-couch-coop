@@ -29,6 +29,9 @@ internal static class CouchCoopRosterObserverTests
         AThrowingReadIsDeliveredAsUnavailable();
         DisposeDetachesAndScheduledReadsDoNothing();
         ASchedulingFailureDoesNotSilenceLaterSignals();
+        AFrameDropDoesNotSilenceLaterSignals();
+        AnOldDropLeavesTheNewerReadPending();
+        LateWorkFromADroppedPostLeavesTheNewerReadPending();
         LiveCountIsBalanced();
         SignalsWithoutListenersCostNothing();
         SignalListenersAreBalancedAndSwallowFailures();
@@ -74,23 +77,25 @@ internal static class CouchCoopRosterObserverTests
     /// <summary>The game's next frame: work is queued by the deferral seam and runs when the test says a frame passed.</summary>
     private sealed class FakeFrames
     {
-        private readonly Queue<Action> _queue = new();
+        private readonly Queue<(Action Work, Action OnDropped)> _queue = new();
         public int Scheduled { get; private set; }
         public int Pending => _queue.Count;
 
-        public void Schedule(Action work)
+        public void Schedule(Action work, Action onDropped)
         {
             Scheduled++;
-            _queue.Enqueue(work);
+            _queue.Enqueue((work, onDropped));
         }
+
+        public (Action Work, Action OnDropped) Dequeue() => _queue.Dequeue();
 
         public void RunFrame()
         {
             var batch = _queue.ToArray();
             _queue.Clear();
-            foreach (var work in batch)
+            foreach (var post in batch)
             {
-                work();
+                post.Work();
             }
         }
     }
@@ -104,7 +109,7 @@ internal static class CouchCoopRosterObserverTests
         public int Reads;
         public readonly CouchCoopRosterObserver Observer;
 
-        public Rig(Action<Action>? schedule = null)
+        public Rig(Action<Action, Action>? schedule = null)
         {
             Observer = new CouchCoopRosterObserver(
                 Signals.Attach,
@@ -310,10 +315,10 @@ internal static class CouchCoopRosterObserverTests
     {
         var fail = true;
         var frames = new FakeFrames();
-        var rig = new Rig(work =>
+        var rig = new Rig((work, onDropped) =>
         {
             if (fail) throw new InvalidOperationException("no frame");
-            frames.Schedule(work);
+            frames.Schedule(work, onDropped);
         });
         rig.Observer.Start(); // the baseline cannot be scheduled
         Expect(frames.Scheduled == 0, "the failed deferral scheduled nothing");
@@ -321,6 +326,50 @@ internal static class CouchCoopRosterObserverTests
         rig.Signals.Raise();
         Expect(frames.Pending == 1, "a later signal arms a read: the failed one did not leave the observer marked as pending");
         rig.Observer.Dispose();
+    }
+
+    private static void AFrameDropDoesNotSilenceLaterSignals()
+    {
+        var rig = new Rig();
+        using var observer = rig.Observer;
+        observer.Start();
+        rig.Frames.Dequeue().OnDropped();
+        Expect(rig.Frames.Pending == 0 && rig.Reads == 0, "a dropped post does not read or retry");
+        rig.Signals.Raise();
+        Expect(rig.Frames.Pending == 1, "the next signal queues another read");
+        rig.Frames.RunFrame();
+        Expect(rig.Reads == 1 && rig.Delivered.Count == 1, "the next post reads and delivers the roster");
+    }
+
+    private static void AnOldDropLeavesTheNewerReadPending()
+    {
+        var rig = new Rig();
+        using var observer = rig.Observer;
+        observer.Start();
+        var old = rig.Frames.Dequeue();
+        old.Work();
+        rig.Signals.Raise();
+        old.OnDropped();
+        rig.Signals.Raise();
+        Expect(rig.Frames.Scheduled == 2 && rig.Frames.Pending == 1, "a stale drop cannot unarm a newer post");
+        rig.Frames.RunFrame();
+        Expect(rig.Reads == 2, "the newer post still reads once");
+    }
+
+    private static void LateWorkFromADroppedPostLeavesTheNewerReadPending()
+    {
+        var rig = new Rig();
+        using var observer = rig.Observer;
+        observer.Start();
+        var old = rig.Frames.Dequeue();
+        old.OnDropped();
+        rig.Signals.Raise();
+        old.Work();
+        rig.Signals.Raise();
+        Expect(rig.Reads == 0 && rig.Frames.Scheduled == 2 && rig.Frames.Pending == 1,
+            "late work from a dropped post cannot read or unarm a newer post");
+        rig.Frames.RunFrame();
+        Expect(rig.Reads == 1 && rig.Delivered.Count == 1, "only the newer post reads and delivers");
     }
 
     private static void LiveCountIsBalanced()

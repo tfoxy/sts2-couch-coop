@@ -24,6 +24,7 @@ internal static class GrcAudioCueTests
         FlagsAndGrant();
         CredentialIsSeparateAndFailsClosed();
         BindingAndCues();
+        DroppedVolumeSnapshotRetriesOnce();
         await MixedViewersAsync();
         await LegacyFallbackIsUnchangedAsync();
         Console.WriteLine($"GSW seat audio: {_checks} checks passed");
@@ -140,7 +141,7 @@ internal static class GrcAudioCueTests
             var snapshots = 0;
             var view = new string('c', 64);
             var audio = new string('d', 64);
-            GrcAudioCue.Armed(view, "/evidence", _ => { reads++; return audio; }, action => initialize = action,
+            GrcAudioCue.Armed(view, "/evidence", _ => { reads++; return audio; }, (work, _) => initialize = work,
                 () => { snapshots++; return new(.5f, .25f, .75f, 1); });
             Check(reads == 1 && snapshots == 0 && GrcAudioCue.CredentialFor(view) == audio
                 && GrcAudioCue.CredentialFor(new string('e', 64)) is null,
@@ -178,7 +179,7 @@ internal static class GrcAudioCueTests
                 SeatAudioReporter.Volume(.5f, 0);
             }
             Check(GC.GetAllocatedBytesForCurrentThread() == before, "active cue, loop and groups paths allocate zero bytes");
-            GrcAudioCue.Armed(view, "/evidence", _ => audio, action => initialize = action,
+            GrcAudioCue.Armed(view, "/evidence", _ => audio, (work, _) => initialize = work,
                 () => { snapshots++; return new(); });
             GrcAudioCue.Disarmed();
             initialize!();
@@ -189,6 +190,50 @@ internal static class GrcAudioCueTests
     }
 
     private static unsafe GrcAudioCueBinding CreateBinding() => new(FakeTable());
+
+    private static void DroppedVolumeSnapshotRetriesOnce()
+    {
+        var pending = new Queue<(Action Work, Action OnDropped)>();
+        var snapshots = 0;
+        void Arm(string view) => GrcAudioCue.Armed(view, null, _ => throw new InvalidOperationException("credential read"),
+            (work, drop) => pending.Enqueue((work, drop)), () =>
+            {
+                snapshots++;
+                return new(.5f, .25f, .75f, 1);
+            });
+
+        var prior = GrcAudioCue.SwapForTest(CreateBinding());
+        try
+        {
+            _active = 1;
+            Arm("view");
+            pending.Dequeue().OnDropped();
+            Check(pending.Count == 1 && snapshots == 0 && !GrcAudioCue.Active, "first drop queues exactly one deferred retry");
+            pending.Dequeue().Work();
+            Check(snapshots == 1 && GrcAudioCue.Active && _snapshot == 1 && Gains.SequenceEqual([.140625f, .015625f, .25f]),
+                "retry reads initial volumes and readies the binding");
+
+            Arm("view");
+            pending.Dequeue().OnDropped();
+            pending.Dequeue().OnDropped();
+            Check(pending.Count == 0 && snapshots == 1 && !GrcAudioCue.Active, "a second drop does not queue a third post");
+
+            Arm("view");
+            var old = pending.Dequeue();
+            GrcAudioCue.Disarmed();
+            old.OnDropped();
+            Check(pending.Count == 0 && snapshots == 1 && !GrcAudioCue.Active, "a drop after disarm does not retry");
+
+            Arm("view");
+            old = pending.Dequeue();
+            Arm("new-view");
+            old.OnDropped();
+            Check(pending.Count == 1 && snapshots == 1, "a drop from an older arm leaves only the current snapshot queued");
+            pending.Dequeue().Work();
+            Check(snapshots == 2 && GrcAudioCue.Active, "the current snapshot still readies the binding");
+        }
+        finally { GrcAudioCue.Disarmed(); GrcAudioCue.SwapForTest(prior); _active = 0; }
+    }
 
     private static async Task MixedViewersAsync()
     {
