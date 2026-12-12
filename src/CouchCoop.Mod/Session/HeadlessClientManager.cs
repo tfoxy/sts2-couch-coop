@@ -157,9 +157,8 @@ public sealed partial class HeadlessClientManager : IDisposable
     // instead of consuming another slot and duplicating the lobby player. Keyed case-insensitively /
     // trimmed (NormalizeName) so "Bob" and " bob " resolve to the same instance.
     private readonly Dictionary<string, int> _nameToSlot = new(StringComparer.OrdinalIgnoreCase);
-    // netId → display name as the HOST resolves it (its own Steam persona, remote Steam friends, and the couch
-    // seats), pushed in by PublishRosterNames and republished to the seats through mp_names.json. Separate from
-    // _nameToSlot because it is not a slot allocation: these netIds are mostly NOT ours to spawn.
+    // netId → display name as the host resolves it. PublishRosterNames merges these into the durable roster
+    // and pushes it to ready seats. _nameToSlot tracks seat allocations separately.
     private readonly Dictionary<ulong, string> _publishedNames = [];
     // Seats retained after a browser disconnect: for the run's duration, or a bounded lobby reconnect grace.
     // Reaped once the host has left both run and lobby, or quits; cleared when the browser reclaims the seat.

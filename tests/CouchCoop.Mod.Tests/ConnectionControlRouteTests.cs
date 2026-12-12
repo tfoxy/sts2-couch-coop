@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.IO.Pipes;
+using CouchCoop.Mod.Audio.Seat;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
@@ -20,6 +23,81 @@ internal static class ConnectionControlRouteTests
         await EveryRefusalIsCounted();
         await HealthyHeartbeatDoesNotWaitForAnotherSeatLaunch();
         await TerminalStatusIsAppliedBeforeReply();
+        await SeatNamesArePipeOnly();
+        Console.WriteLine("ConnectionControlRouteTests: ok (6 cases)");
+    }
+
+    private static async Task SeatNamesArePipeOnly()
+    {
+        var endpoint = SeatBrowserPipe.EndpointFor("CCSeat" + Guid.NewGuid().ToString("N"));
+        var token = new string('A', 64);
+        var requests = 0;
+        Task? application = null;
+        var names = new HeadlessClientNameSync(true, (_, _) => true);
+        await using var pipe = SeatBrowserPipe.Start(endpoint, token,
+            (_, _, _, _) => throw new InvalidOperationException("names reached the browser handler"),
+            body =>
+            {
+                Interlocked.Increment(ref requests);
+                application = names.Accept(body);
+                return application is not null;
+            });
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        async Task<int> RequestAsync(string? suppliedToken, int? size = null, byte[]? body = null)
+        {
+            using var peer = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await peer.ConnectAsync(2000, deadline.Token);
+            var prelude = JsonSerializer.SerializeToUtf8Bytes(new { Token = suppliedToken, Kind = "names", NamesSequence = 1 });
+            var frame = new byte[4 + prelude.Length + (size.HasValue ? 4 + (body?.Length ?? 0) : 0)];
+            BinaryPrimitives.WriteInt32BigEndian(frame, prelude.Length);
+            prelude.CopyTo(frame.AsSpan(4));
+            if (size is int bodyLength)
+            {
+                BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(4 + prelude.Length), bodyLength);
+                body?.CopyTo(frame.AsSpan(8 + prelude.Length));
+            }
+            await peer.WriteAsync(frame, deadline.Token);
+            var ack = new byte[1];
+            await peer.ReadExactlyAsync(ack, deadline.Token);
+            return ack[0];
+        }
+
+        Assert(await RequestAsync(new string('B', 64)) == 1, "the names pipe refuses a wrong token");
+        Assert(await RequestAsync(null) == 1, "the names pipe refuses a missing token");
+        Assert(await RequestAsync(token, SeatBrowserPipe.MaxNamesBytes + 1) == 1, "oversize refused before reading its body");
+        Assert(Volatile.Read(ref requests) == 0, "refused framing does not reach name sync");
+        Assert(await RequestAsync(token, 1, "["u8.ToArray()) == 1, "malformed rosters are refused");
+
+        var roster = """[{"net_id":1002,"name":"tess"}]"""u8.ToArray();
+        Assert(!GrcAudioLink.Enabled, "audio link is disabled in this test");
+        Assert(await RequestAsync(token, roster.Length, roster) == 0, "names are accepted with audio disabled");
+        await application!.WaitAsync(deadline.Token);
+        Assert(names.AppliedHash == SeatNamesRoster.HashBody(roster), "the pipe roster is applied");
+
+        using var root = new TempStaticSpa();
+        await using var server = new CouchCoopBrowserServer(
+            new StaticSpaFileProvider(root.Path), new UnusedAssetAdapter(), envelopeFactory: null,
+            bindAddress: IPAddress.Loopback, preferredPort: 0, isHeadlessClient: true);
+        using var client = new HttpClient { BaseAddress = await server.StartAsync() };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/internal/names")
+        {
+            Content = new StringContent("""[{"net_id":1002,"name":"changed"}]""", Encoding.UTF8, "application/json")
+        };
+        request.Headers.Add("X-CouchCoop-Pipe-Token", token);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var tokenEnv = SeatBrowserPipe.TokenEnvironmentVariable;
+        var oldToken = Environment.GetEnvironmentVariable(tokenEnv);
+        try
+        {
+            Environment.SetEnvironmentVariable(tokenEnv, token);
+            using var response = await client.SendAsync(request, deadline.Token);
+            Assert(response.StatusCode == HttpStatusCode.MethodNotAllowed, "TCP has no names route even with the pipe token");
+            Assert(Volatile.Read(ref requests) == 2 && names.AppliedHash == SeatNamesRoster.HashBody(roster),
+                "TCP does not reach name sync");
+        }
+        finally { Environment.SetEnvironmentVariable(tokenEnv, oldToken); }
     }
 
     private static async Task HealthyHeartbeatDoesNotWaitForAnotherSeatLaunch()

@@ -57,15 +57,9 @@ public sealed class CouchCoopRosterReaction(
             _lastRoster = roster;
         }
 
-        // Host-only: the roster just changed, so republish the netId→name map the couch seats read (mp_names.json).
-        // This is what names a player the seats CANNOT resolve themselves — the host (a SteamID64 on a Steam-hosted
-        // session) and any genuine remote Steam friend — on instances that are already running. Free here: the roster
-        // is in hand, and the value-equality gate above means it runs on a real roster change rather than every read.
-        //
-        // The join handler publishes too (CouchCoopWebSocketConnection), which is the path that matters for a seat about
-        // to be spawned. Between them the only uncovered case is a remote player joining while NO browser is attached to
-        // the host at all — this observer is connection-driven, so there is nobody to drive it then, and the next join
-        // message closes the gap.
+        // Merge changed names on the host and send the roster over the pipe to ready seats. The join
+        // handler also publishes so the next seat gets current names even if the roster changed while
+        // nobody was using the browser.
         if (publishNames is not null)
         {
             try

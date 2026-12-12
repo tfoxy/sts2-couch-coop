@@ -395,7 +395,6 @@ public sealed partial class HeadlessClientManager
         {
             ApplyStreamingSeatLocked(slot, psi, preparedUserDir?.HostUserDir ?? HeadlessUserDirSeeder.ResolveHostUserDir());
         }
-        MultiplayerNameStore.ConfigureSeatLaunch(psi, hasWrapper: _headlessWrapper is not null);
 
         ISeatStopEvent? stopEvent = null;
         try
@@ -426,19 +425,27 @@ public sealed partial class HeadlessClientManager
 
     internal static ProcessStartInfo HeadlessGameStartInfo(string gameExe, string gameArgs, string? wrapper = null)
     {
+        ProcessStartInfo start;
         if (wrapper is null)
-            return new ProcessStartInfo { FileName = gameExe, Arguments = gameArgs, UseShellExecute = false };
-
-        // Wrapper is e.g. "gamescope --backend headless -W 1280 -H 720 -w 1280 -h 720 -r 16 --"
-        var spaceIdx = wrapper.IndexOf(' ');
-        var wrapperExe = spaceIdx > 0 ? wrapper[..spaceIdx] : wrapper;
-        var wrapperArgs = spaceIdx > 0 ? wrapper[(spaceIdx + 1)..] : string.Empty;
-        return new ProcessStartInfo
         {
-            FileName = wrapperExe,
-            Arguments = $"{wrapperArgs} \"{gameExe}\" {gameArgs}",
-            UseShellExecute = false,
-        };
+            start = new ProcessStartInfo { FileName = gameExe, Arguments = gameArgs, UseShellExecute = false };
+        }
+        else
+        {
+            // Wrapper is e.g. "gamescope --backend headless -W 1280 -H 720 -w 1280 -h 720 -r 16 --"
+            var spaceIdx = wrapper.IndexOf(' ');
+            var wrapperExe = spaceIdx > 0 ? wrapper[..spaceIdx] : wrapper;
+            var wrapperArgs = spaceIdx > 0 ? wrapper[(spaceIdx + 1)..] : string.Empty;
+            start = new ProcessStartInfo
+            {
+                FileName = wrapperExe,
+                Arguments = $"{wrapperArgs} \"{gameExe}\" {gameArgs}",
+                UseShellExecute = false,
+            };
+        }
+
+        start.Environment.Remove(MultiplayerNameStore.PathEnvironmentVariable);
+        return start;
     }
 
     /// <summary>

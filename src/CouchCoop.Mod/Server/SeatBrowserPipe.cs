@@ -7,6 +7,7 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using CouchCoop.Mod.Session;
 
 namespace CouchCoop.Mod.Server;
@@ -25,26 +26,34 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
     // the hot-reload assembly, which cannot see the session types.
     private const int MaxUnixSocketPathBytes = 103;
     private const int MaxPreludeBytes = 1024;
+    internal const int MaxNamesBytes = 64 * 1024;
+    private const string NamesKind = "names";
     private const int MaxUpgradeStatusBytes = 1024;
     private static readonly TimeSpan UpgradeResponseTimeout = TimeSpan.FromSeconds(30);
     private readonly string _name;
     private readonly string _token;
     private readonly Func<Stream, bool, IPAddress, CancellationToken, Task> _serve;
+    private readonly Func<ReadOnlyMemory<byte>, bool>? _acceptNames;
+    private readonly object _namesGate = new();
+    private long _lastNamesSequence;
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentDictionary<long, Task> _sessions = new();
     private Task? _acceptLoop;
     private long _nextSession;
 
     private SeatBrowserPipe(string name, string token,
-        Func<Stream, bool, IPAddress, CancellationToken, Task> serve)
+        Func<Stream, bool, IPAddress, CancellationToken, Task> serve,
+        Func<ReadOnlyMemory<byte>, bool>? acceptNames)
     {
         _name = name;
         _token = token;
         _serve = serve;
+        _acceptNames = acceptNames;
     }
 
     internal static SeatBrowserPipe? StartFromEnvironment(
-        Func<Stream, bool, IPAddress, CancellationToken, Task> serve)
+        Func<Stream, bool, IPAddress, CancellationToken, Task> serve,
+        Func<ReadOnlyMemory<byte>, bool>? acceptNames = null)
     {
         var name = Environment.GetEnvironmentVariable(NameEnvironmentVariable);
         var token = Environment.GetEnvironmentVariable(TokenEnvironmentVariable);
@@ -52,7 +61,7 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
         if (!IsValidEndpoint(name, OperatingSystem.IsWindows())
             || token.Length != 64 || !token.All(Uri.IsHexDigit))
             throw new InvalidOperationException("The seat browser pipe configuration is invalid.");
-        return Start(name, token, serve);
+        return Start(name, token, serve, acceptNames);
     }
 
     /// <summary>
@@ -87,12 +96,13 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
         SearchValues.Create("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
 
     internal static SeatBrowserPipe Start(string name, string token,
-        Func<Stream, bool, IPAddress, CancellationToken, Task> serve)
+        Func<Stream, bool, IPAddress, CancellationToken, Task> serve,
+        Func<ReadOnlyMemory<byte>, bool>? acceptNames = null)
     {
         // Construct the first listener before announcing readiness to the host. A faulted accept task
         // must never make a seat look ready while no pipe exists.
         var listener = CreateListener(name);
-        var pipe = new SeatBrowserPipe(name, token, serve);
+        var pipe = new SeatBrowserPipe(name, token, serve, acceptNames);
         pipe._acceptLoop = pipe.AcceptLoopAsync(listener);
         try
         {
@@ -162,11 +172,23 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
                 var bytes = new byte[size];
                 await pipe.ReadExactlyAsync(bytes, authDeadline.Token).ConfigureAwait(false);
                 var prelude = JsonSerializer.Deserialize<Prelude>(bytes);
-                if (prelude is null || prelude.Token?.Length != _token.Length
-                    || !CryptographicOperations.FixedTimeEquals(
-                        Encoding.ASCII.GetBytes(prelude.Token), Encoding.ASCII.GetBytes(_token))
-                    || !IPAddress.TryParse(prelude.RemoteAddress, out var remoteAddress)) return;
-                await _serve(pipe, prelude.IsSecure, remoteAddress, _stop.Token).ConfigureAwait(false);
+                if (prelude is null) return;
+                var authorized = prelude.Token?.Length == _token.Length
+                    && CryptographicOperations.FixedTimeEquals(
+                        Encoding.ASCII.GetBytes(prelude.Token), Encoding.ASCII.GetBytes(_token));
+                if (prelude.Kind == NamesKind)
+                {
+                    var accepted = authorized && prelude.NamesSequence is > 0
+                        && await ReceiveNamesAsync(pipe, sizeBytes, prelude.NamesSequence.Value, authDeadline.Token)
+                            .ConfigureAwait(false);
+                    await pipe.WriteAsync(new byte[] { accepted ? (byte)0 : (byte)1 }, authDeadline.Token)
+                        .ConfigureAwait(false);
+                }
+                else if (prelude.Kind is null && authorized
+                    && IPAddress.TryParse(prelude.RemoteAddress, out var remoteAddress))
+                {
+                    await _serve(pipe, prelude.IsSecure, remoteAddress, _stop.Token).ConfigureAwait(false);
+                }
             }
             catch (Exception error) when (error is IOException or EndOfStreamException or OperationCanceledException
                 or JsonException or ObjectDisposedException)
@@ -177,6 +199,52 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
             {
                 CouchCoopLog.Stderr($"seat browser pipe connection failed: {error.GetType().Name}: {error.Message}");
             }
+        }
+    }
+
+    private async Task<bool> ReceiveNamesAsync(Stream pipe, byte[] sizeBytes, long sequence,
+        CancellationToken cancellationToken)
+    {
+        if (_acceptNames is null) return false;
+        await pipe.ReadExactlyAsync(sizeBytes, cancellationToken).ConfigureAwait(false);
+        var size = BinaryPrimitives.ReadInt32BigEndian(sizeBytes);
+        if (size is < 1 or > MaxNamesBytes) return false;
+        var body = new byte[size];
+        await pipe.ReadExactlyAsync(body, cancellationToken).ConfigureAwait(false);
+        lock (_namesGate)
+        {
+            // A timed-out connection can finish reading after the host has opened a new one.
+            if (sequence <= _lastNamesSequence || !_acceptNames(body)) return false;
+            _lastNamesSequence = sequence;
+            return true;
+        }
+    }
+
+    internal static async Task<bool> PushNamesAsync(string name, string token, long sequence, ReadOnlyMemory<byte> body)
+    {
+        if (body.Length is < 1 or > MaxNamesBytes) return false;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        try
+        {
+            await pipe.ConnectAsync(2000, deadline.Token).ConfigureAwait(false);
+            var prelude = JsonSerializer.SerializeToUtf8Bytes(
+                new Prelude(token, IPAddress.Loopback.ToString(), false, NamesKind, sequence));
+            var size = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(size, prelude.Length);
+            await pipe.WriteAsync(size, deadline.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(prelude, deadline.Token).ConfigureAwait(false);
+            BinaryPrimitives.WriteInt32BigEndian(size, body.Length);
+            await pipe.WriteAsync(size, deadline.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(body, deadline.Token).ConfigureAwait(false);
+            await pipe.ReadExactlyAsync(size.AsMemory(0, 1), deadline.Token).ConfigureAwait(false);
+            return size[0] == 0;
+        }
+        catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException
+            or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
@@ -341,7 +409,9 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
         _stop.Dispose();
     }
 
-    private sealed record Prelude(string Token, string RemoteAddress, bool IsSecure);
+    private sealed record Prelude(string Token, string RemoteAddress, bool IsSecure,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? NamesSequence = null);
 }
 
 internal sealed class SeatRelayResponseTimeoutException()

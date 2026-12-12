@@ -409,7 +409,8 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
 
         if (IsHeadlessClient && Environment.GetEnvironmentVariable(SeatBrowserPipe.NameEnvironmentVariable) is not null)
         {
-            _seatPipe = SeatBrowserPipe.StartFromEnvironment(DispatchPipeClientAsync)
+            _seatPipe = SeatBrowserPipe.StartFromEnvironment(DispatchPipeClientAsync,
+                body => HeadlessClientNameSync.Running?.Accept(body) is not null)
                 ?? throw new InvalidOperationException("The seat browser pipe was not configured.");
             BaseUri = new Uri("pipe://localhost/seat-browser");
             // The built-in browser generation is installed by the constructor, so the pipe can answer now.

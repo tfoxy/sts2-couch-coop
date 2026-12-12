@@ -413,11 +413,8 @@ public static class CouchCoopMod
             // once a multiplayer limit mod is installed. Safe to set on a seat too (it never hosts).
             TryFeature("host-transport-cap", () =>
                 Session.CouchCoopHostTransport.MaxLobbyPlayersProbe = Session.CouchCoopHostTransport.ReadLobbyCapAtHostStart);
-            // Seat-only: keep this instance's player names in step with the host's durable roster
-            // (mp_names.json), which the game itself reads only once at startup — otherwise everyone who joined
-            // AFTER this seat booted renders as a raw netId. See HeadlessClientNameSync for why it owns its own
-            // clock rather than riding the browser server's roster observer.
-            if (IsHeadlessClient) Session.HeadlessClientNameSync.Start(_runtime);
+            if (IsHeadlessClient)
+                TryFeature("seat-names", () => Session.HeadlessClientNameSync.Start(_runtime));
             if (IsHeadlessClient) Session.HeadlessConnectionReporter.Initialize(
                 _runtime,
                 reason => HeadlessDisconnectExitPatch.RequestExit(reason));

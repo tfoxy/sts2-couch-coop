@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using CouchCoop.Mod;
+using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Runtime;
@@ -27,21 +28,55 @@ internal static class SeatBrowserPipeTests
         await RejectedUpgradeIsReportedAsync();
         await ClosedViewerDoesNotFailSeatAsync();
         await IncompletePreludeTimesOutAndSeatStillAcceptsAsync();
-        await HeadlessHostUiKeepsPipeAliveAsync();
-        Console.WriteLine("SeatBrowserPipeTests: ok");
+        await HeadlessHostUiKeepsPipeAliveAsync(namesAvailable: true);
+        await HeadlessHostUiKeepsPipeAliveAsync(namesAvailable: false);
+        Console.WriteLine("SeatBrowserPipeTests: ok (9 cases)");
     }
 
-    public static async Task<int> RunHostUiChildAsync()
+    public static async Task<int> RunHostUiChildAsync(bool namesAvailable)
     {
         try
         {
             Expect(CouchCoopMod.IsHeadlessClient, "child process is a headless seat");
-            var deps = new CouchCoopRuntimeDependencies(
-                new BrowserServerRouteTests.RecordingSpirectlRuntime(), new BrowserServerRouteTests.RecordingSpirectlRuntime(), new BrowserServerRouteTests.RecordingSpirectlRuntime(),
-                new BrowserServerRouteTests.RecordingSpirectlRuntime(), new BrowserServerRouteTests.RecordingSpirectlRuntime(), new BrowserServerRouteTests.RecordingSpirectlRuntime(),
-                new BrowserServerRouteTests.RecordingSpirectlRuntime(), new BrowserServerRouteTests.RecordingSpirectlRuntime(), new BrowserServerRouteTests.RecordingSpirectlRuntime());
-            await using var service = new CouchCoopHostUiServices(new CouchCoopRuntimeHost(deps),
-                staticRoot: Path.GetTempPath(), bindAddress: IPAddress.Loopback,
+            var fake = new BrowserServerRouteTests.RecordingSpirectlRuntime
+            {
+                SemanticActionsSupported = namesAvailable,
+                ActionSucceeds = true,
+            };
+            using var runtime = new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(fake, fake, fake, fake,
+                fake, fake, fake, fake, fake));
+            HeadlessClientNameSync.Start(runtime);
+
+            var root = Environment.GetEnvironmentVariable("TMPDIR")!;
+            var hostRosterFile = Path.Combine(root, MultiplayerNameStore.FileName);
+            MultiplayerNameStore.Write(hostRosterFile, [new() { net_id = 1002, name = "file-only" }]);
+            Environment.SetEnvironmentVariable(MultiplayerNameStore.PathEnvironmentVariable, hostRosterFile);
+            Expect(HeadlessClientManager.ReadMultiplayerNames().Count == 0,
+                "the seat's browser roster fallback never opens the host file");
+
+            var endpoint = Environment.GetEnvironmentVariable(SeatBrowserPipe.NameEnvironmentVariable)!;
+            var token = Environment.GetEnvironmentVariable(SeatBrowserPipe.TokenEnvironmentVariable)!;
+            var roster = """[{"net_id":1002,"name":"pipe-name"}]"""u8.ToArray();
+            var expectedHash = namesAvailable ? SeatNamesRoster.HashBody(roster) : null;
+            var reported = new TaskCompletionSource<HeadlessConnectionStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var host = new CouchCoopBrowserServer(new StaticSpaFileProvider(root),
+                new SpirectlAssetHttpAdapter(runtime.Assets, runtime), envelopeFactory: null, bindAddress: IPAddress.Loopback,
+                preferredPort: 0, isHeadlessClient: true);
+            var controlUrl = new Uri(await host.StartAsync(), "/internal/client-status");
+            HeadlessConnectionControl.Shared.Register(2, 1, Guid.NewGuid(), token);
+            HeadlessConnectionControl.Shared.StatusChanged += snapshot =>
+            {
+                if (snapshot.Status is { RelayReady: true } status
+                    && status.NamesHash == expectedHash && status.NamesUnavailable == !namesAvailable)
+                    reported.TrySetResult(status);
+            };
+            Environment.SetEnvironmentVariable(HeadlessConnectionReporter.ControlUrlEnvironmentVariable, controlUrl.ToString());
+            Environment.SetEnvironmentVariable(HeadlessConnectionReporter.ControlGenerationEnvironmentVariable, "1");
+            Environment.SetEnvironmentVariable(HeadlessConnectionReporter.ControlTokenEnvironmentVariable, token);
+            HeadlessConnectionReporter.Initialize(runtime, _ => { });
+
+            await using var service = new CouchCoopHostUiServices(runtime,
+                staticRoot: root, bindAddress: IPAddress.Loopback,
                 preferredPort: 13357, deferDiscoveryServices: false);
             var snapshot = await service.StartAsync();
             Expect(!snapshot.Available && snapshot.ListenerBaseUri?.Scheme == "pipe",
@@ -54,11 +89,11 @@ internal static class SeatBrowserPipeTests
                 "the persistent seat host exposes its launched route through the optional relay capability");
             Expect(HeadlessConnectionReporter.IsRelayReadyForTests,
                 "the built-in browser generation announces pipe readiness during startup");
-            using var peer = new NamedPipeClientStream(".",
-                Environment.GetEnvironmentVariable(SeatBrowserPipe.NameEnvironmentVariable)!,
-                PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            await peer.ConnectAsync(1000);
-            Expect(peer.IsConnected, "the private pipe is connectable after host-UI startup");
+            Expect(await SeatBrowserPipe.PushNamesAsync(endpoint, token, 1, roster) == namesAvailable,
+                "the persistent seat host passes the pipe roster to the running name sync");
+            await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Expect(HeadlessClientManager.ReadMultiplayerNames().GetValueOrDefault(1002UL) ==
+                (namesAvailable ? "pipe-name" : null), "the browser fallback uses only pipe names");
             return 0;
         }
         catch (Exception error)
@@ -66,6 +101,7 @@ internal static class SeatBrowserPipeTests
             Console.Error.WriteLine(error);
             return 1;
         }
+        finally { HeadlessConnectionReporter.Stop(); }
     }
 
     /// <summary>
@@ -190,7 +226,7 @@ internal static class SeatBrowserPipeTests
         Expect(child.ExitCode == 0, "the seat pipe child shut down cleanly");
     }
 
-    private static async Task HeadlessHostUiKeepsPipeAliveAsync()
+    private static async Task HeadlessHostUiKeepsPipeAliveAsync(bool namesAvailable)
     {
         var assembly = typeof(SeatBrowserPipeTests).Assembly.Location;
         var start = new ProcessStartInfo("dotnet")
@@ -201,6 +237,8 @@ internal static class SeatBrowserPipeTests
         };
         start.ArgumentList.Add(assembly);
         start.ArgumentList.Add(HostUiChildVerb);
+        start.ArgumentList.Add(namesAvailable ? "names-available" : "names-unavailable");
+        start.Environment.Remove(HeadlessConnectionReporter.ForceControlFailureEnvironmentVariable);
         start.Environment["COUCHCOOP_HEADLESS_CLIENT"] = "1";
         start.Environment[SeatBrowserPipe.NameEnvironmentVariable] = PipeName();
         start.Environment[SeatBrowserPipe.TokenEnvironmentVariable] = new string('f', 64);

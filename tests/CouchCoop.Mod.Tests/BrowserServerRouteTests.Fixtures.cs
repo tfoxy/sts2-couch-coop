@@ -266,6 +266,7 @@ internal sealed partial class BrowserServerRouteTests
         public List<string> Calls { get; } = [];
         public bool AssetExtractionSupported { get; set; } = true;
         public bool StateSupported { get; set; } = true;
+        public bool SemanticActionsSupported { get; set; } = true;
         public Exception? SpineCatalogException { get; set; }
         public SpineCatalogOperationResult SpineCatalog { get; set; } = SpineCatalogOperationResult.Success(
             DataSourceKind.Stub,
@@ -366,7 +367,12 @@ internal sealed partial class BrowserServerRouteTests
                         Provisional: false,
                         UnsupportedReason: StateSupported ? null : "state disabled by test"),
                     Capability(CouchCoopRuntimeHost.GameModelsCapability),
-                    Capability(CouchCoopRuntimeHost.SemanticActionsCapability),
+                    new EmbeddableRuntimeCapability(
+                        CouchCoopRuntimeHost.SemanticActionsCapability,
+                        CouchCoopRuntimeHost.SemanticActionsCapability,
+                        Supported: SemanticActionsSupported,
+                        Provisional: false,
+                        UnsupportedReason: SemanticActionsSupported ? null : "semantic actions disabled by test"),
                     new EmbeddableRuntimeCapability(
                         CouchCoopRuntimeHost.AssetExtractionCapability,
                         CouchCoopRuntimeHost.AssetExtractionCapability,

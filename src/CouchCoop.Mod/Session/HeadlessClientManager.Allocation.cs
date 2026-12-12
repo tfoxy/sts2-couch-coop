@@ -357,7 +357,7 @@ public sealed partial class HeadlessClientManager
             // Report the binding before launch so the host can set the display name before the seat joins.
             ReportSlotBound(onSlotBound, slot, name);
 
-            // Publish the current names before launch because the new seat reads them during startup.
+            // Update running seats and have the roster ready before the new seat reports relay readiness.
             WriteMultiplayerNamesFileLocked(slot, name);
 
             // Handle failures around the injected launcher so the real process and test fakes share cleanup.

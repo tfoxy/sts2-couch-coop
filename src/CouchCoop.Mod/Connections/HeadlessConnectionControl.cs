@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace CouchCoop.Mod.Connections;
 
@@ -258,7 +259,11 @@ public sealed record HeadlessConnectionStatus(
     int BrowserPort = 0,
     long? ViewerArrivalCount = null,
     bool CloudSaveIsolated = false,
-    bool RelayReady = false);
+    bool RelayReady = false,
+    [property: JsonPropertyName("namesHash"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? NamesHash = null,
+    [property: JsonPropertyName("namesUnavailable"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool NamesUnavailable = false);
 
 public sealed record HeadlessConnectionObserveResult(bool Accepted, bool ShutdownRequested)
 {

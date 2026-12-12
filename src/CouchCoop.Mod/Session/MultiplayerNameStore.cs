@@ -1,10 +1,9 @@
-using System.Diagnostics;
 using System.Text.Json;
 using CouchCoop.Mod.Server;
 
 namespace CouchCoop.Mod.Session;
 
-/// <summary>The durable host roster, shared with seats independently of their isolated user directories.</summary>
+/// <summary>The host's durable player-name roster.</summary>
 internal static class MultiplayerNameStore
 {
     internal const string FileName = "mp_names.json";
@@ -76,16 +75,5 @@ internal static class MultiplayerNameStore
         {
             return false;
         }
-    }
-
-    internal static void ConfigureSeatLaunch(ProcessStartInfo start, bool hasWrapper)
-    {
-        var path = ResolveWritePath();
-        if (path is null) return;
-        start.EnvironmentVariables[PathEnvironmentVariable] = path;
-        // Direct game launches also retain the native startup reader's relative-file contract. Custom
-        // wrappers keep their working directory because their own arguments may contain relative paths.
-        var directory = Path.GetDirectoryName(path)!;
-        if (!hasWrapper && Directory.Exists(directory)) start.WorkingDirectory = directory;
     }
 }

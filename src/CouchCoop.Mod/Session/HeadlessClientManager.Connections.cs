@@ -238,6 +238,8 @@ public sealed partial class HeadlessClientManager
         };
         _ownedConnections[slot] = owned;
         _browserAttempts[sessionId] = new(slot, owned.Generation, ConnectionRegistry.Shared.AttemptId(sessionId));
+        if (routeMode == SeatBrowserRouteMode.Shared)
+            _seatNames.Register(slot, owned.Generation, owned.PipeName, owned.Token);
         HeadlessConnectionControl.Shared.Register(slot, owned.Generation, sessionId, owned.Token);
         ConnectionRegistry.Shared.BindProcess(sessionId, null, owned.Generation);
         ConnectionRegistry.Shared.ConfigureView(sessionId, requiresChild: true);
@@ -379,6 +381,7 @@ public sealed partial class HeadlessClientManager
     private void ForgetConnectionLocked(int slot)
     {
         if (!_ownedConnections.Remove(slot, out var owned)) return;
+        _seatNames.Forget(slot, owned.Generation);
         HeadlessConnectionControl.Shared.Unregister(slot, owned.Generation);
         foreach (var id in _browserAttempts.Where(p => p.Value.Slot == slot && p.Value.Generation == owned.Generation).Select(p => p.Key).ToArray())
             _browserAttempts.Remove(id);

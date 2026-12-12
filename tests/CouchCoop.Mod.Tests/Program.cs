@@ -203,9 +203,9 @@ if (args is ["audio-host-state", ..])
     return;
 }
 
-if (args is [SeatBrowserPipeTests.HostUiChildVerb, ..])
+if (args is [SeatBrowserPipeTests.HostUiChildVerb, var namesMode])
 {
-    Environment.Exit(await SeatBrowserPipeTests.RunHostUiChildAsync());
+    Environment.Exit(await SeatBrowserPipeTests.RunHostUiChildAsync(namesMode == "names-available"));
 }
 
 if (args is [SeatBrowserPipeTests.RootedChildVerb, ..])
@@ -471,6 +471,7 @@ if (args is ["host-transport", ..])
 if (args is ["seat-pipe", ..])
 {
     await SeatBrowserPipeTests.RunAsync();
+    await SeatNamesDeliveryTests.RunAsync();
     return;
 }
 
@@ -1556,6 +1557,7 @@ await RunGroupAsync(BrowserServerRouteTests.RunHostRenderSceneDemandAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunClientPackRoutesAsync);
 await RunGroupAsync(tests.RunAsync, "BrowserServerRouteTests.RunAsync");
 await RunGroupAsync(SeatBrowserPipeTests.RunAsync);
+await RunGroupAsync(SeatNamesDeliveryTests.RunAsync);
 RunGroup(HostExitWaitTests.Run);
 await RunGroupAsync(HeadlessClientManagerTests.RunAsync);
 RunGroup(ConnectionHostingDemandTests.Run);

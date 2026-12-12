@@ -305,6 +305,7 @@ public sealed class HeadlessConnectionReporter : IDisposable
         try
         {
             var native = _native;
+            var names = HeadlessClientNameSync.Running;
             status = new HeadlessConnectionStatus(
                 NextSequence(),
                 native?.Phase.ToString() ?? "starting",
@@ -317,7 +318,9 @@ public sealed class HeadlessConnectionReporter : IDisposable
                 // heartbeat rather than once at startup, because the host's check is "the last thing this seat
                 // said", and a fact stated once is a fact the host would have to remember on the seat's behalf.
                 HeadlessSeatCloudIsolationGuard.Installed,
-                Volatile.Read(ref _relayReady) != 0);
+                Volatile.Read(ref _relayReady) != 0,
+                names?.AppliedHash,
+                names?.NamesUnavailable ?? false);
             if (Forced is { } forced)
             {
                 Report("control-status-failed", ForcedCause, started);

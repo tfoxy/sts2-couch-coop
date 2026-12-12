@@ -1,14 +1,7 @@
+using System.Text.Json;
 using CouchCoop.Mod.Session;
 using CouchCoop.Mod.Contracts;
 
-// The netId→name pipeline that stops a couch seat rendering other players as raw netIds.
-//
-// A seat resolves every label through NullPlatformUtilStrategy, which reads mp_names.json ONCE at startup and
-// otherwise prints the netId — so it can only name players the HOST wrote into that file, and only ones written
-// before it booted. Three pieces close that:
-//   * CouchCoopLobbyParticipation.RosterNames — what the host can name (itself, remote Steam friends, seats);
-//   * HeadlessClientManager.BuildMultiplayerNameEntries — how that merges into the durable roster file;
-//   * HeadlessClientNameSync — how an ALREADY-RUNNING seat picks up later changes to it.
 internal static class PlayerNameRosterTests
 {
     public static void Run()
@@ -20,11 +13,12 @@ internal static class PlayerNameRosterTests
         PublishedRosterNamesNonSeatNetIds();
         ExistingFileEntriesSurviveARewrite();
 
-        SyncAppliesEveryEntryOnTheFirstTick();
-        SyncIsQuietUntilTheRosterFileChanges();
-        SyncAppliesOnlyTheDeltaOnAChange();
-        SyncRetriesEntriesThatDidNotLand();
-        SyncRetriesATornRead();
+        SyncAppliesOnlyNewAndChangedNames();
+        SyncRetriesFailedActionsWhenPushedAgain();
+        InvalidRosterDoesNotChangeAppliedState();
+        MissingCapabilityIsReportedOnce();
+        SyncCoalescesWhileAnApplyIsBlocked();
+        Console.WriteLine("PlayerNameRosterTests: ok (10 cases)");
     }
 
     // ---- CouchCoopLobbyParticipation.RosterNames -------------------------------------------------------------
@@ -122,127 +116,104 @@ internal static class PlayerNameRosterTests
 
     // ---- HeadlessClientNameSync ------------------------------------------------------------------------------
 
-    private static void SyncAppliesEveryEntryOnTheFirstTick()
+    private static void SyncAppliesOnlyNewAndChangedNames()
     {
-        var harness = new SyncHarness();
-        harness.Publish(new Dictionary<ulong, string> { [1002] = "pla1", [76561198000000123] = "Plapla" });
+        var applied = new List<(ulong, string)>();
+        var sync = new HeadlessClientNameSync(true, (id, name) => { applied.Add((id, name)); return true; });
+        var first = Roster((1002, "pla1"), (76561198000000123, "Plapla"));
+        Wait(sync.Accept(first));
+        Assert(applied.SequenceEqual([(1002UL, "pla1"), (76561198000000123UL, "Plapla")]),
+            "the initial push applies the whole roster, including the host");
+        Assert(sync.AppliedHash == SeatNamesRoster.HashBody(first), "the applied hash matches the accepted roster");
+        applied.Clear();
 
-        harness.Sync.SyncOnce();
-
-        Assert(harness.Applied.Count == 2, "a seat applies the whole roster it finds on its first tick");
-        Assert(harness.Applied.Contains((76561198000000123UL, "Plapla")), "…including the host it cannot resolve itself");
+        var next = Roster((1002, "pla1"), (76561198000000123, "Host"), (1003, "pla2"));
+        Wait(sync.Accept(next));
+        Wait(sync.Accept(next));
+        Assert(applied.SequenceEqual([(76561198000000123UL, "Host"), (1003UL, "pla2")]),
+            "an update applies each new or renamed player once");
     }
 
-    private static void SyncIsQuietUntilTheRosterFileChanges()
+    private static void SyncRetriesFailedActionsWhenPushedAgain()
     {
-        var harness = new SyncHarness();
-        harness.Publish(new Dictionary<ulong, string> { [1002] = "pla1" });
-        harness.Sync.SyncOnce();
-        harness.Applied.Clear();
-
-        harness.Sync.SyncOnce();
-        harness.Sync.SyncOnce();
-
-        Assert(harness.Applied.Count == 0 && harness.Reads == 1,
-            "an unchanged file costs a stat and nothing else — no re-read, no semantic action");
-    }
-
-    // The reported bug: pla1 was already playing when pla2 joined, so pla1's process never learned pla2's name.
-    private static void SyncAppliesOnlyTheDeltaOnAChange()
-    {
-        var harness = new SyncHarness();
-        harness.Publish(new Dictionary<ulong, string> { [1002] = "pla1" });
-        harness.Sync.SyncOnce();
-        harness.Applied.Clear();
-
-        harness.Publish(new Dictionary<ulong, string> { [1002] = "pla1", [1003] = "pla2" });
-        harness.Sync.SyncOnce();
-
-        Assert(harness.Applied.Count == 1 && harness.Applied[0] == (1003UL, "pla2"),
-            "a later joiner is picked up by an already-running seat, and only the new entry costs an action");
-    }
-
-    private static void SyncRetriesEntriesThatDidNotLand()
-    {
-        var harness = new SyncHarness { ApplySucceeds = false };
-        harness.Publish(new Dictionary<ulong, string> { [1002] = "pla1" });
-
-        harness.Sync.SyncOnce();
-        Assert(harness.Applied.Count == 1, "the first tick tries");
-
-        // Ticks during early boot fail because the runtime host isn't up yet. If the sync treated the file as
-        // seen, or cached the name as applied, that seat would show a raw netId for the rest of its life.
-        harness.ApplySucceeds = true;
-        harness.Sync.SyncOnce();
-        Assert(harness.Applied.Count == 2 && harness.Applied[1] == (1002UL, "pla1"),
-            "a failed apply is retried on the next tick rather than latching as done");
-
-        harness.Applied.Clear();
-        harness.Sync.SyncOnce();
-        Assert(harness.Applied.Count == 0, "…and stops once it has landed");
-    }
-
-    private static void SyncRetriesATornRead()
-    {
-        var harness = new SyncHarness();
-        // A file that reports content but parses to nothing: the host truncating + rewriting it underneath us.
-        harness.PublishRaw(new Dictionary<ulong, string>(), fileLength: 64);
-
-        harness.Sync.SyncOnce();
-        Assert(harness.Applied.Count == 0, "nothing to apply from a torn read");
-
-        // The rewrite lands: same file stat as the torn read saw, real content now. A sync that had accepted the
-        // torn read would skip this file forever and the seat would show raw netIds for the rest of its life.
-        harness.SetRosterLeavingTheStatAlone(new Dictionary<ulong, string> { [1002] = "pla1" });
-        harness.Sync.SyncOnce();
-        Assert(harness.Applied.Count == 1 && harness.Applied[0] == (1002UL, "pla1"),
-            "a torn read is not accepted as 'no names' — that stat is read again on the next tick");
-    }
-
-    // Drives HeadlessClientNameSync with an in-memory roster + apply, so the tests touch no filesystem and no game.
-    private sealed class SyncHarness
-    {
-        private IReadOnlyDictionary<ulong, string> _roster = new Dictionary<ulong, string>();
-        private (DateTime WriteTimeUtc, long Length)? _stat;
-
-        public SyncHarness()
+        var attempts = new List<ulong>();
+        var canApplySecond = false;
+        var sync = new HeadlessClientNameSync(true, (id, _) =>
         {
-            Sync = new HeadlessClientNameSync(
-                () => _stat,
-                () =>
-                {
-                    Reads++;
-                    return _roster;
-                },
-                (netId, name) =>
-                {
-                    Applied.Add((netId, name));
-                    return ApplySucceeds;
-                });
-        }
+            attempts.Add(id);
+            return id != 1003 || canApplySecond;
+        });
+        var first = Roster((1002, "pla1"));
+        Wait(sync.Accept(first));
+        var next = Roster((1002, "pla1"), (1003, "pla2"), (1004, "pla3"));
+        Wait(sync.Accept(next));
+        Assert(sync.AppliedHash == SeatNamesRoster.HashBody(first), "a partly applied roster leaves the hash stale");
+        canApplySecond = true;
+        Wait(sync.Accept(next));
 
-        public HeadlessClientNameSync Sync { get; }
-        public List<(ulong NetId, string Name)> Applied { get; } = [];
-        public int Reads { get; private set; }
-        public bool ApplySucceeds { get; set; } = true;
-
-        // Stand-in for the host rewriting mp_names.json: new content, new stat.
-        public void Publish(IReadOnlyDictionary<ulong, string> roster)
-            => PublishRaw(roster, fileLength: Math.Max(2, roster.Count * 30));
-
-        // …and the same with the stat's LENGTH pinned, so a "the file has bytes but parsed to nothing" read (a
-        // torn read of a file being rewritten) can be staged without the length itself giving the game away.
-        public void PublishRaw(IReadOnlyDictionary<ulong, string> roster, long fileLength)
-        {
-            _roster = roster;
-            _stat = (new DateTime(2026, 8, 15, 0, 0, ++_writes, DateTimeKind.Utc), fileLength);
-        }
-
-        // Content changes, stat does not — how a re-read of the SAME file version looks after a torn read.
-        public void SetRosterLeavingTheStatAlone(IReadOnlyDictionary<ulong, string> roster) => _roster = roster;
-
-        private int _writes;
+        Assert(attempts.SequenceEqual([1002UL, 1003UL, 1004UL, 1003UL]), "only the failed action is retried");
+        Assert(sync.AppliedHash == SeatNamesRoster.HashBody(next), "a successful retry advances the hash");
     }
+
+    private static void InvalidRosterDoesNotChangeAppliedState()
+    {
+        var calls = 0;
+        var sync = new HeadlessClientNameSync(true, (_, _) => { calls++; return true; });
+        var first = Roster((1002, "pla1"));
+        Wait(sync.Accept(first));
+
+        Assert(sync.Accept("["u8.ToArray()) is null, "malformed JSON is refused");
+        Assert(sync.Accept("[{\"net_id\":1003,\"name\":\"pla2\"},{\"net_id\":1004}]"u8.ToArray()) is null,
+            "an invalid entry causes the entire roster to be refused");
+        Assert(calls == 1 && sync.AppliedHash == SeatNamesRoster.HashBody(first),
+            "the rejected payloads never change the applied roster");
+    }
+
+    private static void MissingCapabilityIsReportedOnce()
+    {
+        var logs = new List<string>();
+        var sync = new HeadlessClientNameSync(false, (_, _) => throw new InvalidOperationException("unexpected apply"),
+            logs.Add);
+        Assert(sync.Accept(Roster((1002, "pla1"))) is null && sync.Accept(Roster((1003, "pla2"))) is null,
+            "names stay unavailable for the life of the seat");
+        Assert(sync.NamesUnavailable && sync.AppliedHash is null, "the status can report names unavailable");
+        Assert(logs.Count == 1 && logs[0].Contains("showing player IDs"), "the degradation is logged once");
+    }
+
+    private static void SyncCoalescesWhileAnApplyIsBlocked()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var applied = new List<string>();
+        var sync = new HeadlessClientNameSync(true, (_, name) =>
+        {
+            applied.Add(name);
+            if (name == "first")
+            {
+                entered.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+            }
+            return true;
+        });
+
+        var worker = sync.Accept(Roster((1002, "first")));
+        try
+        {
+            Assert(entered.Wait(TimeSpan.FromSeconds(5)), "apply starts off the request thread");
+            Assert(sync.Accept(Roster((1002, "second"))) == worker, "the latest roster is queued behind the active one");
+            Assert(sync.Accept(Roster((1002, "latest"))) == worker, "the queued roster is replaced");
+        }
+        finally { release.Set(); }
+        Wait(worker);
+        Assert(applied.SequenceEqual(["first", "latest"]), "applies are serial and the queued roster is latest-wins");
+    }
+
+    private static byte[] Roster(params (ulong NetId, string Name)[] entries)
+        => JsonSerializer.SerializeToUtf8Bytes(entries.Select(entry => new { net_id = entry.NetId, name = entry.Name }));
+
+    private static void Wait(Task? work)
+        => (work ?? throw new InvalidOperationException("roster was refused")).WaitAsync(TimeSpan.FromSeconds(5))
+            .GetAwaiter().GetResult();
 
     // ---- helpers ---------------------------------------------------------------------------------------------
 

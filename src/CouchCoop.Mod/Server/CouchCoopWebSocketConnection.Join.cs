@@ -178,12 +178,8 @@ public sealed partial class CouchCoopWebSocketConnection
                 var joinRead = _lobby.DescribeJoin();
                 var ctx = joinRead.Context;
                 var directOnly = ctx.IsSingleplayerRun || ctx.IsSingleplayerLobby || ctx.IsMainMenu;
-                // Publish who the HOST can name (itself — a SteamID64 on a Steam-hosted session — plus
-                // every remote player) to the durable roster BEFORE any spawn decision below, so the
-                // seat we may be about to launch reads a complete mp_names.json at construction and
-                // every ALREADY-RUNNING seat picks the newcomers up on its next name-sync tick. Without
-                // this a seat can only name the couch slots this host allocated, and renders everyone
-                // else — the host included — as a raw netId.
+                // Merge the host's names before allocating a seat. Running seats get changes over the
+                // pipe, and a new seat gets the current roster as soon as it reports relay readiness.
                 if (!directOnly && ctx.RosterNames is { Count: > 0 } rosterNames)
                 {
                     _headlessManager.PublishRosterNames(rosterNames);

@@ -15,8 +15,9 @@ internal static class MultiplayerNameStoreTests
         CorruptCanonicalRosterReadsEmpty();
         RelativeEnvironmentPathIsRejected();
         RootDirectoryOverrideReadsNothing();
-        IsolatedSeatsReadTheHostsSharedRoster();
-        WrapperWorkingDirectoryIsPreserved();
+        SeatLaunchDoesNotInheritHostRoster(wrapper: null);
+        SeatLaunchDoesNotInheritHostRoster(wrapper: "headless-wrapper --");
+        Console.WriteLine("MultiplayerNameStoreTests: ok (8 cases)");
     }
 
     public static void RunReadChild()
@@ -39,7 +40,7 @@ internal static class MultiplayerNameStoreTests
         Assert(File.Exists(fixture.CanonicalPath), "names were persisted beneath the configured user directory");
         Assert(!File.Exists(fixture.LegacyPath), "writing names never creates a legacy file in the working directory");
         Assert(MultiplayerNameStore.ResolveReadPath() == fixture.CanonicalPath,
-            "the reader and change detector resolve the persisted file");
+            "the host reader resolves the persisted file");
         Assert(!Directory.EnumerateFiles(Path.GetDirectoryName(fixture.CanonicalPath)!, "*.tmp").Any(),
             "a successful atomic write leaves no temporary roster behind");
 
@@ -107,46 +108,21 @@ internal static class MultiplayerNameStoreTests
         Assert(!File.Exists(fixture.CanonicalPath), "an invalid target creates no canonical file");
     }
 
-    private static void IsolatedSeatsReadTheHostsSharedRoster()
+    private static void SeatLaunchDoesNotInheritHostRoster(string? wrapper)
     {
         using var fixture = new Fixture();
         MultiplayerNameStore.Write(fixture.CanonicalPath, FamilyNames());
-        var child = NewReadProcess(fixture.WorkingDirectory);
-        var isolatedHome = Path.Combine(fixture.Root, "seat-home");
-        var isolatedData = Path.Combine(fixture.Root, "seat-data");
-        child.Environment["HOME"] = isolatedHome;
-        child.Environment["XDG_DATA_HOME"] = isolatedData;
-        child.Environment["APPDATA"] = isolatedData;
-        // A previous seat-specific value must not displace the host's canonical path.
-        child.Environment[MultiplayerNameStore.PathEnvironmentVariable] = Path.Combine(isolatedData, "wrong.json");
+        Assert(Environment.GetEnvironmentVariable(MultiplayerNameStore.PathEnvironmentVariable) == fixture.CanonicalPath,
+            "the host's override is set before building child process information");
 
-        MultiplayerNameStore.ConfigureSeatLaunch(child, hasWrapper: false);
-
-        Assert(child.Environment[MultiplayerNameStore.PathEnvironmentVariable] == fixture.CanonicalPath,
-            "the child receives the host's absolute path despite profile isolation");
-        Assert(child.Environment["HOME"] == isolatedHome && child.Environment["XDG_DATA_HOME"] == isolatedData
-            && child.Environment["APPDATA"] == isolatedData, "sharing names preserves the isolated child profile");
-        Assert(child.WorkingDirectory == Path.GetDirectoryName(fixture.CanonicalPath),
-            "the native startup reader also finds the host's roster");
-        Assert(Path.Combine(child.WorkingDirectory, MultiplayerNameStore.FileName) == fixture.CanonicalPath,
-            "native and mod startup reads address the same file");
-        RunFreshReader(child);
-        Assert(!File.Exists(Path.Combine(isolatedData, "wrong.json")), "the child creates no private names roster");
-    }
-
-    private static void WrapperWorkingDirectoryIsPreserved()
-    {
-        using var fixture = new Fixture();
-        MultiplayerNameStore.Write(fixture.CanonicalPath, FamilyNames());
-        var child = NewReadProcess(fixture.WorkingDirectory);
-
-        MultiplayerNameStore.ConfigureSeatLaunch(child, hasWrapper: true);
-
-        Assert(child.WorkingDirectory == fixture.WorkingDirectory,
-            "a custom wrapper retains the working directory its relative arguments may depend on");
-        Assert(child.Environment[MultiplayerNameStore.PathEnvironmentVariable] == fixture.CanonicalPath,
-            "a wrapper still passes the shared absolute roster path to its seat");
-        RunFreshReader(child);
+        var child = HeadlessClientManager.HeadlessGameStartInfo("sts2", "--headless", wrapper);
+        Assert(!child.Environment.ContainsKey(MultiplayerNameStore.PathEnvironmentVariable),
+            "the child cannot inherit the host's absolute roster path");
+        Assert(string.IsNullOrEmpty(child.WorkingDirectory)
+            && Directory.GetCurrentDirectory() != Path.GetDirectoryName(fixture.CanonicalPath),
+            "the child inherits the normal working directory");
+        Assert(MultiplayerNameStore.Read().GetValueOrDefault(1002UL) == "Dad",
+            "the host retains its override and still reads the persisted roster");
     }
 
     private static HeadlessClientManager.MultiplayerNameEntry[] FamilyNames()

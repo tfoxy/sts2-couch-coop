@@ -157,6 +157,7 @@ public sealed partial class HeadlessClientManager
 
     private void OnChildStatus(HeadlessConnectionControlSnapshot snapshot)
     {
+        _seatNames.Observe(snapshot);
         var status = snapshot.Status;
         // Healthy reports already refresh liveness and notify the relay monitor. Skip the launch lock so the
         // HTTP reply can proceed. Handle failures synchronously to retain the cause before the seat exits.
