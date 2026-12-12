@@ -20,7 +20,7 @@ internal sealed class TestHostBrowserAccessEveryScreen : IDisposable
         {
             _wake = wake;
             return new CallbackCancellation(() => _wake = null);
-        }, () => _facts, _pending.Enqueue, cancelInput, () => CouchPlayMode.EveryScreen);
+        }, () => _facts, (work, _) => _pending.Enqueue(work), cancelInput, () => CouchPlayMode.EveryScreen);
     }
 
     internal void Signal(HostBrowserAccessSignal signal, HostBrowserAccessFacts? facts = null)

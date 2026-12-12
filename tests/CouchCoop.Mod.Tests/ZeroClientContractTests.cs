@@ -713,10 +713,10 @@ internal static class ZeroClientContractTests
                     return new HostBrowserAccessFacts(new GateFacts(true, null, NetTypeNames.Host),
                         true, false, !(runtime.Mode == "run" && screens.AccessAllowed));
                 },
-                Schedule: callback =>
+                Schedule: (callback, onDropped) =>
                 {
                     Interlocked.Increment(ref rig.AccessSchedules);
-                    GameNextFrame.Schedule(callback);
+                    GameNextFrame.Schedule(callback, onDropped);
                 },
                 ReadMode: () => CouchPlayMode.Off);
 

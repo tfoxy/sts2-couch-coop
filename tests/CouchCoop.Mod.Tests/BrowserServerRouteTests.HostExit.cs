@@ -21,7 +21,7 @@ internal sealed partial class BrowserServerRouteTests
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var monitor = new HostBrowserAccessMonitor(_ => new NoopCancellation(),
             () => new(new GateFacts(true, null, NetTypeNames.Host), true, false, false),
-            work => work(), () => { Interlocked.Increment(ref cancellations); envelope.RuntimeHost.CancelInjectedInput(); });
+            (work, _) => work(), () => { Interlocked.Increment(ref cancellations); envelope.RuntimeHost.CancelInjectedInput(); });
         monitor.Changed += state => { if (!state.Allowed) stopped.TrySetResult(); };
         await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
             new CapturingAssetAdapter(), envelope, preferredPort: 0, hostBrowserAccess: monitor);

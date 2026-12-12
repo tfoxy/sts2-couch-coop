@@ -15,7 +15,7 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
     private readonly Func<Action<HostBrowserAccessSignal>, IDisposable?> _subscribe;
     private readonly Func<HostBrowserAccessFacts> _readFacts;
     private readonly Func<CouchPlayMode> _readMode;
-    private readonly Action<Action> _schedule;
+    private readonly Action<Action, Action> _schedule;
     private readonly Action _cancelInjectedInput;
     private HostBrowserAccessState _state = new(false, HostBrowserAccessReasons.Unavailable, 0);
     private long _inputGeneration;
@@ -23,6 +23,7 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
     private bool _started;
     private bool _disposed;
     private bool _pending;
+    private long _scheduleId;
     private long _lifetime;
     private long _signalVersion;
     private bool _signalsAvailable;
@@ -38,7 +39,7 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
     }
 
     internal sealed record Source(Func<Action, IDisposable?> Subscribe, Func<HostBrowserAccessFacts> ReadFacts,
-        Action<Action> Schedule, Func<CouchPlayMode>? ReadMode = null);
+        Action<Action, Action> Schedule, Func<CouchPlayMode>? ReadMode = null);
     internal static Func<Source>? SourceFactoryOverride { get; set; }
 
     public HostBrowserAccessMonitor(Action cancelInjectedInput)
@@ -62,7 +63,7 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
     }
 
     internal HostBrowserAccessMonitor(Func<Action<HostBrowserAccessSignal>, IDisposable?> subscribe, Func<HostBrowserAccessFacts> readFacts,
-        Action<Action> schedule, Action cancelInjectedInput, Func<CouchPlayMode>? readMode = null)
+        Action<Action, Action> schedule, Action cancelInjectedInput, Func<CouchPlayMode>? readMode = null)
     {
         _subscribe = subscribe;
         _readFacts = readFacts;
@@ -114,6 +115,7 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
         HostBrowserAccessState? next = null;
         bool cancel;
         bool schedule;
+        long token = 0;
         lock (_gate)
         {
             if (!_started || _lifetime != lifetime) return;
@@ -149,30 +151,41 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
                 next = AdvanceState(false, reason, hard);
             }
             schedule = !_pending;
+            if (schedule) token = ++_scheduleId;
             _pending = true;
         }
         if (cancel) CancelInput();
         if (next is not null) Publish(State);
         if (!schedule) return;
-        try { _schedule(() => Evaluate(lifetime)); }
-        catch (Exception exception)
-        {
-            lock (_gate) { if (_lifetime == lifetime) _pending = false; }
-            // Without a deferred read, even an ordinary refresh can no longer establish permission.
-            var cancelOnFailure = State.Allowed;
-            DenyUnavailable();
-            if (cancelOnFailure) CancelInput();
-            Report("schedule", exception);
-        }
+        try { _schedule(() => Evaluate(lifetime, token), () => Dropped(lifetime, token)); }
+        catch (Exception exception) { Dropped(lifetime, token, exception); }
     }
 
-    private void Evaluate(long lifetime)
+    private void Dropped(long lifetime, long token, Exception? exception = null)
+    {
+        HostBrowserAccessState next;
+        bool cancel;
+        lock (_gate)
+        {
+            if (!_started || _lifetime != lifetime || !_pending || _scheduleId != token) return;
+            _pending = false;
+            // Without a deferred read, even an ordinary refresh can no longer establish permission.
+            cancel = _state.Allowed || _cancellationFailed;
+            next = AdvanceState(false, HostBrowserAccessReasons.Unavailable, hard: true);
+        }
+        if (cancel) CancelInput();
+        Publish(next);
+        if (exception is null) CouchCoopLog.Stderr("host browser access schedule failed: next-frame post dropped");
+        else Report("schedule", exception);
+    }
+
+    private void Evaluate(long lifetime, long token)
     {
         long version;
         bool readable;
         lock (_gate)
         {
-            if (!_started || _lifetime != lifetime) return;
+            if (!_started || _lifetime != lifetime || !_pending || _scheduleId != token) return;
             _pending = false;
             version = _signalVersion;
             readable = _signalsAvailable && !_cancellationFailed;

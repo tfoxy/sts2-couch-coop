@@ -22,6 +22,12 @@ internal static class HostBrowserAccessPolicyTests
         SignalsRevokeBeforeReading();
         MissingSignalsFailClosed();
         LifecycleInvalidatesQueuedWork();
+        DroppedRefreshDeniesAndRearms();
+        DropFromOldLifetimeDoesNothing();
+        DropAfterWorkDoesNothing();
+        StaleDropLeavesNewerPostPending();
+        LateWorkAfterDropLeavesNewerPostPending();
+        SchedulingExceptionDeniesAndRearms();
         ConcurrentReadCannotGrant();
         FailedCancellationDeniesUntilRecovered();
         ConnectingDuringTransitionObservesCompletion();
@@ -111,7 +117,7 @@ internal static class HostBrowserAccessPolicyTests
             "unchanged deferred facts publish nothing and preserve both epochs");
         fixture.OnRead = () => { fixture.OnRead = null; fixture.Wake!(HostBrowserAccessSignal.Refresh); };
         fixture.Wake!(HostBrowserAccessSignal.Refresh);
-        fixture.Queue.Dequeue()();
+        fixture.Queue.Dequeue().Work();
         Expect(fixture.Queue.Count == 1 && fixture.Monitor.State == baseline, "refresh during read owns another deferred read");
         fixture.Flush();
     }
@@ -388,7 +394,7 @@ internal static class HostBrowserAccessPolicyTests
     {
         var reads = 0;
         using var monitor = new HostBrowserAccessMonitor(_ => null, () => { ++reads; return new(new GateFacts(true, null, NetTypeNames.Host), true, false, false); },
-            work => work(), () => { });
+            (work, _) => work(), () => { });
         monitor.Start();
         Expect(!monitor.State.Allowed && monitor.State.Reason == HostBrowserAccessReasons.Unavailable && reads == 0,
             "required missing hooks fail closed without reading");
@@ -423,11 +429,122 @@ internal static class HostBrowserAccessPolicyTests
         using var fixture = new Fixture();
         fixture.Monitor.Start();
         fixture.OnRead = () => { fixture.OnRead = null; fixture.Wake!(HostBrowserAccessSignal.ProtectedMenu); };
-        fixture.Queue.Dequeue()();
+        fixture.Queue.Dequeue().Work();
         Expect(!fixture.Monitor.State.Allowed && fixture.Queue.Count == 1, "signal during read prevents stale permission grant");
         fixture.Reason = HostBrowserAccessReasons.MenuOpen;
         fixture.Flush();
         Expect(!fixture.Monitor.State.Allowed, "follow-up read remains authoritative");
+    }
+
+    private static void DroppedRefreshDeniesAndRearms()
+    {
+        using var fixture = new Fixture()
+        {
+            Mode = CouchPlayMode.EveryScreen,
+            Facts = new(new GateFacts(true, null, NetTypeNames.Singleplayer), true, false, false),
+        };
+        var notifications = new List<string>();
+        fixture.Monitor.Changed += state => notifications.Add(state.Reason);
+        fixture.Monitor.Start();
+        fixture.Flush();
+        var allowed = fixture.Monitor.State;
+        var inputGeneration = fixture.Monitor.InputGeneration;
+        Expect(allowed.Allowed, "Every Screen grants access before a dropped refresh");
+
+        fixture.Mode = CouchPlayMode.Off;
+        fixture.Wake!(HostBrowserAccessSignal.Refresh);
+        fixture.Queue.Dequeue().OnDropped();
+        Expect(fixture.Monitor.State is { Allowed: false, Reason: HostBrowserAccessReasons.Unavailable }
+            && fixture.Monitor.State.SceneResetGeneration == allowed.SceneResetGeneration + 1
+            && fixture.Monitor.InputGeneration > inputGeneration && fixture.Cancelled == 1
+            && fixture.Reads == 1 && fixture.Queue.Count == 0,
+            "a dropped mode refresh revokes access and cancels input without reading or retrying");
+
+        fixture.Mode = CouchPlayMode.EveryScreen;
+        fixture.Wake!(HostBrowserAccessSignal.Refresh);
+        fixture.Flush();
+        Expect(fixture.Monitor.State.Allowed && fixture.Cancelled == 1 && fixture.Reads == 2,
+            "the next signal schedules a fresh read and grants permission again");
+        Expect(notifications.SequenceEqual(new[] { HostBrowserAccessReasons.Allowed, HostBrowserAccessReasons.Unavailable,
+            HostBrowserAccessReasons.Allowed }), "each state change publishes once");
+    }
+
+    private static void DropFromOldLifetimeDoesNothing()
+    {
+        using var fixture = new Fixture();
+        fixture.Monitor.Start();
+        var old = fixture.Queue.Dequeue();
+        fixture.Monitor.Stop();
+        fixture.Monitor.Start();
+        var baseline = fixture.Monitor.State;
+        old.OnDropped();
+        Expect(fixture.Monitor.State == baseline && fixture.Cancelled == 0 && fixture.Reads == 0,
+            "a drop from a stopped lifetime cannot revoke the new lifetime");
+        fixture.Flush();
+        Expect(fixture.Monitor.State.Allowed && fixture.Reads == 1, "the new lifetime's post still evaluates");
+    }
+
+    private static void DropAfterWorkDoesNothing()
+    {
+        using var fixture = new Fixture();
+        var notifications = 0;
+        fixture.Monitor.Changed += _ => ++notifications;
+        fixture.Monitor.Start();
+        var post = fixture.Queue.Dequeue();
+        post.Work();
+        var allowed = fixture.Monitor.State;
+        post.OnDropped();
+        Expect(allowed.Allowed && fixture.Monitor.State == allowed && fixture.Cancelled == 0
+            && fixture.Reads == 1 && notifications == 1, "a completed post has no authority to revoke or publish");
+    }
+
+    private static void StaleDropLeavesNewerPostPending()
+    {
+        using var fixture = new Fixture();
+        fixture.Monitor.Start();
+        var old = fixture.Queue.Dequeue();
+        old.Work();
+        var allowed = fixture.Monitor.State;
+        fixture.Wake!(HostBrowserAccessSignal.Refresh);
+        old.OnDropped();
+        Expect(fixture.Monitor.State == allowed && fixture.Cancelled == 0, "a stale drop preserves the grant");
+        fixture.Wake!(HostBrowserAccessSignal.Refresh);
+        Expect(fixture.Queue.Count == 1, "the stale drop leaves the newer post pending");
+        fixture.Flush();
+        Expect(fixture.Monitor.State == allowed && fixture.Reads == 2, "the newer post still evaluates");
+    }
+
+    private static void LateWorkAfterDropLeavesNewerPostPending()
+    {
+        using var fixture = new Fixture();
+        fixture.Monitor.Start();
+        var old = fixture.Queue.Dequeue();
+        old.OnDropped();
+        var denied = fixture.Monitor.State;
+        fixture.Wake!(HostBrowserAccessSignal.Refresh);
+        old.Work();
+        Expect(fixture.Reads == 0 && fixture.Monitor.State == denied && denied.Reason == HostBrowserAccessReasons.Unavailable,
+            "work from a dropped post cannot read or grant permission");
+        fixture.Wake!(HostBrowserAccessSignal.Refresh);
+        Expect(fixture.Queue.Count == 1, "late work leaves the successor pending");
+        fixture.Flush();
+        Expect(fixture.Monitor.State.Allowed && fixture.Reads == 1, "the successor still owns the next evaluation");
+    }
+
+    private static void SchedulingExceptionDeniesAndRearms()
+    {
+        using var fixture = new Fixture { Mode = CouchPlayMode.EveryScreen };
+        fixture.Monitor.Start();
+        fixture.Flush();
+        fixture.ThrowOnSchedule = true;
+        fixture.Wake!(HostBrowserAccessSignal.Refresh);
+        Expect(fixture.Monitor.State is { Allowed: false, Reason: HostBrowserAccessReasons.Unavailable }
+            && fixture.Cancelled == 1 && fixture.Reads == 1 && fixture.Queue.Count == 0,
+            "a synchronous scheduling failure denies access and cancels input without a read");
+        fixture.ThrowOnSchedule = false;
+        fixture.Wake!(HostBrowserAccessSignal.Refresh);
+        fixture.Flush();
+        Expect(fixture.Monitor.State.Allowed && fixture.Reads == 2, "the next signal recovers from a synchronous failure");
     }
 
     private static void FailedCancellationDeniesUntilRecovered()
@@ -483,11 +600,11 @@ internal static class HostBrowserAccessPolicyTests
 
     private sealed class Fixture : IDisposable
     {
-        internal readonly Queue<Action> Queue = [];
+        internal readonly Queue<(Action Work, Action OnDropped)> Queue = [];
         internal Action<HostBrowserAccessSignal>? Wake;
         internal Action? OnRead;
         internal int Reads, Subscriptions, Cancelled;
-        internal bool ThrowOnRead, ThrowOnCancel;
+        internal bool ThrowOnRead, ThrowOnCancel, ThrowOnSchedule;
         internal string Reason = HostBrowserAccessReasons.Allowed;
         internal HostBrowserAccessFacts? Facts;
         internal CouchPlayMode Mode = CouchPlayMode.Off;
@@ -507,13 +624,17 @@ internal static class HostBrowserAccessPolicyTests
                 return Facts ?? new HostBrowserAccessFacts(new GateFacts(true, null, NetTypeNames.Host),
                     Reason != HostBrowserAccessReasons.Unavailable, Reason == HostBrowserAccessReasons.Transition,
                     Reason == HostBrowserAccessReasons.MenuOpen);
-            }, Queue.Enqueue, () =>
+            }, (work, onDropped) =>
+            {
+                if (ThrowOnSchedule) throw new InvalidOperationException("fixture scheduling failed");
+                Queue.Enqueue((work, onDropped));
+            }, () =>
             {
                 ++Cancelled;
                 if (ThrowOnCancel) throw new InvalidOperationException("fixture cancellation failed");
             }, readMode ?? (() => Mode));
         }
-        internal void Flush() { while (Queue.TryDequeue(out var work)) work(); }
+        internal void Flush() { while (Queue.TryDequeue(out var post)) post.Work(); }
         public void Dispose() => Monitor.Dispose();
     }
 

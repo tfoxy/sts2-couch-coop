@@ -26,15 +26,22 @@ public static class GameDeferred
 
     public static IDisposable Delay(SceneTree tree, double seconds, Action work)
     {
+        TryDelay(tree, seconds, work, out var cancellation);
+        return cancellation;
+    }
+
+    internal static bool TryDelay(SceneTree tree, double seconds, Action work, out IDisposable cancellation)
+    {
         IDisposable result = EmptyCancellation.Instance;
-        Register(() =>
+        var admitted = Register(() =>
         {
             var timer = tree.CreateTimer(seconds, processAlways: true, ignoreTimeScale: true);
             var callback = Callable.From(() => { if (!CouchCoopMod.HostExiting) work(); });
             timer.Connect(SceneTreeTimer.SignalName.Timeout, callback, (uint)GodotObject.ConnectFlags.OneShot);
             result = new TimerCancellation(timer, callback);
         });
-        return result;
+        cancellation = result;
+        return admitted;
     }
 
     private sealed class EmptyCancellation : IDisposable

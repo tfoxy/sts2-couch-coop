@@ -702,6 +702,7 @@ if (args is ["connections", ..])
 if (args is ["host-access-policy", ..])
 {
     HostBrowserAccessPolicyTests.Run();
+    await GameNextFrameDropTests.RunAsync();
     HostBrowserAccessPolicyTests.AssertHookTargets();
     return;
 }
@@ -1556,6 +1557,7 @@ await RunGroupAsync(JoinFactsTests.RunAsync);
 RunGroup(BrowserAssignmentClassifierTests.Run);
 // The roster and the lobby cap one `session` envelope is built from, read together in one hop.
 RunGroup(HostBrowserAccessPolicyTests.Run);
+await RunGroupAsync(GameNextFrameDropTests.RunAsync);
 RunGroup(SessionFactsTests.Run);
 // …and that classifier over CouchCoop's own roster instead of the snapshot: identical on every fixture, by the retired
 // classifier kept as the oracle. Delete both when the last read moves off full snapshots.

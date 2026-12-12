@@ -71,7 +71,23 @@ internal static class HostExitPostTests
             posts.Dequeue()();
             Assert(quit == 2, "production quit replay executes");
             GameDeferred.Delay(null!, 0, () => throw new Exception("timer")).Dispose();
-            GameNextFrame.Schedule(() => throw new Exception("next frame"));
+            var refused = CouchCoopMod.HostExit.Dropped;
+            Assert(!GameDeferred.TryDelay(null!, 0, () => throw new Exception("timer"), out var cancellation)
+                && CouchCoopMod.HostExit.Dropped == refused + 1, "frame delay reports registration refusal through the exit gate");
+            cancellation.Dispose();
+
+            var workCalls = 0;
+            var dropCalls = 0;
+            var dropped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            GameNextFrame.Schedule(() => Interlocked.Increment(ref workCalls), () =>
+            {
+                Interlocked.Increment(ref dropCalls);
+                dropped.TrySetResult();
+            });
+            await dropped.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await Task.Delay(50);
+            Assert(Volatile.Read(ref workCalls) == 0 && Volatile.Read(ref dropCalls) == 1,
+                "next-frame scheduling after exit reports exactly one drop and runs no work");
             GameMainThread.Invoke(() => true);
             await GameMainThread.InvokeAsync(() => Task.FromResult(true));
             Assert(fake.Posts == 0, "sync and async dispatcher never reached after exit");
