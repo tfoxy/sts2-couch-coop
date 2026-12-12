@@ -103,9 +103,11 @@ public sealed record BrowserInputRequestEnvelope(
     bool? Ack = null,
     long? PresentationRevision = null)
 {
-    // Stamped at receipt. A peer cannot revive input admitted before host access was revoked.
+    // Stamped at receipt to keep input within the access, input and watch lifetimes that admitted it.
     [System.Text.Json.Serialization.JsonIgnore]
     public long AccessGeneration { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long InputGeneration { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public long WatchEpoch { get; init; }
 }

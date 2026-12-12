@@ -120,9 +120,9 @@ internal static class HostBrowserAccessHooks
         };
 
     internal static HostBrowserAccessSignal ClassifyScene(bool rootKnown, bool isRoot, bool isRun, bool inTransition)
-        => !rootKnown ? HostBrowserAccessSignal.Unsafe
+        => !rootKnown ? HostBrowserAccessSignal.RootSceneChanged
             : !isRoot ? HostBrowserAccessSignal.Refresh
-            : isRun && inTransition ? HostBrowserAccessSignal.Transition : HostBrowserAccessSignal.Unsafe;
+            : isRun && inTransition ? HostBrowserAccessSignal.Transition : HostBrowserAccessSignal.RootSceneChanged;
 
     internal static void BeforePush(NSubmenuStack __instance, NSubmenu __0)
     {

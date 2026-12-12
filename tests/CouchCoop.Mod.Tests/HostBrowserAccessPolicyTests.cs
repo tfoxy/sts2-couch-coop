@@ -10,6 +10,7 @@ internal static class HostBrowserAccessPolicyTests
 {
     internal static void Run()
     {
+        EveryScreenPreservesAccessThroughLoading();
         PermissionMatrix();
         AllowedNavigationPreservesPermission();
         DisallowedNavigationRevokesImmediately();
@@ -63,7 +64,9 @@ internal static class HostBrowserAccessPolicyTests
                                 ? HostBrowserAccessReasons.Allowed : HostBrowserAccessReasons.MenuOpen;
                         Expect(Decide(gates, menu: true, mode: mode) == menuReason, $"{mode}: {netType} {menu}");
                     }
-                    Expect(Decide(gates, transition: true, mode: mode) == HostBrowserAccessReasons.Transition, "loading suspends in every mode");
+                    Expect(Decide(gates, transition: true, mode: mode)
+                        == (mode == CouchPlayMode.EveryScreen ? HostBrowserAccessReasons.Allowed : HostBrowserAccessReasons.Transition),
+                        "known loading follows the mode");
                     Expect(Decide(gates, screen: false, mode: mode) == HostBrowserAccessReasons.Unavailable, "unreadable screen denies in every mode");
                     Expect(Decide(gates, mainMenu: true, mode: mode)
                         == (mode == CouchPlayMode.EveryScreen ? HostBrowserAccessReasons.Allowed : HostBrowserAccessReasons.MultiplayerRequired),
@@ -83,7 +86,8 @@ internal static class HostBrowserAccessPolicyTests
                 == (mode == CouchPlayMode.EveryScreen ? HostBrowserAccessReasons.Allowed : HostBrowserAccessReasons.MultiplayerRequired), "main-menu submenus follow the mode");
             Expect(Decide(null, mode: mode) == HostBrowserAccessReasons.Unavailable, "unreadable facts deny in every mode");
             Expect(Decide(null, screen: false, transition: true, menu: true, mode: mode)
-                == HostBrowserAccessReasons.Transition, "known loading suspends with temporarily unreadable facts");
+                == (mode == CouchPlayMode.EveryScreen ? HostBrowserAccessReasons.Allowed : HostBrowserAccessReasons.Transition),
+                "known loading follows the mode with temporarily unreadable facts");
         }
     }
 
@@ -161,10 +165,18 @@ internal static class HostBrowserAccessPolicyTests
                 "allowed solo navigation preserves permission without an inline game read");
             fixture.Flush();
             Expect(fixture.Monitor.State == baseline, "allowed solo menu does not reset the scene after evaluation");
-            fixture.Wake!(HostBrowserAccessSignal.Transition);
-            Expect(!fixture.Monitor.State.Allowed && fixture.Monitor.State.SceneResetGeneration == baseline.SceneResetGeneration
-                && fixture.Cancelled == 1, "loading still suspends and cancels input in permissive modes");
+            if (mode == CouchPlayMode.SoloScreens)
+            {
+                fixture.Wake!(HostBrowserAccessSignal.Transition);
+                Expect(!fixture.Monitor.State.Allowed && fixture.Monitor.State.SceneResetGeneration == baseline.SceneResetGeneration
+                    && fixture.Cancelled == 1, "loading still suspends and cancels input in SoloScreens");
+            }
         }
+    }
+
+    private static void EveryScreenPreservesAccessThroughLoading()
+    {
+        var fade = new HostBrowserAccessFacts(null, false, true, false);
         using var everyScreen = new Fixture
         {
             Mode = CouchPlayMode.EveryScreen,
@@ -173,23 +185,54 @@ internal static class HostBrowserAccessPolicyTests
         everyScreen.Monitor.Start();
         everyScreen.Flush();
         var mainMenu = everyScreen.Monitor.State;
-        everyScreen.Wake!(HostBrowserAccessSignal.Unsafe);
+        Expect(mainMenu.Allowed, "EveryScreen starts with a main-menu grant");
+        var notifications = 0;
+        everyScreen.Monitor.Changed += _ => ++notifications;
+        everyScreen.Facts = fade;
+        everyScreen.Wake!(HostBrowserAccessSignal.Transition);
+        Expect(ReferenceEquals(everyScreen.Monitor.State, mainMenu) && everyScreen.Cancelled == 1,
+            "EveryScreen fade retires input without publishing a new access state");
         everyScreen.Flush();
-        Expect(everyScreen.Monitor.State == mainMenu && everyScreen.Cancelled == 0,
-            "EveryScreen main-menu navigation preserves the scene");
+        Expect(ReferenceEquals(everyScreen.Monitor.State, mainMenu), "EveryScreen keeps its grant during a fade");
         everyScreen.Facts = default(HostBrowserAccessFacts);
         everyScreen.Wake!(HostBrowserAccessSignal.Unsafe);
-        Expect(everyScreen.Monitor.State == mainMenu, "EveryScreen unknown boundary defers its read");
+        Expect(ReferenceEquals(everyScreen.Monitor.State, mainMenu), "EveryScreen unknown boundary defers its read");
         everyScreen.Flush();
-        Expect(!everyScreen.Monitor.State.Allowed && everyScreen.Monitor.State.Reason == HostBrowserAccessReasons.Unavailable
-            && everyScreen.Cancelled == 1 && everyScreen.Monitor.State.SceneResetGeneration > mainMenu.SceneResetGeneration,
-            "a deferred unreadable state still revokes EveryScreen access");
+        Expect(ReferenceEquals(everyScreen.Monitor.State, mainMenu), "EveryScreen keeps its grant through an unreadable gap");
+        everyScreen.Facts = new(new GateFacts(true, null, NetTypeNames.Singleplayer), true, false, false);
+        everyScreen.Wake!(HostBrowserAccessSignal.Refresh);
+        everyScreen.Flush();
+        Expect(ReferenceEquals(everyScreen.Monitor.State, mainMenu) && everyScreen.Cancelled == 1 && notifications == 0,
+            "EveryScreen reaches a solo run without an access publication or a second cancellation");
+
+        Expect(HostBrowserAccessMonitor.Decide(fade, CouchPlayMode.EveryScreen) == HostBrowserAccessReasons.Allowed,
+            "EveryScreen permits a known fade without screen or gate facts");
+        Expect(HostBrowserAccessMonitor.Decide(default, CouchPlayMode.EveryScreen) == HostBrowserAccessReasons.Unavailable,
+            "unreadable facts alone do not grant EveryScreen access");
+        foreach (var (facts, reason) in new[]
+        {
+            (fade, HostBrowserAccessReasons.Allowed),
+            (default(HostBrowserAccessFacts), HostBrowserAccessReasons.Unavailable),
+        })
+        {
+            using var cold = new Fixture { Mode = CouchPlayMode.EveryScreen, Facts = facts };
+            cold.Monitor.Start();
+            cold.Flush();
+            Expect(cold.Monitor.State.Reason == reason && cold.Monitor.State.Allowed == (reason == HostBrowserAccessReasons.Allowed),
+                $"a cold EveryScreen watcher evaluates to {reason}");
+        }
+
+        everyScreen.ThrowOnRead = true;
+        everyScreen.Wake!(HostBrowserAccessSignal.Refresh);
+        everyScreen.Flush();
+        Expect(!everyScreen.Monitor.State.Allowed && everyScreen.Monitor.State.Reason == HostBrowserAccessReasons.Unavailable,
+            "a read exception still revokes EveryScreen access");
     }
 
     private static void DisallowedNavigationRevokesImmediately()
     {
         foreach (var mode in new[] { CouchPlayMode.Off, CouchPlayMode.SoloScreens })
-        foreach (var signal in new[] { HostBrowserAccessSignal.ProtectedMenu, HostBrowserAccessSignal.Unsafe })
+        foreach (var signal in new[] { HostBrowserAccessSignal.ProtectedMenu, HostBrowserAccessSignal.Unsafe, HostBrowserAccessSignal.RootSceneChanged })
         {
             using var fixture = new Fixture { Mode = mode };
             fixture.Monitor.Start();
@@ -307,10 +350,10 @@ internal static class HostBrowserAccessPolicyTests
         Expect(HostBrowserAccessHooks.ClassifyScene(true, true, true, true) == HostBrowserAccessSignal.Transition
             && HostBrowserAccessHooks.ClassifyScene(true, false, false, false) == HostBrowserAccessSignal.Refresh,
             "known run loading suspends and non-root room changes refresh");
-        Expect(HostBrowserAccessHooks.ClassifyScene(true, true, false, true) == HostBrowserAccessSignal.Unsafe
-            && HostBrowserAccessHooks.ClassifyScene(false, false, true, true) == HostBrowserAccessSignal.Unsafe
-            && HostBrowserAccessHooks.ClassifyScene(true, true, true, false) == HostBrowserAccessSignal.Unsafe,
-            "main-menu, unknown root and unexplained root changes clear immediately");
+        Expect(HostBrowserAccessHooks.ClassifyScene(true, true, false, true) == HostBrowserAccessSignal.RootSceneChanged
+            && HostBrowserAccessHooks.ClassifyScene(false, false, true, true) == HostBrowserAccessSignal.RootSceneChanged
+            && HostBrowserAccessHooks.ClassifyScene(true, true, true, false) == HostBrowserAccessSignal.RootSceneChanged,
+            "main-menu, unknown root and fadeless root changes have a distinct boundary signal");
         HostBrowserAccessHooks.CacheTransition(false);
     }
 
@@ -323,11 +366,13 @@ internal static class HostBrowserAccessPolicyTests
         Expect(fixture.Subscriptions == 1 && fixture.Reads == 0, "start only subscribes and defers one baseline read");
         fixture.Flush();
         var oldGeneration = fixture.Monitor.State.Generation;
-        Expect(fixture.Monitor.IsAllowed(oldGeneration), "baseline allows a multiplayer run");
+        var oldInputGeneration = fixture.Monitor.InputGeneration;
+        Expect(fixture.Monitor.IsAllowed(oldGeneration) && oldInputGeneration > 0, "baseline allows a multiplayer run with a fresh input generation");
         fixture.Reason = HostBrowserAccessReasons.MenuOpen;
         fixture.Wake!(HostBrowserAccessSignal.ProtectedMenu);
         Expect(!fixture.Monitor.IsAllowed(oldGeneration) && fixture.Reads == 1 && fixture.Cancelled == 1,
             "signal synchronously denies and cancels held input without reading game facts");
+        Expect(fixture.Monitor.InputGeneration > oldInputGeneration, "a published revocation retires queued input");
         fixture.Wake!(HostBrowserAccessSignal.ProtectedMenu);
         fixture.Wake!(HostBrowserAccessSignal.ProtectedMenu);
         Expect(fixture.Queue.Count == 1, "a burst coalesces into one next-frame read");

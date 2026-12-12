@@ -20,17 +20,21 @@ every host screen, including the main menu and multiplayer pause and Settings sc
 accessible wherever their run is permitted. The mode is a local host preference, never sent to browsers or
 settable by a browser message. CouchCoop's own host controls (the QR button, the pause-menu QR row, their dialog
 and its mode select) are never streamed, and browser pointer, key and pad input is refused while one of its
-dialogs is open, on those controls, and for the QR hotkey, so a blind tap cannot change the mode. Every mode suspends access during loading transitions and denies unreadable game
-state. The server stops host scene transmission and rejects browser input, browser actions, and settings that
-change the host process while blocked.
+dialogs is open, on those controls, and for the QR hotkey, so a blind tap cannot change the mode. **Off** and
+**SoloScreens** suspend access during loading transitions and deny unreadable game state. **EveryScreen**
+permits known loading and keeps an existing grant through a temporary gap in screen information. A cold start
+with unreadable state and no known loading stays blocked. The server stops host scene transmission
+and rejects browser input, browser actions, and settings that change the host process while blocked.
 Queued work is invalidated on revocation, held injected controls are cancelled, and an allowed screen resumes with
 a fresh snapshot. Browser watch flags and claimed player identities cannot override this policy.
 
-Maps, decks, ordinary gameplay dialogs, and roster updates preserve permitted access. During known run loading, the
-browser retains its last permitted view while input and scene transmission are suspended. Control returns only
-after a fresh authorized snapshot is presented. Destinations outside the selected mode and unreadable state
-clear the view and show an unavailable message; a separate monotonic scene-reset generation preserves that clear
-across rapid updates.
+Maps, decks, ordinary gameplay dialogs, and roster updates preserve permitted access. During known run loading in
+**Off** or **SoloScreens**, the browser retains its last permitted view while input and scene transmission are
+suspended. Control returns after a fresh authorized snapshot is presented. A hard revocation, such as entering
+a screen outside the selected mode, clears the view and shows an unavailable message. The scene-reset generation
+preserves that clear across rapid updates. In **EveryScreen**, the view stays connected during screen changes.
+The server cancels held controls and discards queued input and gameplay actions from before a fade or root
+screen replacement.
 A host playing through a browser must close a blocked native menu on the game machine. Separate player instances retain their own controls; shared assets,
 seat audio, joining, and session coordination remain available. The host audio event lane accepts connections
 while host browser access is allowed and closes them on a hard revocation. A frame whose transmission began

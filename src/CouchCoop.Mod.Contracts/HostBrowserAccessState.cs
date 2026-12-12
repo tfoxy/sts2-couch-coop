@@ -17,6 +17,8 @@ public static class HostBrowserAccessReasons
 public interface IHostBrowserAccess : IDisposable
 {
     HostBrowserAccessState State { get; }
+    /// <summary>Retires queued input and gameplay actions, including at boundaries that preserve access.</summary>
+    long InputGeneration { get; }
     event Action<HostBrowserAccessState>? Changed;
     void Start();
     void Stop();

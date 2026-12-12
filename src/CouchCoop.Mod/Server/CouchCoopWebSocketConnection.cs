@@ -201,6 +201,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private static readonly HostBrowserAccessState UnavailableAccess = new(false, "unavailable", 0);
     private HostBrowserAccessState AccessState => _isHeadlessClient
         ? new(true, "allowed", Presentation.Epoch) : _hostAccess?.State ?? UnavailableAccess;
+    private long HostInputGeneration => _hostAccess?.InputGeneration ?? 0;
     private bool AllowsAccess(long generation) => _isHeadlessClient
         ? !_closing && Presentation is { Ready: true, Width: 1920, Height: 1080 } p && p.Epoch == generation && !RendererUpdateRequired
         : (!_closing && _watchRequested && _hostAccess?.IsAllowed(generation) == true);
@@ -564,14 +565,16 @@ public sealed partial class CouchCoopWebSocketConnection
         => new(type, requestId ?? "", "host-access-denied",
             "Host access is temporarily unavailable. Check couch play and the current screen at the game machine.");
 
-    private T ExecuteWithAccess<T>(long generation, long watchEpoch, Func<T> action, T denied)
+    private T ExecuteWithAccess<T>(long generation, long watchEpoch, Func<T> action, T denied, long? inputGeneration = null)
     {
         // Saved seat settings are independent of presentation readiness and host privacy.
         if (_isHeadlessClient) return GameMainThread.Invoke(action);
-        if (!AllowsWork(generation, watchEpoch)) return denied;
-        // Admission and execution share one game-thread turn. In particular, a queued click must never use
-        // the permission that was true when its network message arrived.
-        return GameMainThread.Invoke(() => AllowsWork(generation, watchEpoch) ? action() : denied);
+        if (!Current()) return denied;
+        // Recheck immediately before execution on the game thread.
+        return GameMainThread.Invoke(() => Current() ? action() : denied);
+
+        bool Current() => AllowsWork(generation, watchEpoch)
+            && (inputGeneration is null || inputGeneration == HostInputGeneration);
     }
 
     private async Task QueueGameplayActionAsync(BrowserActionRequestEnvelope action, CancellationToken cancellationToken)
@@ -908,6 +911,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private async Task QueueInputAsync(BrowserInputRequestEnvelope input, CancellationToken cancellationToken)
     {
         var startPump = false;
+        var inputGeneration = HostInputGeneration;
         var access = AccessState;
         // Legacy input can omit the revision. Fence it at the revision that admitted it to the queue.
         if (input.PresentationRevision is null && HasSelfRenderStream)
@@ -923,7 +927,8 @@ public sealed partial class CouchCoopWebSocketConnection
             await SendResultAsync(AccessDenied(input.RequestId, "input-result")).ConfigureAwait(false);
             return;
         }
-        input = input with { AccessGeneration = access.Generation, WatchEpoch = Interlocked.Read(ref _watchEpoch) };
+        input = input with { AccessGeneration = access.Generation, InputGeneration = inputGeneration,
+            WatchEpoch = Interlocked.Read(ref _watchEpoch) };
         await _inputQueue.EnqueueAsync(input, cancellationToken, SeatLatProbe.Current).ConfigureAwait(false);
         lock (_inputLock)
         {
@@ -971,7 +976,8 @@ public sealed partial class CouchCoopWebSocketConnection
                         ? _inputExecutor.Execute(input) : AccessDenied(input.RequestId, "input-result"))
                     : ExecuteWithAccess(input.AccessGeneration, input.WatchEpoch,
                         () => AllowsPresentationInput(input.PresentationEpoch, input.PresentationRevision) ? _inputExecutor.Execute(input)
-                            : AccessDenied(input.RequestId, "input-result"), AccessDenied(input.RequestId, "input-result"));
+                            : AccessDenied(input.RequestId, "input-result"), AccessDenied(input.RequestId, "input-result"),
+                        input.InputGeneration);
                 if (inputResult is not null)
                 {
                     await SendResultAsync(inputResult).ConfigureAwait(false);

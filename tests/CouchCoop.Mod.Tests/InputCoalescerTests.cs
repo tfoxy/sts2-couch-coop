@@ -49,12 +49,16 @@ internal static class InputCoalescerTests
             queue.Enqueue(sample with { AccessGeneration = 1, WatchEpoch = 2 });
             Assert(!queue.WouldCoalesce(sample with { AccessGeneration = 2, WatchEpoch = 2 }), "access generations cannot merge");
             queue.Enqueue(sample with { AccessGeneration = 2, WatchEpoch = 2 });
-            Assert(queue.Count == 3, "each input lifetime remains distinct");
+            Assert(!queue.WouldCoalesce(sample with { AccessGeneration = 2, WatchEpoch = 2, InputGeneration = 1 }),
+                "input generations cannot merge even when access and watch are unchanged");
+            queue.Enqueue(sample with { AccessGeneration = 2, WatchEpoch = 2, InputGeneration = 1 });
+            Assert(queue.Count == 4, "each input lifetime remains distinct");
         }
         var forged = System.Text.Json.JsonSerializer.Deserialize<BrowserInputRequestEnvelope>(
-            "{\"type\":\"input\",\"requestId\":\"forge\",\"kind\":\"hover\",\"accessGeneration\":17,\"watchEpoch\":19}",
+            "{\"type\":\"input\",\"requestId\":\"forge\",\"kind\":\"hover\",\"accessGeneration\":17,\"watchEpoch\":19,\"inputGeneration\":23}",
             CouchCoop.Mod.Protocol.BrowserJson.Options)!;
-        Assert(forged.AccessGeneration == 0 && forged.WatchEpoch == 0, "wire cannot stamp server-only input lifetime");
+        Assert(forged.AccessGeneration == 0 && forged.WatchEpoch == 0 && forged.InputGeneration == 0,
+            "wire cannot stamp server-only input lifetime");
     }
 
     private static BrowserInputRequestEnvelope Wheel(string button, int? count = null, bool? pressed = null) =>

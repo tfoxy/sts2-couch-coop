@@ -504,6 +504,7 @@ internal sealed class HarnessHostBrowserAccess : IHostBrowserAccess
         State = new(allowed, allowed ? HostBrowserAccessReasons.Allowed : HostBrowserAccessReasons.MultiplayerRequired, 0);
     }
     public HostBrowserAccessState State { get; }
+    public long InputGeneration => State.Generation;
     public event Action<HostBrowserAccessState>? Changed { add { } remove { } }
     public bool IsAllowed(long generation) => State.Allowed && generation == State.Generation;
     public void Start() { }

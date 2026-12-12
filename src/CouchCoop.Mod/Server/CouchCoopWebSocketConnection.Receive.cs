@@ -407,9 +407,10 @@ public sealed partial class CouchCoopWebSocketConnection
                         await QueueGameplayActionAsync(action, cancellationToken).ConfigureAwait(false);
                         continue;
                     }
+                    var inputGeneration = HostInputGeneration;
                     response = ExecuteWithAccess(AccessState.Generation, Interlocked.Read(ref _watchEpoch),
                         () => _actionExecutor.ExecuteAsync(action, cancellationToken).GetAwaiter().GetResult(),
-                        AccessDenied(action.RequestId, "action-result"));
+                        AccessDenied(action.RequestId, "action-result"), inputGeneration);
                 }
 
                 await SendResultAsync(response).ConfigureAwait(false);

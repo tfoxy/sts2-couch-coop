@@ -49,7 +49,7 @@ internal sealed class HostBrowserAccessGameSource
         if (game is null || !GodotObject.IsInstanceValid(game)) return default;
         if (game.RootSceneContainer is { } root && GodotObject.IsInstanceValid(root))
             HostBrowserAccessHooks.CacheRoot(root);
-        // A known loading boundary can temporarily have no readable screen. Authorization stays denied.
+        // Report known loading even while screen facts are unavailable.
         var transitioning = HostBrowserAccessHooks.HasPendingTransition || game.Transition?.InTransition == true;
         HostBrowserAccessHooks.CacheTransition(transitioning);
         if (transitioning) return new(null, false, true, false);

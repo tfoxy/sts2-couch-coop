@@ -3,7 +3,7 @@ using CouchCoop.Mod.Session;
 
 namespace CouchCoop.Mod.Runtime;
 
-internal enum HostBrowserAccessSignal { Refresh, Transition, ProtectedMenu, Unsafe }
+internal enum HostBrowserAccessSignal { Refresh, Transition, ProtectedMenu, Unsafe, RootSceneChanged }
 
 internal readonly record struct HostBrowserAccessFacts(GateFacts? Gates, bool ScreenAvailable,
     bool InTransition, bool ProtectedMenuOpen, bool MainMenuOpen = false);
@@ -18,6 +18,7 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
     private readonly Action<Action> _schedule;
     private readonly Action _cancelInjectedInput;
     private HostBrowserAccessState _state = new(false, HostBrowserAccessReasons.Unavailable, 0);
+    private long _inputGeneration;
     private IDisposable? _subscription;
     private bool _started;
     private bool _disposed;
@@ -71,6 +72,7 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
     }
 
     public HostBrowserAccessState State => Volatile.Read(ref _state);
+    public long InputGeneration => Volatile.Read(ref _inputGeneration);
     public event Action<HostBrowserAccessState>? Changed;
     public bool IsAllowed(long generation) => State is { Allowed: true } state && state.Generation == generation;
 
@@ -116,16 +118,25 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
         {
             if (!_started || _lifetime != lifetime) return;
             ++_signalVersion;
-            // Solo navigation preserves access only after an allowed solo evaluation; every-screen
-            // navigation can always refresh. Other menu/unknown boundaries still revoke immediately.
-            if (signal is HostBrowserAccessSignal.ProtectedMenu or HostBrowserAccessSignal.Unsafe)
+            var retireInput = false;
+            if (signal != HostBrowserAccessSignal.Refresh)
             {
                 var mode = _readMode();
-                if (mode == CouchPlayMode.EveryScreen
-                    || (mode == CouchPlayMode.SoloScreens && _state.Allowed && _lastAllowedSolo))
+                // EveryScreen keeps the view but retires input at known screen boundaries.
+                if (mode == CouchPlayMode.EveryScreen)
+                {
+                    retireInput = _state.Allowed
+                        && signal is HostBrowserAccessSignal.Transition or HostBrowserAccessSignal.RootSceneChanged;
                     signal = HostBrowserAccessSignal.Refresh;
+                }
+                else if (signal != HostBrowserAccessSignal.Transition && mode == CouchPlayMode.SoloScreens
+                    && _state.Allowed && _lastAllowedSolo)
+                {
+                    signal = HostBrowserAccessSignal.Refresh;
+                }
             }
-            cancel = (signal != HostBrowserAccessSignal.Refresh && _state.Allowed) || _cancellationFailed;
+            if (retireInput) Interlocked.Increment(ref _inputGeneration);
+            cancel = retireInput || (signal != HostBrowserAccessSignal.Refresh && _state.Allowed) || _cancellationFailed;
             if (signal != HostBrowserAccessSignal.Refresh)
             {
                 var hard = signal != HostBrowserAccessSignal.Transition;
@@ -135,8 +146,7 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
                     HostBrowserAccessSignal.ProtectedMenu => HostBrowserAccessReasons.MenuOpen,
                     _ => HostBrowserAccessReasons.Unavailable,
                 };
-                next = _state = new(false, reason, _state.Generation + 1,
-                    _state.SceneResetGeneration + (hard ? 1 : 0));
+                next = AdvanceState(false, reason, hard);
             }
             schedule = !_pending;
             _pending = true;
@@ -169,16 +179,18 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
         }
         var reason = HostBrowserAccessReasons.Unavailable;
         HostBrowserAccessFacts facts = default;
+        var keepGrant = false;
         if (readable)
         {
             try
             {
                 facts = _readFacts();
-                reason = Decide(facts, _readMode());
+                var mode = _readMode();
+                reason = Decide(facts, mode);
+                keepGrant = mode == CouchPlayMode.EveryScreen && reason == HostBrowserAccessReasons.Unavailable;
             }
             catch (Exception exception) { Report("read", exception); }
         }
-        HostBrowserAccessState next;
         bool cancel;
         lock (_gate)
         {
@@ -187,11 +199,11 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
             if (_cancellationFailed) reason = HostBrowserAccessReasons.Unavailable;
             var allowed = reason == HostBrowserAccessReasons.Allowed;
             _lastAllowedSolo = allowed && !facts.MainMenuOpen && IsSolo(facts.Gates);
+            if (keepGrant && !_cancellationFailed && _state.Allowed) return;
             if (_state.Allowed == allowed && _state.Reason == reason) return;
             cancel = !allowed && _state.Allowed;
             var hard = !allowed && reason != HostBrowserAccessReasons.Transition;
-            next = _state = new(allowed, reason, _state.Generation + 1,
-                _state.SceneResetGeneration + (hard ? 1 : 0));
+            AdvanceState(allowed, reason, hard);
         }
         if (cancel) CancelInput();
         Publish(State);
@@ -213,7 +225,7 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
             subscription = _subscription;
             _subscription = null;
             cancel = _state.Allowed || _cancellationFailed;
-            next = _state = new(false, HostBrowserAccessReasons.Unavailable, _state.Generation + 1, _state.SceneResetGeneration + 1);
+            next = AdvanceState(false, HostBrowserAccessReasons.Unavailable, hard: true);
         }
         try { subscription?.Dispose(); }
         catch (Exception exception) { Report("detach", exception); }
@@ -249,9 +261,15 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
     {
         HostBrowserAccessState next;
         lock (_gate)
-            next = _state = new(false, HostBrowserAccessReasons.Unavailable,
-                _state.Generation + 1, _state.SceneResetGeneration + 1);
+            next = AdvanceState(false, HostBrowserAccessReasons.Unavailable, hard: true);
         Publish(next);
+    }
+
+    // Called under _gate. Retire input before making the new access state visible.
+    private HostBrowserAccessState AdvanceState(bool allowed, string reason, bool hard)
+    {
+        Interlocked.Increment(ref _inputGeneration);
+        return _state = new(allowed, reason, _state.Generation + 1, _state.SceneResetGeneration + (hard ? 1 : 0));
     }
 
     private void Publish(HostBrowserAccessState state)
@@ -277,7 +295,8 @@ public sealed class HostBrowserAccessMonitor : IHostBrowserAccess
 
     internal static string Decide(HostBrowserAccessFacts facts, CouchPlayMode mode)
     {
-        if (facts.InTransition) return HostBrowserAccessReasons.Transition;
+        if (facts.InTransition)
+            return mode == CouchPlayMode.EveryScreen ? HostBrowserAccessReasons.Allowed : HostBrowserAccessReasons.Transition;
         if (!facts.ScreenAvailable || facts.Gates is null) return HostBrowserAccessReasons.Unavailable;
         if (mode == CouchPlayMode.EveryScreen) return HostBrowserAccessReasons.Allowed;
         // Screen identity wins over run facts that have not caught up to a return to the main menu.

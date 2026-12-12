@@ -5,6 +5,7 @@ internal sealed class TestHostBrowserAccess(bool allowed = true) : IHostBrowserA
 {
     private HostBrowserAccessState _state = new(allowed, allowed ? "allowed" : "outside-multiplayer", 1);
     public HostBrowserAccessState State => Volatile.Read(ref _state);
+    public long InputGeneration => State.Generation;
     public event Action<HostBrowserAccessState>? Changed;
     public bool Started { get; private set; }
     public int StartCount { get; private set; }

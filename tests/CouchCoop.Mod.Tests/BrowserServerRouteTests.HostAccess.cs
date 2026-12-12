@@ -418,7 +418,129 @@ internal sealed partial class BrowserServerRouteTests
                 "separate player instance creates no host access demand");
         }
         finally { GameMainThread.Source = previousThread; }
+        await AssertEveryScreenInputBoundariesAsync();
         Console.WriteLine("host access routes: ok");
+    }
+
+    private static async Task AssertEveryScreenInputBoundariesAsync()
+    {
+        using var root = new TempStaticRoot();
+        var runtime = new RecordingSpirectlRuntime { Mode = RuntimeStateMode.Unsupported, ActionSucceeds = true };
+        using var access = new TestHostBrowserAccessEveryScreen(runtime.CancelInjectedInput);
+        var previousThread = GameMainThread.Source;
+        using var mainThread = new HopCountingMainThread();
+        GameMainThread.Source = mainThread;
+        try
+        {
+            await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
+                new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(), preferredPort: 0,
+                isHeadlessClient: false, hostBrowserAccess: access.Monitor);
+            var uri = await server.StartAsync();
+            using var socket = new ClientWebSocket();
+            await socket.ConnectAsync(new UriBuilder(uri) { Scheme = "ws", Path = "/ws", Query = StreamingQuery }.Uri,
+                CancellationToken.None);
+            using var session = await ReadSessionAsync(socket);
+            access.Flush();
+            await ReadAccessStatusAsync(socket, true);
+            await ReadThroughAccessPongAsync(socket);
+            var baseline = access.Monitor.State;
+
+            Task SendClick(string id, string button = "left")
+                => SendAccessJsonAsync(socket, JsonSerializer.Serialize(new { type = "input", requestId = id,
+                    kind = "click", button, coordX = 100, coordY = 200 }));
+
+            async Task ExpectResult(string id, bool allowed, string resultType = "input-result")
+            {
+                using var reply = JsonDocument.Parse(await ReadCorrelatedReplyAsync(socket, id));
+                var result = reply.RootElement;
+                Expect(result.GetProperty("type").GetString() == resultType, $"{id} receives a {resultType}");
+                if (allowed)
+                    Expect(result.GetProperty("success").GetBoolean() && runtime.LastActionRequest?.RequestId == id, $"{id} executes");
+                else
+                    Expect(result.TryGetProperty("code", out var code) && code.GetString() == "host-access-denied",
+                        $"{id} is denied at the boundary");
+            }
+
+            async Task WhileGameThreadHeld(string id, Func<Task> test)
+            {
+                using var hold = new ManualResetEventSlim(false);
+                runtime.ExecuteActionGate = hold;
+                try
+                {
+                    await SendAccessInputAsync(socket, id);
+                    Expect(await WaitForAsync(() => runtime.LastActionRequest?.RequestId == id), $"{id} occupies the game thread");
+                    await test();
+                }
+                finally
+                {
+                    hold.Set();
+                    runtime.ExecuteActionGate = null;
+                    mainThread.Invoke(() => true);
+                }
+            }
+
+            var rootSceneChanged = HostBrowserAccessHooks.ClassifyScene(true, true, true, false);
+            foreach (var (signal, facts, queuedAllowed) in new[]
+            {
+                (HostBrowserAccessSignal.Transition, TestHostBrowserAccessEveryScreen.Fade, false),
+                (rootSceneChanged, default(HostBrowserAccessFacts), false),
+                (HostBrowserAccessSignal.Unsafe, TestHostBrowserAccessEveryScreen.Run, true),
+            })
+            {
+                var id = signal.ToString();
+                await WhileGameThreadHeld(id + "-hold", async () =>
+                {
+                    await SendClick(id + "-queued");
+                    await ReadThroughAccessPongAsync(socket);
+                    access.Signal(signal, facts);
+                    Expect(ReferenceEquals(baseline, access.Monitor.State), $"{id} keeps the published access state");
+                });
+                await ExpectResult(id + "-queued", queuedAllowed);
+                if (!queuedAllowed)
+                    Expect(runtime.LastActionRequest?.RequestId == id + "-hold", $"{id} retires the queued tap");
+                await SendClick(id + "-fresh");
+                await ExpectResult(id + "-fresh", true);
+            }
+
+            await WhileGameThreadHeld("wheel-hold", async () =>
+            {
+                await SendClick("wheel-old", "wheel-down");
+                await ReadThroughAccessPongAsync(socket);
+                access.Signal(rootSceneChanged, default(HostBrowserAccessFacts));
+                await SendClick("wheel-fresh", "wheel-down");
+                await ReadThroughAccessPongAsync(socket);
+            });
+            await ExpectResult("wheel-old", false);
+            await ExpectResult("wheel-fresh", true);
+            Expect(runtime.LastActionRequest?.Values?.ContainsKey("count") != true, "the fresh wheel tick did not inherit the old count");
+
+            await WhileGameThreadHeld("action-hold", async () =>
+            {
+                var before = mainThread.Hops;
+                await SendAccessJsonAsync(socket,
+                    "{\"type\":\"action\",\"requestId\":\"queued-map-tap\",\"semanticActionId\":\"select-map-node\",\"args\":{\"elementId\":\"42\"}}");
+                Expect(await WaitForAsync(() => mainThread.Hops > before), "the map action reaches the game-thread queue");
+                access.Signal(HostBrowserAccessSignal.Transition, TestHostBrowserAccessEveryScreen.Fade);
+            });
+            await ExpectResult("queued-map-tap", false, "action-result");
+            Expect(runtime.LastActionRequest?.RequestId == "action-hold", "the old map action never executes");
+            Expect(ReferenceEquals(baseline, access.Monitor.State), "input boundaries never replace the published access state");
+            await CloseWebSocketSilentlyAsync(socket);
+        }
+        finally { GameMainThread.Source = previousThread; }
+        Console.WriteLine("EveryScreen input boundaries: 5 cases passed");
+    }
+
+    private static async Task ReadThroughAccessPongAsync(ClientWebSocket socket, Action<JsonElement>? inspect = null)
+    {
+        await SendAccessJsonAsync(socket, "{\"type\":\"ping\",\"t0\":12345}");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (true)
+        {
+            using var frame = JsonDocument.Parse(await ReadWsMessageAsync(socket, deadline.Token));
+            if (frame.RootElement.GetProperty("type").GetString() == "pong") return;
+            inspect?.Invoke(frame.RootElement);
+        }
     }
 
     private static Task SendAccessJsonAsync(ClientWebSocket socket, string json)

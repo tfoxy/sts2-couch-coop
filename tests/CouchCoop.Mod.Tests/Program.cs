@@ -125,6 +125,13 @@ if (args is ["host-access-routes", ..])
     return;
 }
 
+if (args is ["input-coalescer", ..])
+{
+    InputCoalescerTests.Run();
+    Console.WriteLine("input coalescer: 16 cases passed");
+    return;
+}
+
 if (args is ["asset-single-flight", ..])
 {
     await AssetSingleFlightTests.RunAsync();
