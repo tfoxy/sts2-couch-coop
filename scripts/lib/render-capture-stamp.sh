@@ -4,6 +4,7 @@
 # matches. Sourced, not run.
 #
 # Inputs, in order:
+#   - the target platform and development-path mode;
 #   - the git tree ids at HEAD of Scenewire's capture sources (capture/, third_party/basis_universal/ it
 #     compiles in), the net module (rs-net/, its vendored wtransport included) and build-rs-net.sh;
 #   - a hash of their uncommitted state (`git diff HEAD --binary`, then every untracked, unignored file), so a
@@ -25,22 +26,24 @@ render_capture_gsw_optional_paths=(
   render-stream/calibration/abi
 )
 
-# render_capture_stamp <gsw_root> <couch_repo_root> <calibration_file>: prints `render-capture-stamp/1 <sha256>`,
+# render_capture_stamp <gsw_root> <couch_repo_root> <calibration_file> [target] [dev_paths]
+# prints `render-capture-stamp/1 <sha256>`,
 # or fails when the GSW checkout's git state cannot be read (the caller then rebuilds).
 render_capture_stamp() {
-  local gsw_root="$1" repo_root="$2" calibration="$3" target="${4:-linux}" digest
-  digest="$(set -o pipefail; render_capture_stamp_inputs "$gsw_root" "$repo_root" "$calibration" "$target" | sha256sum)" || return 1
+  local digest
+  digest="$(set -o pipefail; render_capture_stamp_inputs "$@" | sha256sum)" || return 1
   printf 'render-capture-stamp/1 %s\n' "${digest%% *}"
 }
 
 # The stamp's input lines (see the header), for render_capture_stamp and for a reader asking why it changed.
 render_capture_stamp_inputs() {
-  local gsw_root="$1" repo_root="$2" calibration="$3" target="${4:-linux}" path id untracked diff_hash
+  local gsw_root="$1" repo_root="$2" calibration="$3" target="${4:-linux}" dev_paths="${5:-ON}"
+  local path id untracked diff_hash
   local paths=("${render_capture_gsw_paths[@]}")
   if [[ "$target" == windows ]]; then
     paths+=(render-stream/scripts/lib/llvm-mingw.sh render-stream/scripts/w-imports.py)
   fi
-  printf 'target %s\n' "$target"
+  printf 'target %s\ndev-paths %s\n' "$target" "$dev_paths"
   for path in "${paths[@]}"; do
     id="$(git -C "$gsw_root" rev-parse "HEAD:$path")" || return 1
     printf '%s %s\n' "$id" "$path"

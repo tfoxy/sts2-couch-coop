@@ -91,9 +91,9 @@ jobs:
           export COUCHCOOP_SCENEWIRE_ROOT="$(cd ../godot-scenewire && pwd)"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           cargo fetch --locked --manifest-path "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/rs-net/Cargo.toml"
-          bash "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/build-capture.sh" --target macos
-          bash "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/build-rs-net.sh" --target macos
-          bundle="$COUCHCOOP_SCENEWIRE_ROOT/render-stream/capture/build/macos/bundle"
+          bash "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/build-capture.sh" --target macos --no-dev-paths
+          bash "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/build-rs-net.sh" --target macos --no-dev-paths
+          bundle="$COUCHCOOP_SCENEWIRE_ROOT/render-stream/capture/build/macos/no-dev-paths/bundle"
           files=(librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt)
           mkdir -p ../macos-capture
           for name in "${files[@]}"; do

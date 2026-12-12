@@ -251,8 +251,37 @@ verify_crate_license_bundle() {
   }
 }
 
+verify_capture_dev_paths() {
+  local root="$1/render-capture" library kind rule_kind rule marker status problem rules
+  rules="$(dirname "${BASH_SOURCE[0]}")/lib/release-native-dev-markers.txt"
+  local libraries=(linux/librender_stream_capture.so linux/librender_stream_net.so
+    windows/render_stream_capture.dll windows/render_stream_net.dll)
+  if [[ -d "$root/macos" ]]; then
+    libraries+=(macos/librender_stream_capture.dylib macos/librender_stream_net.dylib)
+  fi
+  for library in "${libraries[@]}"; do
+    case "$library" in
+      *render_stream_capture.*) kind=capture ;;
+      *) kind=net ;;
+    esac
+    while read -r rule_kind rule marker; do
+      [[ "$rule_kind" == "$kind" && ( "$rule" == required || "$rule" == forbidden ) ]] || continue
+      status=0
+      LC_ALL=C grep -aFq -- "$marker" "$root/$library" || status=$?
+      (( status <= 1 )) || return "$status"
+      case "$rule:$status" in
+        required:1) problem='missing required' ;;
+        forbidden:0) problem='found forbidden' ;;
+        *) continue ;;
+      esac
+      printf 'render-capture/%s: %s %s marker %s\n' "$library" "$problem" "$kind" "$marker" >&2
+      return 1
+    done < "$rules"
+  done
+}
+
 verify_capture_binaries() {
-  python3 -I - "$1" "$require_complete" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib" <<'PYCAPTURE'
+  python3 -I - "$1" "$require_complete" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib" <<'PYCAPTURE' || return
 from pathlib import Path
 import json, re, sys
 sys.path.insert(0, sys.argv[3])
@@ -297,6 +326,7 @@ if mac_root.is_dir():
         macos.verify(mac_root / name)
 
 PYCAPTURE
+  verify_capture_dev_paths "$1"
 }
 
 verify_license_bundles() {

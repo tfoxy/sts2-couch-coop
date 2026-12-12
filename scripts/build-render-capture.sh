@@ -12,14 +12,17 @@ source "$repo_root/scripts/lib/render-capture-stamp.sh"
 target=linux
 from=""
 fmod_only=0
+dev_paths=ON
+dev_paths_arg=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --fmod-only) fmod_only=1; shift ;;
+    --no-dev-paths) dev_paths=OFF; dev_paths_arg=--no-dev-paths; shift ;;
     --target|--from)
       [[ $# -ge 2 && -n "$2" ]] || { echo "$1 requires a value" >&2; exit 2; }
       if [[ "$1" == --target ]]; then target="$2"; else from="$2"; fi
       shift 2 ;;
-    *) echo 'usage: scripts/build-render-capture.sh [--target linux|windows|macos] [--from <macos bundle>] [--fmod-only]' >&2; exit 2 ;;
+    *) echo 'usage: scripts/build-render-capture.sh [--target linux|windows|macos] [--from <macos bundle>] [--fmod-only] [--no-dev-paths]' >&2; exit 2 ;;
   esac
 done
 if [[ "$target" != linux && "$target" != windows && "$target" != macos ]] || [[ -n "$from" && "$target" != macos ]]; then
@@ -77,9 +80,11 @@ if [[ "$fmod_only" == 1 || "${COUCHCOOP_STREAM_AUDIO:-}" == gsw ]]; then build_f
 if [[ "$fmod_only" == 1 ]]; then exit 0; fi
 if [[ "$target" == macos ]]; then
   if [[ -z "$from" ]]; then
-    bash "$gsw_root/render-stream/scripts/build-capture.sh" --target macos
-    bash "$net_build" --target macos
-    from="$capture_src/build/macos/bundle"
+    bash "$gsw_root/render-stream/scripts/build-capture.sh" --target macos ${dev_paths_arg:+"$dev_paths_arg"}
+    bash "$net_build" --target macos ${dev_paths_arg:+"$dev_paths_arg"}
+    bundle_root="$capture_src/build/macos"
+    [[ "$dev_paths" == ON ]] || bundle_root+=/no-dev-paths
+    from="$bundle_root/bundle"
   fi
   for name in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt; do
     [[ -s "$from/$name" ]] || { echo "render capture: missing macos bundle file: $from/$name" >&2; exit 1; }
@@ -120,7 +125,7 @@ cmake_bin="${CMAKE:-$(command -v cmake || true)}"
 [[ -x "$cmake_bin" ]] || cmake_bin=/snap/bin/cmake
 [[ -x "$cmake_bin" ]] || { echo 'cmake is required to build the render-stream capture' >&2; exit 1; }
 # Stamp before building, so sources moving during the build are stale next time.
-stamp="$(render_capture_stamp "$gsw_root" "$repo_root" "$calibration_src" "$target" || true)"
+stamp="$(render_capture_stamp "$gsw_root" "$repo_root" "$calibration_src" "$target" "$dev_paths" || true)"
 build_dir="$out_root/build-$target"
 mkdir -p "$out"
 rm -f "$out/source-stamp"
@@ -129,7 +134,7 @@ if [[ "$target" == windows ]]; then
   llvm_mingw_ensure
   "$cmake_bin" -S "$capture_src" -B "$build_dir" \
     -DCMAKE_TOOLCHAIN_FILE="$capture_src/cmake/llvm-mingw-x86_64.cmake" \
-    -DGRC_LLVM_MINGW_ROOT="$LLVM_MINGW_ROOT" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+    -DGRC_LLVM_MINGW_ROOT="$LLVM_MINGW_ROOT" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSCENEWIRE_DEV_PATHS="$dev_paths"
   "$cmake_bin" --build "$build_dir" --target render_stream_capture -j"$(nproc)"
   cp "$build_dir/bin/render_stream_capture.dll" "$out/render_stream_capture.dll"
   "$LLVM_MINGW_ROOT/bin/llvm-strip" --strip-debug "$out/render_stream_capture.dll"
@@ -140,7 +145,7 @@ if [[ "$target" == windows ]]; then
     --objdump "$LLVM_MINGW_ROOT/bin/llvm-objdump" \
     --expect-exports grc_library_init,grc_carrier_register,grc_audio_cue_get_v1,grc_audio_link_attach_v1,grc_audio_link_in \
     "$out/render_stream_capture.dll"
-  bash "$net_build" --target windows
+  bash "$net_build" --target windows ${dev_paths_arg:+"$dev_paths_arg"}
   cp "$capture_src/build-windows/rs-net/render_stream_net.dll" "$out/render_stream_net.dll"
   llvm_mingw_record "$out/toolchain.json"
   cp "$LLVM_MINGW_ROOT/LICENSE.TXT" "$out/llvm-mingw-LICENSE.txt"
@@ -152,7 +157,7 @@ if [[ "$target" == windows ]]; then
   done
   render_capture_stage_abi_tables "$gsw_root" "$out"
 else
-  "$cmake_bin" -S "$capture_src" -B "$build_dir" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+  "$cmake_bin" -S "$capture_src" -B "$build_dir" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSCENEWIRE_DEV_PATHS="$dev_paths"
   "$cmake_bin" --build "$build_dir" --target render_stream_capture -j"$(nproc)"
   cp "$build_dir/librender_stream_capture.so" "$out/librender_stream_capture.so"
   strip --strip-debug "$out/librender_stream_capture.so"
@@ -161,7 +166,7 @@ else
   grep -qx 'linux.x86_64 = "librender_stream_capture.so"' "$out/render_stream_capture.gdextension"
   render_capture_stage_linux_records "$repo_root" "$out" "$calibration_src"
   render_capture_stage_abi_tables "$gsw_root" "$out"
-  bash "$net_build" --no-test
+  bash "$net_build" --no-test ${dev_paths_arg:+"$dev_paths_arg"}
   cp "$capture_src/build/librender_stream_net.so" "$out/librender_stream_net.so"
 fi
 if [[ -n "$stamp" ]]; then

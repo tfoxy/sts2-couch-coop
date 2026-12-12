@@ -171,6 +171,12 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
   printf '[libraries]\nlinux.x86_64 = "librender_stream_capture.so"\n' > "$root/render-capture/linux/render_stream_capture.gdextension"
   printf '[libraries]\nwindows.x86_64 = "render_stream_capture.dll"\n' > "$root/render-capture/windows/render_stream_capture.gdextension"
   bash "$repo_root/scripts/test-build-render-capture-macos.sh" --fixture "$root/render-capture/macos"
+  for file in linux/librender_stream_capture.so windows/render_stream_capture.dll macos/librender_stream_capture.dylib; do
+    printf '\0GRC_EVIDENCE_DIR\0live-token\0live-track-\0derived-calibration.json\0' >> "$root/render-capture/$file"
+  done
+  for file in linux/librender_stream_net.so windows/render_stream_net.dll macos/librender_stream_net.dylib; do
+    printf '\0live-cert-sha256\0GRC_NET_FAULT\0' >> "$root/render-capture/$file"
+  done
   rm "$root/render-capture/macos/build-info.txt"
   printf '[libraries]\nmacos.arm64 = "librender_stream_capture.dylib"\nmacos.x86_64 = "librender_stream_capture.dylib"\n' > "$root/render-capture/macos/render_stream_capture.gdextension"
   printf 'fixture\n' > "$root/render-capture/macos/abi-table.godot-4.5.1-rendering-server"
@@ -687,6 +693,28 @@ for lib in linux/librender_stream_capture.so linux/librender_stream_net.so windo
   printf 'invalid\n' > "$bad/render-capture/$lib"
   expect_reject "wrong-magic-${lib//\//-}" "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
 done
+native_dev_checks=0
+for pair in linux/lib:so windows/:dll macos/lib:dylib; do
+  stem="${pair%:*}render_stream_"
+  for kind in capture net; do
+    lib="render-capture/$stem$kind.${pair#*:}"
+    label="on-${pair%%/*}-$kind"
+    bad="$(clone_payload "$label")"
+    if [[ "$kind" == capture ]]; then marker=perf-timeline.jsonl; else marker=wt-audio.json; fi
+    printf '\0prefix%s-suffix\0' "$marker" >> "$bad/$lib"
+    expect_reject_saying "$label" "found forbidden $kind marker $marker" \
+      "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+    native_dev_checks=$((native_dev_checks + 1))
+  done
+done
+for kind in capture net; do
+  label="missing-required-$kind-marker"
+  bad="$(clone_payload "$label")"
+  printf '\177ELFfixture\0' > "$bad/render-capture/linux/librender_stream_$kind.so"
+  expect_reject_saying "$label" "missing required $kind marker" \
+    "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+  native_dev_checks=$((native_dev_checks + 1))
+done
 valid_record="$(clone_payload valid-windows-record)"
 printf 'fixture\n' > "$valid_record/render-capture/windows/calibration.megadot-4.5.1-m12-e6ebf95c"
 "$verifier" --payload "$valid_record" --version 1.2.3 "${all_lane_args[@]}"
@@ -751,4 +779,4 @@ for file in render-capture/linux/libgrc_fmod.so render-capture/windows/grc_fmod.
   expect_reject_saying "fmod-missing-$(basename "$file")" "release payload is missing: $file" \
     "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
 done
-echo "test-verify-release-archive: ok (21 FMOD cases passed)"
+echo "test-verify-release-archive: ok ($native_dev_checks native development-path rejection cases, 21 FMOD cases passed)"

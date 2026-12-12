@@ -337,7 +337,7 @@ if [[ -n "$macos_capture_dir" ]]; then
   fi
 fi
 for target in linux windows; do
-  COUCHCOOP_STREAM_AUDIO='' "$repo_root/scripts/build-render-capture.sh" --target "$target"
+  COUCHCOOP_STREAM_AUDIO='' "$repo_root/scripts/build-render-capture.sh" --target "$target" --no-dev-paths
   "$repo_root/scripts/build-render-capture.sh" --target "$target" --fmod-only || {
     echo "package-release: $target FMOD host module build failed" >&2; exit 1;
   }

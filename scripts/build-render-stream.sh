@@ -11,7 +11,7 @@
 #   capture  the seat's capture extension, its calibration and the net module (scripts/build-render-capture.sh,
 #            into .sts2/render-capture/). Fresh when its `source-stamp` equals render_capture_stamp's
 #            (scripts/lib/render-capture-stamp.sh: GSW tree ids plus uncommitted content, this repo's script and
-#            calibration).
+#            calibration and development-path mode).
 #
 # --payload <dir> then copies render-capture/ (capture, .gdextension, calibration, ABI tables, net module) into <dir>, where
 # StreamingSeatLaunch finds it with no operator variable. A file whose bytes are unchanged is left alone; a changed
@@ -34,14 +34,17 @@ core_dir="$repo_root/.sts2/render-stream-client-web"
 capture_root="${COUCHCOOP_RENDER_CAPTURE_OUT:-$repo_root/.sts2/render-capture}"
 capture_dir="$capture_root/linux"
 payload=""
+dev_paths=ON
+dev_paths_arg=""
 
 usage() {
-  echo "usage: scripts/build-render-stream.sh [--payload <mod dir>]" >&2
+  echo "usage: scripts/build-render-stream.sh [--payload <mod dir>] [--no-dev-paths]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --payload) payload="${2:-}"; [[ -n "$payload" ]] || { usage; exit 2; }; shift 2 ;;
+    --no-dev-paths) dev_paths=OFF; dev_paths_arg=--no-dev-paths; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
   esac
@@ -83,7 +86,7 @@ core_ms=$(( $(now_ms) - core_started ))
 # --- capture + net module ---------------------------------------------------------------------------------
 capture_started="$(now_ms)"
 calibration="$(render_capture_calibration_source "$repo_root" || true)"
-want_stamp="$(render_capture_stamp "$gsw_root" "$repo_root" "$calibration" || true)"
+want_stamp="$(render_capture_stamp "$gsw_root" "$repo_root" "$calibration" linux "$dev_paths" || true)"
 have_stamp="$(cat "$capture_dir/source-stamp" 2>/dev/null || true)"
 capture_complete=1
 for name in librender_stream_capture.so render_stream_capture.gdextension librender_stream_net.so; do
@@ -108,9 +111,10 @@ else
   if [[ "$capture_complete" != 1 ]]; then
     echo "render-stream: capture staging incomplete; building" >&2
   else
-    echo "render-stream: capture sources changed; building" >&2
+    echo "render-stream: capture build inputs changed; building" >&2
   fi
-  COUCHCOOP_SCENEWIRE_ROOT="$gsw_root" COUCHCOOP_RENDER_CAPTURE_OUT="$capture_root" "$repo_root/scripts/build-render-capture.sh" >&2
+  COUCHCOOP_SCENEWIRE_ROOT="$gsw_root" COUCHCOOP_RENDER_CAPTURE_OUT="$capture_root" \
+    "$repo_root/scripts/build-render-capture.sh" ${dev_paths_arg:+"$dev_paths_arg"} >&2
 fi
 capture_ms=$(( $(now_ms) - capture_started ))
 

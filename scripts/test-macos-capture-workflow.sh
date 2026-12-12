@@ -26,10 +26,14 @@ assert {"aarch64-apple-darwin", "x86_64-apple-darwin"} <= set(commands[targets][
 fetch = commands.index(["cargo", "fetch", "--locked", "--manifest-path",
                         "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/rs-net/Cargo.toml"])
 build = commands.index(["bash", "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/build-rs-net.sh",
-                        "--target", "macos"])
+                        "--target", "macos", "--no-dev-paths"])
 assert targets < build and fetch < build, "prepare both targets and crates before the offline build"
+capture = commands.index(["bash", "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scripts/build-capture.sh",
+                          "--target", "macos", "--no-dev-paths"])
+bundle = commands.index(["bundle=$COUCHCOOP_SCENEWIRE_ROOT/render-stream/capture/build/macos/no-dev-paths/bundle"])
+assert capture < bundle and build < bundle, "copy from the bundle built with development paths off"
 PY
-  checks=$((checks + 3))
+  checks=$((checks + 5))
   awk '
     /^      - name: Verify the macOS artifact handoff$/ { selected = 1; next }
     selected && /^      - name:/ { exit }
