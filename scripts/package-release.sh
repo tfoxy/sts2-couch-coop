@@ -510,9 +510,10 @@ cp "$msdf_license_source/licenses/"* "$license_dir/msdf-generator/"
 # Godot's own gdextension header and basis_universal.
 capture_license_source="$COUCHCOOP_SCENEWIRE_ROOT/render-stream"
 mkdir -p "$license_dir/render-capture"
-# The host module's licence paragraph is sourced from the same checkout as its binary.
+# The host module's licence paragraph is sourced from the same checkout as its binary. Older Scenewire
+# checkouts open it with "GSW", current ones with "Scenewire".
 awk '
-  /^GSW does not include or license FMOD\./ { found = 1 }
+  /^(GSW|Scenewire) does not include or license FMOD\./ { found = 1 }
   found && /^$/ { exit }
   found { print }
   END { if (!found) exit 1 }

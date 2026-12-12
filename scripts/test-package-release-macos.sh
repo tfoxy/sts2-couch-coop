@@ -173,6 +173,10 @@ printf '# Host module\n\nGSW does not include or license FMOD. Fixture text.\nSe
 source "$scratch/notice.sh"
 printf 'GSW does not include or license FMOD. Fixture text.\nSecond line.\n' > "$scratch/expected-notice"
 cmp "$scratch/expected-notice" "$license_dir/render-capture/grc_fmod-NOTICE.txt"
+printf '# Host module\n\nScenewire does not include or license FMOD. Fixture text.\nSecond line.\n\nNot part of the notice.\n' > "$capture_license_source/fmod/README.md"
+source "$scratch/notice.sh"
+printf 'Scenewire does not include or license FMOD. Fixture text.\nSecond line.\n' > "$scratch/expected-notice"
+cmp "$scratch/expected-notice" "$license_dir/render-capture/grc_fmod-NOTICE.txt"
 printf '# No licence paragraph\n' > "$capture_license_source/fmod/README.md"
 run_reject missing-notice 'licence paragraph is missing' bash -euo pipefail -c \
   'capture_license_source="$1"; license_dir="$2"; source "$3"' \
