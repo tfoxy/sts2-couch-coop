@@ -1,11 +1,18 @@
-using CouchCoop.Mod.Session;
 using System.Diagnostics;
+#if COUCHCOOP_DEV_PATHS
+using CouchCoop.Mod.Session;
+#endif
 
 namespace CouchCoop.Mod.Audio;
 
 /// <summary>Opt-in, event-driven counters for the audio live-QA leg.</summary>
 public static class AudioDiagnostics
 {
+    public readonly record struct Mark(string Stage, ulong TUs, long Conn = 0, long SeatTUs = 0,
+        string? KeyId = null, string? Path = null, uint Stream = 0, int Lane = 0, uint Block = 0,
+        ulong DueUs = 0, ulong SentUs = 0, long Order = 0, int Depth = 0);
+
+#if COUCHCOOP_DEV_PATHS
     public static readonly bool Enabled = Environment.GetEnvironmentVariable("COUCHCOOP_AUDIO_DIAG") == "1";
     private const int Capacity = 8192;
     private const int MaxMarks = 100_000;
@@ -15,9 +22,6 @@ public static class AudioDiagnostics
     private static int markCount;
     private static long accepted, lost, reportedLost, nextLossReport = 1, nextConnection;
     private static int flushQueued;
-    public readonly record struct Mark(string Stage, ulong TUs, long Conn = 0, long SeatTUs = 0,
-        string? KeyId = null, string? Path = null, uint Stream = 0, int Lane = 0, uint Block = 0,
-        ulong DueUs = 0, ulong SentUs = 0, long Order = 0, int Depth = 0);
 
     public static long ConnectionId() => Enabled ? Interlocked.Increment(ref nextConnection) : 0;
     public static ulong NowUs()
@@ -127,4 +131,29 @@ public static class AudioDiagnostics
     {
         if (Enabled) CouchCoopLog.Info("[audio-diag] " + detail);
     }
+#else
+    public static bool Enabled => false;
+    public static long TakeHttpRequests => 0;
+    public static long TakeRenders => 0;
+    public static long ConnectionId() => 0;
+    public static ulong NowUs() => 0;
+
+    [Conditional("COUCHCOOP_DEV_PATHS")]
+    public static void Trace(in Mark mark) { }
+
+    [Conditional("COUCHCOOP_DEV_PATHS")]
+    public static void FlushFinal() { }
+
+    [Conditional("COUCHCOOP_DEV_PATHS")]
+    public static void RequestFlush() { }
+
+    [Conditional("COUCHCOOP_DEV_PATHS")]
+    public static void TakeHttp() { }
+
+    [Conditional("COUCHCOOP_DEV_PATHS")]
+    public static void TakeRendered(int frames, int firstBlockUs) { }
+
+    [Conditional("COUCHCOOP_DEV_PATHS")]
+    public static void Emit(string detail) { }
+#endif
 }

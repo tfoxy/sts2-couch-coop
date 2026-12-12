@@ -11,10 +11,12 @@ internal static class StaticBackgroundRenderMetricsTests
 {
     public static void Run()
     {
+#if COUCHCOOP_DEV_PATHS
         SizeGrammarParses();
         SizeGrammarRejectsGarbage();
         FormatGrammarParses();
         FormatGrammarRejectsGarbage();
+#endif
         CodecLabelsKeepCandidatesApart();
         RingRecordsAndResets();
         ReportGroupsBySize();
@@ -22,7 +24,9 @@ internal static class StaticBackgroundRenderMetricsTests
         PartlyMeasuredRendersReportTheirRealCoverage();
         AnUnmeasurableCpuWindowIsOmittedWithItsReason();
         NoGpuBlockOnAnAssetRenderReport();
+#if COUCHCOOP_DEV_PATHS
         BenchIsOptIn();
+#endif
         PolicySizeIsTheDefaultRenderSize();
         StaticBackgroundRenderMetrics.Reset();
     }
@@ -143,6 +147,7 @@ internal static class StaticBackgroundRenderMetricsTests
         StaticBackgroundRenderMetrics.Reset();
     }
 
+#if COUCHCOOP_DEV_PATHS
     private static void SizeGrammarParses()
     {
         var sizes = StaticBackgroundRenderMetrics.TryParseSizes("1920x1080,2520x1080");
@@ -200,6 +205,7 @@ internal static class StaticBackgroundRenderMetricsTests
                 $"'{bad}' is rejected outright, not partially accepted");
         }
     }
+#endif
 
     private static void CodecLabelsKeepCandidatesApart()
     {
@@ -226,10 +232,12 @@ internal static class StaticBackgroundRenderMetricsTests
         Assert((double?)metrics["2520x1080:webp@0.85"]!["outputBytes"]!["max"] == 400_000,
             "and its own bytes — not an average across encoders");
 
+#if COUCHCOOP_DEV_PATHS
         var dumpLabels = new StaticBackgroundRenderMetrics.BenchCodec("webp", 0.85f, true);
         Assert(dumpLabels.FileLabel == "webp-q85-opaque" && dumpLabels.FileExtension == "webp",
             $"dump filenames are filename-safe (got {dumpLabels.FileLabel})");
         Assert(new StaticBackgroundRenderMetrics.BenchCodec("jpg", 0.9f).FileExtension == "jpg", "jpg dumps as .jpg");
+#endif
         StaticBackgroundRenderMetrics.Reset();
     }
 
@@ -278,6 +286,7 @@ internal static class StaticBackgroundRenderMetricsTests
             "params record the shipped policy size the comparison is against");
     }
 
+#if COUCHCOOP_DEV_PATHS
     private static void BenchIsOptIn()
     {
         // The measurement route renders at NON-policy sizes, so it must be off unless explicitly asked for.
@@ -285,6 +294,7 @@ internal static class StaticBackgroundRenderMetricsTests
             || StaticBackgroundRenderMetrics.BenchEnabled, "bench flag mirrors its env var");
         Assert(StaticBackgroundRenderMetrics.BenchEnvVar == "COUCHCOOP_BG_BENCH", "documented env var name");
     }
+#endif
 
     private static void PolicySizeIsTheDefaultRenderSize()
     {

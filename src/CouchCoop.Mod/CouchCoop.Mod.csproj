@@ -88,7 +88,7 @@
     -->
     <ProjectReference
       Include="$(CouchCoopSpirectlRoot)/bridge-mod/src/Spirectl.Sts2/Spirectl.Sts2.csproj"
-      AdditionalProperties="EnableSts2LiveHost=true;Sts2Profile=Embedded;Sts2AssembliesDir=$(Sts2AssembliesDir);AssemblyName=CouchCoop.Spirectl;IntermediateOutputPath=$(MSBuildThisFileDirectory)obj/spirectl-embedded/$(Configuration)/;OutputPath=$(MSBuildThisFileDirectory)bin/spirectl-embedded/$(Configuration)/" />
+      AdditionalProperties="EnableSts2LiveHost=true;Sts2Profile=Embedded;Sts2AssembliesDir=$(Sts2AssembliesDir);AssemblyName=CouchCoop.Spirectl;IntermediateOutputPath=$(MSBuildThisFileDirectory)obj/spirectl-embedded/$(Configuration)/;OutputPath=$(MSBuildThisFileDirectory)bin/spirectl-embedded/$(Configuration)/;SpirectlDevPaths=$(CouchCoopDevPaths)" />
     <ProjectReference Include="../CouchCoop.Mod.Contracts/CouchCoop.Mod.Contracts.csproj" />
     <!-- Shared, game-free wire protocol layer (scene model, envelopes, moved browser DTOs). -->
     <ProjectReference Include="../CouchCoop.MirrorProtocol/CouchCoop.MirrorProtocol.csproj" />

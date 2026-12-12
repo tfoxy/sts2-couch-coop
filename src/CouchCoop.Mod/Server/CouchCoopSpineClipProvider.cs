@@ -229,6 +229,7 @@ public sealed class CouchCoopSpineClipProvider(
         }
     }
 
+#if COUCHCOOP_DEV_PATHS
     /// <summary>
     /// MEASUREMENT path (route-gated behind <c>COUCHCOOP_SPINE_BENCH=1</c>): bake <paramref name="spineKey"/>
     /// with the disk cache bypassed in BOTH directions, so the phase breakdown describes a cold bake rather than
@@ -285,6 +286,7 @@ public sealed class CouchCoopSpineClipProvider(
         bake.Failed();
         return false;
     }
+#endif
 
     // The host-wide main-thread extraction admission gate, SHARED with the static-background provider — see
     // CouchCoopAssetExtractionGate for the ENet-tick hazard that mandates serializing these renders.

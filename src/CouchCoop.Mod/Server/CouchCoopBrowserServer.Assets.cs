@@ -377,21 +377,24 @@ public sealed partial class CouchCoopBrowserServer
         // ON-DEMAND. Only the CLIENT addressing form can drive a bake: it is the only one that carries the
         // (scene, node, anim) identity a baker needs. The operator form addresses a key (or a bare directory
         // name), which is a lookup, not a recipe — so it stays a pure static read, exactly as today.
-        // `produced` and `hasProvider` are hoisted ONLY so the 404 below can say what happened; the branch itself
-        // is unchanged, provider construction included (it stays behind `path is null`, so a served request still
-        // never builds one).
-        CouchCoopGeoclipResult? produced = null;
-        var bakeable = identity is not null;
+#if COUCHCOOP_DEV_PATHS
+        CouchCoopGeoclipResult? diagnosticResult = null;
         var hasProvider = false;
-        if (path is null && bakeable)
+#endif
+        if (path is null && identity is not null)
         {
             var provider = GeoclipProvider(store);
+#if COUCHCOOP_DEV_PATHS
             hasProvider = provider is not null;
+#endif
             if (provider is not null)
             {
-                produced = await provider.GetAsync(
-                    new CouchCoopGeoclipRequest(key, identity!.SceneResPath, identity.NodePath, identity.AnimationName),
+                var produced = await provider.GetAsync(
+                    new CouchCoopGeoclipRequest(key, identity.SceneResPath, identity.NodePath, identity.AnimationName),
                     cancellationToken).ConfigureAwait(false);
+#if COUCHCOOP_DEV_PATHS
+                diagnosticResult = produced;
+#endif
                 if (produced.Directory is not null)
                 {
                     path = store.TryResolveFile(key, fileName);
@@ -406,9 +409,11 @@ public sealed partial class CouchCoopBrowserServer
                 HttpStatusCode.NotFound,
                 "geoclip-not-found",
                 $"No geoclip artifact '{fileName}' is published for that key.",
-                cancellationToken,
-                GeoclipRefusalHeaders(store, key, fileName, produced, bakeable, hasProvider))
-                .ConfigureAwait(false);
+                cancellationToken
+#if COUCHCOOP_DEV_PATHS
+                , GeoclipRefusalHeaders(store, key, fileName, diagnosticResult, identity is not null, hasProvider)
+#endif
+            ).ConfigureAwait(false);
             return;
         }
 
@@ -431,6 +436,7 @@ public sealed partial class CouchCoopBrowserServer
             cancellationToken).ConfigureAwait(false);
     }
 
+#if COUCHCOOP_DEV_PATHS
     // WHY THIS 404 MEANT WHAT IT MEANT — behind COUCHCOOP_GEOCLIP_DIAGNOSTICS, default off, body untouched.
     //
     // `geoclip-not-found` is the one answer this route gives to every one of: a bake that just ran and was refused
@@ -501,6 +507,7 @@ public sealed partial class CouchCoopBrowserServer
                 "geoclip-not-produced",
                 $"nothing resolved for '{fileName}' and the producer reported no error (key {key})");
     }
+#endif
 
     // The on-demand producer, built on first use like _spineClips. Null when this server has no runtime host to
     // bake through (the standalone/unit-test construction), which degrades to the static-read behaviour.

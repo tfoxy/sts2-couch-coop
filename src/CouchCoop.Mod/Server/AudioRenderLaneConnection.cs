@@ -33,12 +33,15 @@ internal static class AudioRenderLaneConnection
             new Dictionary<string, string> { ["Upgrade"] = "websocket", ["Connection"] = "Upgrade", ["Sec-WebSocket-Accept"] = accept },
             cancellationToken: token).ConfigureAwait(false);
         using var socket = WebSocket.CreateFromStream(stream, true, null, TimeSpan.FromSeconds(30));
+#if COUCHCOOP_DEV_PATHS
         long connectionId = AudioDiagnostics.ConnectionId();
+#endif
         using var sendGate = new SemaphoreSlim(1, 1);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         int closing = 0;
         async Task Send(byte[] bytes, WebSocketMessageType type, CancellationToken ct)
         {
+#if COUCHCOOP_DEV_PATHS
             AudioFrame frame = default;
             bool traceFrame = AudioDiagnostics.Enabled && type == WebSocketMessageType.Binary
                 && AudioFrame.TryDecode(bytes, out frame) &&
@@ -51,16 +54,27 @@ internal static class AudioRenderLaneConnection
                     Block: diagnosticFrame.BlockIndex, DueUs: diagnosticFrame.DueUs, SentUs: diagnosticFrame.SentUs));
             }
             Mark("gate-wait");
+#endif
             await sendGate.WaitAsync(ct).ConfigureAwait(false);
+#if COUCHCOOP_DEV_PATHS
             Mark("gate-acquire");
+#endif
             try
             {
                 if (Volatile.Read(ref closing) != 0) return;
+#if COUCHCOOP_DEV_PATHS
                 Mark("render-send-start");
+#endif
                 await socket.SendAsync(bytes.AsMemory(), type, true, ct).ConfigureAwait(false);
+#if COUCHCOOP_DEV_PATHS
                 Mark("render-send-done");
+#endif
             }
-            finally { sendGate.Release(); AudioDiagnostics.RequestFlush(); }
+            finally
+            {
+                sendGate.Release();
+                AudioDiagnostics.RequestFlush();
+            }
         }
         Task SendControl(object message, CancellationToken ct) => Send(JsonSerializer.SerializeToUtf8Bytes(message,
             message.GetType(), WireJson), WebSocketMessageType.Text, ct);
@@ -78,8 +92,11 @@ internal static class AudioRenderLaneConnection
             }
             finally { sendGate.Release(); }
         }
-        await using var sender = new DeadlineSender((bytes, ct) => Send(bytes, WebSocketMessageType.Binary, ct),
-            connectionId: connectionId);
+        await using var sender = new DeadlineSender((bytes, ct) => Send(bytes, WebSocketMessageType.Binary, ct)
+#if COUCHCOOP_DEV_PATHS
+            , connectionId: connectionId
+#endif
+        );
         await SendControl(new AudioHello(SoundKey.Schema, audio.Bankset), stop.Token).ConfigureAwait(false);
         for (int i = 0; i < 8; i++)
         {
@@ -90,7 +107,9 @@ internal static class AudioRenderLaneConnection
         double tokens = Burst;
         ulong last = DeadlineSender.HostMicroseconds();
         uint streamId = 0;
+#if COUCHCOOP_DEV_PATHS
         long requestOrder = 0;
+#endif
         int outstanding = 0;
         var lanes = new Dictionary<AudioLane, IDisposable>();
         void SetLane(AudioLane lane, bool enabled)
@@ -184,6 +203,7 @@ internal static class AudioRenderLaneConnection
                             break;
                         }
                         uint id = ++streamId;
+#if COUCHCOOP_DEV_PATHS
                         long order = ++requestOrder;
                         if (AudioDiagnostics.Enabled)
                         {
@@ -192,16 +212,23 @@ internal static class AudioRenderLaneConnection
                             AudioDiagnostics.Trace(new AudioDiagnostics.Mark("request-parse", AudioDiagnostics.NowUs(),
                                 Conn: connectionId, KeyId: keyId, Stream: id, Order: order));
                         }
+#endif
                         if (Interlocked.Increment(ref outstanding) > MaxOutstandingPlays)
                         {
                             Interlocked.Decrement(ref outstanding);
+#if COUCHCOOP_DEV_PATHS
                             if (AudioDiagnostics.Enabled)
                                 AudioDiagnostics.Trace(new AudioDiagnostics.Mark("request-refused", AudioDiagnostics.NowUs(),
                                     Conn: connectionId, KeyId: keyId, Stream: id, Order: order));
+#endif
                             await SendControl(new AudioUnavailable(keyId, "audio-play-capacity"), stop.Token).ConfigureAwait(false);
                             break;
                         }
-                        _ = DeliverTakeAsync(audio, keyId, key, id, connectionId, order, sender, SendControl, stop.Token)
+                        _ = DeliverTakeAsync(audio, keyId, key, id,
+#if COUCHCOOP_DEV_PATHS
+                            connectionId, order,
+#endif
+                            sender, SendControl, stop.Token)
                             .ContinueWith(_ => Interlocked.Decrement(ref outstanding), TaskScheduler.Default);
                         break;
                     }
@@ -242,14 +269,18 @@ internal static class AudioRenderLaneConnection
     }
 
     private static async Task DeliverTakeAsync(AudioService audio, string keyId, string key, uint id,
+#if COUCHCOOP_DEV_PATHS
         long connectionId, long order,
+#endif
         DeadlineSender sender, Func<object, CancellationToken, Task> control, CancellationToken token)
     {
         try
         {
+#if COUCHCOOP_DEV_PATHS
             if (AudioDiagnostics.Enabled)
                 AudioDiagnostics.Trace(new AudioDiagnostics.Mark("take-dispatch", AudioDiagnostics.NowUs(),
                     Conn: connectionId, KeyId: keyId, Stream: id, Order: order));
+#endif
             bool cold = audio.Cached(keyId) is null;
             ulong due = DeadlineSender.HostMicroseconds() + 100_000;
             if (cold)
@@ -265,7 +296,11 @@ internal static class AudioRenderLaneConnection
                 sender.Enqueue(new AudioFrame(AudioFrameKind.Take, AudioLane.Take, id, (uint)block,
                     (ushort)frames, flags, due + (ulong)(block * 512L * 1_000_000 / 48_000), 0), pcm);
             }
-            await audio.GetTakeAsync(keyId, key, cold ? OnBlock : null, connectionId, id).ConfigureAwait(false);
+            await audio.GetTakeAsync(keyId, key, cold ? OnBlock : null
+#if COUCHCOOP_DEV_PATHS
+                , connectionId, id
+#endif
+            ).ConfigureAwait(false);
             if (token.IsCancellationRequested) return;
             string url = $"/audio/take/{SoundKey.Schema}/{audio.Bankset}/{keyId}.wav" + CouchCoopAssetVersion.QuerySuffix(false);
             await control(new AudioTakeReady(keyId, id, url), token).ConfigureAwait(false);

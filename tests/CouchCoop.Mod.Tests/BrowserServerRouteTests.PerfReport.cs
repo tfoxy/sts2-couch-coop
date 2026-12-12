@@ -7,6 +7,12 @@ using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
 {
+    internal static async Task RunPerfReportRoutesAsync()
+    {
+        using var root = new TempStaticRoot();
+        await AssertPerfReportRoutesAsync(root.Path);
+    }
+
     // Performance report routes. What is checkable WITHOUT a live game is everything except the wall time of a
     // real Godot render: that the routes answer the shared perf-report/1 envelope, that arming the wire
     // recorder makes the live send path record real frames, that the /bg measurement route is opt-in, and —
@@ -16,25 +22,30 @@ internal sealed partial class BrowserServerRouteTests
     private static async Task AssertPerfReportRoutesAsync(string staticRoot)
     {
         CouchCoopStaticBackgroundTracker.ResetForTest();
+#if COUCHCOOP_DEV_PATHS
         SceneDeltaWireMetrics.Enabled = false;
         SceneDeltaWireMetrics.Reset();
+#endif
         StaticBackgroundRenderMetrics.Reset();
         try
         {
             using var cacheRoot = new TempResourceCacheRoot();
+            var resourceCache = Path.Combine(cacheRoot.Path, "resources");
+            var dumps = Path.Combine(resourceCache, "bench-dumps");
             var runtime = new RecordingSpirectlRuntime();
             var envelopeFactory = runtime.NewEnvelopeFactory();
             await using var server = new CouchCoopBrowserServer(
                 new StaticSpaFileProvider(staticRoot),
                 new CapturingAssetAdapter(),
                 envelopeFactory,
-                resourceCacheRoot: cacheRoot.Path, hostBrowserAccess: new TestHostBrowserAccess());
+                resourceCacheRoot: resourceCache, hostBrowserAccess: new TestHostBrowserAccess());
             var baseUri = await server.StartAsync();
 
             var unknown = await GetAsync(baseUri, "/perf/nope.json");
             Expect(unknown.StatusLine.Contains("404 NotFound", StringComparison.Ordinal), "an unknown perf report is a 404");
             Expect(unknown.Body.Contains("unknown-perf-report", StringComparison.Ordinal), "the unknown-report failure is structured");
 
+#if COUCHCOOP_DEV_PATHS
             // ---- Wire report: arm, serialize real deltas through the real send path, report ---------------------------
             var armed = await GetAsync(baseUri, "/perf/scene-delta.json?arm=1&reset=1&scenario=route-test");
             Expect(armed.StatusLine.Contains("200 OK", StringComparison.Ordinal), "the scene-delta report answers 200");
@@ -126,7 +137,7 @@ internal sealed partial class BrowserServerRouteTests
                 var shippedLabel = CouchCoopStaticBackgroundProvider.ShippedCodec.Label;
                 var codecBench = await GetAsync(
                     baseUri,
-                    $"/perf/bg-render.json?id=underdocks&sizes=1920x1080&formats={shippedLabel},png,webp@0.85:opaque&repeats=1&warmups=0");
+                    $"/perf/bg-render.json?id=underdocks&sizes=1920x1080&formats={shippedLabel},png,webp@0.85:opaque&repeats=1&warmups=0&dump=1");
                 Expect(codecBench.StatusLine.Contains("200 OK", StringComparison.Ordinal), "a codec matrix answers 200");
                 // The encode knobs must reach the SEAM, not just the report: a bench that labels a row
                 // "webp@0.85" while rendering lossless png is a table of fiction.
@@ -146,20 +157,51 @@ internal sealed partial class BrowserServerRouteTests
                     Expect(
                         codecMetrics.TryGetProperty("1920x1080:webp@0.85:opaque", out _),
                         "…and the lossy candidate gets its own labelled block instead of averaging in");
+                    Expect(Directory.GetFiles(dumps).Length == 3, "dump=1 writes one file per encode candidate");
                 }
-
-                // …and nothing the bench rendered may be served afterwards: the /bg route still renders its own.
-                var served = await GetRawAsync(baseUri, "/bg/underdocks?v=1");
-                Expect(served.StatusLine.Contains("200 OK", StringComparison.Ordinal), "the real /bg route still serves");
-                Expect(
-                    served.Headers.TryGetValue("X-Cache", out var servedStatus) && servedStatus == "miss",
-                    "the bench populated NO cache entry — the served render is still a fresh miss");
-                Expect(runtime.LastAssetRequest is { RenderWidth: 2520, RenderHeight: 1080 }, "the served render is still the fixed policy size");
             }
             finally
             {
                 Environment.SetEnvironmentVariable(StaticBackgroundRenderMetrics.BenchEnvVar, null);
             }
+#else
+            string[] switches = ["COUCHCOOP_BG_BENCH", "COUCHCOOP_SPINE_BENCH", "COUCHCOOP_WIRE_METRICS"];
+            var previous = switches.Select(Environment.GetEnvironmentVariable).ToArray();
+            try
+            {
+                foreach (var name in switches) Environment.SetEnvironmentVariable(name, "1");
+                foreach (var path in new[]
+                {
+                    "/perf/bg-render.json?id=underdocks&sizes=1920x1080&repeats=1&warmups=0&dump=1",
+                    "/perf/spine-render.json?key=spine://scenes/x.tscn?anim=idle&repeats=1&warmups=0",
+                    "/perf/scene-delta.json?arm=1&reset=1",
+                })
+                {
+                    var response = await GetAsync(baseUri, path);
+                    Expect(response.StatusLine == unknown.StatusLine && response.Body == unknown.Body,
+                        $"release treats {path} as an unknown report");
+                }
+
+                Expect(!SceneDeltaWireMetrics.Enabled, "the release wire recorder cannot be armed");
+                Expect(runtime.LastAssetRequest is null && !Directory.Exists(dumps),
+                    "release bench requests never render, bake or dump assets");
+                Expect(typeof(CouchCoopSpineClipProvider).GetMethod("MeasureBakeAsync") is null,
+                    "the cache-bypassing bake entry point is absent in release");
+            }
+            finally
+            {
+                for (var i = 0; i < switches.Length; i++)
+                    Environment.SetEnvironmentVariable(switches[i], previous[i]);
+            }
+#endif
+
+            // …and nothing the bench rendered may be served afterwards: the /bg route still renders its own.
+            var served = await GetRawAsync(baseUri, "/bg/underdocks?v=1");
+            Expect(served.StatusLine.Contains("200 OK", StringComparison.Ordinal), "the real /bg route still serves");
+            Expect(
+                served.Headers.TryGetValue("X-Cache", out var servedStatus) && servedStatus == "miss",
+                "the bench populated NO cache entry — the served render is still a fresh miss");
+            Expect(runtime.LastAssetRequest is { RenderWidth: 2520, RenderHeight: 1080 }, "the served render is still the fixed policy size");
 
             var bgReport = await GetAsync(baseUri, "/perf/bg.json?scenario=served-renders");
             using (var bgDoc = JsonDocument.Parse(bgReport.Body))
@@ -175,6 +217,7 @@ internal sealed partial class BrowserServerRouteTests
                     "the report says how many renders carry a phase breakdown, so an unphased one is visible as such");
             }
 
+#if COUCHCOOP_DEV_PATHS
             // ---- the /spines bake report + its opt-in bench -----------------------------------------------
             var spineBenchOff = await GetAsync(baseUri, "/perf/spine-render.json?key=spine://scenes/x.tscn?anim=idle");
             Expect(spineBenchOff.StatusLine.Contains("404 NotFound", StringComparison.Ordinal), "the spine bake bench is OFF by default");
@@ -185,11 +228,20 @@ internal sealed partial class BrowserServerRouteTests
             {
                 var notAKey = await GetAsync(baseUri, "/perf/spine-render.json?key=res://scenes/x.tscn");
                 Expect(notAKey.StatusLine.Contains("400 BadRequest", StringComparison.Ordinal), "a non-spine:// key is rejected rather than baked");
+
+                const string spineKey = "spine://scenes/x.tscn?anim=idle";
+                var callsBefore = runtime.Calls.Count(call => call == "Assets.GetAsset");
+                var spineBench = await GetAsync(baseUri, $"/perf/spine-render.json?key={Uri.EscapeDataString(spineKey)}&repeats=2&warmups=0");
+                Expect(spineBench.StatusLine.Contains("200 OK", StringComparison.Ordinal), "the spine bake bench answers 200");
+                Expect(runtime.LastAssetRequest?.Key == spineKey &&
+                    runtime.Calls.Count(call => call == "Assets.GetAsset") == callsBefore + 2,
+                    "both spine bench bakes reach the asset renderer");
             }
             finally
             {
                 Environment.SetEnvironmentVariable(SpineBakeMetrics.BenchEnvVar, null);
             }
+#endif
 
             var spineReport = await GetAsync(baseUri, "/perf/spine.json?scenario=served-bakes");
             using (var spineDoc = JsonDocument.Parse(spineReport.Body))
@@ -205,8 +257,10 @@ internal sealed partial class BrowserServerRouteTests
         }
         finally
         {
+#if COUCHCOOP_DEV_PATHS
             SceneDeltaWireMetrics.Enabled = false;
             SceneDeltaWireMetrics.Reset();
+#endif
             StaticBackgroundRenderMetrics.Reset();
             SpineBakeMetrics.Reset();
             CouchCoopStaticBackgroundTracker.ResetForTest();

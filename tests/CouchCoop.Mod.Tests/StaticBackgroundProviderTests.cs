@@ -72,10 +72,12 @@ internal static class StaticBackgroundProviderTests
         // That is the accepted cost of the switch, and it must be a property of the POLICY, not a surprise.
         Assert(shipped.Quality is not null, "a lossy candidate always names its quality");
 
+#if COUCHCOOP_DEV_PATHS
         // The label must round-trip through the bench grammar, so a report block can be pasted back into a query.
         var parsed = StaticBackgroundRenderMetrics.TryParseFormats(shipped.Label);
         Assert(parsed is { Count: 1 } && parsed[0] == shipped, "the shipped label round-trips through formats=");
         Assert(parsed![0].IsShippedPolicy, "…and is recognized as the shipped policy");
+#endif
         Assert(!new StaticBackgroundRenderMetrics.BenchCodec("png").IsShippedPolicy, "png is no longer the shipped policy");
 
         // The metric key: served renders must keep the BARE size key they have always had, or every historical

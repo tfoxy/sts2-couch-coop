@@ -1,3 +1,4 @@
+#if COUCHCOOP_DEV_PATHS
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -170,3 +171,4 @@ internal static class WireReportHarness
             ? Encoding.UTF8.GetByteCount(value.GetRawText())
             : 0;
 }
+#endif

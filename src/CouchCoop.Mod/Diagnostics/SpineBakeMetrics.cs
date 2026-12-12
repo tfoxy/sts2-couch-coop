@@ -21,6 +21,7 @@ namespace CouchCoop.Mod.Diagnostics;
 /// </remarks>
 public static class SpineBakeMetrics
 {
+#if COUCHCOOP_DEV_PATHS
     /// <summary>
     /// Opt-IN kill-switch for the measurement ROUTE that re-bakes an already-cached spine key. Default OFF, so a
     /// shipped host never repeats work a cache already answered. Mirrors <c>COUCHCOOP_BG_BENCH</c>.
@@ -28,6 +29,9 @@ public static class SpineBakeMetrics
     public const string BenchEnvVar = "COUCHCOOP_SPINE_BENCH";
 
     public static bool BenchEnabled => Environment.GetEnvironmentVariable(BenchEnvVar) == "1";
+#else
+    public static bool BenchEnabled => false;
+#endif
 
     /// <summary>
     /// A prerender sweep bakes the whole catalog, which is hundreds of items — far more than a report should
@@ -60,7 +64,7 @@ public static class SpineBakeMetrics
     /// completeness rule refuses a bake when the RID bracket holds unclaimed geometry AND some claim is unproven
     /// (<see cref="Server.CouchCoopGeoclipProvider.IncompletenessReason(bool,int,int,int,int,int,bool?)"/>), so
     /// these two numbers are what separates "the artifact shipped" from "the artifact was correct and thrown
-    /// away". A refused bake announces them on <see cref="Server.CouchCoopGeoclipProvider.RefusalHeader"/>; an
+    /// away". A refused bake can announce them in <c>X-Geoclip-Refusal</c> in a development build; an
     /// ADMITTED one has no refusal to announce, and this is where it says what it rested on.</para>
     /// <para>ABSENT MEANS NO PROVENANCE, never zero claims — the counters are omitted entirely when the pair sums
     /// to zero, because a producer that recorded nothing and a bake that proved nothing are opposite findings and

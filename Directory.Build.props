@@ -17,6 +17,8 @@
     <CouchCoopLocalModDir Condition="'$(CouchCoopLocalModDir)' == '' and '$(CouchCoopGameModsDir)' != ''">$(CouchCoopGameModsDir)/couchcoop</CouchCoopLocalModDir>
     <CouchCoopBuildToLocalMods Condition="'$(CouchCoopBuildToLocalMods)' == ''">true</CouchCoopBuildToLocalMods>
     <CouchCoopEnableHotReload Condition="'$(CouchCoopEnableHotReload)' == ''">true</CouchCoopEnableHotReload>
+    <CouchCoopDevPaths Condition="'$(CouchCoopDevPaths)' == ''">true</CouchCoopDevPaths>
+    <DefineConstants Condition="'$(CouchCoopDevPaths)' != 'false'">$(DefineConstants);COUCHCOOP_DEV_PATHS</DefineConstants>
     <Sts2AssembliesDir Condition="'$(Sts2AssembliesDir)' == '' and '$(STS2_ASSEMBLIES_DIR)' != ''">$(STS2_ASSEMBLIES_DIR)</Sts2AssembliesDir>
     <Sts2AssembliesDir Condition="'$(Sts2AssembliesDir)' == '' and '$(CouchCoopConfigAssembliesDir)' != ''">$(CouchCoopConfigAssembliesDir)</Sts2AssembliesDir>
 

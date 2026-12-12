@@ -19,6 +19,7 @@ internal static class AudioHostServiceTests
     {
         KeyAndWaveValidation();
         CacheBoundsAndQuotaFallback();
+        DiagnosticCountersFollowTheBuild();
         await RouteHeadersAndRefusals();
         await AudioOffHasNoRoutes();
         await HostAudioEventLaneFollowsAccess();
@@ -34,6 +35,21 @@ internal static class AudioHostServiceTests
         await LaneCreditHoldsAndDropsLate();
         await LaneCreditUnarmedIsUnchanged();
         await LaneAckValidation();
+    }
+
+    internal static void DiagnosticCountersFollowTheBuild()
+    {
+        var requests = AudioDiagnostics.TakeHttpRequests;
+        var renders = AudioDiagnostics.TakeRenders;
+        AudioDiagnostics.TakeHttp();
+        AudioDiagnostics.TakeRendered(512, 10);
+#if COUCHCOOP_DEV_PATHS
+        if (AudioDiagnostics.TakeHttpRequests != requests + 1 || AudioDiagnostics.TakeRenders != renders + 1)
+            throw new Exception("The development build did not count the audio take");
+#else
+        if (AudioDiagnostics.TakeHttpRequests != requests || AudioDiagnostics.TakeRenders != renders)
+            throw new Exception("The release build counted an audio take");
+#endif
     }
 
     private static void KeyAndWaveValidation()

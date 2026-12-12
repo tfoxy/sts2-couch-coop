@@ -35,11 +35,13 @@ public sealed class CouchCoopRosterObserver : IDisposable
     private static int _live;
     private static long _startedTotal;
 
+#if COUCHCOOP_DEV_PATHS
     /// <summary>
     /// <c>COUCHCOOP_ROSTER_TRACE=1</c> logs each read's change signature to <c>godot.log</c>, so a live session can compare the
     /// last signature with the game's real roster at a settled checkpoint: a mismatch is a missed signal.
     /// </summary>
     private static readonly bool TraceReads = Environment.GetEnvironmentVariable("COUCHCOOP_ROSTER_TRACE") == "1";
+#endif
 
     private readonly Func<Action, IDisposable?> _subscribeSignals;
     private readonly Func<RosterFacts?> _read;
@@ -173,10 +175,13 @@ public sealed class CouchCoopRosterObserver : IDisposable
             return;
         }
 
+#if COUCHCOOP_DEV_PATHS
         if (TraceReads)
         {
             CouchCoopLog.Info($"roster read #{Interlocked.Read(ref _reads)} {(roster is null ? "unavailable" : CouchCoopRosterChange.Signature(roster))}");
         }
+
+#endif
 
         try
         {

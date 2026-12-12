@@ -19,7 +19,9 @@ public sealed class DeadlineSender : IAsyncDisposable
     private readonly Task worker;
     private readonly Func<ulong> now;
     private readonly Func<byte[], CancellationToken, Task> send;
+#if COUCHCOOP_DEV_PATHS
     private readonly long connectionId;
+#endif
     private bool laneCreditArmed, laneCreditHeld;
     private long laneSent, laneAcked, laneAcks, laneHolds, laneDrops;
 
@@ -48,7 +50,9 @@ public sealed class DeadlineSender : IAsyncDisposable
     public DeadlineSender(Func<byte[], CancellationToken, Task> send, Func<ulong>? clock = null, long connectionId = 0)
     {
         this.send = send;
+#if COUCHCOOP_DEV_PATHS
         this.connectionId = connectionId;
+#endif
         now = clock ?? HostMicroseconds;
         worker = Task.Run(RunAsync);
     }
@@ -60,12 +64,15 @@ public sealed class DeadlineSender : IAsyncDisposable
     }
     internal int Queued { get { lock (gate) return pending.Count; } }
 
+    [Conditional("COUCHCOOP_DEV_PATHS")]
     private void Trace(string stage, AudioFrame frame, ulong? timestamp = null)
     {
+#if COUCHCOOP_DEV_PATHS
         if (!AudioDiagnostics.Enabled || (frame.Kind == AudioFrameKind.Lane && frame.BlockIndex % 64 != 0)) return;
         AudioDiagnostics.Trace(new AudioDiagnostics.Mark(stage, timestamp ?? AudioDiagnostics.NowUs(),
             Conn: connectionId, Stream: frame.StreamId, Lane: (int)frame.Lane,
             Block: frame.BlockIndex, DueUs: frame.DueUs, SentUs: frame.SentUs));
+#endif
     }
 
     public void Enqueue(AudioFrame frame, byte[] pcm)
@@ -84,8 +91,7 @@ public sealed class DeadlineSender : IAsyncDisposable
             {
                 int victim = pending.FindIndex(x => x.Frame.Kind == AudioFrameKind.Lane);
                 queuedBytes -= pending[victim < 0 ? 0 : victim].Pcm.Length + AudioFrame.HeaderSize;
-                var dropped = pending[victim < 0 ? 0 : victim].Frame;
-                Trace("deadline-drop", dropped);
+                Trace("deadline-drop", pending[victim < 0 ? 0 : victim].Frame);
                 pending.RemoveAt(victim < 0 ? 0 : victim);
             }
         }
@@ -137,20 +143,27 @@ public sealed class DeadlineSender : IAsyncDisposable
     private int CreditNext(ulong current)
     {
         int dropped = 0;
+#if COUCHCOOP_DEV_PATHS
         AudioFrame first = default;
+#endif
         while (pending.Count > 0 && pending[0].Frame.Kind == AudioFrameKind.Lane &&
             current > pending[0].Frame.DueUs && current - pending[0].Frame.DueUs > LaneCreditLateUs)
         {
-            if (dropped++ == 0) first = pending[0].Frame;
+#if COUCHCOOP_DEV_PATHS
+            if (dropped == 0) first = pending[0].Frame;
+#endif
+            dropped++;
             queuedBytes -= pending[0].Pcm.Length + AudioFrame.HeaderSize;
             pending.RemoveAt(0);
         }
         if (dropped > 0)
         {
             laneDrops += dropped;
+#if COUCHCOOP_DEV_PATHS
             if (AudioDiagnostics.Enabled)
                 AudioDiagnostics.Trace(new AudioDiagnostics.Mark("lane-credit-drop", AudioDiagnostics.NowUs(),
                     Conn: connectionId, Lane: (int)first.Lane, Block: first.BlockIndex, Depth: dropped));
+#endif
         }
         if (laneSent - laneAcked < LaneCreditFrames) return 0;
         if (!laneCreditHeld)
@@ -161,9 +174,11 @@ public sealed class DeadlineSender : IAsyncDisposable
             {
                 laneCreditHeld = true;
                 laneHolds++;
+#if COUCHCOOP_DEV_PATHS
                 if (AudioDiagnostics.Enabled)
                     AudioDiagnostics.Trace(new AudioDiagnostics.Mark("lane-credit-hold", AudioDiagnostics.NowUs(),
                         Conn: connectionId, Depth: lanes));
+#endif
             }
         }
         // First-sight takes keep flowing even while continuous lanes wait for credit.

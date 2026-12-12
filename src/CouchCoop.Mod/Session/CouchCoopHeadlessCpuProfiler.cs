@@ -1,3 +1,4 @@
+#if COUCHCOOP_DEV_PATHS
 using CouchCoop.Mod.Runtime;
 using Godot;
 using System;
@@ -37,10 +38,12 @@ public static class CouchCoopHeadlessCpuProfiler
     private static long _lastProcMs;
     private static long _lastWallMs;
 
+    internal static bool Enabled => System.Environment.GetEnvironmentVariable("COUCHCOOP_HEADLESS_PROFILE") == "1";
+
     /// <summary>Idempotent. No-op unless COUCHCOOP_HEADLESS_PROFILE=1.</summary>
     public static void Install()
     {
-        if (System.Environment.GetEnvironmentVariable("COUCHCOOP_HEADLESS_PROFILE") != "1")
+        if (!Enabled)
         {
             return;
         }
@@ -161,3 +164,12 @@ public static class CouchCoopHeadlessCpuProfiler
         return -1.0;
     }
 }
+#else
+namespace CouchCoop.Mod.Session;
+
+public static class CouchCoopHeadlessCpuProfiler
+{
+    internal static bool Enabled => false;
+    public static void Install() { }
+}
+#endif

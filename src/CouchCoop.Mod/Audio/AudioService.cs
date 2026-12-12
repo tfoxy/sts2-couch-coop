@@ -165,8 +165,11 @@ public sealed class AudioService : IDisposable
             return Task.FromResult(hit);
         }
         var request = new TakeRequest(keyId, key, path, parameters);
-        var flight = pending.GetOrAdd(keyId, _ => new InflightTake(f => RenderAndStoreAsync(request, f,
-            diagnosticConnectionId, diagnosticStreamId)));
+        var flight = pending.GetOrAdd(keyId, _ => new InflightTake(f => RenderAndStoreAsync(request, f
+#if COUCHCOOP_DEV_PATHS
+            , diagnosticConnectionId, diagnosticStreamId
+#endif
+        )));
         if (onBlock is not null) flight.Add(onBlock);
         return flight.Task;
     }
@@ -181,8 +184,11 @@ public sealed class AudioService : IDisposable
         }
     }
 
-    private async Task<byte[]> RenderAndStoreAsync(TakeRequest request, InflightTake flight,
-        long diagnosticConnectionId, uint diagnosticStreamId)
+    private async Task<byte[]> RenderAndStoreAsync(TakeRequest request, InflightTake flight
+#if COUCHCOOP_DEV_PATHS
+        , long diagnosticConnectionId, uint diagnosticStreamId
+#endif
+        )
     {
         try
         {
@@ -200,9 +206,11 @@ public sealed class AudioService : IDisposable
             }
             try
             {
-            var take = await active.RenderAsync(request, (pcm, index, last) => flight.OnBlock(pcm, index, last),
-                diagnosticConnectionId, diagnosticStreamId)
-                .ConfigureAwait(false);
+            var take = await active.RenderAsync(request, (pcm, index, last) => flight.OnBlock(pcm, index, last)
+#if COUCHCOOP_DEV_PATHS
+                , diagnosticConnectionId, diagnosticStreamId
+#endif
+            ).ConfigureAwait(false);
             AudioDiagnostics.TakeRendered(take.Result.Frames, take.Result.FirstBlockMicroseconds);
             byte[] wav = Wav(take.Pcm16);
             lock (gate)

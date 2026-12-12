@@ -13,6 +13,9 @@ using CouchCoop.Mod.Server;
 /// </remarks>
 internal static class GeoclipRouteTests
 {
+    private const string DiagnosticsEnvVar = "COUCHCOOP_GEOCLIP_DIAGNOSTICS";
+    private const string RefusalHeader = "X-Geoclip-Refusal";
+
     public static async Task RunAsync()
     {
         AssertFileWhitelist();
@@ -319,7 +322,7 @@ internal static class GeoclipRouteTests
                 Expect(manifest.Body.Contains("geoclip-not-found", StringComparison.Ordinal), "…with the ordinary not-found code");
                 Expect(!manifest.Body.Contains("foreignMeshes", StringComparison.Ordinal),
                     "…and the receipt's contents are not what comes back");
-                Expect(!manifest.Headers.ContainsKey(CouchCoopGeoclipProvider.RefusalHeader),
+                Expect(!manifest.Headers.ContainsKey(RefusalHeader),
                     "…and with COUCHCOOP_GEOCLIP_DIAGNOSTICS unset the refusal is not on the wire either "
                     + "(AssertRefusalHeaderAsync covers the armed case)");
 
@@ -386,12 +389,12 @@ internal static class GeoclipRouteTests
     /// who armed it, and it exists because recovering these causes after the fact has meant reading refusal
     /// receipts out of the cache by hand.
     /// </remarks>
-    private static async Task AssertRefusalHeaderAsync()
+    internal static async Task AssertRefusalHeaderAsync()
     {
         var cacheRoot = Path.Combine(Path.GetTempPath(), "couchcoop-geoclip-diag-" + Guid.NewGuid().ToString("N"));
         var staticRoot = Path.Combine(Path.GetTempPath(), "couchcoop-geoclip-static3-" + Guid.NewGuid().ToString("N"));
         var previousRoot = Environment.GetEnvironmentVariable(CouchCoopGeoclipDirectory.RootEnvVar);
-        var previousDiagnostics = Environment.GetEnvironmentVariable(CouchCoopGeoclipProvider.DiagnosticsEnvVar);
+        var previousDiagnostics = Environment.GetEnvironmentVariable(DiagnosticsEnvVar);
         var store = new CouchCoopGeoclipStore(cacheRoot);
         try
         {
@@ -419,19 +422,20 @@ internal static class GeoclipRouteTests
             var baseUri = await server.StartAsync();
 
             // --- DIAGNOSTICS OFF: the baseline body, and no header anywhere -----------------------------------
-            Environment.SetEnvironmentVariable(CouchCoopGeoclipProvider.DiagnosticsEnvVar, null);
+            Environment.SetEnvironmentVariable(DiagnosticsEnvVar, null);
             var quiet = await GetAsync(baseUri, refusedPath);
             Expect(quiet.StatusLine.Contains("404", StringComparison.Ordinal), "a refused identity 404s");
-            Expect(!quiet.Headers.ContainsKey(CouchCoopGeoclipProvider.RefusalHeader),
+            Expect(!quiet.Headers.ContainsKey(RefusalHeader),
                 "the diagnostic is OPT-IN: nothing on the wire until it is armed");
 
             // --- ARMED --------------------------------------------------------------------------------------
-            Environment.SetEnvironmentVariable(CouchCoopGeoclipProvider.DiagnosticsEnvVar, "1");
+            Environment.SetEnvironmentVariable(DiagnosticsEnvVar, "1");
 
             var remembered = await GetAsync(baseUri, refusedPath);
             Expect(remembered.Body == quiet.Body,
                 "THE BODY IS UNCHANGED. The generic code is what a client reads and it stays byte-identical");
-            Expect(remembered.Headers.TryGetValue(CouchCoopGeoclipProvider.RefusalHeader, out var rememberedHeader),
+#if COUCHCOOP_DEV_PATHS
+            Expect(remembered.Headers.TryGetValue(RefusalHeader, out var rememberedHeader),
                 "…and the cause rides a header instead");
             Expect(rememberedHeader!.StartsWith(CouchCoopGeoclipProvider.RefusedCachedCode, StringComparison.Ordinal),
                 $"a durable receipt is reported as REMEMBERED, not as a bake that just ran (got '{rememberedHeader}')");
@@ -453,7 +457,7 @@ internal static class GeoclipRouteTests
                 "a receipt from the ownership arm is recorded with the evidence it graded");
             var owned = await GetAsync(
                 baseUri, "/geoclips/scenes/diag_ownership.tscn?node=Visuals%2FSpine&anim=attack&file=manifest.json");
-            Expect(owned.Headers.TryGetValue(CouchCoopGeoclipProvider.RefusalHeader, out var ownedHeader)
+            Expect(owned.Headers.TryGetValue(RefusalHeader, out var ownedHeader)
                 && ownedHeader!.Contains("arm=ownership", StringComparison.Ordinal)
                 && ownedHeader.Contains("claimsProven=7", StringComparison.Ordinal)
                 && ownedHeader.Contains("claimsUnproven=37", StringComparison.Ordinal),
@@ -463,31 +467,39 @@ internal static class GeoclipRouteTests
             // This server has no embedded runtime to bake through — which is a statement
             // about the HOST and must not read as a statement about the rig.
             var noRuntime = await GetAsync(baseUri, unknownPath);
-            Expect(noRuntime.Headers.TryGetValue(CouchCoopGeoclipProvider.RefusalHeader, out var noRuntimeHeader)
+            Expect(noRuntime.Headers.TryGetValue(RefusalHeader, out var noRuntimeHeader)
                 && noRuntimeHeader!.StartsWith("geoclip-no-runtime-host", StringComparison.Ordinal),
                 $"a host with nothing to bake through says THAT (got '{noRuntimeHeader}')");
 
             // The operator addressing form is a lookup, not a recipe, so it never drives a bake.
             var operatorForm = await GetAsync(baseUri, "/geoclips/" + Uri.EscapeDataString(refusedKey) + "/manifest.json");
-            Expect(operatorForm.Headers.TryGetValue(CouchCoopGeoclipProvider.RefusalHeader, out var operatorHeader),
+            Expect(operatorForm.Headers.TryGetValue(RefusalHeader, out var operatorHeader),
                 "the operator form is explained too");
             Expect(operatorHeader!.StartsWith(CouchCoopGeoclipProvider.RefusedCachedCode, StringComparison.Ordinal),
                 $"…and a receipt still outranks 'no bake was attempted' (got '{operatorHeader}')");
 
             var unknownByOperatorForm = await GetAsync(baseUri, "/geoclips/" + Uri.EscapeDataString("spine://no-such") + "/manifest.json");
-            Expect(unknownByOperatorForm.Headers.TryGetValue(CouchCoopGeoclipProvider.RefusalHeader, out var lookupHeader)
+            Expect(unknownByOperatorForm.Headers.TryGetValue(RefusalHeader, out var lookupHeader)
                 && lookupHeader!.StartsWith("geoclip-address-not-bakeable", StringComparison.Ordinal),
                 $"…with no receipt, it reports the address shape (got '{lookupHeader}')");
+#else
+            Expect(remembered.StatusLine == quiet.StatusLine, "release preserves the generic 404 status");
+            Expect(!remembered.Headers.ContainsKey(RefusalHeader),
+                "release cannot be armed to send a refusal header");
+            var noRuntime = await GetAsync(baseUri, unknownPath);
+            Expect(noRuntime.StatusLine == quiet.StatusLine && !noRuntime.Headers.ContainsKey(RefusalHeader),
+                "release also sends a generic 404 when no bake was attempted");
+#endif
 
             // And a 200 never carries it: the header is a failure diagnostic, not a route stamp.
             var served = await GetAsync(baseUri, "/geoclips/scenes/diag_present.tscn?node=Visuals%2FSpine&anim=idle_loop&file=manifest.json");
             Expect(served.StatusLine.Contains("200 OK", StringComparison.Ordinal), "the adopted identity still serves");
-            Expect(!served.Headers.ContainsKey(CouchCoopGeoclipProvider.RefusalHeader), "…with no refusal header on it");
+            Expect(!served.Headers.ContainsKey(RefusalHeader), "…with no refusal header on it");
         }
         finally
         {
             Environment.SetEnvironmentVariable(CouchCoopGeoclipDirectory.RootEnvVar, previousRoot);
-            Environment.SetEnvironmentVariable(CouchCoopGeoclipProvider.DiagnosticsEnvVar, previousDiagnostics);
+            Environment.SetEnvironmentVariable(DiagnosticsEnvVar, previousDiagnostics);
             foreach (var directory in new[] { cacheRoot, staticRoot })
             {
                 try { Directory.Delete(directory, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }

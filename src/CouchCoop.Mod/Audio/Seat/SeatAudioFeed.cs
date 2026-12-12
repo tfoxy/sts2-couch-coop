@@ -134,9 +134,11 @@ public static class SeatAudioFeed
                 var key = SoundKey.Canonical(path, parameters);
                 if (!AudioService.TryParseKey(key, out _, out _))
                 {
+#if COUCHCOOP_DEV_PATHS
                     if (AudioDiagnostics.Enabled)
                         AudioDiagnostics.Trace(new AudioDiagnostics.Mark("seat-drop-unrenderable", AudioDiagnostics.NowUs(),
                             SeatTUs: NowUs(), KeyId: SoundKey.Id(key), Path: path));
+#endif
                     return;
                 }
                 var sound = new SeatAudioSfx(SoundKey.Id(key), key, NowUs(), Volume: volume);
@@ -188,14 +190,18 @@ public static class SeatAudioFeed
 
     private static bool SfxEnabled() => _master != 0 && _sfx != 0;
 
+    [Conditional("COUCHCOOP_DEV_PATHS")]
     private static void TraceCall(object message)
     {
+#if COUCHCOOP_DEV_PATHS
         if (!AudioDiagnostics.Enabled) return;
         var (seatTUs, keyId, path) = Identity(message);
         AudioDiagnostics.Trace(new AudioDiagnostics.Mark("seat-call", AudioDiagnostics.NowUs(),
             SeatTUs: seatTUs, KeyId: keyId, Path: path));
+#endif
     }
 
+#if COUCHCOOP_DEV_PATHS
     public static (long SeatTUs, string? KeyId, string? Path) Identity(object message) => message switch
     {
         SeatAudioSfx sfx => (sfx.T, sfx.KeyId, null),
@@ -203,6 +209,7 @@ public static class SeatAudioFeed
         SeatAudioTmpSfx tmp => (tmp.T, null, tmp.ResPath),
         _ => (0, null, null),
     };
+#endif
 
     private static void PublishLocked(object message)
     {
@@ -215,7 +222,9 @@ public static class SeatAudioFeed
         private readonly Queue<(object Message, long Stamp)> _queue = new();
         private readonly SemaphoreSlim _signal = new(0, 1);
         private bool _disposed;
+#if COUCHCOOP_DEV_PATHS
         public long ConnectionId { get; } = AudioDiagnostics.ConnectionId();
+#endif
         public SeatAudioVolumes Snapshot { get; }
         internal Subscription(SeatAudioVolumes snapshot) => Snapshot = snapshot;
 
@@ -224,21 +233,11 @@ public static class SeatAudioFeed
             if (_disposed) return;
             while (_queue.Count >= Capacity)
             {
-                var dropped = _queue.Dequeue().Message;
-                if (AudioDiagnostics.Enabled)
-                {
-                    var (t, key, path) = Identity(dropped);
-                    AudioDiagnostics.Trace(new AudioDiagnostics.Mark("seat-drop-capacity", AudioDiagnostics.NowUs(),
-                        ConnectionId, t, key, path, Depth: _queue.Count));
-                }
+                var dropped = _queue.Dequeue();
+                TraceQueued("seat-drop-capacity", dropped.Message);
             }
             _queue.Enqueue((message, stamp));
-            if (AudioDiagnostics.Enabled)
-            {
-                var (t, key, path) = Identity(message);
-                AudioDiagnostics.Trace(new AudioDiagnostics.Mark("seat-enqueue", AudioDiagnostics.NowUs(),
-                    ConnectionId, t, key, path, Depth: _queue.Count));
-            }
+            TraceQueued("seat-enqueue", message);
             if (_queue.Count == 1) _signal.Release();
         }
 
@@ -256,23 +255,24 @@ public static class SeatAudioFeed
                         if (_queue.Count > 0) _signal.Release();
                         if (Stopwatch.GetTimestamp() - stamp <= MaxAgeTicks || message is SeatAudioVolumes)
                         {
-                            if (AudioDiagnostics.Enabled)
-                            {
-                                var (t, key, path) = Identity(message);
-                                AudioDiagnostics.Trace(new AudioDiagnostics.Mark("seat-dequeue", AudioDiagnostics.NowUs(),
-                                    ConnectionId, t, key, path, Depth: _queue.Count));
-                            }
+                            TraceQueued("seat-dequeue", message);
                             return message;
                         }
-                        if (AudioDiagnostics.Enabled)
-                        {
-                            var (t, key, path) = Identity(message);
-                            AudioDiagnostics.Trace(new AudioDiagnostics.Mark("seat-drop-age", AudioDiagnostics.NowUs(),
-                                ConnectionId, t, key, path, Depth: _queue.Count));
-                        }
+                        TraceQueued("seat-drop-age", message);
                     }
                 }
             }
+        }
+
+        [Conditional("COUCHCOOP_DEV_PATHS")]
+        private void TraceQueued(string stage, object message)
+        {
+#if COUCHCOOP_DEV_PATHS
+            if (!AudioDiagnostics.Enabled) return;
+            var (seatTUs, keyId, path) = Identity(message);
+            AudioDiagnostics.Trace(new AudioDiagnostics.Mark(stage, AudioDiagnostics.NowUs(),
+                ConnectionId, seatTUs, keyId, path, Depth: _queue.Count));
+#endif
         }
 
         public void Dispose()

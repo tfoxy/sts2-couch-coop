@@ -1,3 +1,4 @@
+#if COUCHCOOP_DEV_PATHS
 using System.Buffers;
 using System.Diagnostics;
 using System.Text.Json;
@@ -426,3 +427,17 @@ public static class SceneDeltaWireMetrics
         return buffer.WrittenCount;
     }
 }
+#else
+using System.Diagnostics;
+using CouchCoop.Mod.Protocol;
+
+namespace CouchCoop.Mod.Diagnostics;
+
+public static class SceneDeltaWireMetrics
+{
+    public static bool Enabled => false;
+
+    [Conditional("COUCHCOOP_DEV_PATHS")]
+    public static void RecordFrame(int wireBytes, WireSceneDelta wire) { }
+}
+#endif

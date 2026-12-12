@@ -11,8 +11,13 @@ internal static class SeatLatProbeTests
 {
     internal static async Task RunAsync()
     {
+#if COUCHCOOP_DEV_PATHS
         await DisabledAsync();
         await StampsQueuedInputAsync();
+#else
+        await Task.CompletedTask;
+        Assert(!SeatLatProbe.Enabled && SeatLatProbe.Current is null, "release has no seat probe");
+#endif
         Assert(BrowserJson.Serialize(new BrowserPongEnvelope("pong", 1)) == """{"type":"pong","t0":1}""",
             "off pong keeps the original wire bytes");
         Assert(BrowserJson.Serialize(new BrowserPongEnvelope("pong", 1, true, 42))
@@ -20,6 +25,7 @@ internal static class SeatLatProbeTests
         Console.WriteLine("seat latency probe: 3 cases passed");
     }
 
+#if COUCHCOOP_DEV_PATHS
     private static async Task DisabledAsync()
     {
         var rows = new List<SeatLatRow>();
@@ -96,11 +102,14 @@ internal static class SeatLatProbeTests
     private static BrowserInputRequestEnvelope Input(string id, string kind = "hover")
         => new("input", id, kind, CoordX: 12, CoordY: 24);
 
+#endif
+
     private static void Assert(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException($"Seat latency probe: {message}");
     }
 
+#if COUCHCOOP_DEV_PATHS
     private sealed class SyntheticInput(Action<EmbeddableActionRequest> replay) : ISemanticActionSource
     {
         internal int Calls { get; private set; }
@@ -112,4 +121,5 @@ internal static class SeatLatProbeTests
             return new(true, null, null);
         }
     }
+#endif
 }

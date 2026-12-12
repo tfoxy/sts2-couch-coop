@@ -147,6 +147,38 @@ if (args is ["audio-tmpsfx", ..])
     return;
 }
 
+if (args is [ReleaseDevPathsTests.ChildVerb, ..])
+{
+    await ReleaseDevPathsTests.RunChildAsync();
+    return;
+}
+
+if (args is [ReleaseDevPathsTests.Verb, ..])
+{
+    await ReleaseDevPathsTests.RunAsync();
+    return;
+}
+
+if (args is ["perf-reports", ..])
+{
+#if COUCHCOOP_DEV_PATHS
+    SceneDeltaWireMetricsTests.Run();
+#endif
+    StaticBackgroundRenderMetricsTests.Run();
+    SpineBakeMetricsTests.Run();
+    await BrowserServerRouteTests.RunPerfReportRoutesAsync();
+    Console.WriteLine("perf reports: ok");
+    return;
+}
+
+if (args is ["geoclip-refusal", ..])
+{
+    GeoclipBakeMetricsTests.Run();
+    await GeoclipRouteTests.AssertRefusalHeaderAsync();
+    Console.WriteLine("geoclip refusal: ok");
+    return;
+}
+
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- mdns-harness [seconds] [name]` runs ONLY the mDNS
 // responder, so it can be probed with a real resolver (`dig @224.0.0.251 -p 5353 <name> A`) alongside a live
 // avahi. It is a manual verification path — the suite below never opens port 5353. See MdnsResponderHarness.
@@ -159,10 +191,12 @@ if (args is [MdnsResponderHarness.Verb, ..])
 // Offline wire report: `dotnet run --project tests/CouchCoop.Mod.Tests -- wire-report <recording.ndjson>` replays a
 // recorded mirror stream through the live wire recorder's aggregator and prints the shared perf-report/1
 // envelope. Like the mDNS harness this is a measurement path, not a suite — it runs alone and exits.
+#if COUCHCOOP_DEV_PATHS
 if (args is [WireReportHarness.Verb, ..])
 {
     Environment.Exit(await WireReportHarness.RunAsync(args));
 }
+#endif
 
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- secure-origin-harness` checks that the
 // published-private-key provider is STILL alive — real fetch, real listener, real system-trust-store
@@ -1188,6 +1222,8 @@ RunGroup(RootWindowEmbeddingGuardTests.Run);
 // that stretch aborted. Also reachable alone as `-- fmod-stub`.
 RunGroup(FmodSingletonStubTests.Run);
 RunGroup(HostAudioMarshallingTests.Run);
+RunGroup(AudioHostServiceTests.DiagnosticCountersFollowTheBuild);
+await RunGroupAsync(ReleaseDevPathsTests.RunAsync);
 // Host patch health: a registry with a fake clock and a recorder, no Godot types — up here with the other
 // pure suites, and also reachable alone as `-- connections`.
 RunGroup(HostPatchHealthTests.Run);
@@ -1364,7 +1400,9 @@ RunGroup(BrowserSceneDeltaMessageTests.Run);
 RunGroup(SceneDeltaQuarantineTests.Run);
 // Performance instruments: the scene-delta wire recorder (exact bytes, inert when disarmed, order-byte
 // attribution) and the /bg render-time recorder, plus the shared perf-report/1 envelope both emit.
+#if COUCHCOOP_DEV_PATHS
 RunGroup(SceneDeltaWireMetricsTests.Run);
+#endif
 RunGroup(StaticBackgroundRenderMetricsTests.Run);
 // The /spines bake instrument + the phase-table mapping both host renders share (blocking vs parked, and
 // "not measured" never rendering as "measured zero").

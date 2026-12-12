@@ -1,3 +1,4 @@
+#if COUCHCOOP_DEV_PATHS
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading.Channels;
@@ -223,3 +224,25 @@ internal sealed class SeatLatProbe(Action<SeatLatRow> write, Func<long> frame, F
         }
     }
 }
+#else
+using CouchCoop.Mod.Protocol;
+using Spirectl.Sts2.Embedding;
+
+namespace CouchCoop.Mod.Diagnostics;
+
+internal sealed class SeatLatProbe
+{
+    private SeatLatProbe() { }
+
+    internal static bool Enabled => false;
+    internal static SeatLatProbe? Current => null;
+    internal static long MonoUs() => 0;
+    internal void Received(string? id, long receivedUs) { }
+    internal void Enqueued(BrowserInputRequestEnvelope input, BrowserInputRequestEnvelope? replaced = null) { }
+    internal void DrainStart(string? id) { }
+    internal void MainStart(string id) { }
+    internal void ExecDone(string id) { }
+    internal void BeginDelivery(EmbeddableActionRequest request) { }
+    internal void EndDelivery() { }
+}
+#endif

@@ -699,6 +699,7 @@ public sealed class CouchCoopStaticBackgroundProvider(
         EmbeddableAssetResult Result,
         IReadOnlyList<StaticBackgroundRenderMetrics.Sample> Samples);
 
+#if COUCHCOOP_DEV_PATHS
     /// <summary>
     /// S10 MEASUREMENT path (route-gated behind <c>COUCHCOOP_BG_BENCH=1</c>): render <paramref name="id"/> at an
     /// explicit size and encode candidate, bypassing BOTH caches in both directions. Nothing it produces is ever
@@ -759,6 +760,7 @@ public sealed class CouchCoopStaticBackgroundProvider(
         // No cache write to price: a bench render is never stored (that is the point of the bench).
         return PublishSamples(chain, gateWaitMs, cacheWriteMs: null);
     }
+#endif
 
     private static bool IsUsable(EmbeddableAssetResult result)
         => result.Success && result.Payload is { Contents.Length: > 0 };

@@ -33,7 +33,11 @@ internal static class SeatAudioLaneConnection
             }, cancellationToken: cancellationToken).ConfigureAwait(false);
         using var socket = WebSocket.CreateFromStream(stream, true, null, TimeSpan.FromSeconds(30));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        await SendAsync(socket, subscription.Snapshot, subscription.ConnectionId, stop.Token).ConfigureAwait(false);
+        await SendAsync(socket, subscription.Snapshot,
+#if COUCHCOOP_DEV_PATHS
+            subscription.ConnectionId,
+#endif
+            stop.Token).ConfigureAwait(false);
         var sender = SendLoopAsync(socket, subscription, stop.Token);
         try
         {
@@ -81,13 +85,23 @@ internal static class SeatAudioLaneConnection
         {
             var message = await subscription.ReadAsync(token).ConfigureAwait(false);
             if (message is null) return;
-            await SendAsync(socket, message, subscription.ConnectionId, token).ConfigureAwait(false);
+            await SendAsync(socket, message,
+#if COUCHCOOP_DEV_PATHS
+                subscription.ConnectionId,
+#endif
+                token).ConfigureAwait(false);
         }
     }
 
-    private static async Task SendAsync(WebSocket socket, object message, long connectionId, CancellationToken token)
+    private static async Task SendAsync(WebSocket socket, object message,
+#if COUCHCOOP_DEV_PATHS
+        long connectionId,
+#endif
+        CancellationToken token)
     {
+#if COUCHCOOP_DEV_PATHS
         var (seatTUs, keyId, path) = AudioDiagnostics.Enabled ? SeatAudioFeed.Identity(message) : default;
+#endif
         byte[] bytes = message switch
         {
             SeatAudioSfx sfx => JsonSerializer.SerializeToUtf8Bytes(sfx, ProtocolJsonContext.Default.SeatAudioSfx),
@@ -96,6 +110,7 @@ internal static class SeatAudioLaneConnection
             SeatAudioVolumes volumes => JsonSerializer.SerializeToUtf8Bytes(volumes, ProtocolJsonContext.Default.SeatAudioVolumes),
             _ => throw new InvalidOperationException("Unknown seat audio event"),
         };
+#if COUCHCOOP_DEV_PATHS
         if (AudioDiagnostics.Enabled)
             AudioDiagnostics.Trace(new AudioDiagnostics.Mark("seat-send-start", AudioDiagnostics.NowUs(),
                 connectionId, seatTUs, keyId, path));
@@ -107,6 +122,9 @@ internal static class SeatAudioLaneConnection
                     connectionId, seatTUs, keyId, path));
         }
         finally { AudioDiagnostics.RequestFlush(); }
+#else
+        await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+#endif
     }
 
 }

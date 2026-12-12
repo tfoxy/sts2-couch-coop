@@ -20,6 +20,7 @@ namespace CouchCoop.Mod.Diagnostics;
 /// </remarks>
 public static class StaticBackgroundRenderMetrics
 {
+#if COUCHCOOP_DEV_PATHS
     /// <summary>
     /// Opt-IN kill-switch for the measurement ROUTE that renders at non-policy sizes (the 1920-vs-2520
     /// comparison). Default OFF, so a shipped host never renders anything the policy did not ask for.
@@ -27,6 +28,9 @@ public static class StaticBackgroundRenderMetrics
     public const string BenchEnvVar = "COUCHCOOP_BG_BENCH";
 
     public static bool BenchEnabled => Environment.GetEnvironmentVariable(BenchEnvVar) == "1";
+#else
+    public static bool BenchEnabled => false;
+#endif
 
     // A session renders a handful of variants; 128 samples covers any session plus a bench sweep.
     public const int Capacity = 128;
@@ -267,6 +271,7 @@ public static class StaticBackgroundRenderMetrics
             warmups: warmups);
     }
 
+#if COUCHCOOP_DEV_PATHS
     /// <summary>
     /// The encoders a bench may ask for. Deliberately a closed set: these are the three Godot exposes a BUFFER
     /// encoder for (<c>SavePngToBuffer</c> / <c>SaveWebpToBuffer</c> / <c>SaveJpgToBuffer</c>) and that a browser
@@ -274,6 +279,7 @@ public static class StaticBackgroundRenderMetrics
     /// switch to PNG and report a "webp" render that was really a PNG one.
     /// </summary>
     public static readonly IReadOnlyList<string> BenchFormats = ["png", "webp", "jpg"];
+#endif
 
     /// <summary>
     /// One encode candidate: a codec, an optional lossy quality, and whether the alpha channel is dropped first.
@@ -303,17 +309,20 @@ public static class StaticBackgroundRenderMetrics
             + (Quality is { } quality ? $"@{quality.ToString("0.##", CultureInfo.InvariantCulture)}" : string.Empty)
             + (Opaque ? ":opaque" : string.Empty);
 
+#if COUCHCOOP_DEV_PATHS
         /// <summary>Filename-safe form of <see cref="Label"/> for a <c>dump=1</c> artifact.</summary>
         public string FileLabel => Codec
             + (Quality is { } quality ? $"-q{(int)Math.Round(quality * 100)}" : string.Empty)
             + (Opaque ? "-opaque" : string.Empty);
 
         public string FileExtension => Codec switch { "webp" => "webp", "jpg" => "jpg", _ => "png" };
+#endif
 
         /// <summary>The MIME type these bytes are served as — the authoritative answer for an extensionless URL.</summary>
         public string ContentType => Codec switch { "webp" => "image/webp", "jpg" => "image/jpeg", _ => "image/png" };
     }
 
+#if COUCHCOOP_DEV_PATHS
     /// <summary>
     /// Parse a <c>formats=png,webp@0.85,jpg@0.9,png:opaque</c> query value into encode candidates. The grammar is
     /// <c>codec[@quality][:opaque]</c>. Null on ANY malformed or unknown entry (the route answers 400), for the
@@ -421,4 +430,5 @@ public static class StaticBackgroundRenderMetrics
 
         return sizes.Count == 0 ? null : sizes;
     }
+#endif
 }

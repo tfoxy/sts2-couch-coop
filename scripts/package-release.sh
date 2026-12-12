@@ -417,6 +417,7 @@ for lane in "${lanes[@]}"; do
   DOTNET_ROLL_FORWARD=Major dotnet publish "$repo_root/src/CouchCoop.Mod.Loader/CouchCoop.Mod.Loader.csproj" \
     -c Release -o "$lane_publish" \
     -p:CouchCoopBuildToLocalMods=false \
+    -p:CouchCoopDevPaths=false \
     -p:CouchCoopEnableHotReload=false \
     -p:Sts2AssembliesDir="$sdk_dir" \
     -p:Sts2GameApi="$game_api_lane" \

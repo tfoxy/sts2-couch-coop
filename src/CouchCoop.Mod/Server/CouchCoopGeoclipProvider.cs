@@ -61,6 +61,7 @@ public sealed class CouchCoopGeoclipProvider(
     CouchCoopGeoclipStore store,
     Action<string>? log = null)
 {
+#if COUCHCOOP_DEV_PATHS
     /// <summary>
     /// Opt-IN switch for geoclip DIAGNOSTICS on the wire: the <c>/geoclips/</c> 404 gains an
     /// <see cref="RefusalHeader"/> naming the cause it otherwise swallows. Default OFF, exact <c>1</c> — the same
@@ -86,6 +87,9 @@ public sealed class CouchCoopGeoclipProvider(
     /// <summary>Whether this host explains its geoclip 404s on the wire. OFF unless the switch says exactly <c>1</c>.</summary>
     public static bool DiagnosticsEnabled
         => Environment.GetEnvironmentVariable(DiagnosticsEnvVar) == "1";
+#else
+    public static bool DiagnosticsEnabled => false;
+#endif
 
     /// <summary>The <see cref="SpineBakeMetrics"/> route token for the single-key on-demand lane.</summary>
     public const string SingleBakeRoute = "geoclip";
@@ -510,6 +514,7 @@ public sealed class CouchCoopGeoclipProvider(
         };
     }
 
+#if COUCHCOOP_DEV_PATHS
     // ── The refusal, as a response header (diagnostics only) ──────────────────────────────────────────
 
     /// <summary>
@@ -554,6 +559,7 @@ public sealed class CouchCoopGeoclipProvider(
             + $"{DescribeClaimProvenance(record.ClaimsProven, record.ClaimsUnproven)} "
             + record.Detail);
     }
+#endif
 
     /// <summary>
     /// The ownership evidence behind a verdict, as a header/log fragment.
@@ -576,6 +582,7 @@ public sealed class CouchCoopGeoclipProvider(
             ? "claimProvenance=none"
             : $"claimsProven={claimsProven} claimsUnproven={claimsUnproven}";
 
+#if COUCHCOOP_DEV_PATHS
     /// <summary>
     /// <c>&lt;arm&gt;; &lt;detail&gt;</c>, made safe to put in an HTTP header.
     /// </summary>
@@ -633,6 +640,7 @@ public sealed class CouchCoopGeoclipProvider(
         // Marked, so a reader can tell a detail that was cut from one that was short.
         return truncated ? builder.Append("...").ToString() : builder.ToString();
     }
+#endif
 
     /// <summary>
     /// The directory holding the manifest this bake wrote, or null when it wrote none inside

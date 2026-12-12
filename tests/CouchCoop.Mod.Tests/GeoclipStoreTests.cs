@@ -648,10 +648,12 @@ internal static class GeoclipStoreTests
             Expect(record is { Reason: "ownership", ClaimsProven: 43, ClaimsUnproven: 1 },
                 "the durable receipt keeps the arm AND the counts that produced it");
 
+#if COUCHCOOP_DEV_PATHS
             var header = CouchCoopGeoclipProvider.DescribeCachedRefusal(record!);
             Expect(header.Contains("claimsProven=43", StringComparison.Ordinal)
                 && header.Contains("claimsUnproven=1", StringComparison.Ordinal),
                 $"…so the second ask's diagnostics header explains itself too (got '{header}')");
+#endif
         }
     }
 

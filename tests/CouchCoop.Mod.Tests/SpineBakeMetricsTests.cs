@@ -19,7 +19,9 @@ internal static class SpineBakeMetricsTests
         BlockingAndParkedAreReportedApart();
         AnUnphasedBakeIsReportedAsUnmeasuredNotAsZero();
         HostPhasesAreNeverCountedAsGameStall();
+#if COUCHCOOP_DEV_PATHS
         BenchIsOptIn();
+#endif
         StillModeIsStillTheDefault();
         SpineBakeMetrics.Reset();
     }
@@ -147,6 +149,7 @@ internal static class SpineBakeMetricsTests
         }
     }
 
+#if COUCHCOOP_DEV_PATHS
     private static void BenchIsOptIn()
     {
         // The bench re-bakes something a cache already answered, so it must be off unless explicitly asked for.
@@ -154,6 +157,7 @@ internal static class SpineBakeMetricsTests
         Assert(Environment.GetEnvironmentVariable(SpineBakeMetrics.BenchEnvVar) is not "1" || SpineBakeMetrics.BenchEnabled,
             "bench flag mirrors its env var");
     }
+#endif
 
     private static void StillModeIsStillTheDefault()
     {

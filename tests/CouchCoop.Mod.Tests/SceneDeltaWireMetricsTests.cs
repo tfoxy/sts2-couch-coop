@@ -1,3 +1,4 @@
+#if COUCHCOOP_DEV_PATHS
 using System.Text;
 using System.Text.Json.Nodes;
 using CouchCoop.Mod.Diagnostics;
@@ -358,3 +359,4 @@ internal static class SceneDeltaWireMetricsTests
         }
     }
 }
+#endif

@@ -8,7 +8,7 @@ namespace CouchCoop.Mod.Server;
 public sealed partial class CouchCoopBrowserServer
 {
     /// <summary>
-    /// The host-side perf report routes. All three answer the SHARED `perf-report/1` envelope
+    /// The host-side perf report routes answer the shared `perf-report/1` envelope
     /// (<see cref="PerfReport"/>), so a couch-coop number can be laid straight next to a godot-scene-web one:
     ///
     ///   GET /perf/scene-delta.json?scenario=&amp;label=&amp;windows=5&amp;arm=1&amp;reset=1
@@ -60,6 +60,7 @@ public sealed partial class CouchCoopBrowserServer
             return;
         }
 
+#if COUCHCOOP_DEV_PATHS
         if (string.Equals(request.Path, "/perf/scene-delta.json", StringComparison.Ordinal))
         {
             var arm = request.QueryValues.TryGetValue("arm", out var armValue) && armValue is "1" or "true";
@@ -102,6 +103,7 @@ public sealed partial class CouchCoopBrowserServer
             await WritePerfReportAsync(stream, report, cancellationToken).ConfigureAwait(false);
             return;
         }
+#endif
 
         if (string.Equals(request.Path, "/perf/bg.json", StringComparison.Ordinal))
         {
@@ -122,12 +124,14 @@ public sealed partial class CouchCoopBrowserServer
             return;
         }
 
+#if COUCHCOOP_DEV_PATHS
         if (string.Equals(request.Path, "/perf/bg-render.json", StringComparison.Ordinal))
         {
             await HandleStaticBackgroundBenchAsync(stream, request, scenario, label, envKind, cancellationToken)
                 .ConfigureAwait(false);
             return;
         }
+#endif
 
         if (string.Equals(request.Path, "/perf/spine.json", StringComparison.Ordinal))
         {
@@ -148,22 +152,29 @@ public sealed partial class CouchCoopBrowserServer
             return;
         }
 
+#if COUCHCOOP_DEV_PATHS
         if (string.Equals(request.Path, "/perf/spine-render.json", StringComparison.Ordinal))
         {
             await HandleSpineBakeBenchAsync(stream, request, scenario, label, envKind, cancellationToken)
                 .ConfigureAwait(false);
             return;
         }
+#endif
 
         await HttpResponseWriter.WriteJsonErrorAsync(
             stream,
             HttpStatusCode.NotFound,
             "unknown-perf-report",
+#if COUCHCOOP_DEV_PATHS
             "Known perf reports: /perf/scene-delta.json, /perf/bg.json, /perf/bg-render.json, /perf/spine.json, "
             + "/perf/spine-render.json.",
+#else
+            "Known perf reports: /perf/bg.json, /perf/spine.json.",
+#endif
             cancellationToken).ConfigureAwait(false);
     }
 
+#if COUCHCOOP_DEV_PATHS
     // The S10 size comparison. Renders `id` at each requested size `repeats` times (plus `warmups` discarded
     // renders per size, since the first render of a scene pays its resource loads), with the provider's memory
     // and disk caches bypassed in BOTH directions so a non-policy render can never be served to a real client.
@@ -406,6 +417,7 @@ public sealed partial class CouchCoopBrowserServer
 
         await WritePerfReportAsync(stream, report, cancellationToken).ConfigureAwait(false);
     }
+#endif
 
     private static Task WritePerfReportAsync(Stream stream, JsonObject report, CancellationToken cancellationToken)
         => HttpResponseWriter.WriteBytesAsync(

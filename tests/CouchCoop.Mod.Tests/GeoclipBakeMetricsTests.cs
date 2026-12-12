@@ -23,10 +23,14 @@ internal static class GeoclipBakeMetricsTests
         AnAbsentProfileIsUnmeasuredNeverZero();
         AGeoclipBakeIsItsOwnMetricBlock();
         TheGateWaitIsPartOfWhatTheClientWaitedFor();
+#if COUCHCOOP_DEV_PATHS
         RefusalHeaderNamesTheCauseTheBodyFlattens();
+#endif
         ClaimProvenanceIsReadableWithoutLogArchaeology();
+#if COUCHCOOP_DEV_PATHS
         RefusalHeaderIsSafeToPutOnAWire();
         DiagnosticsAreOptIn();
+#endif
         SpineBakeMetrics.Reset();
     }
 
@@ -184,6 +188,7 @@ internal static class GeoclipBakeMetricsTests
 
     // ── The refusal header ────────────────────────────────────────────────────────────────────────────
 
+#if COUCHCOOP_DEV_PATHS
     private static void RefusalHeaderNamesTheCauseTheBodyFlattens()
     {
         var refused = CouchCoopGeoclipResult.Refused(
@@ -211,6 +216,7 @@ internal static class GeoclipBakeMetricsTests
         Assert(CouchCoopGeoclipProvider.TryDescribeRefusal(CouchCoopGeoclipResult.Hit("/tmp/x")) is null, "a hit has nothing to explain");
         Assert(CouchCoopGeoclipProvider.TryDescribeRefusal(null) is null, "…and neither does a request that never reached the provider");
     }
+#endif
 
     // WHAT THE NEXT LIVE LEG HAS TO BE ABLE TO READ.
     //
@@ -222,6 +228,7 @@ internal static class GeoclipBakeMetricsTests
     // /perf/spine.json row, because an admitted bake has no refusal to carry it.
     private static void ClaimProvenanceIsReadableWithoutLogArchaeology()
     {
+#if COUCHCOOP_DEV_PATHS
         var refused = CouchCoopGeoclipResult.Refused(
             new CouchCoopAssetHttpError(
                 CouchCoopGeoclipProvider.RefusedCode,
@@ -246,6 +253,7 @@ internal static class GeoclipBakeMetricsTests
             $"a bake that graded no claims says so in words (got '{blind}')");
         Assert(!blind.Contains("claimsProven=0", StringComparison.Ordinal),
             "…and never as a zero, which reads as the opposite finding");
+#endif
 
         // The ADMITTED half, through the recorder the provider actually drives.
         SpineBakeMetrics.Reset();
@@ -287,6 +295,7 @@ internal static class GeoclipBakeMetricsTests
         SpineBakeMetrics.Reset();
     }
 
+#if COUCHCOOP_DEV_PATHS
     private static void RefusalHeaderIsSafeToPutOnAWire()
     {
         // The detail is producer-authored (a spirectl failure quotes an exception message), so a CR or an LF
@@ -317,6 +326,7 @@ internal static class GeoclipBakeMetricsTests
                 == CouchCoopGeoclipProvider.DiagnosticsEnabled,
             "the switch is exact-'1' opt-in, like the two bench switches beside it");
     }
+#endif
 
     // ── Fixtures ──────────────────────────────────────────────────────────────────────────────────────
 

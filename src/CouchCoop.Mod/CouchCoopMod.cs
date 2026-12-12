@@ -350,6 +350,7 @@ public static class CouchCoopMod
             // first disables the FmodManager autoload's per-frame FmodServer.update() (else shutdown SIGSEGVs), then
             // calls FmodServer.shutdown().
             if (IsHeadlessClient) TryFeature("HeadlessFmodShutdown", () => HeadlessFmodShutdown.Install());
+#if COUCHCOOP_DEV_PATHS
             // Opt-in CPU attribution logger (COUCHCOOP_HEADLESS_PROFILE=1): logs the per-frame process/physics/
             // render split to the per-slot godot.log so we can see where the headless CPU goes. No-op otherwise.
             // Also installs on a plain `--headless` instance, which is where the memory levers are A/B'd — its
@@ -363,10 +364,11 @@ public static class CouchCoopMod
             // the instance we need to measure); unset, nothing is installed and no timer is created, so an
             // ordinary player's launch is untouched. The type keeps its `Headless` name — its per-frame Godot
             // Performance monitors and process-CPU sampling are display-server agnostic.
-            if (IsHeadlessClient || Environment.GetEnvironmentVariable("COUCHCOOP_HEADLESS_PROFILE") == "1")
+            if (IsHeadlessClient || CouchCoopHeadlessCpuProfiler.Enabled)
             {
                 TryFeature("CouchCoopHeadlessCpuProfiler", () => CouchCoopHeadlessCpuProfiler.Install());
             }
+#endif
             // MEMORY saver for a headless CLIENT:
             // Godot's dummy renderer keeps a full CPU copy of every texture's pixels forever (a real renderer
             // uploads to the GPU and frees it), which measured 456MB across 1,491 images on a live 1374MB seat
@@ -418,8 +420,10 @@ public static class CouchCoopMod
             if (IsHeadlessClient) Session.HeadlessConnectionReporter.Initialize(
                 _runtime,
                 reason => HeadlessDisconnectExitPatch.RequestExit(reason));
+#if COUCHCOOP_DEV_PATHS
             if (SeatLatProbe.Enabled)
                 GameDeferred.Post(() => TryFeature("latency-probe", SeatLatProbe.Install));
+#endif
             if (!IsHeadlessClient) GameSeatLoadedMods.ScheduleCapture();
             TryFeature("host-ui-services", () => StartHostUiServices(_runtime));
             TryFeature("spine-prerender", () => StartSpinePrerenderIfRequested(_runtime));
