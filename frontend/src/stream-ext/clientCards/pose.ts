@@ -1,6 +1,9 @@
-import { mulAffine, type Affine2D, type ExtensionFrame, type ItemQuery, type OverrideTable } from "@scenewire/render-stream-client";
+import {
+  invertAffine, mulAffine, type Affine2D, type ExtensionFrame, type ItemQuery, type OverrideTable, type Point, type Rect
+} from "@scenewire/render-stream-client";
 
-export const HANDOVER_MS = 120;
+const MAX_HANDOVER_STEP_PX = 30;
+const FALLBACK_CARD_RECT: Rect = { x: 0, y: 0, w: 240, h: 336 };
 
 // Discard elapsed time beyond one blend step on each draw.
 const MAX_BLEND_STEP_MS = 33;
@@ -19,6 +22,10 @@ export interface Blend {
   elapsed: number;
 }
 
+export interface Handover {
+  lastDrawAt: number;
+}
+
 export function itemRoot(id: number, query: ItemQuery): number {
   for (let parent = query.parent(id); parent !== null; parent = query.parent(id)) id = parent;
   return id;
@@ -30,6 +37,8 @@ export function changedRoot(pose: CardPose, frame: ExtensionFrame): boolean {
 }
 
 export function hostPose(id: number, query: ItemQuery, overrides: OverrideTable): Affine2D | null {
+  // The receiver's displayed base already includes ancestor tweens, including the card's holder.
+  // Apply the parent's effective extension transform to that base.
   const displayed = query.displayedTransform?.(id) ?? null;
   const parent = query.parent(id);
   return displayed !== null && parent !== null ? mulAffine(overrides.effective(parent), displayed) : displayed;
@@ -81,16 +90,84 @@ export function advanceBlend(blend: Blend, now: number, duration: number): numbe
   return blend.elapsed / duration;
 }
 
-export function drawHandover(pose: CardPose, frame: ExtensionFrame, base: Affine2D, blend: Blend, now: number): boolean {
-  const progress = advanceBlend(blend, now, HANDOVER_MS);
-  if (progress < 1) {
-    writePose(pose, frame, base, interpolate(blend.from, base, progress), pose.raised);
-    frame.requestRedraw();
-    return true;
+function rectCorners({ x, y, w, h }: Rect): Point[] {
+  return [{ x, y }, { x: x + w, y }, { x, y: y + h }, { x: x + w, y: y + h }];
+}
+
+function transformPoint([a, b, c, d, tx, ty]: Affine2D, { x, y }: Point): Point {
+  return { x: a * x + c * y + tx, y: b * x + d * y + ty };
+}
+
+function positiveRect(rect: Rect | null): Rect | null {
+  return rect && rect.w > 0 && rect.h > 0 ? rect : null;
+}
+
+function cardCorners(id: number, query: ItemQuery): { corners: Point[]; enclosing: boolean } {
+  // A card can have an empty Control box and draw its frame through its children.
+  const ownRect = positiveRect(query.controlRect(id)) ?? positiveRect(query.rect(id));
+  const rect = ownRect ?? positiveRect(query.subtreeRect(id));
+  const transform = rect && query.transform(id);
+  if (!rect || !transform || transform[0] * transform[3] === transform[1] * transform[2]) {
+    return { corners: rectCorners(FALLBACK_CARD_RECT), enclosing: false };
   }
-  clearPose(pose, frame.overrides);
-  pose.last = base;
-  return false;
+
+  // ItemQuery returns an axis-aligned global box. Its width and height are the local
+  // widths scaled by the absolute affine coefficients, and its centre maps directly back.
+  const inverse = invertAffine(transform);
+  const [a, b, c, d] = transform.map(Math.abs);
+  const det = a * d - b * c;
+  if (Math.abs(det) > 0.001 * (a * d + b * c)) {
+    const w = (d * rect.w - c * rect.h) / det;
+    const h = (a * rect.h - b * rect.w) / det;
+    if (w > 0 && h > 0) {
+      const centre = transformPoint(inverse, { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 });
+      const corners = rectCorners({ x: centre.x - w / 2, y: centre.y - h / 2, w, h });
+      return { corners, enclosing: ownRect === null };
+    }
+  }
+  // At a near-diagonal angle, the inverse of the global box still encloses the card.
+  return { corners: rectCorners(rect).map(point => transformPoint(inverse, point)), enclosing: true };
+}
+
+function cornerDistance(from: Affine2D, to: Affine2D, corners: Point[]): number {
+  const [a, b, c, d, tx, ty] = from.map((value, i) => to[i] - value);
+  let distance = 0;
+  for (const { x, y } of corners) {
+    distance = Math.max(distance, Math.hypot(a * x + c * y + tx, b * x + d * y + ty));
+  }
+  return distance;
+}
+
+// The worst corner step, including the draw that clears the override, defaults to a 30 px cap.
+// Prorate the host step to at most 33 ms of the interval. With enclosing bounds, measure
+// that step at the pivot so overhanging art cannot raise the cap. If the resulting host
+// step exceeds 30 px, allow it plus 30 px to catch up during a fast fly-out.
+export function drawHandover(pose: CardPose, frame: ExtensionFrame, base: Affine2D, handover: Handover, now: number): boolean {
+  let next = pose.last;
+  const elapsed = now - handover.lastDrawAt;
+  if (elapsed > 0) {
+    handover.lastDrawAt = now;
+    const { corners, enclosing } = cardCorners(pose.id, frame.query);
+    const gap = cornerDistance(pose.last, base, corners);
+    let rawHostStep = 0;
+    if (pose.base) {
+      rawHostStep = enclosing
+        ? Math.hypot(base[4] - pose.base[4], base[5] - pose.base[5])
+        : cornerDistance(pose.base, base, corners);
+    }
+    const hostStep = rawHostStep * Math.min(1, MAX_BLEND_STEP_MS / elapsed);
+    const cap = hostStep > MAX_HANDOVER_STEP_PX ? hostStep + MAX_HANDOVER_STEP_PX : MAX_HANDOVER_STEP_PX;
+    if (gap <= cap) {
+      clearPose(pose, frame.overrides);
+      pose.last = base;
+      return false;
+    }
+    // An affine interpolation moves each corner by this fraction of its gap.
+    next = interpolate(pose.last, base, cap / gap);
+  }
+  writePose(pose, frame, base, next, pose.raised);
+  frame.requestRedraw();
+  return true;
 }
 
 export function translatePose(pose: Affine2D, dx: number, dy: number): Affine2D {

@@ -13,6 +13,7 @@ internal static class StreamTweenAnnouncerTests
         GatingHasZeroCaptureWork();
         AnyPageGating();
         DictionaryShapeAndExplicitFrom();
+        HandHolderSchedules();
         FinishedRetiresWithoutCancel();
         OtherEndsCancel();
         UnknownEndsAreSilent();
@@ -32,7 +33,7 @@ internal static class StreamTweenAnnouncerTests
         CaptureCountersLoggedOnce();
         MissingCaptureCountersAreUnavailable();
         FailedCaptureCountersAreUnavailable();
-        Console.WriteLine("stream tweens: ok (22 cases)");
+        Console.WriteLine("stream tweens: ok (23 cases)");
     }
 
     private static TweenSchedule Schedule(long id = 9007199254740993, string property = "position:x",
@@ -83,6 +84,44 @@ internal static class StreamTweenAnnouncerTests
         begin = f.Capture.Begins.Last();
         Assert((long)begin["tween_id"] == long.MinValue, "negative int64 id preserved");
         Keys(Steps(begin).Single(), "property", "to", "start_ms", "duration_ms", "trans", "ease");
+    }
+
+    private static void HandHolderSchedules()
+    {
+        var f = Active();
+        var hand = new TweenSchedule(2, 42, 123456789, false, 1,
+        [
+            new("position", [80, 90], null, 0, 300, 5, 1, false, TweenValueKind.Vector2),
+            new("rotation", [0.2], null, 0, 300, 5, 1, false, TweenValueKind.Float),
+            new("scale", [0.7, 0.7], null, 0, 300, 5, 1, false, TweenValueKind.Vector2)
+        ]);
+        f.Source.Emit(hand);
+        f.Source.Emit(hand with { TweenId = 4 });
+        f.Source.End(2, TweenEndReason.Killed);
+        f.Source.Emit(hand with { TweenId = 6 });
+        f.Source.End(4, TweenEndReason.Retimed);
+        f.Source.End(6, TweenEndReason.Finished);
+        f.Source.End(6, TweenEndReason.Killed);
+        f.Source.Emit(Schedule());
+
+        Assert(f.Capture.Events.SequenceEqual([(true, 2L), (true, 4L), (false, 2L), (true, 6L), (false, 4L),
+            (true, 9007199254740993L)]), "hand begins precede kill and retime cancels, and finish is silent");
+        foreach (var begin in f.Capture.Begins.Take(3))
+        {
+            Assert((ulong)begin["object_id"] == hand.ObjectId, "hand holder target");
+            var steps = Steps(begin);
+            Assert(steps.Select(step => (string)step["property"]).SequenceEqual(["position", "rotation", "scale"]),
+                "all three Control transform properties are forwarded");
+            Assert(steps.All(step => !step.ContainsKey("from")), "hand retargets use implicit starts");
+        }
+
+        f.Announcer.UpdateArmed(false);
+        var line = f.Logs.Single();
+        Assert(line.Contains("begins=4 steps=10 cancels=2 finished=1 retimed=1"), "hand lifecycle counters");
+        Assert(line.Contains("unsupported= host_only= hand=3 "), "hand begins counted separately");
+        f.Announcer.UpdateArmed(true);
+        f.Announcer.UpdateArmed(false);
+        Assert(f.Logs.Last().Contains(" hand=0 "), "hand counter resets per arm");
     }
 
     private static void FinishedRetiresWithoutCancel()
@@ -457,11 +496,20 @@ internal static class StreamTweenAnnouncerTests
     {
         internal readonly List<IReadOnlyDictionary<string, object>> Begins = [];
         internal readonly List<long> Cancels = [];
+        internal readonly List<(bool Begin, long Id)> Events = [];
         internal IReadOnlyDictionary<string, object>? Counters;
         internal int CounterReads;
         internal bool CounterReadFails;
-        public void TweenBegin(IReadOnlyDictionary<string, object> schedule) => Begins.Add(schedule);
-        public void TweenCancel(long tweenId) => Cancels.Add(tweenId);
+        public void TweenBegin(IReadOnlyDictionary<string, object> schedule)
+        {
+            Begins.Add(schedule);
+            Events.Add((true, (long)schedule["tween_id"]));
+        }
+        public void TweenCancel(long tweenId)
+        {
+            Cancels.Add(tweenId);
+            Events.Add((false, tweenId));
+        }
         public IReadOnlyDictionary<string, object>? TweenCounters()
         {
             CounterReads++;

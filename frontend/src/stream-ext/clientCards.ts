@@ -9,14 +9,13 @@ import { hostFocused, predictFocus } from "@/stream-ext/clientCards/focus";
 import { createHandReflow, type DragWatermark } from "@/stream-ext/clientCards/handReflow";
 import {
   advanceBlend, changedRoot, clearPose, drawHandover, hostPose, interpolate, itemRoot, startBlend, writePose,
-  type Blend, type CardPose
+  type Blend, type CardPose, type Handover
 } from "@/stream-ext/clientCards/pose";
 import {
   RS_GROUP_CREATURE_RETICLE, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
 } from "@/stream-ext/groups";
 
 const HOST_SETTLE_FRAMES = 1;
-export { HANDOVER_MS } from "@/stream-ext/clientCards/pose";
 export const RESUME_MS = 60;
 
 const DRAG_THRESHOLD_PX = 8;
@@ -72,7 +71,7 @@ interface Gesture {
   edges: Partial<Record<ClientCardsEdge, Ack>>;
   boundaryHold: Ack | null;
   resume: Blend | null;
-  handover: Blend | null;
+  handover: Handover | null;
   returnPending: boolean;
   firstLocalMs?: number;
 }
@@ -188,7 +187,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   }
 
   function startHandover(gesture: Gesture, now: number): void {
-    gesture.handover = startBlend(gesture.pose.last, now);
+    gesture.handover = { lastDrawAt: now };
   }
 
   function holderPosition(gesture: Gesture, query: ItemQuery): HolderPosition {
@@ -227,9 +226,8 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       startHandover(gesture, drawNow);
       gesture.returnPending = false;
     }
-    const blend = gesture.handover;
-    if (blend) {
-      if (drawHandover(pose, frame, base, blend, drawNow)) return;
+    if (gesture.handover) {
+      if (drawHandover(pose, frame, base, gesture.handover, drawNow)) return;
       gesture.handover = null;
     }
     if (gesture.phase === "idle" || gesture.phase === "confirmed" || gesture.phase === "refused" || gesture.phase === "blocked") {

@@ -1,9 +1,11 @@
 import type { Affine2D, ExtensionFrame, OverrideTable } from "@scenewire/render-stream-client";
 
 import {
-  advanceBlend, changedRoot, clearPose, drawHandover, HANDOVER_MS, hostPose, interpolate, itemRoot, samePose,
-  startBlend, translatePose, writePose, type Blend, type CardPose
+  advanceBlend, changedRoot, clearPose, drawHandover, hostPose, interpolate, itemRoot, samePose,
+  startBlend, translatePose, writePose, type Blend, type CardPose, type Handover
 } from "./pose";
+
+const SHIFT_MS = 120;
 
 export interface DragWatermark {
   afterFrame?: number;
@@ -15,7 +17,7 @@ interface Neighbor {
   drag: DragWatermark;
   shift: Blend;
   to: Affine2D;
-  blend: Blend | null;
+  handover: Handover | null;
   returning: boolean;
   sample?: { seq: number; frame: number | undefined; displayed: Affine2D };
   eligibleAfterFrame?: number;
@@ -69,7 +71,7 @@ export function createHandReflow() {
         const to = translatePose(from, shift, 0);
         neighbors.set(card, {
           pose: existing?.pose ?? { id: card, root: itemRoot(card, query), last: from, base: null, raised: false },
-          drag, shift: startBlend(from), to, blend: null, returning: false
+          drag, shift: startBlend(from), to, handover: null, returning: false
         });
       }
     },
@@ -93,7 +95,7 @@ export function createHandReflow() {
       for (const neighbor of neighbors.values()) {
         if (neighbor.drag !== drag) continue;
         neighbor.returning = true;
-        neighbor.blend = null;
+        neighbor.handover = null;
       }
     },
     beforeDraw(frame: ExtensionFrame, hostFrame: number | undefined, now: number): void {
@@ -104,7 +106,7 @@ export function createHandReflow() {
           if (seq !== null) remove(id, overrides);
           continue;
         }
-        if (!neighbor.blend) {
+        if (!neighbor.handover) {
           const previous = neighbor.sample;
           if (seq !== null && seq !== previous?.seq) {
             const displayed = query.displayedTransform?.(id) ?? null;
@@ -120,13 +122,13 @@ export function createHandReflow() {
           const watermark = neighbor.drag.afterFrame;
           if (neighbor.returning || neighbor.drag.failed ||
               (watermark !== undefined && neighbor.eligibleAfterFrame !== undefined && neighbor.eligibleAfterFrame >= watermark)) {
-            neighbor.blend = startBlend(neighbor.pose.last, now);
+            neighbor.handover = { lastDrawAt: now };
           }
         }
-        if (neighbor.blend) {
-          if (!drawHandover(neighbor.pose, frame, base, neighbor.blend, now)) neighbors.delete(id);
+        if (neighbor.handover) {
+          if (!drawHandover(neighbor.pose, frame, base, neighbor.handover, now)) neighbors.delete(id);
         } else {
-          const progress = advanceBlend(neighbor.shift, now, HANDOVER_MS);
+          const progress = advanceBlend(neighbor.shift, now, SHIFT_MS);
           writePose(neighbor.pose, frame, base, interpolate(neighbor.shift.from, neighbor.to, progress), false);
           if (progress < 1) frame.requestRedraw();
         }

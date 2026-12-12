@@ -24,7 +24,7 @@ public sealed class CouchCoopStreamTweenAnnouncer
     private IDisposable? _subscription;
     private bool _armed;
     private bool _desired;
-    private long _begins, _steps, _cancels, _finished, _retimed, _relative, _loops;
+    private long _begins, _steps, _cancels, _finished, _retimed, _relative, _loops, _handBegins;
     private static volatile bool _pageDesired;
 
     internal CouchCoopStreamTweenAnnouncer(
@@ -57,8 +57,8 @@ public sealed class CouchCoopStreamTweenAnnouncer
                 + string.Join(",", _unsupported.OrderBy(p => p.Key).Select(p => $"{p.Key}:{p.Value}"))
                 + " host_only="
                 + string.Join(",", _hostOnly.OrderBy(p => p.Key).Select(p => $"{p.Key}:{p.Value}"))
-                + " capture=" + CaptureCounters());
-            _begins = _steps = _cancels = _finished = _retimed = _relative = _loops = 0;
+                + $" hand={_handBegins} capture=" + CaptureCounters());
+            _begins = _steps = _cancels = _finished = _retimed = _relative = _loops = _handBegins = 0;
             _unsupported.Clear();
             _hostOnly.Clear();
         }
@@ -158,6 +158,8 @@ public sealed class CouchCoopStreamTweenAnnouncer
         });
         _announced.Add(id);
         _begins++;
+        // Spirectl's TweenScheduleIds reserves positive even ids for hand approaches.
+        if (id > 0 && (id & 1) == 0) _handBegins++;
         _steps += steps.Count;
     }
 
