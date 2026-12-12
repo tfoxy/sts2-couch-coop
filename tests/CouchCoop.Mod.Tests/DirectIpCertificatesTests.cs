@@ -1,9 +1,12 @@
 using System.Diagnostics;
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
+using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Server;
+using CouchCoop.Mod.Session;
 using static TestAssert.InvalidOperation;
 
 internal static class DirectIpCertificatesTests
@@ -16,6 +19,7 @@ internal static class DirectIpCertificatesTests
     {
         CanonicalProductionStorage();
         await PersistentAuthorityAndPublicExport();
+        await PlayerExportUsesModStorage();
         await RenewalAndAddressChanges();
         await CorruptionAndReplacement();
         await ConcurrentWriters();
@@ -23,7 +27,7 @@ internal static class DirectIpCertificatesTests
         await SeatBundlesAreLeafOnly();
         await RejectUntrustedAndWrongIdentity();
         await RejectUnsafeStorage();
-        Console.WriteLine("DirectIpCertificatesTests: ok");
+        Console.WriteLine("DirectIpCertificatesTests: ok (10 cases)");
     }
 
     private static void CanonicalProductionStorage()
@@ -70,6 +74,84 @@ internal static class DirectIpCertificatesTests
         }
         using var missing = new DirectIpCertificates(Path.Combine(fixture.Root, "missing"));
         Throws(() => missing.ExportPublicRoot(), "export never generates an authority");
+    }
+
+    private static async Task PlayerExportUsesModStorage()
+    {
+        using var fixture = new Fixture();
+        await using var service = new DirectIpHttpsHostService(fixture.Create, () => [First],
+            _ => true, () => { }, () => 13337, observeNetwork: false);
+        await service.PrepareAsync();
+        var fingerprint = service.State.CaFingerprint!;
+        var name = $"CouchCoop-{fingerprint[..32]}.cer";
+        var legacyFolder = Path.Combine(fixture.Root, "exports");
+        var legacyPath = Path.Combine(legacyFolder, $"CouchCoop-{fingerprint}.cer");
+        var sink = new FakeExportSink();
+        var shellUris = new List<string>();
+        var info = new List<string>();
+        var warnings = new List<string>();
+        DirectIpPublicRootExport Export()
+            => service.ExportPublicRootForPlayer(sink, uri => { shellUris.Add(uri); return true; }, info.Add, warnings.Add);
+
+        var export = Export();
+        Expect(name.Length <= 72 && sink.Name == name && export.DisplayLabel == $"data/{name}",
+            "the public export uses a bounded name and a relative location in the opened folder");
+        Expect(!Directory.Exists(legacyFolder) && sink.ShowFolderCalls == 0, "writing does not touch the legacy folder or open a folder");
+        Expect(export.OpenFolder() && sink.ShowFolderCalls == 1 && shellUris.Count == 0,
+            "the deferred action shows the mod folder");
+        Expect(info.SequenceEqual([$"direct-ip export stored in mod storage name={name}", "direct-ip export folder shown via mod storage"])
+            && warnings.Count == 0, "each successful mod storage operation logs once");
+        var exportedDer = sink.Bytes!;
+        using var publicRoot = X509CertificateLoader.LoadCertificate(exportedDer);
+        Expect(!publicRoot.HasPrivateKey && publicRoot.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint,
+            "the bytes contain the public root for the current authority");
+
+        sink.ThrowOnShowFolder = true;
+        Throws(() => export.OpenFolder(), "folder failure is reported to the caller");
+        Expect(sink.ShowFolderCalls == 2 && shellUris.Count == 0 && warnings.Count == 1,
+            "folder failure warns once without opening a second folder");
+
+        sink.FailWrite = true;
+        foreach (var throwOnWrite in new[] { false, true })
+        {
+            warnings.Clear();
+            sink.ThrowOnWrite = throwOnWrite;
+            var fallback = Export();
+            Expect(fallback.DisplayLabel == legacyPath && File.ReadAllBytes(legacyPath).SequenceEqual(exportedDer),
+                "a failed mod storage write falls back to the full legacy name and the same public DER");
+            Expect(fallback.OpenFolder() && shellUris.Last() == new Uri(legacyFolder + Path.DirectorySeparatorChar).AbsoluteUri,
+                "fallback opens the legacy directory by its file URI");
+            var reason = throwOnWrite ? "IOException: test write failure" : "WriteBytes returned false";
+            Expect(warnings.Count == 1 && warnings[0].EndsWith(reason, StringComparison.Ordinal),
+                "each failed write logs one warning with its reason");
+        }
+        Expect(shellUris.Count == 2 && sink.ShowFolderCalls == 2 && info.Count == 2,
+            "both failed writes use the legacy action");
+    }
+
+    private sealed class FakeExportSink : CouchCoopStorage.IExportSink
+    {
+        public string? Name { get; private set; }
+        public byte[]? Bytes { get; private set; }
+        public int ShowFolderCalls { get; private set; }
+        public bool FailWrite { get; set; }
+        public bool ThrowOnWrite { get; set; }
+        public bool ThrowOnShowFolder { get; set; }
+
+        public bool WriteBytes(string name, byte[] data)
+        {
+            if (ThrowOnWrite) throw new TargetInvocationException(new IOException("test write failure"));
+            if (FailWrite) return false;
+            Name = name;
+            Bytes = data;
+            return true;
+        }
+
+        public void ShowFolder()
+        {
+            ShowFolderCalls++;
+            if (ThrowOnShowFolder) throw new IOException("test folder failure");
+        }
     }
 
     private static async Task RenewalAndAddressChanges()

@@ -14,10 +14,17 @@ internal static class CouchCoopStorage
 
     internal interface IBackend
     {
+        IExportSink? ExportSink => null;
         string? ReadText(Key key);
         JsonDocument? ReadJson(Key key) => ReadText(key) is { } text ? JsonDocument.Parse(text) : null;
         bool WriteText(Key key, string text);
         bool Exists(Key key);
+    }
+
+    internal interface IExportSink
+    {
+        bool WriteBytes(string name, byte[] data);
+        void ShowFolder();
     }
 
     internal static FileBackend Legacy { get; } = new();

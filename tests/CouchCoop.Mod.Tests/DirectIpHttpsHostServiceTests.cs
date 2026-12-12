@@ -50,6 +50,7 @@ internal static class DirectIpHttpsHostServiceTests
         Expect(!service.State.Covers(first) && service.State.Covers(second) && authority.Issues == 3,
             "network event replaces the address SAN set before publishing readiness");
         Expect(service.ExportPublicRoot() == "public-root.cer", "export goes through the public-only authority operation");
+        PlayerExportUsesLegacyFolder(service);
         await service.ReplaceAuthorityAsync();
         Expect(authority.Replacements == 1 && service.State.CaFingerprint != fingerprint, "explicit replacement changes trust identity");
         authority.Fail = true;
@@ -64,6 +65,18 @@ internal static class DirectIpHttpsHostServiceTests
         await service.NotifyNetworkChanged();
         Expect(!active && service.State.Port == 0, "shutdown disables TLS and ignores late network events");
         Console.WriteLine("DirectIpHttpsHostServiceTests: ok");
+    }
+
+    private static void PlayerExportUsesLegacyFolder(DirectIpHttpsHostService service)
+    {
+        var shellUris = new List<string>();
+        var logs = new List<string>();
+        var export = service.ExportPublicRootForPlayer(null,
+            uri => { shellUris.Add(uri); return false; }, logs.Add, logs.Add);
+        var path = Path.GetFullPath("public-root.cer");
+        Expect(export.DisplayLabel == path && shellUris.Count == 0, "a legacy export keeps its absolute label and defers shell opening");
+        Expect(!export.OpenFolder() && shellUris.SequenceEqual([new Uri(Path.GetDirectoryName(path)! + Path.DirectorySeparatorChar).AbsoluteUri])
+            && logs.Count == 0, "the legacy action uses the same directory file URI and reports shell failure");
     }
 
     private sealed class FakeAuthority(Func<DateTimeOffset> now) : IDirectIpCertificateAuthority

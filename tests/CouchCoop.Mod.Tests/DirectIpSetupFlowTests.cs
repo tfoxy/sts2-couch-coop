@@ -90,6 +90,20 @@ internal static class DirectIpSetupFlowTests
         flow.CompleteExport("/test/public.cer");
         Assert(flow.Stage == DirectIpSetupStage.Prepare && flow.ExportPath is null && !flow.IsBusy,
             "export completion reconciles readiness lost during the operation");
+        ModStorageLabelStaysRelative();
         Console.WriteLine("DirectIpSetupFlowTests: ok");
+    }
+
+    private static void ModStorageLabelStaysRelative()
+    {
+        const string label = "data/CouchCoop-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.cer";
+        var flow = new DirectIpSetupFlow();
+        flow.Open(null);
+        flow.BeginOperation();
+        flow.CompleteOperation(Ready, label);
+        Assert(flow.Stage == DirectIpSetupStage.Device && flow.ExportPath == label, "preparation keeps the folder-relative label");
+        flow.BeginOperation();
+        flow.CompleteExport(label);
+        Assert(flow.Error is null && flow.ExportPath == label, "show-file keeps the folder-relative label");
     }
 }

@@ -279,20 +279,20 @@ internal sealed partial class CouchCoopDirectIpSetupDialog : CouchCoopModalDialo
         var actions = DirectIpHttpsSetup.Current;
         _ = Task.Run(async () =>
         {
-            string? path = null;
+            string? label = null;
             CouchCoopText? error = null;
             try
             {
                 if (actions is null) throw new InvalidOperationException();
                 if (replace) await actions.ReplaceAuthorityAsync().ConfigureAwait(false);
                 else await actions.PrepareAsync().ConfigureAwait(false);
-                path = Path.GetFullPath(actions.ExportPublicRoot());
+                label = actions.ExportPublicRootForPlayer().DisplayLabel;
             }
             catch { error = CouchCoopText.Create("couchcoop_https_operation_failed"); }
             GameDeferred.Post(() =>
             {
                 if (!GodotObject.IsInstanceValid(this)) return;
-                _flow.CompleteOperation(CouchCoopMod.HostUiSnapshot.DirectIpHttps, path, error);
+                _flow.CompleteOperation(CouchCoopMod.HostUiSnapshot.DirectIpHttps, label, error);
                 RefreshText();
                 _scroll.ScrollVertical = 0;
             });
@@ -307,28 +307,25 @@ internal sealed partial class CouchCoopDirectIpSetupDialog : CouchCoopModalDialo
         var actions = DirectIpHttpsSetup.Current;
         _ = Task.Run(() =>
         {
-            string? path = null;
+            DirectIpPublicRootExport? export = null;
             CouchCoopText? error = null;
 
             try
             {
-                path = Path.GetFullPath(actions?.ExportPublicRoot() ?? throw new InvalidOperationException());
-
+                export = actions?.ExportPublicRootForPlayer() ?? throw new InvalidOperationException();
             }
             catch { error = CouchCoopText.Create("couchcoop_https_export_failed"); }
             GameDeferred.Post(() =>
             {
                 if (!GodotObject.IsInstanceValid(this)) return;
                 _flow.Refresh(CouchCoopMod.HostUiSnapshot.DirectIpHttps);
-                _flow.CompleteExport(path, error);
-                if (_flow.ExportPath is not null && _flow.Error is null)
+                _flow.CompleteExport(export?.DisplayLabel, error);
+                if (export is not null && _flow.Error is null)
                 {
-                    // The OS action is dispatched on the main thread, using only a host-generated public path.
+                    // Folder opening is dispatched on the main thread.
                     try
                     {
-                        var directory = Path.GetDirectoryName(_flow.ExportPath)!;
-                        if (OS.ShellOpen(new Uri(directory + Path.DirectorySeparatorChar).AbsoluteUri) != Error.Ok)
-                            _fileOpenError = "file_open_failed";
+                        if (!export.OpenFolder()) _fileOpenError = "file_open_failed";
                     }
                     catch { _fileOpenError = "file_open_failed"; }
                 }

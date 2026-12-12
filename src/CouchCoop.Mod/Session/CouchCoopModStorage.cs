@@ -12,7 +12,9 @@ internal sealed class CouchCoopModStorage
         () => Type.GetType("MegaCrit.Sts2.Core.Modding.ModStorage, sts2"),
         CouchCoopStorage.Legacy, CouchCoopLog.Warn);
 
-    private sealed record Bindings(MethodInfo For, MethodInfo ReadText, MethodInfo WriteText, MethodInfo Exists);
+    private sealed record Bindings(MethodInfo For, MethodInfo ReadText, MethodInfo WriteText, MethodInfo Exists,
+        ExportBindings? Export);
+    private sealed record ExportBindings(MethodInfo WriteBytes, MethodInfo ShowFolder);
 
     private readonly Lazy<Bindings?> _bindings;
     private readonly Lazy<CouchCoopStorage.IBackend> _backend;
@@ -38,6 +40,7 @@ internal sealed class CouchCoopModStorage
 
     // Metadata only, so the compatibility gate can check signatures without opening game storage.
     internal bool IsAvailable => _bindings.Value is not null;
+    internal bool HasExportBindings => _bindings.Value?.Export is not null;
     internal CouchCoopStorage.IBackend Open() => _backend.Value;
 
     private static Bindings? Resolve(Type? type)
@@ -45,29 +48,47 @@ internal sealed class CouchCoopModStorage
         if (type is null) return null;
 
         MethodInfo Require(string name, BindingFlags scope, Type result, Type[] parameters)
-        {
-            var method = type.GetMethod(name, BindingFlags.Public | BindingFlags.ExactBinding | scope, parameters);
-            if (method is null || method.ContainsGenericParameters || method.ReturnType != result)
-                throw new MissingMethodException(type.FullName, name);
-            return method;
-        }
+            => Find(type, name, scope, result, parameters) ?? throw new MissingMethodException(type.FullName, name);
 
         return new(
             Require("For", BindingFlags.Static, type, [typeof(string)]),
             Require("ReadText", BindingFlags.Instance, typeof(string), [typeof(string)]),
             Require("WriteText", BindingFlags.Instance, typeof(bool), [typeof(string), typeof(string)]),
-            Require("Exists", BindingFlags.Instance, typeof(bool), [typeof(string)]));
+            Require("Exists", BindingFlags.Instance, typeof(bool), [typeof(string)]),
+            ResolveExport(type));
+    }
+
+    private static ExportBindings? ResolveExport(Type type)
+    {
+        var writeBytes = Find(type, "WriteBytes", BindingFlags.Instance, typeof(bool), [typeof(string), typeof(byte[])]);
+        var showFolder = Find(type, "ShowFolder", BindingFlags.Instance, typeof(void), []);
+        return writeBytes is not null && showFolder is not null ? new(writeBytes, showFolder) : null;
+    }
+
+    private static MethodInfo? Find(Type type, string name, BindingFlags scope, Type result, Type[] parameters)
+    {
+        var method = type.GetMethod(name, 0, BindingFlags.Public | BindingFlags.ExactBinding | scope,
+            binder: null, types: parameters, modifiers: null);
+        return method?.ReturnType == result ? method : null;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static object? Invoke(MethodInfo method, object? instance, object?[] arguments)
         => method.Invoke(instance, arguments);
 
+    private sealed class ExportSink(ExportBindings bindings, object storage) : CouchCoopStorage.IExportSink
+    {
+        public bool WriteBytes(string name, byte[] data) => (bool)Invoke(bindings.WriteBytes, storage, [name, data])!;
+        public void ShowFolder() => Invoke(bindings.ShowFolder, storage, []);
+    }
+
     private sealed class Backend(
         Bindings bindings, object storage, CouchCoopStorage.FileBackend legacy, Action<string> warn)
         : CouchCoopStorage.IBackend
     {
         private readonly object _gate = new();
+        public CouchCoopStorage.IExportSink? ExportSink { get; } = bindings.Export is { } export
+            ? new ExportSink(export, storage) : null;
 
         public bool Exists(Key key)
         {

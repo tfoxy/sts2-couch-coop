@@ -81,7 +81,20 @@ public sealed class DirectIpHttpsHostService : IDirectIpHttpsSetupActions, IAsyn
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
     }
 
-    public string ExportPublicRoot()
+    public string ExportPublicRoot() => WithExportAuthority(authority => authority.ExportPublicRoot());
+
+    public DirectIpPublicRootExport ExportPublicRootForPlayer()
+        => ExportPublicRootForPlayer(CouchCoopStorage.Backend.ExportSink,
+            uri => Godot.OS.ShellOpen(uri) == Godot.Error.Ok, CouchCoopLog.Info, CouchCoopLog.Warn);
+
+    internal DirectIpPublicRootExport ExportPublicRootForPlayer(CouchCoopStorage.IExportSink? sink,
+        Func<string, bool> shellOpen, Action<string> info, Action<string> warn)
+        => WithExportAuthority(authority =>
+            sink is not null && authority is DirectIpCertificates certificates
+                ? certificates.ExportPublicRootForPlayer(sink.WriteBytes, sink.ShowFolder, shellOpen, info, warn)
+                : DirectIpPublicRootExport.FromLegacyFile(authority.ExportPublicRoot(), shellOpen));
+
+    private T WithExportAuthority<T>(Func<IDirectIpCertificateAuthority, T> export)
     {
         _gate.Wait();
         try
@@ -89,7 +102,7 @@ public sealed class DirectIpHttpsHostService : IDirectIpHttpsSetupActions, IAsyn
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!State.CanExport || _authority is null)
                 throw new InvalidOperationException("Direct-IP certificate authority is not ready for export.");
-            return _authority.ExportPublicRoot();
+            return export(_authority);
         }
         finally { _gate.Release(); }
     }

@@ -1056,6 +1056,14 @@ if (args is ["beta-targets", ..])
     Leg("CouchCoopGameHotkeysTests.HotkeyShape", CouchCoopGameHotkeysTests.TargetsResolve);
     LegWithResult("ModStorageAdapter", () => CouchCoopModStorage.Shared.IsAvailable
         ? "ok" : "skipped (type absent on this build)");
+    LegWithResult("ModStorageExportAdapter", () =>
+    {
+        var storage = CouchCoopModStorage.Shared;
+        if (!storage.IsAvailable) return "skipped (type absent on this build)";
+        if (!storage.HasExportBindings)
+            throw new MissingMethodException("ModStorage.WriteBytes(string, byte[]) or ModStorage.ShowFolder()");
+        return "ok";
+    });
     Leg("HostTransportCapacityTests.HostCallTargets", HostTransportCapacityTests.HostCallTargetsResolve);
     Leg("SavedRunLoadLobbyIdentityTests.PeerCleanupRoutes", SavedRunLoadLobbyIdentityTests.PeerCleanupRoutes);
     Leg(nameof(HeadlessAudioMuteTargetsTests), HeadlessAudioMuteTargetsTests.Run);

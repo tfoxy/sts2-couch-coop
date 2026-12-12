@@ -44,6 +44,21 @@ public interface IDirectIpHttpsSetupActions
     Task PrepareAsync();
     Task ReplaceAuthorityAsync();
     string ExportPublicRoot();
+    DirectIpPublicRootExport ExportPublicRootForPlayer();
+}
+
+/// <summary>The certificate location shown to the player and an action to reveal its containing folder.</summary>
+public sealed record DirectIpPublicRootExport(string DisplayLabel, Func<bool> OpenFolder)
+{
+    internal static DirectIpPublicRootExport FromLegacyFile(string path, Func<string, bool> shellOpen)
+    {
+        var fullPath = Path.GetFullPath(path);
+        return new(fullPath, () =>
+        {
+            var directory = Path.GetDirectoryName(fullPath)!;
+            return shellOpen(new Uri(directory + Path.DirectorySeparatorChar).AbsoluteUri);
+        });
+    }
 }
 
 /// <summary>Native-only setup actions, bound by the host service; no browser route exposes these.</summary>

@@ -1,6 +1,7 @@
 using System.Formats.Asn1;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -87,7 +88,38 @@ public sealed class DirectIpCertificates : IDirectIpCertificateAuthority
         finally { leaf?.Dispose(); authority?.Dispose(); }
     }
 
-    public string ExportPublicRoot()
+    public string ExportPublicRoot() => ExportPublicRoot(WriteLegacyExport);
+
+    internal DirectIpPublicRootExport ExportPublicRootForPlayer(Func<string, byte[], bool> writeBytes,
+        Action showFolder, Func<string, bool> shellOpen, Action<string> info, Action<string> warn)
+        => ExportPublicRoot((fingerprint, data) =>
+        {
+            // The full fingerprint would exceed the ModStorage name limit.
+            var name = $"CouchCoop-{fingerprint[..32]}.cer";
+            string? failure;
+            try { failure = writeBytes(name, data) ? null : "WriteBytes returned false"; }
+            catch (Exception exception) { failure = ExportExceptionReason(exception); }
+            if (failure is not null)
+            {
+                warn($"direct-ip mod storage export write failed for {name}: {failure}");
+                return DirectIpPublicRootExport.FromLegacyFile(WriteLegacyExport(fingerprint, data), shellOpen);
+            }
+
+            info($"direct-ip export stored in mod storage name={name}");
+            return new DirectIpPublicRootExport($"data/{name}", () =>
+            {
+                try { showFolder(); }
+                catch (Exception exception)
+                {
+                    warn($"direct-ip mod storage export folder open failed: {ExportExceptionReason(exception)}");
+                    throw;
+                }
+                info("direct-ip export folder shown via mod storage");
+                return true;
+            });
+        });
+
+    private T ExportPublicRoot<T>(Func<string, byte[], T> export)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         return _storage.Locked(() =>
@@ -95,8 +127,17 @@ public sealed class DirectIpCertificates : IDirectIpCertificateAuthority
             using var authority = Import(ReadIdentity().Authority, authority: true);
             ValidateAuthority(authority, _clock(), requirePrivateKey: true);
             var fingerprint = authority.GetCertHashString(HashAlgorithmName.SHA256);
-            return _storage.Write(Path.Combine("exports", $"CouchCoop-{fingerprint}.cer"), authority.RawData);
+            return export(fingerprint, authority.RawData);
         });
+    }
+
+    private string WriteLegacyExport(string fingerprint, byte[] data)
+        => _storage.Write(Path.Combine("exports", $"CouchCoop-{fingerprint}.cer"), data);
+
+    private static string ExportExceptionReason(Exception exception)
+    {
+        if (exception is TargetInvocationException { InnerException: { } inner }) exception = inner;
+        return $"{exception.GetType().Name}: {exception.Message}";
     }
 
     /// <summary>Persists only a leaf key and PUBLIC authority. Returns an opaque, bounded bundle identity.</summary>

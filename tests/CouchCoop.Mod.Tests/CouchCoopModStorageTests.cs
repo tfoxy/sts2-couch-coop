@@ -19,6 +19,9 @@ internal static class CouchCoopModStorageTests
     {
         SetupFailureKeepsLegacy(() => null, "TypeLoadException");
         SetupFailureKeepsLegacy(() => typeof(MissingMemberStorage), "MissingMethodException");
+        ExportSinkInvokesGameStorage();
+        MissingExportMemberKeepsTextStorage(typeof(MissingWriteBytesStorage));
+        MissingExportMemberKeepsTextStorage(typeof(MissingShowFolderStorage));
         CopiesLegacyPreferenceThenReadsStorage();
         UndecodableLegacyTextUsesStreamParser();
         ExistingDataWins();
@@ -28,7 +31,35 @@ internal static class CouchCoopModStorageTests
         MigrationFailureStillReturnsLegacy(throwOnWrite: true);
         OverridesUseLegacyFiles();
         DefaultSeatServiceUsesModStorage();
-        Console.WriteLine("CouchCoopModStorageTests: 11 cases passed");
+        Console.WriteLine("CouchCoopModStorageTests: 14 cases passed");
+    }
+
+    private static void ExportSinkInvokesGameStorage()
+    {
+        using var fixture = new Fixture();
+        Assert(fixture.Adapter.HasExportBindings && FakeStorage.OpenCalls == 0,
+            "both optional signatures resolve without opening storage");
+        var sink = fixture.Adapter.Open().ExportSink!;
+        byte[] bytes = [1, 2, 3];
+
+        Assert(sink.WriteBytes("test.cer", bytes)
+            && fixture.Storage.WrittenBytes is ("test.cer", var written) && written.SequenceEqual(bytes),
+            "the export sink forwards the name and bytes");
+        Assert(fixture.Storage.ShowFolderCalls == 0, "writing leaves folder opening to the caller");
+        sink.ShowFolder();
+        Assert(fixture.Storage.ShowFolderCalls == 1 && FakeStorage.OpenCalls == 1,
+            "the sink shows the same storage folder");
+    }
+
+    private static void MissingExportMemberKeepsTextStorage(Type storageType)
+    {
+        using var fixture = new Fixture(storageType);
+        var adapter = fixture.Adapter;
+        Assert(adapter.IsAvailable && !adapter.HasExportBindings, "text signatures resolve without both export members");
+        var backend = adapter.Open();
+        Assert(backend.ExportSink is null, "either missing optional member disables the export sink");
+        Assert(backend.WriteText(Key.CouchPlay, SavedMode) && backend.ReadText(Key.CouchPlay) == SavedMode,
+            "the text backend remains usable");
     }
 
     private static void SetupFailureKeepsLegacy(Func<Type?> type, string reason)
@@ -216,7 +247,7 @@ internal static class CouchCoopModStorageTests
         internal List<string> Warnings { get; } = [];
         internal CouchCoopModStorage Adapter { get; }
 
-        internal Fixture()
+        internal Fixture(Type? storageType = null)
         {
             foreach (var (name, _) in _environment) Environment.SetEnvironmentVariable(name, null);
             CouchPlayModeStore.ResetForTests();
@@ -224,7 +255,7 @@ internal static class CouchCoopModStorageTests
             FakeStorage.OpenCalls = 0;
             FakeStorage.ModId = null;
             _legacy = new(() => _root.FullName);
-            Adapter = new(() => typeof(FakeStorage), _legacy, Warnings.Add);
+            Adapter = new(() => storageType ?? typeof(FakeStorage), _legacy, Warnings.Add);
         }
 
         private static (string, string?) Capture(string name) => (name, Environment.GetEnvironmentVariable(name));
@@ -260,6 +291,8 @@ internal static class CouchCoopModStorageTests
         internal int ExistsCalls { get; private set; }
         internal bool FailWrites { get; set; }
         internal bool ThrowOnWrite { get; set; }
+        internal (string Name, byte[] Bytes)? WrittenBytes { get; private set; }
+        internal int ShowFolderCalls { get; private set; }
 
         public static FakeStorage For(string modId)
         {
@@ -288,6 +321,38 @@ internal static class CouchCoopModStorageTests
             ExistsCalls++;
             return Files.ContainsKey(name);
         }
+
+        public bool WriteBytes(string name, byte[] data)
+        {
+            WrittenBytes = (name, data);
+            return true;
+        }
+
+        public void ShowFolder() => ShowFolderCalls++;
+    }
+
+    private abstract class TextStorage
+    {
+        private readonly Dictionary<string, string> _files = [];
+        public string? ReadText(string name) => _files.GetValueOrDefault(name);
+        public bool WriteText(string name, string text)
+        {
+            _files[name] = text;
+            return true;
+        }
+        public bool Exists(string name) => _files.ContainsKey(name);
+    }
+
+    private sealed class MissingWriteBytesStorage : TextStorage
+    {
+        public static MissingWriteBytesStorage For(string modId) => new();
+        public void ShowFolder() { }
+    }
+
+    private sealed class MissingShowFolderStorage : TextStorage
+    {
+        public static MissingShowFolderStorage For(string modId) => new();
+        public bool WriteBytes(string name, byte[] data) => true;
     }
 
     private sealed class MissingMemberStorage
