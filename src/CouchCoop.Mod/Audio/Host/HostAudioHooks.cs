@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using Godot;
 using HarmonyLib;
@@ -65,9 +66,39 @@ internal static class HostAudioHooks
     {
         var helper = ResolveMarshallingHelper()
             ?? throw new MissingMethodException("Godot audio call marshalling helper was not resolved");
-        Patch(helper, prefix: helper.GetParameters().Length == 3 ? nameof(ProxyCall3) : nameof(ProxyCall5));
+        PatchMarshallingHelper(Harmony, helper);
         ProbeMarshallingHook();
     }
+
+    internal static void PatchMarshallingHelper(Harmony harmony, MethodInfo helper)
+        => harmony.Patch(helper,
+            prefix: new HarmonyMethod(Local(helper.GetParameters().Length == 3 ? nameof(ProxyCall3) : nameof(ProxyCall5))),
+            transpiler: new HarmonyMethod(Local(nameof(MarshallingTranspiler))));
+
+    private static IEnumerable<CodeInstruction> MarshallingTranspiler(IEnumerable<CodeInstruction> instructions)
+        => RewriteSpanIndexers(instructions);
+
+    internal static IEnumerable<CodeInstruction> RewriteSpanIndexers(IEnumerable<CodeInstruction> instructions)
+    {
+        var getter = typeof(ReadOnlySpan<Variant>).GetProperty("Item")!.GetMethod!;
+        var accessor = Local(nameof(SpanItem));
+        foreach (var instruction in instructions)
+        {
+            if ((instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt) &&
+                getter.Equals(instruction.operand))
+            {
+                instruction.opcode = OpCodes.Call;
+                instruction.operand = accessor;
+            }
+
+            yield return instruction;
+        }
+    }
+
+    // If a mod makes the importer retain return modifiers, MonoMod cannot resolve the ref readonly getter
+    // during emission. The plain-ref accessor preserves the stack shape and returns the same address.
+    internal static ref Variant SpanItem(in ReadOnlySpan<Variant> span, int index)
+        => ref Unsafe.AsRef(in span[index]);
 
     private static void Patch(MethodBase? target, string? prefix = null, string? postfix = null)
     {

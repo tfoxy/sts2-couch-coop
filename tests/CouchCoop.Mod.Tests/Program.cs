@@ -191,6 +191,7 @@ if (args is [ManagedCacheProcessTests.ChildVerb, ..])
 if (args is ["audio-host-state", ..])
 {
     HostMusicStateTests.Run();
+    HostAudioMarshallingTests.Run();
     Console.WriteLine("audio host state: ok");
     return;
 }
@@ -1165,6 +1166,7 @@ RunGroup(RootWindowEmbeddingGuardTests.Run);
 // this high for the usual reason: everything from HeadlessAudioMuteTargetsTests down was unreachable while
 // that stretch aborted. Also reachable alone as `-- fmod-stub`.
 RunGroup(FmodSingletonStubTests.Run);
+RunGroup(HostAudioMarshallingTests.Run);
 // Host patch health: a registry with a fake clock and a recorder, no Godot types — up here with the other
 // pure suites, and also reachable alone as `-- connections`.
 RunGroup(HostPatchHealthTests.Run);
