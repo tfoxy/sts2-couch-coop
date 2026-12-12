@@ -604,6 +604,7 @@ if (args is [ZeroClientContractTests.Verb, ..])
 if (args is ["lifecycle", ..])
 {
     CouchCoopFeatureCompatibilityTests.Run();
+    CouchCoopModHelperTests.Run();
     BrowserLifecycleDiagnosticsTests.Run();
     Console.WriteLine("lifecycle: ok");
     return;
@@ -1064,6 +1065,8 @@ if (args is ["beta-targets", ..])
             throw new MissingMethodException("ModStorage.WriteBytes(string, byte[]) or ModStorage.ShowFolder()");
         return "ok";
     });
+    LegWithResult("ModHelperAdapter", () => CouchCoopModHelper.Shared.CanGetGameVersion
+        ? "ok" : "skipped (public static string ModHelper.GetGameVersion() absent on this build)");
     Leg("HostTransportCapacityTests.HostCallTargets", HostTransportCapacityTests.HostCallTargetsResolve);
     Leg("SavedRunLoadLobbyIdentityTests.PeerCleanupRoutes", SavedRunLoadLobbyIdentityTests.PeerCleanupRoutes);
     Leg(nameof(HeadlessAudioMuteTargetsTests), HeadlessAudioMuteTargetsTests.Run);
@@ -1159,6 +1162,7 @@ await RunGroupAsync(RenderStreamWarmupTests.RunAsync);
 RunGroup(RenderStreamWarmupInventoryTests.Run);
 RunGroup(HotReloadInteropTests.Run);
 RunGroup(CouchCoopFeatureCompatibilityTests.Run);
+RunGroup(CouchCoopModHelperTests.Run);
 RunGroup(SpirectlEmbeddedAssemblyBoundaryTests.Run);
 // The one-owner guard for the `[couchcoop]` log prefix. FIRST among the pure suites on purpose: it is
 // the check most likely to be defeated by where it sits — everything from HeadlessAudioMuteTargetsTests down

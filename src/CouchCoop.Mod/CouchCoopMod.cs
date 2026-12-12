@@ -225,6 +225,7 @@ public static class CouchCoopMod
                 if (!IsHeadlessClient) TryFeature("qr-host-panel", InitializeQrHostPanel);
                 if (!IsHeadlessClient) TryFeature("PauseMenuMountPatch", RetryPauseMenuMountPatch);
                 TryFeature("RosterSignalPatch", RetryRosterSignalPatch);
+                TryFeature("mod-helper", () => CouchCoopModHelper.Shared.EnsureAvailable());
                 ReportCompatibility();
                 return _runtime;
             }
@@ -433,6 +434,7 @@ public static class CouchCoopMod
             if (!IsHeadlessClient) TryFeature("qr-host-panel", InitializeQrHostPanel);
             if (!IsHeadlessClient) TryFeature("PauseMenuMountPatch", RetryPauseMenuMountPatch);
             TryFeature("RosterSignalPatch", RetryRosterSignalPatch);
+            TryFeature("mod-helper", () => CouchCoopModHelper.Shared.EnsureAvailable());
             ReportCompatibility();
             return _runtime;
         }
@@ -440,21 +442,29 @@ public static class CouchCoopMod
 
     private static void ReportCompatibility()
     {
-        string? game = null;
-        try { game = _runtime?.Capabilities.GameVersion; }
-        catch (Exception) { }
-        // Capabilities can report an empty version this early; the cache root's content identity is the
-        // same fallback StartHostUiServices uses.
-        if (string.IsNullOrWhiteSpace(game))
-        {
-            try { game = CouchCoopCacheRoot.Content.GameVersion; }
-            catch (Exception) { }
-        }
+        var game = DisplayGameVersion(CouchCoopModHelper.Shared, () => _runtime?.Capabilities.GameVersion,
+            () => CouchCoopCacheRoot.Content.GameVersion, bestEffort: true);
         var directory = Path.GetDirectoryName(typeof(CouchCoopMod).Assembly.Location);
         var payload = Path.GetFileName(Path.GetDirectoryName(directory)) == "lanes"
             ? Path.GetFileName(directory) : "flat";
         Compatibility.ReportSummary(game, payload ?? "flat",
             AppContext.GetData(CouchCoopFeatureCompatibility.UntestedGameVersionKey) is true);
+    }
+
+    internal static string? DisplayGameVersion(CouchCoopModHelper modHelper, Func<string?> capabilitiesVersion,
+        Func<string?> cacheVersion, bool bestEffort = false)
+    {
+        var game = modHelper.GetGameVersion();
+        if (!string.IsNullOrWhiteSpace(game)) return game;
+
+        game = Read(capabilitiesVersion);
+        return string.IsNullOrWhiteSpace(game) ? Read(cacheVersion) : game;
+
+        string? Read(Func<string?> version)
+        {
+            try { return version(); }
+            catch (Exception) when (bestEffort) { return null; }
+        }
     }
 
     /// <summary>
@@ -936,10 +946,8 @@ public static class CouchCoopMod
 
     private static void StartHostUiServices(CouchCoopRuntimeHost runtime)
     {
-        CouchCoop.Mod.Connections.ConnectionRegistry.HostGameVersion =
-            string.IsNullOrWhiteSpace(runtime.Capabilities.GameVersion)
-                ? CouchCoopCacheRoot.Content.GameVersion
-                : runtime.Capabilities.GameVersion;
+        CouchCoop.Mod.Connections.ConnectionRegistry.HostGameVersion = DisplayGameVersion(CouchCoopModHelper.Shared,
+            () => runtime.Capabilities.GameVersion, () => CouchCoopCacheRoot.Content.GameVersion);
         try
         {
             // A windowed/display HOST defers the LAN discovery responder and the `.local` mDNS name until
