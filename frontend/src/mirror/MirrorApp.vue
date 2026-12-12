@@ -329,7 +329,7 @@ const pendingName = ref<string | null>(null);
 const urlSeatIntent = computed(() => viewIntent.value === "player");
 let autoJoinSent = false;
 let hostViewRequested = false;
-let hostOnlyViewRequested = false;
+let viewIntentBeforeHostOnly: ViewIntent | null = null;
 let grantedSelection: UrlNameState | null = null;
 
 function rememberUrlName(value: string | null): void {
@@ -684,15 +684,14 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
         c.sendSceneAck();
       }
       joinSession.value = c.session;
-      if (hostOnlyViewRequested && isMultiplayerMirrorMode(c.session?.screen?.mirrorMode ?? null)) {
-        // A solo watch grants no multiplayer seat. Resume the URL's original selection without navigating.
-        hostOnlyViewRequested = false;
+      if (viewIntentBeforeHostOnly !== null && isMultiplayerMirrorMode(c.session?.screen?.mirrorMode ?? null)) {
+        // Resume the selection that preceded the temporary solo view, including a confirmed host alias.
+        viewIntent.value = viewIntentBeforeHostOnly;
+        viewIntentBeforeHostOnly = null;
         hostViewRequested = false;
         directView.value = false;
         audioRoute.value = null;
         presentationTarget.value = null;
-        viewIntent.value = expectedUrlName.kind === "seat" ? "player"
-          : expectedUrlName.kind === "host" ? "host" : "unassigned";
       }
       // Only a live session from the active client resolves a view. The active-client guard above excludes stale
       // redirect callbacks; the connected/session checks (inside) keep disconnect and unmount from releasing a
@@ -1005,7 +1004,7 @@ const {
   mirrorView, mirrorSurface, streamRendererOn, seatRendererDemand, holdMirrorForStream, streamCallbacks,
   streamStageReady, streamStaticBgSourceFor, mountMirrorScene, mirrorSceneReady, showScene, showStream, surfaceCovered,
   wantsHostStream, hostAccess, hostAccessBlocked, showFixedChrome, showStageChrome, showStreamChrome,
-  onRenderStreamRefresh, setStreamFlipbookClient, onSceneRenderError
+  onRenderStreamRefresh, setStreamFlipbookClient, onSceneRenderError, clearPendingMirrorRequest, confirmSpritesDeferred
 } = useMirrorRenderer({
   joined, directView, status, revision, joinSession, hostSession, joinInfo, mirrorScreen, pendingName, urlSeatIntent,
   mirrorState, presentationTarget, onFirstSceneFramePresented, pushServerSettings,
@@ -1249,6 +1248,8 @@ function retireJoinIntent(client: MirrorClient): void {
   client.cancelPendingJoin();
   if (grantedSelection === null || shouldReloadForUrlNameChange(grantedSelection, expectedUrlName)) {
     setUrlNameParam(null, "replace");
+    // Returning from solo play must restore the selection after rollback.
+    if (viewIntentBeforeHostOnly !== null) viewIntentBeforeHostOnly = viewIntent.value;
   }
 }
 
@@ -1390,13 +1391,16 @@ function reconnectToHost(): void {
   allClients.forEach((c) => retiredClients.add(c));
   allClients.forEach((c) => c.close());
   allClients.length = 0;
+  clearPendingMirrorRequest();
   // A remembered seat supersedes the `?name=` auto-join (it carries the exact playerId); with no seat to reclaim
   // the `?name=` path re-arms so a URL-driven viewer still lands straight back in. The empty-`?name=` host view
   // re-arms on the same rule: a direct view never records a `rejoinTarget` (there is no seat), so a host viewer
   // whose socket dropped re-takes the host row by itself once the new connection has a roster.
   autoJoinSent = rejoinTarget !== null;
   hostViewRequested = rejoinTarget !== null;
-  hostOnlyViewRequested = false;
+  // The host-only grant is temporary. The replacement socket may start on a multiplayer screen.
+  if (viewIntentBeforeHostOnly !== null) viewIntent.value = viewIntentBeforeHostOnly;
+  viewIntentBeforeHostOnly = null;
   activeClient = makeClient();
   mirrorState.value = activeClient.state;
   status.value = activeClient.status;
@@ -1468,7 +1472,7 @@ function maybeAutoHostView(): void {
     // without changing a shared named URL or treating the host view as a multiplayer seat.
     if (!session.hostAccess?.allowed) return;
     hostViewRequested = true;
-    hostOnlyViewRequested = true;
+    viewIntentBeforeHostOnly = viewIntent.value;
     activeClient.sendJoin(urlSeatName.value ?? "");
     return;
   }
@@ -1546,7 +1550,7 @@ onBeforeUnmount(() => {
         :access-generation="hostAccess?.generation"
         :scene-ready="mirrorSceneReady"
         :context-suspended="!showScene && showStream && renderStreamContext.firstFrame"
-        :defer-confirm-sprites="streamRendererOn || seatRendererDemand === 'stream'"
+        :defer-confirm-sprites="confirmSpritesDeferred"
         :send-input="viewControls.sendInput"
         :send-action="viewControls.sendAction"
         :send-scroll="viewControls.sendScroll"

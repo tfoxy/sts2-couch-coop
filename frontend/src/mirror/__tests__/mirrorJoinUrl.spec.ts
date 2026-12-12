@@ -657,13 +657,130 @@ describe("MirrorApp — join state in the page URL", () => {
     await settle();
     await vi.advanceTimersByTimeAsync(RECONNECT_BASE_DELAY_MS);
     await settle();
-    latest().emit(sessionMessage());
+    latest().emit(sessionMessage({ hostAccess: unavailable }));
     await settle();
     expect(latest().sentOfType("join")).toEqual([expect.objectContaining({ name: "Hosty", playerId: "p:1" })]);
+    assertNoPrivacy();
     latest().emit(sessionMessage({ directView: true }));
     await settle();
+    assertNoPrivacy();
     expect(window.location.search).toBe("?name=Hosty");
     expect(window.history.length).toBe(historyLength);
+  });
+
+  it.each([
+    ["a second reconnect", false],
+    ["the same socket", false],
+    ["a second reconnect after a rejected solo join", true]
+  ] as const)(
+    "keeps a confirmed host alias through solo play and rejoins the renamed host on %s", async (returnPath, rejectSolo) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      mountAt("?name=Hosty", true);
+      await settle();
+
+      const reconnect = async () => {
+        const previous = latest();
+        previous.close();
+        await settle();
+        await vi.advanceTimersByTimeAsync(RECONNECT_BASE_DELAY_MS);
+        await settle();
+        expect(latest()).not.toBe(previous);
+        return latest();
+      };
+
+      const original = latest();
+      original.emit(sessionMessage());
+      await settle();
+      const hostJoins = original.sentOfType("join");
+      expect(hostJoins).toEqual([expect.objectContaining({ name: "Hosty" })]);
+      original.emit(sessionMessage({ directView: true, requestId: hostJoins[0].requestId }));
+      await settle();
+
+      const soloHost = await reconnect();
+      const solo = { screen: spRun, players: [] };
+      soloHost.emit(sessionMessage(solo));
+      await settle();
+      const soloJoins = soloHost.sentOfType("join");
+      expect(soloJoins).toEqual([expect.objectContaining({ name: "Hosty" })]);
+      const reply = rejectSolo ? { joinRejection: "join-failed" } : { directView: true };
+      soloHost.emit(sessionMessage({ ...solo, ...reply, requestId: soloJoins[0].requestId }));
+      await settle();
+      expect(window.location.search).toBe("?name=Hosty");
+
+      const multiplayerHost = returnPath === "a second reconnect" ? await reconnect() : soloHost;
+      const priorJoins = multiplayerHost.sentOfType("join").length;
+      multiplayerHost.emit(sessionMessage({
+        players: [{ ...HOST_ROW, name: "NewHostName" }, SEAT_ROW], hostAccess: unavailable
+      }));
+      await settle();
+      expect(multiplayerHost.sentOfType("join").slice(priorJoins)).toEqual([
+        expect.objectContaining({ name: "NewHostName", playerId: "p:1" })
+      ]);
+      assertNoPrivacy();
+    }
+  );
+
+  it.each([
+    ["?name=Ann", [{ name: "Ann" }]],
+    ["", []],
+    ["?name=", [{ name: "Hosty", playerId: "p:1" }]]
+  ])("restores the URL selection (%s) when a solo viewer reconnects to multiplayer", async (search, expectedJoins) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    mountAt(search, true);
+    await settle();
+    const soloHost = latest();
+    const solo = { screen: spRun, players: [] };
+    soloHost.emit(sessionMessage(solo));
+    await settle();
+    const soloJoins = soloHost.sentOfType("join");
+    expect(soloJoins).toEqual([expect.objectContaining({ name: search === "?name=Ann" ? "Ann" : "" })]);
+    soloHost.emit(sessionMessage({ ...solo, directView: true, requestId: soloJoins[0].requestId }));
+    await settle();
+    const historyLength = window.history.length;
+
+    soloHost.close();
+    await settle();
+    await vi.advanceTimersByTimeAsync(RECONNECT_BASE_DELAY_MS);
+    await settle();
+    const replacement = latest();
+    expect(replacement).not.toBe(soloHost);
+    replacement.emit(sessionMessage({ players: [HOST_ROW, { ...SEAT_ROW, name: "Ann" }], hostAccess: unavailable }));
+    await settle();
+
+    expect(replacement.sentOfType("join")).toEqual(expectedJoins.map((join) => expect.objectContaining(join)));
+    if (expectedJoins.length === 0) expect(rows()).toHaveLength(2);
+    expect(watchOnTheWire(replacement)).toBe(false);
+    assertNoPrivacy();
+    expect(window.location.search).toBe(search);
+    expect(window.history.length).toBe(historyLength);
+  });
+
+  it("returns to the picker on reconnect after a rejected solo host join clears the URL", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    mountAt("?name=", true);
+    await settle();
+    const soloHost = latest();
+    const solo = { screen: spRun, players: [] };
+    soloHost.emit(sessionMessage(solo));
+    await settle();
+    const soloJoins = soloHost.sentOfType("join");
+    expect(soloJoins).toEqual([expect.objectContaining({ name: "" })]);
+    soloHost.emit(sessionMessage({ ...solo, requestId: soloJoins[0].requestId, joinRejection: "join-failed" }));
+    await settle();
+    const searchAfterReject = window.location.search;
+
+    soloHost.close();
+    await settle();
+    await vi.advanceTimersByTimeAsync(RECONNECT_BASE_DELAY_MS);
+    await settle();
+    const replacement = latest();
+    expect(replacement).not.toBe(soloHost);
+    replacement.emit(sessionMessage({ hostAccess: unavailable }));
+    await settle();
+
+    expect({ searchAfterReject, joins: replacement.sentOfType("join") }).toEqual({ searchAfterReject: "", joins: [] });
+    expect(rows()).toHaveLength(2);
+    assertNoPrivacy();
   });
 
   it("keeps a previously granted player identity when reconnect admission is refused", async () => {

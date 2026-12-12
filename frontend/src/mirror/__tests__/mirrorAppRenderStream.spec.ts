@@ -69,7 +69,9 @@ import { resourceLifecycleClient } from "./resourceLifecycleClient";
 import MirrorApp from "@/mirror/MirrorApp.vue";
 import MirrorView from "@/mirror/MirrorView.vue";
 import { __resetConfirmTapForTest } from "@/mirror/confirmTap";
+import { WAKE_PING_TIMEOUT_MS } from "@/mirror/mirrorClient";
 import { createMirrorSettings, DEFAULT_REFRESH_RATE, MIRROR_SETTINGS_STORAGE_KEY, mirrorSettings } from "@/mirror/mirrorSettings";
+import { RECONNECT_BASE_DELAY_MS } from "@/mirror/reconnectPolicy";
 import {
   RENDER_STREAM_STAGE_LOAD_TIMEOUT_MS,
   renderStreamAvailability,
@@ -211,6 +213,7 @@ afterEach(() => {
     lanOffer: null, hostUnavailableReason: null, page: undefined });
   globalThis.localStorage?.clear();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = realWebSocket;
 });
 
@@ -834,6 +837,129 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     Object.assign(renderStreamContext, { coreProblem: null, webgl2: true, pageLoopback: true, stopped: null,
       coreLoadFailed: false });
   }
+
+  const solo = { screen: { kind: "run", type: "Run", title: "Run", mirrorMode: "singleplayer-run" }, players: [] };
+
+  async function reconnectSoloHostStream({ switchToMirror = false } = {}): Promise<MockWebSocket> {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    canStream();
+    mirrorSettings.renderer = "stream";
+    app = mount(MirrorApp, { global: { stubs: { MirrorView: true } } });
+    await settle();
+    const host = latest();
+    host.emit(sessionMessage(solo));
+    await settle();
+    host.emit(sessionMessage({ ...solo, directView: true, requestId: host.ofType("join")[0].requestId,
+      renderStream: descriptor, rendererState: { state: "armed" } }));
+    await settle();
+    expect(host.ofType("renderer")).toEqual([{ type: "renderer", rendererProtocol: 2, renderer: "stream" }]);
+    fail({ kind: "streaming", firstFrame: true });
+    await settle();
+    expect(renderStreamContext).toMatchObject({ directView: true, firstFrame: true });
+
+    if (switchToMirror) {
+      mirrorSettings.renderer = "mirror";
+      await settle();
+      expect(host.ofType("renderer").at(-1)).toEqual({ type: "renderer", rendererProtocol: 2, renderer: "mirror" });
+    }
+
+    // A suspended browser can lose the transport without receiving a close event.
+    host.close = () => { host.readyState = 3; };
+    window.dispatchEvent(new Event("pageshow"));
+    expect(host.ofType("ping")).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(WAKE_PING_TIMEOUT_MS);
+    expect(host.readyState).toBe(3);
+    await vi.advanceTimersByTimeAsync(RECONNECT_BASE_DELAY_MS);
+    await settle();
+
+    const replacement = latest();
+    expect(replacement).not.toBe(host);
+    expect(new URL(replacement.url).searchParams.get("watch")).toBe("0");
+    return replacement;
+  }
+
+  it("watches again after a solo host stream loses its socket on wake", async () => {
+    const replacement = await reconnectSoloHostStream();
+    replacement.emit(sessionMessage({ ...solo, hostAccess: { allowed: false, reason: "unavailable", generation: 1 } }));
+    await settle();
+    expect(replacement.ofType("watch")).toEqual([
+      expect.objectContaining({ type: "watch", on: true })
+    ]);
+    expect(replacement.ofType("join")).toEqual([]);
+
+    const hostAccess = { allowed: true, reason: "allowed", generation: 2 };
+    replacement.emit({ type: "host-access", hostAccess });
+    replacement.emit(sessionMessage({ ...solo, hostAccess }));
+    await settle();
+    const joins = replacement.ofType("join");
+    expect(joins).toEqual([expect.objectContaining({ name: "" })]);
+    replacement.emit(sessionMessage({ ...solo, hostAccess, directView: true, requestId: joins[0].requestId,
+      renderStream: descriptor, rendererState: { state: "armed" } }));
+    await settle();
+    expect(replacement.ofType("renderer")).toEqual([
+      { type: "renderer", rendererProtocol: 2, renderer: "stream" }
+    ]);
+    fail({ kind: "streaming", firstFrame: true });
+    await settle();
+    expect(renderStreamContext).toMatchObject({ directView: true, firstFrame: true });
+    expect(app!.find('[data-testid="host-access-notice"]').exists()).toBe(false);
+  });
+
+  async function receiveSoloMirror(socket: MockWebSocket, order: "before" | "after"): Promise<boolean> {
+    const noCapture = { ...solo, renderStreamLan: undefined };
+    const hostAccess = { allowed: true, reason: "allowed", generation: 2 };
+    const full = { type: "scene-delta", full: true, screenType: "run",
+      upserts: [{ id: "root", name: "Root", nodeType: "Control", visible: true }],
+      removedIds: [], orderedIds: ["root"] };
+    socket.emit(sessionMessage({ ...noCapture, hostAccess: { allowed: false, reason: "unavailable", generation: 1 } }));
+    await settle();
+    expect(socket.ofType("watch")).toEqual([expect.objectContaining({ type: "watch", on: true })]);
+    socket.emit({ type: "host-access", hostAccess });
+    socket.emit(sessionMessage({ ...noCapture, hostAccess }));
+    await settle();
+    const joins = socket.ofType("join");
+    expect(joins).toEqual([expect.objectContaining({ name: "" })]);
+    if (order === "before") {
+      // The watch grant can send the keyframe before the join reply arrives.
+      socket.emit(full);
+      await settle();
+    }
+    socket.emit(sessionMessage({ ...noCapture, hostAccess, directView: true, requestId: joins[0].requestId }));
+    await settle();
+    expect(renderStreamContext).toMatchObject({ directView: true, hostSelfStream: false });
+    expect(mirrorSettings.runtimeRenderer).toBe("mirror");
+    if (order === "after") socket.emit(full);
+    socket.emit({ ...full, full: false, upserts: [{ ...full.upserts[0], name: "Updated" }] });
+    await settle();
+    expect(app!.find('[data-testid="host-access-notice"]').exists()).toBe(false);
+    const view = app!.findComponent(MirrorView);
+    if (!view.exists()) return false;
+    expect(view.props("sceneReady")).toBe(true);
+    expect(view.props("state").nodes.get("root")?.name).toBe("Updated");
+    return true;
+  }
+
+  it.each(["before", "after"] as const)(
+    "draws the mirror after wake without host self-capture when the full scene arrives %s the join reply", async (order) => {
+      const reconnectedMirror = await receiveSoloMirror(await reconnectSoloHostStream(), order);
+      // A stream request from the dropped connection must not hold back the mirror's Confirm Tap art.
+      const reconnectedDefer = app!.findComponent(MirrorView).props("deferConfirmSprites");
+      app!.unmount();
+      app = mount(MirrorApp, { global: { stubs: { MirrorView: true } } });
+      await settle();
+      const freshMirror = await receiveSoloMirror(latest(), order);
+      const freshDefer = app.findComponent(MirrorView).props("deferConfirmSprites");
+      expect({ freshMirror, reconnectedMirror, freshDefer, reconnectedDefer })
+        .toEqual({ freshMirror: true, reconnectedMirror: true, freshDefer: false, reconnectedDefer: false });
+    }
+  );
+
+  it.each(["before", "after"] as const)(
+    "draws the mirror after wake interrupted a mirror request, with the full scene %s the join reply", async (order) => {
+      const replacement = await reconnectSoloHostStream({ switchToMirror: true });
+      expect(await receiveSoloMirror(replacement, order)).toBe(true);
+    }
+  );
 
   it.each(["stream", "direct stream", "mirror", "no host capture", "no webgl2", "missing core",
     "core failed", "stopped", "unusable carrier", "qa override"])(
@@ -1686,7 +1812,7 @@ describe("MirrorApp — the new-renderer checkbox after a re-join", () => {
   async function pickAlice(): Promise<MockWebSocket> {
     Object.assign(renderStreamContext, { coreProblem: null, webgl2: true, pageLoopback: true, stopped: null,
       coreLoadFailed: false });
-    app = mount(MirrorApp);
+    app = mount(MirrorApp, { global: { stubs: { MirrorView: true } } });
     await settle();
     const host = latest();
     host.emit(sessionMessage());
@@ -1782,10 +1908,17 @@ describe("MirrorApp — the new-renderer checkbox after a re-join", () => {
     const replacement = latest();
     const rendererState = { ...presentation, presentationEpoch: 10, state };
     replacement.emit(seatSession({ rendererState }));
+    // A compatible connect keyframe can arrive before the stream request watcher runs.
+    expect(replacement.ofType("renderer")).toEqual([]);
+    replacement.emit({ type: "scene-delta", full: true, screenType: "run",
+      presentationEpoch: rendererState.presentationEpoch,
+      upserts: [{ id: "root", name: "Root", nodeType: "Control", visible: true }],
+      removedIds: [], orderedIds: ["root"] });
     await settle();
     expect(renderStreamContext.seatJoined).toBe(true);
+    expect(app!.findComponent(MirrorView).exists()).toBe(false);
 
-    expect(latest().ofType("renderer")).toEqual([{ type: "renderer", rendererProtocol: 2, renderer: "stream" }]);
+    expect(replacement.ofType("renderer")).toEqual([{ type: "renderer", rendererProtocol: 2, renderer: "stream" }]);
     for (let duplicate = 0; duplicate < 2; duplicate += 1) {
       replacement.emit(seatSession({ rendererState }));
       await settle();

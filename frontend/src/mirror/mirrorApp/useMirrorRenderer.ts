@@ -243,6 +243,11 @@ export function useMirrorRenderer(options: {
     options.activeClient.requestSession();
   }
 
+  // A renderer request can only be answered by the socket that sent it.
+  function clearPendingMirrorRequest(): void {
+    mirrorRequestPending.value = false;
+  }
+
   function requestSeatRenderer(client: MirrorClient, renderer: "stream" | "mirror"): void {
     const selfView = client === options.hostClient && selfStreamingView.value;
     if ((!selfView && (client === options.hostClient || !joined.value || directView.value)) || client.status !== "connected" || !client.session
@@ -310,8 +315,13 @@ export function useMirrorRenderer(options: {
       // Host access is tied to watch intent; scene admission alone closes while its capture streams.
       && (directView.value || (mirrorSettings.renderStreamUrl !== null
         ? !streamRendererOn.value || holdMirrorForStream.value
-        : seatRendererDemand.value === "mirror"))
+        // A host-only viewer needs a watch to obtain its grant, even after a host stream disconnects.
+        : !joined.value || seatRendererDemand.value === "mirror"))
   );
+  // Confirm Tap art waits for the stream's first frame only where a stream can still arrive: a joined seat or a
+  // self-streaming direct view. A stale request from a dropped connection must not hold back the mirror's art.
+  const confirmSpritesDeferred = computed(() => streamRendererOn.value
+    || (seatRendererDemand.value === "stream" && ((joined.value && !directView.value) || selfStreamingView.value)));
   // The stream shows where the scene would: on a granted view, once it has somewhere to connect.
   const showStream = computed(() =>
     streamRendererOn.value && (joined.value || directView.value) && renderStreamEndpoint.value !== null
@@ -331,8 +341,10 @@ export function useMirrorRenderer(options: {
     return mirrorSettings.renderStreamUrl !== null || directView.value
       || state?.restoreComplete !== false;
   });
+  // Without host capture, the watch grant can deliver a keyframe before the direct-view join reply.
   const mirrorAdmissionAllowed = computed(() => mirrorReturnRestored.value
-    && (mirrorSettings.renderStreamUrl !== null ? !streamRendererOn.value : seatRendererDemand.value === "mirror"));
+    && (mirrorSettings.renderStreamUrl !== null ? !streamRendererOn.value
+      : (!joined.value && !hostSelfStream.value) || seatRendererDemand.value === "mirror"));
   watch([mirrorAdmissionAllowed, joinSession, hostSession], ([on]) => options.activeClient.setSceneAdmission(on), { flush: "sync" });
   const mirrorSceneReady = computed(() => {
     void revision.value;
@@ -464,6 +476,6 @@ export function useMirrorRenderer(options: {
     mirrorView, mirrorSurface, streamRendererOn, seatRendererDemand, holdMirrorForStream, streamCallbacks,
     streamStageReady, streamStaticBgSourceFor, mountMirrorScene, mirrorSceneReady, showScene, showStream, surfaceCovered,
     wantsHostStream, hostAccess, hostAccessBlocked, showFixedChrome, showStageChrome, showStreamChrome,
-    onRenderStreamRefresh, setStreamFlipbookClient, onSceneRenderError
+    onRenderStreamRefresh, setStreamFlipbookClient, onSceneRenderError, clearPendingMirrorRequest, confirmSpritesDeferred
   };
 }
