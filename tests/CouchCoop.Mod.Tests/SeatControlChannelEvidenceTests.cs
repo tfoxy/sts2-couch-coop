@@ -34,9 +34,7 @@ internal static class SeatControlChannelEvidenceTests
         OnlyASpawnedSeatComplainsAboutAMissingChannel();
         await AFailedSendIsRecordedOnceWithItsCause();
         await ARefusedStatusIsRecordedAsARefusalRatherThanSilence();
-        ThePortFileIsReadBackAndAStaleOneIsNotBelieved();
-        TheSilentSeatDecisionRestsOnEvidenceRatherThanAssumption();
-        ASeatOutsideTheLobbyIsClearedOnlyByItsOwnRecord();
+        TheSilentSeatDecisionUsesMembershipAndTheDirectProbe();
         TheStatusRecordIsOnlyBelievedWhenItIsOursAndSigned();
         await TheStatusRecordIsWrittenOnlyWhileTheChannelIsFailing();
         await AHelloThatRunsOutOfTimeStillLeavesItsRecord();
@@ -192,182 +190,55 @@ internal static class SeatControlChannelEvidenceTests
         }
     }
 
-    // ---- 5. the fact that needs no network at all ------------------------------------------------------------
+    // ---- 5. which of the three silences this is --------------------------------------------------------------
 
-    /// <summary>
-    /// The port file, which is what lets the host tell "this seat is serving and cannot talk to me" from "this
-    /// seat is gone" WITHOUT using the transport that is in doubt. The pid check is the point: the record
-    /// outlives a killed seat by design, so a stale one must never read as a live listener.
-    /// </summary>
-    private static void ThePortFileIsReadBackAndAStaleOneIsNotBelieved()
+    private static void TheSilentSeatDecisionUsesMembershipAndTheDirectProbe()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "couch-port-file-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            var path = Path.Combine(dir, BrowserPortFile.FileNameFor(2));
-            Assert(path.EndsWith("browser-port-slot-2", StringComparison.Ordinal),
-                "a seat's record is slot-scoped, so seats sharing the host's profile cannot overwrite each other");
-            Assert(BrowserPortFile.FileNameFor(0) == BrowserPortFile.FileName,
-                "…and the host's own record keeps the fixed name every QA script addresses it by");
+        const string relayEvidence =
+            "Observed: this player's game serves its view through the host's private relay; "
+            + "this computer's own request to port 13357: "
+            + "not made (a game on the host's private relay has no port of its own to ask); CONTROL-EVIDENCE.";
+        var outsideRelay = Classify(probe: null, member: false, sharedRelay: true);
+        Assert(outsideRelay.Code == HeadlessClientManager.SeatCloudIsolationCode,
+            "a silent relay seat outside the lobby has unconfirmed cloud isolation");
+        Assert(outsideRelay.Detail!.EndsWith(relayEvidence, StringComparison.Ordinal),
+            "the isolation detail names the relay and preserves the control-channel evidence");
 
-            Assert(BrowserPortFile.Read(path) is null, "an absent record reads as no answer, not as a throw");
-            File.WriteAllText(path, "{\"port\":13357,\"pid\":27212}\n");
-            Assert(BrowserPortFile.Read(path) is (13357, 27212), "a written record reads back as its port and pid");
+        var joinedRelay = Classify(probe: null, member: true, sharedRelay: true);
+        Assert(joinedRelay.Code == HeadlessClientManager.SeatSilentAfterJoinCode,
+            "a silent relay seat that joined reports a failure after joining");
+        Assert(joinedRelay.Detail!.EndsWith(relayEvidence, StringComparison.Ordinal),
+            "the after-join detail names the relay and preserves the control-channel evidence");
 
-            File.WriteAllText(path, "{\"port\":13357}\n");
-            Assert(BrowserPortFile.Read(path) is null,
-                "a record with no pid is unusable: the pid is what makes it self-invalidating");
-            File.WriteAllText(path, "{\"port\":0,\"pid\":27212}\n");
-            Assert(BrowserPortFile.Read(path) is null, "port 0 is not a port anything is serving on");
-            File.WriteAllText(path, "{\"port\":13357,\"pid\":");
-            Assert(BrowserPortFile.Read(path) is null, "a half-written record reads as no answer");
-            File.WriteAllText(path, "[]");
-            Assert(BrowserPortFile.Read(path) is null, "and so does a document that is not an object");
-            Assert(BrowserPortFile.Read(null) is null && BrowserPortFile.Read(" ") is null,
-                "a caller with no path to read gets no answer and no exception");
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-        }
-    }
-
-    // ---- 6. which of the three silences this is --------------------------------------------------------------
-
-    /// <summary>
-    /// One silence can have three causes, which used to share one report. Each case checks the evidence for its
-    /// verdict and keeps the evidence in the report. The verdict is an interpretation, and a report that
-    /// names the wrong cause has to remain re-readable.
-    /// </summary>
-    private static void TheSilentSeatDecisionRestsOnEvidenceRatherThanAssumption()
-    {
-        const int expected = 13357;
-        const int pid = 27212;
         var answered = new SeatListenerProbeResult(true, null, SeatPortReachability.NotProbed);
+        var reachable = Classify(answered, member: true, sharedRelay: false);
+        Assert(reachable.Code == HeadlessClientManager.SeatControlBlockedCode,
+            "a joined direct seat that answers has a blocked control channel");
+        Assert(reachable.Detail!.EndsWith(
+                "Observed: this computer's own request to port 13357: answered; CONTROL-EVIDENCE.",
+                StringComparison.Ordinal),
+            "the blocked-control detail records the response and the control-channel evidence");
+
         var silent = new SeatListenerProbeResult(
             false, "HttpRequestException/ConnectionRefused after 3 ms", SeatPortReachability.ConnectionRefused);
-
-        // 1. Nothing answers and the seat recorded nothing: the only arm entitled to say it stopped.
-        var stopped = Classify(pid, null, silent, expected);
+        var stopped = Classify(silent, member: true, sharedRelay: false);
         Assert(stopped.Code == HeadlessClientManager.SeatSilentAfterJoinCode,
-            "no listener and no record of one is the seat that joined and stopped");
-
-        // 2. The host's own request is answered: it is running, so nothing may claim otherwise.
-        var reachable = Classify(pid, null, answered, expected);
-        Assert(reachable.Code == HeadlessClientManager.SeatControlBlockedCode,
-            "a seat whose port answers this host is a blocked control channel, not a dead seat");
-
-        // 3. …and it is answered EVEN IF the probe cannot reach it, when the seat wrote the port itself. This is
-        //    the arm that needs no network at all, which is the point of reading the file: the suspicion under
-        //    this whole cause is that local requests between two processes are being filtered.
-        var recorded = Classify(pid, (expected, pid), silent, expected);
-        Assert(recorded.Code == HeadlessClientManager.SeatControlBlockedCode,
-            "a seat's own record of the port it bound proves it is serving without using the suspect transport");
-
-        // 4. A record from a DIFFERENT process is the stale file a killed seat leaves behind, and must not
-        //    rescue anything.
-        var stale = Classify(pid, (expected, pid + 1), silent, expected);
-        Assert(stale.Code == HeadlessClientManager.SeatSilentAfterJoinCode,
-            "a record left by another process is not evidence that THIS seat is serving");
-        var unknownPid = Classify(0, (expected, pid), silent, expected);
-        Assert(unknownPid.Code == HeadlessClientManager.SeatSilentAfterJoinCode,
-            "…and neither is any record at all when the host cannot say which process it started");
-
-        // 5. Ours, alive, and on the WRONG port: the browser is being sent somewhere that is not this game.
-        var elsewhere = Classify(pid, (13360, pid), silent, expected);
-        Assert(elsewhere.Code == SeatReadinessVerdict.PortTakenCode,
-            "a seat serving a port other than the one the browser is sent to is a port conflict");
-        Assert(elsewhere.Detail!.Contains("13360", StringComparison.Ordinal)
-                && elsewhere.Detail.Contains("13357", StringComparison.Ordinal),
-            "…naming both ports, because the disagreement IS the finding");
-        Assert(!elsewhere.Detail.Contains("not the process this host started", StringComparison.Ordinal),
-            "…and never calls a LIVE seat of ours somebody else's process: the pid matched, the port did not");
-        Assert(stale.Detail!.Contains("not the process this host started", StringComparison.Ordinal),
-            "…while a record from another process is described as exactly that");
-
-        // The evidence tail rides on every one of them.
-        foreach (var issue in new[] { stopped, reachable, recorded, stale, elsewhere })
-        {
-            Assert(issue.Detail!.Contains("Observed:", StringComparison.Ordinal)
-                    && issue.Detail.Contains("CONTROL-EVIDENCE", StringComparison.Ordinal),
-                $"{issue.Code} carries the evidence tail, including what the control channel had heard");
-        }
-
+            "a silent direct seat that joined and does not answer reports a failure after joining");
         Assert(stopped.Detail!.Contains("ConnectionRefused after 3 ms", StringComparison.Ordinal),
-            "…and the probe's own failure reason reaches the report verbatim, as it does on the readiness path");
+            "the probe's own failure reason reaches the report verbatim");
     }
 
-    /// <summary>
-    /// The same silence from a seat the host's lobby does NOT list — where the stakes are different, because the
-    /// fallback answer is "this player's game may be writing into your Steam Cloud saves".
-    /// </summary>
-    /// <remarks>
-    /// Membership proves CouchCoop ran; its absence proves nothing, because a healthy seat on a slow machine is
-    /// still outside the lobby at the contact deadline. What clears such a seat is its own port record, which only
-    /// our browser server writes and only after the cloud isolation guard — and nothing else may clear it, because
-    /// "your saves were protected" is not a claim to make on the strength of something answering on a port.
-    /// </remarks>
-    private static void ASeatOutsideTheLobbyIsClearedOnlyByItsOwnRecord()
-    {
-        const int expected = 13357;
-        const int pid = 27212;
-        var answered = new SeatListenerProbeResult(true, null, SeatPortReachability.NotProbed);
-
-        // 1. Its own record, on the port it was given: CouchCoop is running there and the saves were protected.
-        var recorded = Classify(pid, (expected, pid), probe: null, expected, member: false);
-        Assert(recorded.Code == HeadlessClientManager.SeatControlBlockedCode,
-            "a non-member whose own record names the port it was given is a blocked control channel");
-        Assert(recorded.Detail!.Contains("has not joined the host's lobby yet", StringComparison.Ordinal)
-                && recorded.Detail.Contains("your saves were protected", StringComparison.Ordinal)
-                && !recorded.Detail.Contains("joined the host's lobby and", StringComparison.Ordinal),
-            "…whose detail does not claim a join that did not happen, and says what the record establishes");
-        Assert(recorded.Detail.Contains("not made", StringComparison.Ordinal),
-            "…and says no probe was spent on a seat whose verdict could not rest on one");
-
-        // 2. Its own record, on ANOTHER port: still ours, so still not the cloud issue — the port conflict.
-        Assert(Classify(pid, (13360, pid), probe: null, expected, member: false).Code
-                == SeatReadinessVerdict.PortTakenCode,
-            "a non-member serving a port other than the one the browser is sent to is a port conflict");
-
-        // 3. Everything else keeps the cloud verdict — and now says what was seen.
-        var nothing = Classify(pid, null, probe: null, expected, member: false);
-        var stale = Classify(pid, (expected, pid + 1), probe: null, expected, member: false);
-        var unknownPid = Classify(0, (expected, pid), probe: null, expected, member: false);
-        var answeredOnly = Classify(pid, null, answered, expected, member: false);
-        foreach (var (issue, label) in new[]
-                 {
-                     (nothing, "no record at all"),
-                     (stale, "a record left by another process"),
-                     (unknownPid, "a record when the host cannot say which process it started"),
-                     (answeredOnly, "a port that answers with no record of the seat's own"),
-                 })
-        {
-            Assert(issue.Code == HeadlessClientManager.SeatCloudIsolationCode,
-                $"{label} does not clear a seat outside the lobby");
-            Assert(issue.Detail!.Contains("cannot confirm CouchCoop is running", StringComparison.Ordinal)
-                    && issue.Detail.Contains("Observed:", StringComparison.Ordinal)
-                    && issue.Detail.Contains("CONTROL-EVIDENCE", StringComparison.Ordinal),
-                $"…and its detail ({label}) says what the host cannot confirm, then what it observed");
-        }
-        Assert(nothing.Detail!.Contains("has recorded no bound port", StringComparison.Ordinal),
-            "a seat that left no record is described as exactly that");
-    }
-
-    private static ConnectionIssue Classify(
-        int seatPid, (int Port, int Pid)? record, SeatListenerProbeResult? probe, int expectedPort,
-        bool member = true)
+    private static ConnectionIssue Classify(SeatListenerProbeResult? probe, bool member, bool sharedRelay)
         => HeadlessClientManager.ClassifySilentSeat(
             slot: 2,
-            expectedPort: expectedPort,
-            seatProcessId: seatPid,
-            portRecord: record,
+            expectedPort: 13357,
             probe: probe,
             controlChannel: "CONTROL-EVIDENCE",
             deadline: TimeSpan.FromSeconds(35),
-            member: member);
+            member: member,
+            sharedRelay: sharedRelay);
 
-    // ---- 7. the record that crosses the same gap without a socket --------------------------------------------
+    // ---- 6. the record that crosses the same gap without a socket --------------------------------------------
 
     /// <summary>
     /// The seat's status file: everything the host checks before it will let a record stand in for a report the
@@ -537,7 +408,7 @@ internal static class SeatControlChannelEvidenceTests
         }
     }
 
-    // ---- 8. which channel carried it -------------------------------------------------------------------------
+    // ---- 7. which channel carried it -------------------------------------------------------------------------
 
     /// <summary>
     /// The evidence tail's third question. "Nothing arrived" and "it arrived the slow way" are opposite findings
@@ -569,7 +440,7 @@ internal static class SeatControlChannelEvidenceTests
             "a seat whose channel recovered keeps the count of what had to come the slow way");
     }
 
-    // ---- 9. the live-QA lever --------------------------------------------------------------------------------
+    // ---- 8. the live-QA lever --------------------------------------------------------------------------------
 
     /// <summary>
     /// Exactly two values arm it, for <c>SeatCloudSaveIsolationPatch.ForcedFailure</c>'s reason: a lever that

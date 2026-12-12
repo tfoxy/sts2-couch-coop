@@ -350,28 +350,27 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Saves paths to the seat's port and fallback status records while the launcher's user-directory choice is known.
+    /// Saves the seat's fallback status path while the launcher's user-directory choice is known.
     /// </summary>
-    private void CaptureSeatFilePathsLocked(int slot, string? seatUserDir)
+    private void CaptureSeatStatusPathLocked(int slot, string? seatUserDir)
     {
         if (!_ownedConnections.TryGetValue(slot, out var owned) || string.IsNullOrWhiteSpace(seatUserDir)) return;
-        // The seat resolves these as `user://couch-coop/<name>` from inside its own process
+        // The seat resolves this as `user://couch-coop/<name>` from inside its own process
         // (CouchCoopUserFile.TryResolve); this is the same directory from outside, which is why it takes the
         // seat's Godot user dir rather than its slot base.
         var couchCoop = Path.Combine(seatUserDir, HeadlessUserDirSeeder.CouchCoopDirName);
-        owned.SeatPortFilePath = Path.Combine(couchCoop, BrowserPortFile.FileNameFor(slot));
         owned.SeatStatusFilePath = Path.Combine(couchCoop, SeatStatusFile.FileNameFor(slot));
     }
 
     /// <summary>
-    /// Lets tests with an injected launcher locate seat files and sign fallback status records.
+    /// Lets tests with an injected launcher locate and sign fallback status records.
     /// </summary>
     /// <returns>The signing token and status-file path, or null if the slot has no owned connection.</returns>
-    internal (string Token, string StatusPath)? CaptureSeatFiles(int slot, string seatUserDir)
+    internal (string Token, string StatusPath)? CaptureSeatStatusFile(int slot, string seatUserDir)
     {
         lock (_lock)
         {
-            CaptureSeatFilePathsLocked(slot, seatUserDir);
+            CaptureSeatStatusPathLocked(slot, seatUserDir);
             return _ownedConnections.TryGetValue(slot, out var owned) && owned.SeatStatusFilePath is { } path
                 ? (owned.Token, path)
                 : null;
@@ -410,8 +409,6 @@ public sealed partial class HeadlessClientManager
         public SeatPortReachability ListenerReachability;
         /// <summary>The readiness cause already written to the host log; see <c>LogCauseChange</c>.</summary>
         public SeatReadinessCause? LoggedCause;
-        /// <summary>The seat's bound-port record for silent-seat diagnosis, if its user directory was resolved.</summary>
-        public string? SeatPortFilePath;
         /// <summary>The path where this seat writes fallback status when its HTTP report fails.</summary>
         public string? SeatStatusFilePath;
         public long LastFileSequence;

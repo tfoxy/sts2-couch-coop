@@ -1,6 +1,5 @@
 using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Contracts;
-using CouchCoop.Mod.Server;
 
 namespace CouchCoop.Mod.Session;
 
@@ -74,8 +73,7 @@ public sealed partial class HeadlessClientManager
             detail);
 
     /// <summary>
-    /// At the contact deadline, reads the seat's port record and probes HTTP only for a direct seat
-    /// already in the lobby. The record can identify the actual port even when status delivery fails.
+    /// At the contact deadline, probes the loopback listener for a direct seat already in the lobby.
     /// </summary>
     private async Task<ConnectionIssue> ClassifySilentSeatAsync(
         OwnedConnection owned,
@@ -84,7 +82,6 @@ public sealed partial class HeadlessClientManager
         TimeSpan deadline,
         CancellationToken cancellationToken)
     {
-        var record = BrowserPortFile.Read(owned.SeatPortFilePath);
         SeatListenerProbeResult? probe = null;
         // Relay seats use a private pipe, so a reply on their logical port could be from another program.
         var sharedRelay = owned.RouteMode == SeatBrowserRouteMode.Shared;
@@ -100,8 +97,6 @@ public sealed partial class HeadlessClientManager
         return ClassifySilentSeat(
             owned.Slot,
             expectedPort,
-            ProcessId(owned.Process),
-            record,
             probe,
             DescribeControlChannel(HeadlessConnectionControl.Shared.Snapshot(owned.Slot, owned.Generation)),
             deadline,
@@ -110,7 +105,7 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Classifies contact failure using only the supplied lobby, process, port and status-delivery evidence.
+    /// Classifies contact failure from lobby membership and the probe, with status-delivery evidence in the detail.
     /// </summary>
     /// <param name="probe">The host's loopback probe result, or null when no probe was made.</param>
     /// <param name="member">Whether this seat joined the host's lobby.</param>
@@ -118,84 +113,38 @@ public sealed partial class HeadlessClientManager
     internal static ConnectionIssue ClassifySilentSeat(
         int slot,
         int expectedPort,
-        int seatProcessId,
-        (int Port, int Pid)? portRecord,
         SeatListenerProbeResult? probe,
         string controlChannel,
         TimeSpan deadline,
         bool member,
         bool sharedRelay = false)
     {
-        // Believed only when the record is THIS process's: it outlives a killed seat by design, so a stale one
-        // must never read as a live listener. See BrowserPortFile.
-        var ours = portRecord is { } written && seatProcessId > 0 && written.Pid == seatProcessId;
-        var boundHere = ours && portRecord!.Value.Port == expectedPort;
-        var evidence = SilentSeatEvidence(portRecord, ours, boundHere, expectedPort, probe, controlChannel, sharedRelay);
-
-        // A matching process that reports a different port establishes a port conflict without a heartbeat.
-        if (ours && portRecord!.Value.Port != expectedPort)
-        {
-            return SeatReadinessVerdict.IssueFor(
-                SeatReadinessCause.PortConflict,
-                "This player's game recorded that it bound port "
-                + portRecord.Value.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + " rather than port "
-                + expectedPort.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + ", which is the one the browser is sent to — so the address that player was given answers to "
-                + "something that is not their game. " + evidence);
-        }
-
-        // Outside the lobby, only the seat's own port record confirms it started with cloud isolation.
-        // Any process could answer an HTTP probe.
+        var evidence = SilentSeatEvidence(expectedPort, probe, controlChannel, sharedRelay);
         if (!member)
         {
-            return boundHere
-                ? SeatControlBlockedIssue(ControlBlockedDetail(deadline, expectedPort, member: false) + " " + evidence)
-                : SeatCloudIsolationIssue(NoSeatContactDetail(deadline) + " " + evidence);
+            return SeatCloudIsolationIssue(NoSeatContactDetail(deadline) + " " + evidence);
         }
 
-        return probe is { Responding: true } || boundHere
-            ? SeatControlBlockedIssue(ControlBlockedDetail(deadline, expectedPort, member: true) + " " + evidence)
+        return probe is { Responding: true }
+            ? SeatControlBlockedIssue(ControlBlockedDetail(deadline, expectedPort) + " " + evidence)
             : SeatSilentAfterJoinIssue(SilentAfterJoinDetail(deadline, slot, viewProbed: !sharedRelay) + " " + evidence);
     }
 
-    /// <summary>
-    /// What the questions above found, in one English sentence every one of those details ends with — so a
-    /// report that names the wrong cause can still be re-read, exactly as the readiness verdict's tail is.
-    /// </summary>
+    /// <summary>Summarizes how the host tried to reach the seat and what status reached the host.</summary>
     private static string SilentSeatEvidence(
-        (int Port, int Pid)? record,
-        bool ours,
-        bool boundHere,
         int expectedPort,
         SeatListenerProbeResult? probe,
         string controlChannel,
         bool sharedRelay)
     {
         var port = expectedPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        // Distinguish a wrong port reported by this process from a record left by another process.
-        var file = record is { } written
-            ? (boundHere
-                ? $"this player's game recorded that it bound port {port} itself"
-                : ours
-                    ? "this player's game recorded that it bound port "
-                        + written.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                        + " rather than port " + port
-                    : "the record on disk names port "
-                        + written.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                        + " under process "
-                        + written.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                        + ", which is not the process this host started for this player")
-            : sharedRelay
-                ? "this player's game serves its view through the host's private relay and has recorded no bound "
-                    + "port of its own"
-                : "this player's game has recorded no bound port of its own";
-        return "Observed: " + file
-            + "; this computer's own request to port " + port + ": "
+        return "Observed: "
+            + (sharedRelay ? "this player's game serves its view through the host's private relay; " : string.Empty)
+            + "this computer's own request to port " + port + ": "
             + (probe is not { } asked
                 ? sharedRelay
                     ? "not made (a game on the host's private relay has no port of its own to ask)"
-                    : "not made (a game outside the host's lobby is judged on its own port record alone)"
+                    : "not made (this player's game is outside the host's lobby)"
                 : asked.Responding
                     ? "answered"
                     : $"no answer ({asked.Failure ?? "no failure detail was captured"})")
@@ -250,19 +199,11 @@ public sealed partial class HeadlessClientManager
         catch { return 0; }
     }
 
-    /// <summary>
-    /// Explains failed local status delivery for a serving seat. Outside the lobby, the seat's own
-    /// port record supplies the startup and isolation evidence.
-    /// </summary>
-    internal static string ControlBlockedDetail(TimeSpan deadline, int expectedPort, bool member)
-        => (member
-                ? "This player's game joined the host's lobby and is serving on port "
-                    + expectedPort.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    + ", so it started correctly and is still running"
-                : "This player's game has not joined the host's lobby yet, but it recorded that it is serving on port "
-                    + expectedPort.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    + ", which only CouchCoop does and only once its Steam Cloud save protection is installed — so "
-                    + "CouchCoop is running inside it and your saves were protected")
+    /// <summary>Explains failed local status delivery when a joined seat answers the host's probe.</summary>
+    private static string ControlBlockedDetail(TimeSpan deadline, int expectedPort)
+        => "This player's game joined the host's lobby and is serving on port "
+            + expectedPort.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + ", so it started correctly and is still running"
             + " — but it could not report a single status to the host within "
             + ((long)deadline.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " seconds. That report is an ordinary local request from one copy of the game to the other over "
@@ -294,7 +235,7 @@ public sealed partial class HeadlessClientManager
             + "'s own log, whose path is listed with this report.";
 
     /// <summary>
-    /// Reports unconfirmed isolation when the host has no status, lobby membership or matching port record.
+    /// Reports unconfirmed isolation when the host has neither status nor lobby membership.
     /// Startup sync may already have run. The host profile backup is best-effort.
     /// </summary>
     internal static string NoSeatContactDetail(TimeSpan deadline)

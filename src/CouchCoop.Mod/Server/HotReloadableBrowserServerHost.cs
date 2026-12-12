@@ -453,14 +453,9 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
         _listener = listener;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         BaseUri = new Uri($"http://{_bindAddress}:{((IPEndPoint)listener.LocalEndpoint).Port}/");
-        // …and say which port we actually BOUND. THIS is the listener a real game binds — the twin in
-        // `CouchCoopBrowserServer.StartAsync` serves the standalone/test path — so publishing only there
-        // left the file missing on exactly the process anything outside would want to find.
+        // Publish the host's bound port for tools that find the game by its user directory.
         BrowserPortFile.Publish(BaseUri.Port);
-        // The same number, over the authenticated heartbeat, because the file is the wrong channel for the one
-        // reader that most needs it: the host. It is written into THIS process's Godot user dir, which the host
-        // does not open (only tooling does), so the host used to have no way to notice it was about to hand a
-        // browser a port this process is not serving — until the 75-second deadline.
+        // A direct seat reports its bound port to the host over the authenticated heartbeat.
         HeadlessConnectionReporter.PublishBrowserPort(BaseUri.Port);
         _acceptLoop = AcceptLoopAsync(_stop.Token);
         return BaseUri;

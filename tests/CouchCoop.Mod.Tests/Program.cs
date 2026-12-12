@@ -653,6 +653,7 @@ if (args is ["connections", ..])
     // test lever, and the player-facing copy. Registered here because its failure IS a connection issue — the
     // lifecycle legs below assert the host's half of the same rule.
     SeatCloudIsolationGuardTests.Run();
+    await SeatControlChannelEvidenceTests.RunAsync();
     await HeadlessConnectionLifecycleTests.RunAsync();
     Console.WriteLine("connections: ok");
     return;
@@ -1346,6 +1347,7 @@ await RunGroupAsync(ConnectionReportFormatterTests.Run);
 await RunGroupAsync(ConnectionAttemptLogsTests.Run);
 await RunGroupAsync(ConnectionControlTests.RunAsync);
 await RunGroupAsync(ConnectionControlRouteTests.RunAsync);
+await RunGroupAsync(SeatControlChannelEvidenceTests.RunAsync);
 await RunGroupAsync(HeadlessConnectionLifecycleTests.RunAsync);
 RunGroup(InputMappingTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunInputResultsAsync);

@@ -76,9 +76,8 @@ public sealed partial class HeadlessClientManager
             }
             else if (elapsed >= contact)
             {
-                // The same verdict, and the same evidence, as the direct path: a member is a seat CouchCoop ran
-                // in; a non-member is cleared only by its own port record; every answer carries the control
-                // channel's counts. See ClassifySilentSeatAsync for what is (and is not) asked of a relay seat.
+                // Lobby membership determines the verdict for a relay seat. Keep the control channel's
+                // counts in the detail so the report shows what reached the host.
                 owned.Failure ??= await ClassifySilentSeatAsync(owned, logicalPort, member, contact, cancellationToken)
                     .ConfigureAwait(false);
             }

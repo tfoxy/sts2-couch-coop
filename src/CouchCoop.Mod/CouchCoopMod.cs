@@ -64,7 +64,7 @@ public static class CouchCoopMod
     /// (and STS2's own logger) bind and JIT perfectly well in a process that merely has the DLL on its probing
     /// path, and then SEGFAULT in native interop, which no <c>catch</c> can see. A <c>try</c> only covers the
     /// other case, where the assembly fails to LOAD at all. Readers today: the static-background tracker's
-    /// deferred probe, <c>BrowserPortFile</c>, <c>CouchCoopWebSocketConnection.ApplyBrowserSettings</c>,
+    /// deferred probe, <c>CouchCoopUserFile.TryResolve</c>, <c>CouchCoopWebSocketConnection.ApplyBrowserSettings</c>,
     /// <c>CouchCoopAtlasManifest.Warm</c>, <c>CouchCoopCacheRoot</c>'s game-data-dir resolution, and
     /// <c>CouchCoopLog</c>.
     /// </para>

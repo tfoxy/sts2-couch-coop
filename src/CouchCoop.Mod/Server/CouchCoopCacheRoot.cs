@@ -581,7 +581,7 @@ public static class CouchCoopCacheRoot
         }
 
         // THE LATCH, NOT THE TRY/CATCH, IS WHAT MAKES THIS SAFE — and the try alone was a trap, exactly as it is
-        // at the identical call in BrowserPortFile.TryResolvePath. The catch below only covers a process where
+        // at the identical call in CouchCoopUserFile.TryResolve. The catch below only covers a process where
         // GodotSharp fails to LOAD. In one that has the DLL on its probing path but no engine behind it — which
         // every C# test runner here is, because they copy GodotSharp.dll — the managed call binds, JITs, and then
         // SEGFAULTS inside ProjectSettings.GlobalizePath, uncatchable. That is what made

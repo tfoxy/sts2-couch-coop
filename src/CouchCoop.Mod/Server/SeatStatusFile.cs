@@ -13,12 +13,9 @@ namespace CouchCoop.Mod.Server;
 /// <remarks>
 /// <para>
 /// WHY IT EXISTS. A seat reports to its host by POSTing <see cref="HeadlessConnectionStatus"/> to
-/// <c>http://127.0.0.1:&lt;hostPort&gt;/internal/client-status</c>. Seen in the field: a seat
-/// that had loaded the mod, joined the host's lobby, bound its browser port and was idling healthily over a minute
-/// later, while not one of those POSTs ever arrived — a proxy, a VPN or security software on that computer
-/// filtering one program talking to another. <c>d27ff12b</c> made that diagnosable; it did not make the join
-/// work. A file in the seat's own Godot user dir crosses the same gap without a socket, and the host already
-/// reads a seat's <see cref="BrowserPortFile"/> record from exactly this directory for exactly this reason.
+/// <c>http://127.0.0.1:&lt;hostPort&gt;/internal/client-status</c>. A proxy, VPN or security
+/// software can block that request even after a seat joins the lobby. A file in the seat's Godot
+/// user directory lets the host receive the status without a socket.
 /// </para>
 /// <para>
 /// IT IS NOT A PARALLEL PROTOCOL. What is written is the status record itself, and the host feeds it through
@@ -63,9 +60,7 @@ public static class SeatStatusFile
     /// The file name this process writes: a per-slot one for a SEAT, a plain one otherwise.
     /// </summary>
     /// <remarks>
-    /// Slot-scoped for the reason <see cref="BrowserPortFile.FileNameFor(int)"/> is: where user-dir isolation
-    /// falls back to the host's own profile, every process resolves the SAME directory, and an unscoped name
-    /// would have the last seat to start overwrite the record the host is reading for another one.
+    /// The slot keeps each seat's record separate when the seats share the host's Godot user directory.
     /// </remarks>
     internal static string FileNameFor(int slot)
         => slot > 0
@@ -152,9 +147,8 @@ public static class SeatStatusFile
     /// <para>
     /// THE MAC IS CHECKED OVER THE FILE'S OWN BYTES, not over a re-serialization of the parsed status:
     /// <c>JsonElement.GetRawText()</c> hands back the exact slice the writer produced, so there is no canonical
-    /// form for the two sides to disagree about as the record gains fields. The pid rule is
-    /// <see cref="BrowserPortFile"/>'s and is here for the same reason — a record outlives a killed seat by
-    /// design, so one naming another process must never be read as this seat speaking.
+    /// form for the two sides to disagree about as the record gains fields. A record can outlive a killed
+    /// seat, so the host checks that it names the process it started.
     /// </para>
     /// </remarks>
     internal static HeadlessConnectionStatus? Read(string? path, string token, int expectedPid, long expectedGeneration)

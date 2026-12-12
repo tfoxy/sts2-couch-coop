@@ -404,9 +404,8 @@ public sealed class HeadlessConnectionReporter : IDisposable
     }
 
     /// <summary>
-    /// Take the fallback record away again, because the host is hearing this seat directly — or because this
-    /// seat is stopping cleanly, which is <c>BrowserPortFile.Clear</c>'s rule and is here for the same reason: a
-    /// record nothing is behind any more must not be read as a live seat.
+    /// Remove the fallback record when direct reporting resumes or the seat stops cleanly so the host
+    /// cannot mistake stale status for a current report.
     /// </summary>
     private static void ClearFallback()
     {

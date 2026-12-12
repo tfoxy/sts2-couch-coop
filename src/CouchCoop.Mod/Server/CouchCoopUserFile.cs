@@ -7,19 +7,18 @@ namespace CouchCoop.Mod.Server;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Two files live there and both are read from OUTSIDE the process that wrote them: the browser port a seat
-/// bound (<see cref="BrowserPortFile"/>) and, when the loopback control channel is failing, the seat's own
-/// status record (<see cref="SeatStatusFile"/>). They resolve their directory identically, and the resolution
-/// carries a hazard worth stating exactly once rather than twice.
+/// QA tools read the host's <see cref="BrowserPortFile"/>. The host reads a seat's
+/// <see cref="SeatStatusFile"/> when loopback status delivery fails. Both writers use the same Godot
+/// path resolution.
 /// </para>
 /// </remarks>
 internal static class CouchCoopUserFile
 {
     /// <summary>The directory, inside the process's Godot user dir, both records live in.</summary>
     /// <remarks>
-    /// The host reads a seat's copy of this from the outside, where the same directory is
+    /// The host reads a seat's status file from the outside, where the same directory is
     /// <c>&lt;SlotUserDir&gt;/couch-coop/</c> — see <c>HeadlessUserDirSeeder.CouchCoopDirName</c>, which is the
-    /// same name from that side and is what <c>HeadlessClientManager.CaptureSeatFilePathsLocked</c> composes with.
+    /// same name from that side and is what <c>HeadlessClientManager.CaptureSeatStatusPathLocked</c> composes with.
     /// </remarks>
     internal const string DirectoryName = "couch-coop";
 

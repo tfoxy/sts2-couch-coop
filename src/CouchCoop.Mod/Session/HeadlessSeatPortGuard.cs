@@ -11,28 +11,13 @@ namespace CouchCoop.Mod.Session;
 /// </summary>
 /// <remarks>
 /// <para>
-/// WHAT THIS REPLACES. <c>COUCHCOOP_PREFERRED_PORT</c> was a PREFERENCE for every process: a browser server
-/// whose port was taken walked upward until it found a free one. For a HOST that is correct and load-bearing —
-/// several game instances run on one machine, and <c>scripts/lib/instance-port.mjs</c> reads the walked port out
-/// of <see cref="Server.BrowserPortFile"/> for exactly that reason. For a SEAT it is a silent lie: the host hands
-/// the browser <c>HeadlessClientManager.SlotToPort(slot)</c> and probes that same port, so a seat that walked
-/// serves a port nothing will ever ask for. Observed: the join burned the full 75-second deadline and
-/// died with "child HTTP listener: not responding" while the seat was alive and healthy one port up.
+/// A host treats its preferred port as a preference: when it is taken, the host walks upward to the next free
+/// port and publishes the one it bound (see <see cref="Server.BrowserPortFile"/>).
 /// </para>
 /// <para>
-/// So the walk is now a HOST-only behaviour, and the gate is the seat identity
-/// (<c>CouchCoopMod.IsHeadlessClient</c>, set from the seat launch environment), never a global switch.
-/// </para>
-/// <para>
-/// THIS IS WHAT MAKES <see cref="Server.BrowserPortFile"/>'S CLAIM TRUE. That type's remarks say a seat's port
-/// "is not discovered from a file at all — it is <c>SlotToPort(slot)</c>, known to the host before the process
-/// exists", and until this guard existed that was an intention rather than a fact: the seat was free to walk off
-/// the assigned port, and only its own <c>browser-port-slot-N</c> record knew where it had gone. The cure is not
-/// to make the host read that file — a file is an unauthenticated, per-user-dir channel that says nothing about
-/// liveness — but to remove the divergence. Where the host does need the seat's own word (the backstop for a
-/// port taken between the survey and the bind), it comes over the authenticated heartbeat as
-/// <c>HeadlessConnectionStatus.BrowserPort</c>. The port file keeps its existing job: telling external tooling
-/// which port a HOST walked to.
+/// A direct seat must bind the assigned port because the host probes that port and sends the browser
+/// there. The seat reports its bound port over the authenticated heartbeat as
+/// <c>HeadlessConnectionStatus.BrowserPort</c>.
 /// </para>
 /// <para>
 /// The shape is <see cref="HeadlessSeatBuildGuard"/>'s: report a terminal status through the authenticated

@@ -3,8 +3,7 @@ using System.Globalization;
 namespace CouchCoop.Mod.Server;
 
 /// <summary>
-/// The browser server's REAL port, written into this process's Godot user dir so something outside the process
-/// can find it.
+/// The host's bound browser port, written into its Godot user dir so external tools can find it.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -40,85 +39,17 @@ public static class BrowserPortFile
     /// </summary>
     private const string SlotEnvironmentVariable = "COUCHCOOP_HEADLESS_SLOT";
 
-    /// <summary>
-    /// The file name this process writes: the plain one for a HOST, a per-slot one for a SEAT.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A seat normally gets an isolated <c>user://</c>, so its record already lands in a directory of its own
-    /// and this makes no difference. If preparation falls back to the shared host profile on any platform (see
-    /// <c>HeadlessUserDirSeeder</c>), every process resolves the SAME path and the record stops describing
-    /// anybody: the last seat to start overwrites the host's port with its own, and the first seat to stop
-    /// deletes the file outright. Scoping the seats fixes both without moving anything a reader knows about.
-    /// </para>
-    /// <para>
-    /// THE HOST'S NAME IS FIXED, deliberately. <c>scripts/lib/instance-port.mjs</c> and the bring-up scripts
-    /// address an instance by its user dir and expect <c>couch-coop/browser-port</c> there, and the instance a
-    /// QA script launches is always a host. A seat's port is not discovered from a file at all — it is
-    /// <c>SlotToPort(slot)</c>, known to the host before the process exists.
-    /// </para>
-    /// </remarks>
-    internal static string FileNameFor(string? headlessSlot)
-        => int.TryParse(headlessSlot?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var slot)
-            ? FileNameFor(slot)
-            : FileName;
+    // A seat can share the host's user directory, so it must leave the host's record alone.
+    private static bool IsSeat()
+        => int.TryParse(Environment.GetEnvironmentVariable(SlotEnvironmentVariable)?.Trim(),
+            NumberStyles.Integer, CultureInfo.InvariantCulture, out var slot) && slot > 0;
 
-    /// <inheritdoc cref="FileNameFor(string?)"/>
-    internal static string FileNameFor(int slot)
-        => slot > 0 ? $"{FileName}-slot-{slot.ToString(CultureInfo.InvariantCulture)}" : FileName;
+    /// <summary>Write the host's bound HTTP port when the user dir can be resolved.</summary>
+    public static void Publish(int port) => Publish(port, TryResolvePath());
 
-    /// <summary>
-    /// Read a record somebody else wrote, by path: the port a process says it bound, and its pid.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The HOST reads a SEAT's record with this, and it is the one thing the host can learn about a seat
-    /// WITHOUT a network round trip of any kind. That matters in exactly one situation, and it is the situation
-    /// this was added for: a seat whose authenticated control channel to the host is not working reports
-    /// nothing, so the host's only other evidence that the seat is alive and serving would be a loopback probe
-    /// — over the very transport that is in doubt. A file needs none.
-    /// </para>
-    /// <para>
-    /// THE PID IS THE POINT, and the caller must check it (see the class remarks): <c>sts2 game close</c> kills
-    /// a seat, so a record outliving its process is the normal case, not the edge one. Returning the pid rather
-    /// than validating it here keeps the check with the caller that knows which process it expects.
-    /// </para>
-    /// <para>
-    /// Total: an unreadable, absent, truncated or foreign file is <see langword="null"/>, never a throw. This
-    /// is diagnostic evidence, and a missing answer is a normal one.
-    /// </para>
-    /// </remarks>
-    internal static (int Port, int Pid)? Read(string? path)
+    internal static void Publish(int port, string? path)
     {
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        try
-        {
-            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
-            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
-            return document.RootElement.TryGetProperty("port", out var port)
-                && document.RootElement.TryGetProperty("pid", out var pid)
-                && port.TryGetInt32(out var portValue)
-                && pid.TryGetInt32(out var pidValue)
-                && portValue is > 0 and <= ushort.MaxValue
-                && pidValue > 0
-                ? (portValue, pidValue)
-                : null;
-        }
-        catch (Exception exception) when (exception is IOException
-            or UnauthorizedAccessException
-            or System.Text.Json.JsonException
-            or ArgumentException
-            or NotSupportedException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Write the bound HTTP port. No-op when the user dir cannot be resolved (headless tests).</summary>
-    public static void Publish(int port)
-    {
-        var path = TryResolvePath();
-        if (path is null)
+        if (IsSeat() || path is null)
         {
             return;
         }
@@ -144,11 +75,12 @@ public static class BrowserPortFile
         }
     }
 
-    /// <summary>Remove the file on a clean stop, so a later reader does not trust a port nothing is serving.</summary>
-    public static void Clear()
+    /// <summary>Remove the host's record on a clean stop so readers do not trust a stale port.</summary>
+    public static void Clear() => Clear(TryResolvePath());
+
+    internal static void Clear(string? path)
     {
-        var path = TryResolvePath();
-        if (path is null)
+        if (IsSeat() || path is null)
         {
             return;
         }
@@ -166,9 +98,8 @@ public static class BrowserPortFile
     }
 
     /// <summary>
-    /// This process's own record path. The engine latch and the SEGFAULT hazard behind it live in
-    /// <see cref="CouchCoopUserFile.TryResolve"/>, which the seat's status record resolves through too.
+    /// The record path under the current Godot user directory.
     /// </summary>
     private static string? TryResolvePath()
-        => CouchCoopUserFile.TryResolve(FileNameFor(Environment.GetEnvironmentVariable(SlotEnvironmentVariable)));
+        => CouchCoopUserFile.TryResolve(FileName);
 }

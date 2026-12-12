@@ -2,6 +2,7 @@ using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 
 // Unit checks for HeadlessClientManager's slot bookkeeping: allocation, same-name reuse (the dedup that
 // stops a reconnect duplicating a lobby player), Release teardown (immediate SIGKILL for slot reuse,
@@ -56,7 +57,7 @@ internal static class HeadlessClientManagerTests
         UnixBridgeEndpointUsesSocket();
         SeatLaunchIsCommandLineFree();
         SeatWithoutIsolationIsGivenItsOwnLogFile();
-        OnlySeatsScopeTheBrowserPortFile();
+        OnlyHostsWriteAndClearTheBrowserPortFile();
         SeatBuildMismatchExplainsAnUnisolatedHost();
         HostWatchdogIdentityRule();
         HostGoneStartsTheExitSequenceInsteadOfKilling();
@@ -1063,23 +1064,48 @@ internal static class HeadlessClientManagerTests
             "a host log path with no directory above it ⇒ no seat log path");
     }
 
-    // The seat's browser-port record. With an isolated user dir it is already per-instance; without one, every
-    // process on the machine resolves the same path, so the seats — never the host — are the ones scoped.
-    private static void OnlySeatsScopeTheBrowserPortFile()
+    private static void OnlyHostsWriteAndClearTheBrowserPortFile()
     {
-        Assert(BrowserPortFile.FileNameFor(null) == "browser-port",
-            "a HOST keeps the name scripts/lib/instance-port.mjs and the bring-up scripts read");
-        Assert(BrowserPortFile.FileNameFor("") == "browser-port" && BrowserPortFile.FileNameFor("  ") == "browser-port",
-            "an absent or blank slot is a host, not a seat");
-        Assert(BrowserPortFile.FileNameFor("2") == "browser-port-slot-2"
-            && BrowserPortFile.FileNameFor(" 3 ") == "browser-port-slot-3",
-            "a seat scopes the record by its slot");
-        Assert(BrowserPortFile.FileNameFor("2") != BrowserPortFile.FileNameFor("3"),
-            "two seats never share one record");
-        Assert(BrowserPortFile.FileNameFor("nonsense") == "browser-port"
-            && BrowserPortFile.FileNameFor("0") == "browser-port"
-            && BrowserPortFile.FileNameFor("-1") == "browser-port",
-            "an unparseable or non-positive slot falls back to the host name rather than inventing one");
+        const string slotVariable = "COUCHCOOP_HEADLESS_SLOT";
+        const int hostPort = 13337;
+        var priorSlot = Environment.GetEnvironmentVariable(slotVariable);
+        var dir = Directory.CreateTempSubdirectory("couch-browser-port-");
+        var path = Path.Combine(dir.FullName, BrowserPortFile.FileName);
+        try
+        {
+            Assert(BrowserPortFile.FileName == "browser-port", "QA tools address the host record by its fixed name");
+            foreach (var hostSlot in new[] { null, "", "  ", "nonsense", "0", "-1" })
+            {
+                Environment.SetEnvironmentVariable(slotVariable, hostSlot);
+                BrowserPortFile.Publish(hostPort, path);
+                using var record = JsonDocument.Parse(File.ReadAllBytes(path));
+                Assert(record.RootElement.GetProperty("port").GetInt32() == hostPort
+                        && record.RootElement.GetProperty("pid").GetInt32() == Environment.ProcessId,
+                    $"slot value '{hostSlot ?? "<unset>"}' publishes the host's port and pid");
+                BrowserPortFile.Clear(path);
+                Assert(!File.Exists(path), $"slot value '{hostSlot ?? "<unset>"}' clears the host record");
+            }
+
+            Environment.SetEnvironmentVariable(slotVariable, null);
+            BrowserPortFile.Publish(hostPort, path);
+            var original = File.ReadAllBytes(path);
+            Environment.SetEnvironmentVariable(slotVariable, "2");
+            BrowserPortFile.Clear(path);
+            Assert(File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(original),
+                "a seat stopping on the shared profile keeps the host record");
+            BrowserPortFile.Publish(13357, path);
+            Assert(File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(original),
+                "a seat starting on the shared profile keeps the host record");
+
+            Environment.SetEnvironmentVariable(slotVariable, null);
+            BrowserPortFile.Clear(path);
+            Assert(!File.Exists(path), "the host's clean stop removes the record");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(slotVariable, priorSlot);
+            dir.Delete(recursive: true);
+        }
     }
 
     // A host that could not isolate its seats cannot pin which copy of the mod they load either, so the build
