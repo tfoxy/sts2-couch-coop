@@ -39,7 +39,12 @@ export interface StreamExtensions extends ReceiverExtensions {
 }
 
 export function buildStreamExtensions(options: StreamExtensionsOptions): StreamExtensions {
-  const cards = options.frameOfSeq ? createClientCardsExtension({ frameOfSeq: options.frameOfSeq }) : null;
+  const raiseHeldCard = vueGate(() => options.settings.raiseHeldCard);
+  const cards = options.frameOfSeq ? createClientCardsExtension({
+    frameOfSeq: options.frameOfSeq,
+    raiseHeldCard: raiseHeldCard.get,
+    subscribeRaiseHeldCard: raiseHeldCard.subscribe
+  }) : null;
   const built = buildReceiverExtensions({
     ...options,
     designWidth: options.presentationWidth,

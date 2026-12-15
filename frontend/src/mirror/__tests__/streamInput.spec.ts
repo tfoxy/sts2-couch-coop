@@ -351,6 +351,8 @@ describe.each(["direct", "client"] as const)("%s reader", (mode) => {
 describe("createStreamInput — client card acknowledgements", () => {
   const controller = () => ({
     handCardFor: vi.fn<ClientCardsController["handCardFor"]>(() => null),
+    activeCard: vi.fn<ClientCardsController["activeCard"]>(() => null),
+    setHeld: vi.fn<ClientCardsController["setHeld"]>(),
     down: vi.fn<ClientCardsController["down"]>(),
     move: vi.fn<ClientCardsController["move"]>(() => ({ ack: false })),
     up: vi.fn<ClientCardsController["up"]>(),
@@ -529,8 +531,64 @@ describe("createStreamInput — client card acknowledgements", () => {
       expect(sent).toEqual([{ kind: "hover", coordX: 640, coordY: 900 }, { kind: "hover", coordX: 0, coordY: 0 }]);
       if (enabled) {
         expect(cards.down).toHaveBeenCalledExactlyOnceWith(7, 640, 900, 50);
+        expect(cards.setHeld.mock.calls).toEqual([[7, 900, "peek"], [null, 900, "drag"]]);
         expect(cards.up).toHaveBeenCalledExactlyOnceWith(640, 900, 50);
       }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["hand card", "non-card re-grab"])("keeps the same drag input with lift on for a %s", hit => {
+    const run = (enabled: boolean) => {
+      const cards = controller();
+      cards.activeCard.mockReturnValue(7);
+      cards.handCardFor.mockReturnValue(hit === "hand card" ? 7 : null);
+      cards.move.mockReturnValueOnce({ ack: true });
+      let lift = 0;
+      cards.setHeld.mockImplementation((item, _y, mode) => {
+        lift = item !== null && mode === "drag" ? 300 : 0;
+      });
+      makeInput({
+        map: (x, y) => ({ x, y: y + lift, item: hit === "hand card" ? 7 : 8 }),
+        clientCardsAck: createClientCardsAck(), clientCards: cards, raiseHeldCard: () => enabled
+      });
+      stage.dispatchEvent(touch("pointerdown", { clientX: 100, clientY: 900 }));
+      stage.dispatchEvent(touch("pointermove", { clientX: 110, clientY: 800 }));
+      stage.dispatchEvent(touch("pointermove", { clientX: 130, clientY: 700 }));
+      flushFrames();
+      stage.dispatchEvent(touch("pointerup", { clientX: 140, clientY: 600 }));
+      if (enabled) expect(cards.setHeld.mock.calls).toEqual([[7, 800, "drag"], [7, 700, "drag"], [null, 0, "drag"]]);
+      else expect(cards.setHeld.mock.calls).toEqual([[null, 0, "drag"]]);
+      capture.dispose();
+      return sent.splice(0);
+    };
+    const plain = run(false);
+    expect(plain).toContainEqual({ kind: "click", button: "left", pressed: false, coordX: 140, coordY: 600, ack: true });
+    expect(run(true)).toEqual(plain);
+  });
+
+  it("sends the same stationary non-card re-grab messages with lift on and off", () => {
+    vi.useFakeTimers();
+    try {
+      const run = (enabled: boolean) => {
+        const cards = controller();
+        cards.activeCard.mockReturnValue(7);
+        makeInput({
+          map: (x, y) => ({ x, y, item: 8 }), tapToFocus: () => false,
+          clientCardsAck: createClientCardsAck(), clientCards: cards, raiseHeldCard: () => enabled
+        });
+        stage.dispatchEvent(touch("pointerdown", { clientX: 640, clientY: 900 }));
+        vi.advanceTimersByTime(PEEK_MS);
+        stage.dispatchEvent(touch("pointerup", { clientX: 640, clientY: 900 }));
+        expect(cards.up).toHaveBeenCalledOnce();
+        expect(cards.setHeld).not.toHaveBeenCalled();
+        capture.dispose();
+        return sent.splice(0);
+      };
+      const plain = run(false);
+      expect(plain).toContainEqual({ kind: "click", button: "left", coordX: 640, coordY: 900 });
+      expect(run(true)).toEqual(plain);
     } finally {
       vi.useRealTimers();
     }

@@ -12,6 +12,8 @@ export interface CardPose {
   id: number;
   root: number;
   last: Affine2D;
+  /** Cosmetic offset applied to the last pose, outside the gesture's geometry. */
+  lift: number;
   base: Affine2D | null;
   raised: boolean;
 }
@@ -48,16 +50,20 @@ export function samePose(a: Affine2D, b: Affine2D): boolean {
   return a.every((value, i) => value === b[i]);
 }
 
-export function writePose(pose: CardPose, frame: ExtensionFrame, base: Affine2D, next: Affine2D, raise: boolean): boolean {
+export function writePose(
+  pose: CardPose, frame: ExtensionFrame, base: Affine2D, next: Affine2D, raise: boolean, lift = 0
+): boolean {
   const { id } = pose;
-  if (pose.base && pose.raised === raise && samePose(base, pose.base) && samePose(next, pose.last)) return false;
+  if (pose.base && pose.raised === raise && pose.lift === lift &&
+      samePose(base, pose.base) && samePose(next, pose.last)) return false;
   if (pose.raised !== raise) {
     frame.overrides.set(id, { raise });
     pose.raised = raise;
   }
-  frame.overrides.setGlobal(id, next);
+  frame.overrides.setGlobal(id, lift === 0 ? next : translatePose(next, 0, -lift));
   pose.base = base;
   pose.last = next;
+  pose.lift = lift;
   return true;
 }
 
@@ -66,6 +72,7 @@ export function clearPose(pose: CardPose, overrides: OverrideTable): void {
   overrides.clear(pose.id);
   pose.base = null;
   pose.raised = false;
+  pose.lift = 0;
 }
 
 export function interpolate(from: Affine2D, to: Affine2D, progress: number): Affine2D {
@@ -142,13 +149,21 @@ function cornerDistance(from: Affine2D, to: Affine2D, corners: Point[]): number 
 // Prorate the host step to at most 33 ms of the interval. With enclosing bounds, measure
 // that step at the pivot so overhanging art cannot raise the cap. If the resulting host
 // step exceeds 30 px, allow it plus 30 px to catch up during a fast fly-out.
-export function drawHandover(pose: CardPose, frame: ExtensionFrame, base: Affine2D, handover: Handover, now: number): boolean {
+export function drawHandover(
+  pose: CardPose, frame: ExtensionFrame, base: Affine2D, handover: Handover, now: number, heldLift?: number
+): boolean {
   let next = pose.last;
+  // A live lift applies instantly to both ends. After release the handover starts from
+  // the pose last drawn and carries only the remaining lift at each interpolation step.
+  let lift = heldLift ?? pose.lift;
+  const targetLift = heldLift ?? 0;
   const elapsed = now - handover.lastDrawAt;
   if (elapsed > 0) {
     handover.lastDrawAt = now;
     const { corners, enclosing } = cardCorners(pose.id, frame.query);
-    const gap = cornerDistance(pose.last, base, corners);
+    const liftGap = lift - targetLift;
+    const from = liftGap === 0 ? pose.last : translatePose(pose.last, 0, -liftGap);
+    const gap = cornerDistance(from, base, corners);
     let rawHostStep = 0;
     if (pose.base) {
       rawHostStep = enclosing
@@ -163,9 +178,11 @@ export function drawHandover(pose: CardPose, frame: ExtensionFrame, base: Affine
       return false;
     }
     // An affine interpolation moves each corner by this fraction of its gap.
-    next = interpolate(pose.last, base, cap / gap);
+    const progress = cap / gap;
+    next = interpolate(pose.last, base, progress);
+    lift -= liftGap * progress;
   }
-  writePose(pose, frame, base, next, pose.raised);
+  writePose(pose, frame, base, next, pose.raised, lift);
   frame.requestRedraw();
   return true;
 }

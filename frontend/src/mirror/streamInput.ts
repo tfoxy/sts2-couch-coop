@@ -197,6 +197,7 @@ interface TouchState {
 export function createStreamInput(options: StreamInputOptions): StreamInput {
   const { stage, getClient, send: upstream, tapToFocus, latProbe, clientCardsAck, clientCards } = options;
   const { heldCard, confirmTap, touchPolicy, resolveTarget } = options.reader ?? {};
+  const held = heldCard ?? clientCards;
   const clock = options.now ?? nowMs;
   const samples = latProbe && new LatPointerSamples();
   let confirmItem: number | null = null;
@@ -557,7 +558,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
 
   /** Drop the lift and the button, so neither outlives the gesture that raised it. */
   function clearOverlayState(): void {
-    heldCard?.setHeld(null, 0, "drag");
+    held?.setHeld(null, 0, "drag");
     removalArm = null;
     dismissConfirm();
   }
@@ -579,7 +580,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   /** A peek is lifting: clear the lift (never a play), and optionally hover the seat centre to drop the focus. */
   function endPeek(state: TouchState, gameY: number): void {
     state.peeking = false;
-    heldCard?.setHeld(null, gameY, "drag");
+    held?.setHeld(null, gameY, "drag");
     clearArmed();
     if (unfocusOnRelease() === false) return;
     parkCursor();
@@ -657,7 +658,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
           cardTouch = { pointerId: gesture.pointerId, pressed: false, dragAcked: false };
           clientCards.down(item, game.drawn.x, game.drawn.y, clock());
         }
-        const handCard = item === null ? null : (heldCard ?? clientCards)?.handCardFor(item) ?? null;
+        const handCard = item === null ? null : held?.handCardFor(item) ?? null;
         const target = item === null ? null : touchPolicy?.touchTargetFor(item) ?? null;
         // Latch before GSW's down-hover, so that hover cannot ready its own first tap.
         const ready = target === focusedItem || target === programmaticFocusedItem;
@@ -671,7 +672,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         const state = touch;
         if (state !== null && state.handCard !== null && !state.peeking && raiseHeldCard() !== false) {
           state.peeking = true;
-          heldCard?.setHeld(state.handCard, at[1], "peek");
+          held?.setHeld(state.handCard, at[1], "peek");
           hover(at, gesture.clientX, gesture.clientY);
         }
         return "swallow";
@@ -693,8 +694,11 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         // HELD-CARD LIFT: a dragged hand card follows the finger above the fingertip. GSW asks once per coalesced
         // motion record (its motion flush), with that record's newest point: the lift needs no earlier one.
         const state = touch;
-        if (state !== null && state.handCard !== null && raiseHeldCard() !== false) {
-          heldCard?.setHeld(state.handCard, at[1], "drag");
+        if (state !== null && raiseHeldCard() !== false) {
+          const activeCard = heldCard === undefined && cardTouch?.pointerId === gesture.pointerId
+            ? clientCards?.activeCard() ?? null : null;
+          const card = state.handCard ?? activeCard;
+          if (card !== null) held?.setHeld(card, at[1], "drag");
         }
         return "send";
       }
@@ -722,7 +726,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         const state = touch;
         if (state?.peeking === true) {
           state.peeking = false;
-          heldCard?.setHeld(null, state.downY, "drag");
+          held?.setHeld(null, state.downY, "drag");
         }
         clearArmed();
         return;

@@ -3,6 +3,7 @@ import { playZoneThreshold } from "@spirectl/presentation/render";
 
 import { pageLatProbe } from "@/mirror/latProbe";
 import { HELD_LIFT_HYSTERESIS_PX } from "@/mirror/raise/constants";
+import { decideHeldLift, heldLiftPx, type HeldLiftState, type HeldMode } from "@/mirror/raise/heldLift";
 import { MIRROR_DESIGN_HEIGHT } from "@/mirror/sceneTree";
 import type { BrowserInputResultEnvelope } from "@/protocol/browserEnvelope";
 import { hostFocused, predictFocus } from "@/stream-ext/clientCards/focus";
@@ -14,6 +15,7 @@ import {
 import {
   RS_GROUP_CREATURE_RETICLE, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
 } from "@/stream-ext/groups";
+import type { GateSource } from "@/stream-ext/settingGated";
 
 const HOST_SETTLE_FRAMES = 1;
 export const RESUME_MS = 60;
@@ -30,6 +32,8 @@ export type ClientCardsEdge = "press" | "drag" | "crossing" | "release";
 /** Uses presentation-space pointer samples. The input caller reports whether each edge was sent. */
 export interface ClientCardsController {
   handCardFor(hitItem: number): number | null;
+  activeCard(): number | null;
+  setHeld(hitItem: number | null, gameY: number, mode: HeldMode): void;
   down(hitItem: number | null, gx: number, gy: number, t: number): void;
   move(gx: number, gy: number, t: number): { ack: boolean };
   up(gx: number, gy: number, t: number): void;
@@ -42,6 +46,8 @@ export interface ClientCardsController {
 interface ClientCardsOptions {
   frameOfSeq(seq: number): number | undefined;
   hostSettleFrames?: number;
+  raiseHeldCard?: GateSource["get"];
+  subscribeRaiseHeldCard?: GateSource["subscribe"];
 }
 
 type Exit = "idle" | "confirmed" | "refused" | "blocked";
@@ -59,6 +65,13 @@ interface Evidence {
   arrow: boolean;
 }
 
+interface HeldLift extends HeldLiftState {
+  mode: HeldMode;
+  fingerY: number;
+  dragStartY: number;
+  dirty: boolean;
+}
+
 interface Gesture {
   pose: CardPose;
   holder: number;
@@ -74,6 +87,7 @@ interface Gesture {
   boundaryHold: Ack | null;
   resume: Blend | null;
   handover: Handover | null;
+  heldLift: HeldLift | null;
   returnPending: boolean;
   firstLocalMs?: number;
 }
@@ -133,6 +147,10 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   let highestAppliedFrame: number | undefined;
   let active: Gesture | null = null;
   let releaseToSend: Gesture | null = null;
+  const stopRaiseHeldCard = opts.subscribeRaiseHeldCard?.(enabled => {
+    if (!enabled && active) active.heldLift = null;
+    session?.requestRedraw();
+  });
 
   function arrowVisible(query: ItemQuery): boolean {
     for (const id of arrows) if (query.visible(id)) return true;
@@ -244,7 +262,23 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     }
   }
 
-  function draw(gesture: Gesture, frame: ExtensionFrame, base: Affine2D): void {
+  function liftFor(gesture: Gesture, enabled: boolean, targeting: boolean, applied: boolean): number | undefined {
+    if (!enabled || gesture.phase === "idle" || gesture.phase === "targeting" || gesture.phase === "hostTargeting") return 0;
+    if (active !== gesture) {
+      const waitingForHost = gesture.phase === "released" || gesture.phase === "hostHeld";
+      return targeting && waitingForHost ? 0 : undefined;
+    }
+    const held = gesture.heldLift;
+    if (!held) return 0;
+    if (held.dirty || applied) {
+      Object.assign(held, decideHeldLift({ ...held, targeting }));
+      held.dirty = false;
+    }
+    const applies = held.mode === "peek" ? gesture.phase === "focused" : isFollowing(gesture);
+    return heldLiftPx(applies, held.mode, held.lifted);
+  }
+
+  function draw(gesture: Gesture, frame: ExtensionFrame, base: Affine2D, lift: number | undefined): void {
     const { pose } = gesture;
     const hold = gesture.boundaryHold;
     if (hold && (hold.failed || reached(hold, highestAppliedFrame))) {
@@ -257,7 +291,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       gesture.returnPending = false;
     }
     if (gesture.handover) {
-      if (drawHandover(pose, frame, base, gesture.handover, drawNow)) return;
+      if (drawHandover(pose, frame, base, gesture.handover, drawNow, lift)) return;
       gesture.handover = null;
     }
     if (gesture.phase === "idle" || gesture.phase === "confirmed" || gesture.phase === "refused" || gesture.phase === "blocked") {
@@ -265,7 +299,13 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       else if (active !== gesture) drop(gesture);
       return;
     }
-    if (gesture.phase === "hostHeld" || gesture.phase === "targeting" || (gesture.phase === "focused" && gesture.focus === null)) {
+    if (gesture.phase === "focused" && gesture.focus === null) {
+      if (lift && frame.query.visible(pose.id)) writePose(pose, frame, base, base, false, lift);
+      else if (pose.lift) clearPose(pose, frame.overrides);
+      pose.last = base;
+      return;
+    }
+    if (gesture.phase === "hostHeld" || gesture.phase === "targeting") {
       pose.last = base;
       return;
     }
@@ -282,7 +322,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       if (progress < 1) frame.requestRedraw();
       else gesture.resume = null;
     }
-    if (frame.query.visible(pose.id) && writePose(pose, frame, base, next, true) &&
+    if (frame.query.visible(pose.id) && writePose(pose, frame, base, next, true, lift ?? pose.lift) &&
         pageLatProbe && gesture.firstLocalMs === undefined) {
       gesture.firstLocalMs = frame.now;
       const pressId = gesture.edges.press?.id;
@@ -293,6 +333,25 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   const controller: ClientCardsController = {
     handCardFor(hitItem) {
       return lastDraw ? cardUnderHit(hitItem, lastDraw.query, holders)?.card ?? null : null;
+    },
+    activeCard() {
+      return active?.pose.id ?? null;
+    },
+    setHeld(hitItem, gameY, mode) {
+      if (!active) return;
+      if (hitItem === null) {
+        if (!active.heldLift) return;
+        active.heldLift = null;
+      } else {
+        if (!opts.raiseHeldCard?.()) return;
+        const held = active.heldLift ??= {
+          mode, fingerY: gameY, dragStartY: gameY, lifted: false, enteredPlayZone: false, dirty: true
+        };
+        held.mode = mode;
+        held.fingerY = gameY;
+        held.dirty = true;
+      }
+      session?.requestRedraw();
     },
     down(hitItem, gx, gy, t) {
       if (active || !lastDraw || hitItem === null) return;
@@ -321,10 +380,10 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       const focus = heldDrag ? null : predictFocus(hit.card, hit.holder, lastDraw);
       const grabOrigin = focus ?? prior?.last ?? base;
       active = {
-        pose: prior ?? { id: hit.card, root: itemRoot(hit.card, query), last: base, base: null, raised: false },
+        pose: prior ?? { id: hit.card, root: itemRoot(hit.card, query), last: base, lift: 0, base: null, raised: false },
         holder: hit.holder, phase: "focused", aimed: false, down: point, finger: point,
         focus, grabOffset: { x: grabOrigin[4] - gx, y: grabOrigin[5] - gy }, dragPose: null,
-        edges: { press: {} }, heldDrag, boundaryHold: null, handover: null,
+        edges: { press: {} }, heldDrag, boundaryHold: null, handover: null, heldLift: null,
         resume: returning && focus ? startBlend(returning.pose.last, Math.max(drawNow, t)) : null,
         returnPending: prior !== undefined && focus === null
       };
@@ -467,7 +526,9 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       const hostFrame = frame.seq === null ? undefined : opts.frameOfSeq(frame.seq);
       // Later applied sequences inherit the watermark even if their mapping is missing.
       if (hostFrame !== undefined) highestAppliedFrame = Math.max(highestAppliedFrame ?? hostFrame, hostFrame);
-      const arrow = applied && cards.size > 0 && arrowVisible(frame.query);
+      const liftEnabled = opts.raiseHeldCard?.() === true;
+      if (!liftEnabled && active) active.heldLift = null;
+      const arrow = cards.size > 0 && (applied || active?.heldLift?.dirty === true) && arrowVisible(frame.query);
       for (const gesture of cards.values()) {
         const base = hostPose(gesture.pose.id, frame.query, frame.overrides);
         if (base === null || changedRoot(gesture.pose, frame)) {
@@ -491,7 +552,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
           }
           observe(gesture, picture, drawNow);
         }
-        draw(gesture, frame, base);
+        draw(gesture, frame, base, liftFor(gesture, liftEnabled, arrow, applied));
       }
       reflow.beforeDraw(frame, highestAppliedFrame, drawNow);
       for (const { gesture, kind, ack } of requests.values()) {
@@ -499,6 +560,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       }
     },
     dispose() {
+      stopRaiseHeldCard?.();
       reset();
       session = null;
     }

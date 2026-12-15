@@ -4,6 +4,7 @@ import type { Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery, O
 import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
 import { createMirrorSettings } from "@/mirror/mirrorSettings";
+import { HELD_CARD_DRAG_LIFT_PX } from "@/mirror/raise/constants";
 import { buildStreamExtensions } from "@/stream-ext/extensions";
 import { RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
 import { settingGated } from "@/stream-ext/settingGated";
@@ -152,6 +153,40 @@ describe("stream extension live settings", () => {
     } finally {
       for (const extension of built.extensions) extension.dispose?.();
     }
+  });
+
+  it("redraws and drops the client drag lift when the setting is switched off", () => {
+    const f = fixture(seq => seq);
+    const extension = f.built.extensions.find(e => e.id === "couch.clientCards")!;
+    const cards = f.built.clientCards!;
+    f.query.displayedTransform = vi.fn(f.query.transform);
+    try {
+      const draw = () => extension.beforeDraw!({ ...f.frame, seq: null });
+      const lastPose = () => vi.mocked(f.overrides.setGlobal).mock.lastCall?.[1];
+      f.settings.raiseHeldCard = true;
+      draw();
+      cards.down(4, 100, 1000, 0);
+      cards.sent("press", "press");
+      cards.move(120, 1000, 10);
+      cards.setHeld(4, 1000, "drag");
+      draw();
+      const lifted = lastPose()!;
+      expect(lifted[5]).toBe(1000 - HELD_CARD_DRAG_LIFT_PX);
+
+      f.requestRedraw.mockClear();
+      f.settings.raiseHeldCard = false;
+      expect(f.requestRedraw).toHaveBeenCalledOnce();
+      draw();
+      expect(lastPose()).toEqual([1, 0, 0, 1, 20, 1000]);
+      f.settings.raiseHeldCard = true;
+      draw();
+      expect(lastPose()).toEqual([1, 0, 0, 1, 20, 1000]);
+    } finally {
+      f.dispose();
+    }
+    f.requestRedraw.mockClear();
+    f.settings.raiseHeldCard = false;
+    expect(f.requestRedraw).not.toHaveBeenCalled();
   });
 
   it.each([

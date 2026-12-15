@@ -4,6 +4,7 @@ import {
   type Rect
 } from "@scenewire/render-stream-client";
 import { pageLatProbe } from "@/mirror/latProbe";
+import { HELD_CARD_DRAG_LIFT_PX, HELD_CARD_PEEK_LIFT_PX } from "@/mirror/raise/constants";
 import { createClientCardsExtension, RESUME_MS } from "@/stream-ext/clientCards";
 import {
   RS_GROUP_CREATURE_RETICLE, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
@@ -89,7 +90,7 @@ interface Item {
   meta: ItemMeta;
 }
 
-function fixture(hostSettleFrames?: number, neighbors = false) {
+function fixture(hostSettleFrames?: number, neighbors = false, raiseHeldCard?: () => boolean) {
   const items = new Map<number, Item>();
   const holderTweens = new Map<number, Affine2D>();
   function item(id: number, parent: number | null, groups: string[] = [], path: string | null = null, pose = IDENTITY): Item {
@@ -148,7 +149,9 @@ function fixture(hostSettleFrames?: number, neighbors = false) {
     hitTest: () => null
   };
   const frames = new Map<number, number>();
-  const { extension, controller } = createClientCardsExtension({ frameOfSeq: seq => frames.get(seq), hostSettleFrames });
+  const { extension, controller } = createClientCardsExtension({
+    frameOfSeq: seq => frames.get(seq), hostSettleFrames, raiseHeldCard
+  });
   const overrides = new FakeOverrides(query);
   const requestRedraw = vi.fn();
   const redraw = vi.fn();
@@ -230,6 +233,151 @@ function useCardSubtree(f: ReturnType<typeof returningCard>, rect: Rect): void {
     ? { x: f.card.pose[4], y: f.card.pose[5], w: 0, h: 0 } : null;
   f.query.subtreeRect = id => id === CARD && f.card.pose ? bounds(rect, f.card.pose) : null;
 }
+
+describe("client cards held lift", () => {
+  function liftedDrag(enabled = true) {
+    const f = fixture(undefined, false, () => enabled);
+    f.press();
+    const focus = f.shown();
+    expect(f.controller.move(220, 1000, 10)).toEqual({ ack: true });
+    f.controller.setHeld(HITBOX, 1000, "drag");
+    f.controller.sent("drag", "drag");
+    f.holder.parent = HAND;
+    f.draw(2, 10, 2);
+    return { ...f, pickup: at(focus[4] + 20, focus[5]) };
+  }
+
+  it.each([true, false])("applies the pickup lift only when enabled (%s)", enabled => {
+    const f = liftedDrag(enabled);
+    const expectedY = f.pickup[5] - (enabled ? HELD_CARD_DRAG_LIFT_PX : 0);
+    expectPose(f.shown(), at(f.pickup[4], expectedY));
+  });
+
+  it.each([
+    ["holds the lift in the exit dead band", [899, 939], HELD_CARD_DRAG_LIFT_PX],
+    ["drops the lift on return to the hand", [899, 939, 940], 0],
+    ["stays down on the hand side of the entry line", [899, 940, 900], 0],
+    ["lifts again on re-entry", [899, 940, 899], HELD_CARD_DRAG_LIFT_PX]
+  ] as const)("%s", (_name, samples, lift) => {
+    const raised = liftedDrag();
+    const plain = liftedDrag(false);
+    for (const [i, y] of samples.entries()) {
+      for (const f of [raised, plain]) {
+        f.controller.move(220, y, 20 + i);
+        f.controller.setHeld(CARD, y, "drag");
+        f.draw(null, 20 + i);
+      }
+    }
+    const [a, b, c, d, x, y] = plain.shown();
+    expectPose(raised.shown(), [a, b, c, d, x, y - lift]);
+  });
+
+  it("starts the targeting handover at the unlifted pose", () => {
+    const f = liftedDrag();
+    f.arrow.visible = true;
+    f.card.pose = at(230, 900);
+    f.draw(3, 15, 3);
+    expectPose(f.shown(), f.pickup);
+    f.drawUntilReleased();
+    expectPose(f.shown(), f.card.pose);
+  });
+
+  it("pins the last drawn pose on release and removes the lift when an arrow arrives", () => {
+    const f = liftedDrag();
+    const drawn = f.shown();
+    f.controller.move(250, 950, 15);
+    f.controller.setHeld(CARD, 950, "drag");
+    f.release();
+    f.controller.setHeld(null, 0, "drag");
+    f.draw(null, 20);
+    expectPose(f.shown(), drawn);
+    f.arrow.visible = true;
+    f.draw(3, 25, 3);
+    expectPose(f.shown(), f.pickup);
+  });
+
+  it("removes the remaining lift when an arrow arrives during the host-held handover", () => {
+    const f = liftedDrag();
+    f.release();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+    f.card.pose = at(f.pickup[4], f.pickup[5] + 200);
+    f.draw(3, 30, 3);
+    f.draw(null, 46);
+    expect(f.shown()[5]).toBeCloseTo(f.pickup[5] - HELD_CARD_DRAG_LIFT_PX + 30);
+    f.arrow.visible = true;
+    f.draw(4, 60, 4);
+    // The last step moved 30 px along the 500 px gap. Of that, 12 px was movement of the unlifted pose.
+    expectPose(f.shown(), at(f.pickup[4], f.pickup[5] + 12));
+  });
+
+  it("returns a refused release from the last drawn pose even if an arrow is visible", () => {
+    const f = liftedDrag();
+    const drawn = f.shown();
+    f.release();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+    f.holder.parent = CONTAINER;
+    f.arrow.visible = true;
+    f.draw(3, 30, 3);
+    expectPose(f.shown(), drawn);
+    f.drawUntilReleased();
+    expect(f.shown()).toEqual(f.card.pose);
+  });
+
+  it("lifts a peek through predicted focus and the handover to host focus", () => {
+    const f = fixture(undefined, false, () => true);
+    f.press();
+    const predicted = f.shown();
+    f.controller.setHeld(CARD, 1000, "peek");
+    f.draw(null, 10);
+    expectPose(f.shown(), at(predicted[4], predicted[5] - HELD_CARD_PEEK_LIFT_PX));
+    f.holder.pose = f.card.pose = at(100, 721);
+    f.draw(2, 20, 2);
+    expectPose(f.shown(), at(predicted[4], predicted[5] - HELD_CARD_PEEK_LIFT_PX));
+    f.draw(null, 36);
+    expectPose(f.shown(), at(100, 721 - HELD_CARD_PEEK_LIFT_PX));
+  });
+
+  it("lifts a peek on a card already focused by the host at touch-down", () => {
+    const f = fixture(undefined, false, () => true);
+    f.holder.pose = f.card.pose = at(105, 730);
+    f.draw(2, 5, 2);
+    f.press();
+    f.controller.setHeld(CARD, 1000, "peek");
+    f.draw(null, 10);
+    expectPose(f.shown(), at(105, 730 - HELD_CARD_PEEK_LIFT_PX));
+    f.controller.setHeld(null, 0, "drag");
+    f.draw(null, 11);
+    expectPose(f.shown(), f.card.pose);
+    expect(f.overrides.get(CARD)).toBeNull();
+  });
+
+  it("clears the lift during an active drag", () => {
+    const f = liftedDrag();
+    f.requestRedraw.mockClear();
+    f.controller.setHeld(null, 0, "drag");
+    expect(f.requestRedraw).toHaveBeenCalledOnce();
+    f.draw(null, 15);
+    expectPose(f.shown(), f.pickup);
+  });
+
+  it("lifts a host-held card dragged through the full-screen input item", () => {
+    const f = fixture(undefined, false, () => true);
+    f.drag();
+    f.controller.inputResult({ requestId: "press", success: true, frame: 1 });
+    f.release();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+    f.draw(3, 30, 3);
+    const last = f.shown();
+    expect(f.controller.handCardFor(NON_CARD)).toBeNull();
+    f.controller.down(NON_CARD, 775, 1000, 31);
+    expect(f.controller.activeCard()).toBe(CARD);
+    f.controller.sent("second-press", "press");
+    expect(f.controller.move(790, 1008, 35)).toEqual({ ack: true });
+    f.controller.setHeld(NON_CARD, 1008, "drag");
+    f.draw(null, 35);
+    expectPose(f.shown(), at(last[4] + 15, last[5] + 8 - HELD_CARD_DRAG_LIFT_PX));
+  });
+});
 
 describe("client card state and handover", () => {
   it("keeps focus while the capture has yet to send its drag press", () => {

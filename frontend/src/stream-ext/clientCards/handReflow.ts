@@ -70,7 +70,7 @@ export function createHandReflow() {
         if (shift === 0) continue;
         const to = translatePose(from, shift, 0);
         neighbors.set(card, {
-          pose: existing?.pose ?? { id: card, root: itemRoot(card, query), last: from, base: null, raised: false },
+          pose: existing?.pose ?? { id: card, root: itemRoot(card, query), last: from, lift: 0, base: null, raised: false },
           drag, shift: startBlend(from), to, handover: null, returning: false
         });
       }
