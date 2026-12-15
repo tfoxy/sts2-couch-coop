@@ -61,7 +61,7 @@ vi.mock("@/mirror/atlasSprite", async (importOriginal) => {
 // after 60 s in a hidden tab, reconnecting as a fresh join when visible again.
 
 const receiverEndpoint: RenderStreamEndpoint = { url: "ws://127.0.0.1:9/render-stream", resourceBase: "http://127.0.0.1:9",
-  token: null, protocol: 16 };
+  token: null, protocol: 24 };
 const endpoint: RenderStreamEndpoint = { ...receiverEndpoint, presentation: [1920, 1080] };
 const core = { glueUrl: "/g.js", wasmUrl: "/w.wasm", expectedTree: "0ccb21bb561c" };
 
@@ -332,50 +332,19 @@ describe("RenderStreamStage", () => {
   });
 
   describe("client tweens", () => {
-    const tweenEndpoint = { ...endpoint, protocol: 17 as const };
-
-    it("requests client tweens using the seat's advertised /17", () => {
-      mirrorSettings.streamClientTweens = true;
-      mountStage({ endpoint: tweenEndpoint });
-      expect(clients[0].options).toMatchObject({ endpoint: { ...receiverEndpoint, protocol: 17 }, clientTweens: true });
-    });
-
-    it.each([[18, false], [18, true], [19, false], [19, true], [20, false], [20, true], [21, false], [21, true], [22, false], [22, true], [23, false], [23, true]] as const)(
-      "uses fidelity pacing for a /%s seat (client tweens %s)", (protocol, tweens) => {
-        mirrorSettings.streamClientTweens = tweens;
-        const offered = { ...endpoint, protocol };
-        mountStage({ endpoint: offered });
-        expect(clients[0].options).toMatchObject({ endpoint: { ...receiverEndpoint, protocol }, pacing: "fidelity" });
-        expect(clients[0].options.creditWindow).toBeUndefined();
-        expect(clients[0].options.creditStage).toBeUndefined();
-        if (tweens) expect(clients[0].options.clientTweens).toBe(true);
-        else expect(clients[0].options).not.toHaveProperty("clientTweens");
-        if (protocol >= 22) expect(clients[0].options.clientFlipbooks).toBe(true);
-      }
-    );
-
-    it.each([endpoint, tweenEndpoint])("uses fidelity pacing below /18 (seat /$protocol)", (offered) => {
-      mountStage({ endpoint: offered });
-      expect(clients[0].options.pacing).toBe("fidelity");
+    it.each([false, true])("uses /24 and fidelity pacing (client tweens %s)", (tweens) => {
+      mirrorSettings.streamClientTweens = tweens;
+      mountStage();
+      expect(clients[0].options).toMatchObject({ endpoint: receiverEndpoint, pacing: "fidelity", clientFlipbooks: true });
       expect(clients[0].options.creditWindow).toBeUndefined();
       expect(clients[0].options.creditStage).toBeUndefined();
-    });
-
-    it.each([endpoint, tweenEndpoint])("keeps /16 and omits the option when off (seat /$protocol)", (offered) => {
-      mountStage({ endpoint: offered });
-      expect(clients[0].options.endpoint).toEqual(receiverEndpoint);
-      expect(clients[0].options).not.toHaveProperty("clientTweens");
-    });
-
-    it("fails a tween request on /16 without silently upgrading or disabling it", () => {
-      mirrorSettings.streamClientTweens = true;
-      mountStage({ createClient: scenewire.createRenderStreamClient });
-      expect(wrapper!.emitted("failed")).toEqual([["receiver-error: render-stream client: clientTweens needs protocol 17 or later"]]);
+      if (tweens) expect(clients[0].options.clientTweens).toBe(true);
+      else expect(clients[0].options).not.toHaveProperty("clientTweens");
     });
 
     it("remounts once per toggle with a fresh canvas and hello options", async () => {
       mirrorSettings.streamClientTweens = true;
-      mountStage({ endpoint: tweenEndpoint });
+      mountStage();
       for (const enabled of [false, true]) {
         const previous = clients.at(-1)!;
         const count = clients.length;
@@ -386,7 +355,7 @@ describe("RenderStreamStage", () => {
         expect(previous.disposed).toBe(true);
         expect(current.options.canvas).not.toBe(previous.options.canvas);
         expect(current.connects).toBe(1);
-        expect(current.options.endpoint.protocol).toBe(enabled ? 17 : 16);
+        expect(current.options.endpoint.protocol).toBe(24);
         if (enabled) expect(current.options.clientTweens).toBe(true);
         else expect(current.options).not.toHaveProperty("clientTweens");
       }
@@ -394,7 +363,7 @@ describe("RenderStreamStage", () => {
 
     it("keeps the tween client mounted when an unrelated setting changes", async () => {
       mirrorSettings.streamClientTweens = true;
-      mountStage({ endpoint: tweenEndpoint });
+      mountStage();
       mirrorSettings.streamClientDecor = !mirrorSettings.streamClientDecor;
       await flushPromises();
       mirrorSettings.streamClientDecor = !mirrorSettings.streamClientDecor;
@@ -420,18 +389,12 @@ describe("RenderStreamStage", () => {
       expect(client.disposed).toBe(false);
     });
 
-    it.each([false, true])("requests /21 loading previews (client tweens %s)", (tweens) => {
+    it.each([false, true])("requests /24 loading previews (client tweens %s)", (tweens) => {
       mirrorSettings.streamClientTweens = tweens;
-      mountStage({ endpoint: { ...endpoint, protocol: 21 } });
+      mountStage();
       expect(clients[0].options).toMatchObject({
-        endpoint: { protocol: 21 }, loadingPlaceholder: "preview", loadingPreview: { page: 64, region: 32 }
+        endpoint: { protocol: 24 }, loadingPlaceholder: "preview", loadingPreview: { page: 64, region: 32 }
       });
-    });
-
-    it.each([16, 17, 18, 19, 20] as const)("omits pending textures without previews on /%s", (protocol) => {
-      mountStage({ endpoint: { ...endpoint, protocol } });
-      expect(clients[0].options.loadingPlaceholder).toBe("none");
-      expect(clients[0].options).not.toHaveProperty("loadingPreview");
     });
 
     it("creates with static shaders and toggles the live client without recreating it", async () => {
@@ -586,7 +549,7 @@ describe("RenderStreamStage", () => {
     expect(options.canvas).toBe(wrapper!.get('[data-testid="render-stream-canvas"]').element);
     expect(options.canvas.width).toBe(1920);
     expect(options.canvas.height).toBe(1080);
-    expect((options.extensions ?? []).map((e) => e.id)).toEqual(["couchcoop.decor"]);
+    expect((options.extensions ?? []).map((e) => e.id)).toEqual(["couchcoop.intentBob", "couchcoop.decor"]);
     expect(options).not.toHaveProperty("pacingObserver");
     expect(options.endpoint).toEqual(receiverEndpoint);
     expect(options.core).toEqual(core);
@@ -1001,7 +964,7 @@ describe("RenderStreamStage", () => {
       mirrorSettings.confirmTap = true;
       probes.latency = createLatProbe("?latProbe=1");
       const create = vi.fn(createWorkerClient);
-      mountStage({ endpoint: { ...endpoint, protocol: 22 }, createClient: create, sendInput: vi.fn() });
+      mountStage({ createClient: create, sendInput: vi.fn() });
       await flushPromises();
       expect(create.mock.calls[0][0]).toMatchObject({
         clientFlipbooks: true,
@@ -1059,7 +1022,7 @@ describe("RenderStreamStage", () => {
     mirrorSettings.uiScaling = true;
     mountStage();
     expect((clients[0].options.extensions ?? []).map((e) => e.id))
-      .toEqual(["couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor"]);
+      .toEqual(["couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor"]);
   });
 
   it("attaches the held-card and confirm-tap modules on the viewer's saved choices", () => {
@@ -1067,7 +1030,7 @@ describe("RenderStreamStage", () => {
     mirrorSettings.confirmTap = true;
     mountStage();
     expect((clients[0].options.extensions ?? []).map((e) => e.id))
-      .toEqual(["couchcoop.heldCard", "couchcoop.decor", "couchcoop.confirmTap"]);
+      .toEqual(["couchcoop.heldCard", "couchcoop.intentBob", "couchcoop.decor", "couchcoop.confirmTap"]);
   });
 
   it.each(["main", "worker"] as const)("fits the first drawn presentation after a resize during startup on %s", async (thread) => {
@@ -1305,7 +1268,7 @@ describe("RenderStreamStage", () => {
       const original = clients[0];
       const canvas = original.options.canvas;
       expect(ids(original)).toEqual([
-        "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets", "couchcoop.handRaiseChrome"
+        "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets", "couchcoop.handRaiseChrome"
       ]);
       for (const key of ["raiseHandCards", "uiScaling", "raiseHeldCard", "confirmTap", "streamStaticBg"] as const) {
         for (const enabled of [true, false, true]) {
@@ -1341,7 +1304,7 @@ describe("RenderStreamStage", () => {
       expect(clients).toHaveLength(2);
       expect(clients[1].options.endpoint).toEqual({ ...receiverEndpoint, url: wide.url });
       expect(clients[1].options.canvas.width).toBe(2340);
-      expect(ids(clients[1])).toEqual(["couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor"]);
+      expect(ids(clients[1])).toEqual(["couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor"]);
     });
 
     it("a suspended stage remounts nothing, and builds from the current settings when it wakes", async () => {
@@ -1355,7 +1318,7 @@ describe("RenderStreamStage", () => {
       setVisibility("visible");
       await nextTick();
       expect(clients).toHaveLength(2);
-      expect(ids(clients[1])).toEqual(["couchcoop.decor", "couchcoop.confirmTap"]);
+      expect(ids(clients[1])).toEqual(["couchcoop.intentBob", "couchcoop.decor", "couchcoop.confirmTap"]);
     });
   });
 
@@ -2206,7 +2169,7 @@ describe("tunnel render-stream transport", () => {
       const factory = clients[0]!.options.transport;
       expect(factory).toBeTypeOf("function");
       const on = { open: vi.fn(), message: vi.fn(), close: vi.fn() };
-      const transport = factory!({ ...endpoint, url: `${base.replace(/^http/, "ws")}/render-stream/seat`, resourceBase: base }, "grc/16", on);
+      const transport = factory!({ ...endpoint, url: `${base.replace(/^http/, "ws")}/render-stream/seat`, resourceBase: base }, "render-stream.24", on);
       expect(socket.url).toBe(`${base.replace(/^http/, "ws")}/render-stream/seat`);
       socket.onopen?.call(socket, new Event("open"));
       expect(on.open).toHaveBeenCalledOnce();

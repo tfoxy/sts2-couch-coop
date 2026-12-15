@@ -50,13 +50,13 @@ async def receive(reader):
     return json.loads(text), text
 
 
-def session(epoch, ready=True, access=True, descriptor=False):
+def session(epoch, ready=True, access=True, stream_protocol=None):
     message = dict(type="session", hostAccess=dict(allowed=access, reason="allowed" if access else "menu-open"),
                    rendererState=dict(state="armed", presentationEpoch=epoch, presentationReady=ready,
                                       presentationWidth=1920, presentationHeight=1080))
-    if descriptor:
+    if stream_protocol is not None:
         message["renderStream"] = dict(url="/render-stream", resourceBase="/resources", token=TOKEN,
-                                       protocol=19, presentation=[1920, 1080])
+                                       protocol=stream_protocol, presentation=[1920, 1080])
     return message
 
 
@@ -131,7 +131,7 @@ class ControlContract(unittest.TestCase):
                     await send(writer, dict(type="session", requestId="join:1", connectionAttemptId="attempt-1", headlessMirrorPath=route))
                     if scenario == "invalid-route":
                         return
-                    if scenario == "shell":
+                    if scenario in ("shell", "unsupported-protocol"):
                         await reader.read()
                         return
                     message, _ = await receive(reader)
@@ -157,8 +157,12 @@ class ControlContract(unittest.TestCase):
                         shell_done.set()
                         await reader.read()
                         return
+                    if scenario == "unsupported-protocol":
+                        await send(writer, session(41, ready=False, stream_protocol=23))
+                        await reader.read()
+                        return
                     self.assertFalse(presented.is_set(), "receipt before the simulated first frame")
-                    await send(writer, session(41, ready=False, descriptor=True))
+                    await send(writer, session(41, ready=False, stream_protocol=24))
                     await presented.wait()
                     # The first synthetic tap was unready and must not have sent any input.
                     await send(writer, session(42))
@@ -231,6 +235,9 @@ class ControlContract(unittest.TestCase):
                     self.assertIn("[pack] leaving: Stream finished (code 0)", text)
                 self.assertEqual([m["type"] for m in messages], ["join", "renderer", "client-frame-presented"] + ["input"] * 4)
                 (Path(OUTPUT) / "inputs.json").write_text(json.dumps(raw_inputs, indent=2) + "\n")
+            elif scenario == "unsupported-protocol":
+                self.assertIn("[pack] Unsupported stream protocol (expected render-stream/24)", text)
+                self.assertEqual([m["type"] for m in messages], ["join", "renderer"], text)
             else:
                 self.assertIn("Join rejected" if scenario == "rejection" else "Invalid seat route", text)
                 self.assertEqual(len(messages), 1)
@@ -316,6 +323,9 @@ class ControlContract(unittest.TestCase):
     def test_rejects_cross_origin_seat_route(self):
         self.run_scenario("invalid-route")
 
+    def test_rejects_unsupported_stream_protocol_before_creating_view(self):
+        self.run_scenario("unsupported-protocol", args=["--unsupported-stream-protocol"])
+
     def test_signed_manifest_metadata(self):
         root = Path(__file__).resolve().parents[2]
         package_json = root / "package.json"
@@ -338,7 +348,7 @@ class ControlContract(unittest.TestCase):
         self.assertEqual(manifest["coreApi"], {"min": 1, "max": 1})
         self.assertEqual(manifest["settings"], [])
         self.assertEqual(manifest["publisher"], {"id": "couch-coop", "name": "Couch Co-op"})
-        self.assertIn("render-stream/19", manifest["renderStream"])
+        self.assertEqual(manifest["renderStream"], ["render-stream/24"])
         pack = (out / f'{manifest["sha256"]}.pck').read_bytes()
         self.assertEqual(len(pack), manifest["size"])
         self.assertEqual(hashlib.sha256(pack).hexdigest(), manifest["sha256"])

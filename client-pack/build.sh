@@ -24,29 +24,23 @@ TREE_STATUS="$(git -C "$REPO_ROOT" status --porcelain)"
 if [[ -n "$TREE_STATUS" ]]; then
   PACK_VERSION+=".dirty"
 fi
-FIELDS="$(python3 - "$REPO_ROOT" "$SCENEWIRE" "$PACK_VERSION" <<'PY'
-import json, re, sys
+FIELDS="$(python3 - "$REPO_ROOT" "$PACK_VERSION" <<'PY'
+import json, sys
 from pathlib import Path
 
-root, scenewire = map(Path, sys.argv[1:3])
+root = Path(sys.argv[1])
 package_json = root / "package.json"
 if not package_json.is_file():
     package_json = root / "frontend/package.json"
 package_version = json.loads(package_json.read_text())["version"]
 
-# The native receiver's live allow-list controls which protocol it sends in the hello.
-receiver = scenewire / "render-stream/receiver/receiver.gd"
-allow_lists = re.findall(r'^\s*if not (\["\d+"(?:,\s*"\d+")*\])\.has\(protocol_text\):',
-                         receiver.read_text(), re.MULTILINE)
-if len(allow_lists) != 1:
-    sys.exit(f"Cannot find a unique native live protocol allow-list in {receiver}")
 print(json.dumps({
     "game": "sts2",
     "packId": "couch-seat",
-    "packVersion": f"{package_version}+{sys.argv[3]}",
+    "packVersion": f"{package_version}+{sys.argv[2]}",
     "entry": "res://packs/couch-seat/entry.tscn",
     "coreApi": {"min": 1, "max": 1},
-    "renderStream": [f"render-stream/{version}" for version in json.loads(allow_lists[0])],
+    "renderStream": ["render-stream/24"],
     "settings": [],
     "publisher": {"id": "couch-coop", "name": "Couch Co-op"},
 }))

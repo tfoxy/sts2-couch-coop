@@ -193,11 +193,8 @@ export function parseSpineMode(raw: string | null): SpineMode {
 
 /** Which renderer draws the game: the node-geometry mirror, or the render-stream (the "new renderer", Beta). */
 export type MirrorRenderer = "mirror" | "stream";
-/** The render-stream protocol version CouchCoop speaks. */
-export type RenderStreamWireVersion = 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23;
 /** Which live carrier the new renderer's client opens (godot-scene-web's `RenderStreamCarrier`). */
 export type RenderStreamCarrierChoice = "auto" | "websocket" | "webtransport";
-export const DEFAULT_RENDER_STREAM_PROTOCOL: RenderStreamWireVersion = 16;
 
 export const STREAM_PACING_MODES = ["fidelity", "balanced"] as const;
 export type StreamPacing = typeof STREAM_PACING_MODES[number];
@@ -234,8 +231,6 @@ export interface MirrorSettings {
    * anything but an absolute ws(s) URL is dropped.
    */
   renderStreamUrl: string | null;
-  /** The wire version of the stream in use. */
-  renderStreamProtocol: RenderStreamWireVersion;
   /**
    * QA only (`?rsCarrier=auto|websocket|webtransport`, default `auto`), session-only: the client's `carrier`. `auto`
    * prefers WebTransport on a secure page and falls back to the socket once; `websocket` forces ws/wss, so a QA leg can
@@ -527,13 +522,11 @@ export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
 //   keyboard         — the keyboard capture's twin of `gamepad`, for the same reason and on the same terms.
 //   runtimeRenderer  — the live renderer; it drops to `mirror` when a stream fails, and `renderer` stays saved.
 //   renderStream*    — the QA endpoint is per session (`?renderStream=`), like every endpoint: a stream address
-//                      describes one host's seat, never this viewer. The protocol and QA carrier
-//                      (`?rsCarrier=`) are also session-only.
+//                      describes one host's seat, never this viewer. The QA carrier (`?rsCarrier=`) is also session-only.
 export const NEVER_PERSISTED_SETTING_KEYS = [
   "runtimeStage",
   "runtimeRenderer",
   "renderStreamUrl",
-  "renderStreamProtocol",
   "renderStreamCarrier",
   "effectModePinned",
   "spineMode",
@@ -821,15 +814,15 @@ export type StreamForcedKey =
   | "quality"
   | "backstopOcclusion" | "reproRecorder" | "freezeParticles";
 
-export const STREAM_RENDER_OVERRIDES: { readonly [K in StreamForcedKey]: (protocol: RenderStreamWireVersion) => MirrorSettings[K] } = {
+export const STREAM_RENDER_OVERRIDES: { readonly [K in StreamForcedKey]: MirrorSettings[K] } = {
   // No client lever: the stream draws what the game draws.
-  quality: () => "high",
+  quality: "high",
   // A DOM-mirror compositing optimization.
-  backstopOcclusion: () => false,
+  backstopOcclusion: false,
   // Records the node-geometry wire and input, neither of which exists here.
-  reproRecorder: () => false,
+  reproRecorder: false,
   // A freeze on the streaming seat would freeze what is streamed.
-  freezeParticles: () => false
+  freezeParticles: false
 };
 
 /** Rows disabled under the new renderer that keep showing their saved value (they choose between old backends). */
@@ -842,7 +835,7 @@ export function streamRendererActive(settings: MirrorSettings): boolean {
 
 /** The forced value of one row while the new renderer draws, or undefined when the row is the viewer's. */
 export function streamForcedValue<K extends StreamForcedKey>(settings: MirrorSettings, key: K): MirrorSettings[K] | undefined {
-  return streamRendererActive(settings) ? STREAM_RENDER_OVERRIDES[key](settings.renderStreamProtocol) : undefined;
+  return streamRendererActive(settings) ? STREAM_RENDER_OVERRIDES[key] : undefined;
 }
 
 /**
@@ -978,7 +971,6 @@ export function createMirrorSettings(
     renderer,
     runtimeRenderer: "mirror",
     renderStreamUrl: parseRenderStreamUrl(params.get("renderStream")),
-    renderStreamProtocol: DEFAULT_RENDER_STREAM_PROTOCOL,
     renderStreamCarrier: parseRenderStreamCarrier(params.get("rsCarrier")),
     stage,
     textMethod: parseTextMethod(params.get("textMethod")) ?? saved.textMethod ?? "bitmap",

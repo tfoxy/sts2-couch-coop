@@ -516,7 +516,7 @@ internal sealed partial class BrowserServerRouteTests
         public long PresentationRevision { get; set; }
         public (long Epoch, bool Ready, int Width, int Height) PresentationStatus => (Epoch, Ready, Width, 1080);
         public (string State, string? Reason, (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? Snapshot) RendererStatus
-            => ("armed", null, ("127.0.0.1:13366", "test", "test", "1920x1080", 16));
+            => ("armed", null, ("127.0.0.1:13366", "test", "test", "1920x1080", StreamingSeatLaunch.StreamVersion));
         public bool WantsRenderStream(string pageId) => Stream;
         public void RequestRenderer(string pageId, bool stream, double? aspect) { }
         public void ReleaseRenderer(string pageId) { }

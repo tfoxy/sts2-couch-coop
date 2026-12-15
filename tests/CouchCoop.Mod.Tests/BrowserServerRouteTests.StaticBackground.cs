@@ -4,6 +4,7 @@ using System.Text.Json;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Server;
+using CouchCoop.Mod.Session;
 using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
@@ -101,10 +102,9 @@ internal sealed partial class BrowserServerRouteTests
         private readonly HashSet<string> _pages = [];
         private event Action? Changed;
         private string _state = "armed";
-        private int _streamVersion = 16;
         public bool SupportsSelfRenderStream => true;
         public (string State, string? Reason, (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? Snapshot) RendererStatus
-            => (_state, null, ("127.0.0.1:1", "test", "", "1920x1080", _streamVersion));
+            => (_state, null, ("127.0.0.1:1", "test", "", "1920x1080", StreamingSeatLaunch.StreamVersion));
         public bool WantsRenderStream(string pageId) { lock (_pages) return _pages.Contains(pageId); }
         public void RequestRenderer(string pageId, bool wantsStream, double? aspect)
         {
@@ -118,7 +118,6 @@ internal sealed partial class BrowserServerRouteTests
             return new CallbackDisposable(() => Changed -= handler);
         }
         public void SetArmed(bool armed) { _state = armed ? "armed" : "mirror"; Changed?.Invoke(); }
-        public void SetStreamVersion(int version) { _streamVersion = version; Changed?.Invoke(); }
     }
 
     private static async Task AssertStreamBackgroundDemandAsync(string staticRoot)

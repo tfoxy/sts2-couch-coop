@@ -10,7 +10,7 @@ class FakeLive extends RefCounted:
 	var descriptor: Dictionary
 
 	func connect_descriptor(value: Dictionary) -> Error:
-		assert(value["protocol"] == 19)
+		assert(value["protocol"] == 24)
 		assert(value["url"] == "/render-stream")
 		assert(value["resourceBase"] == "/resources")
 		assert(value["presentation"] == [1920.0, 1080.0])
@@ -149,7 +149,13 @@ func _finish() -> void:
 	assert(_api.log_lines.slice(-2) == [reason, "leaving: " + reason])
 
 
-func _presentation(_epoch: int, _ready: bool) -> void:
+func _presentation(epoch: int, _ready: bool) -> void:
+	if epoch >= 0 and "--unsupported-stream-protocol" in OS.get_cmdline_user_args():
+		assert(_entry._view == null)
+		assert(_api.view_options.is_empty())
+		assert(_entry._status.text == "Unsupported stream protocol (expected render-stream/24)")
+		quit()
+		return
 	var view: FakeView = _entry._view
 	if view == null:
 		return

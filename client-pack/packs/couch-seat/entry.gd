@@ -1,6 +1,7 @@
 extends Control
 
 const ControlClient = preload("res://packs/couch-seat/control_client.gd")
+const STREAM_PROTOCOL = 24
 
 var control: Node
 var _api: RefCounted
@@ -67,6 +68,11 @@ func _connect_descriptor(descriptor: Dictionary) -> void:
 		remove_child(_view)
 		_view.queue_free()
 		_view = null
+	var protocol: Variant = descriptor.get("protocol")
+	if not (protocol is int or protocol is float) or protocol != STREAM_PROTOCOL:
+		_status.text = "Unsupported stream protocol (expected render-stream/%d)" % STREAM_PROTOCOL
+		_api.log(_status.text)
+		return
 	var options := _receiver_options()
 	if not options.is_empty():
 		_view = _api.create_render_stream_view(options)

@@ -29,7 +29,7 @@ function mountStage(search: string) {
   const createClient = vi.fn((_options: RenderStreamClientOptions) => client);
   wrapper = mount(RenderStreamStage, { props: {
     endpoint: { url: "ws://localhost/render-stream", resourceBase: "http://localhost",
-      token: null, protocol: 21, presentation: [1920, 1080] },
+      token: null, protocol: 24, presentation: [1920, 1080] },
     core: { glueUrl: "/core.js", wasmUrl: "/core.wasm", expectedTree: "test" },
     createClient
   } });

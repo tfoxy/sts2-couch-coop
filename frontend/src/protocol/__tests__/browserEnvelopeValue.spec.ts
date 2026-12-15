@@ -67,6 +67,13 @@ describe("parseBrowserEnvelopeValue — the string and object entry points agree
     expect(parseBrowserEnvelopeValue({ ...result, frame: "42" })).not.toHaveProperty("frame");
   });
 
+  it("carries a /24 stream descriptor and drops an unsupported protocol", () => {
+    const renderStream = { url: "/render-stream/seat/ws", resourceBase: "/render-stream/seat", token: null, protocol: 24 };
+    expect(parseBrowserEnvelopeValue({ ...SESSION, renderStream })).toMatchObject({ renderStream });
+    expect(parseBrowserEnvelopeValue({ ...SESSION, renderStream: { ...renderStream, protocol: 25 } }))
+      .toMatchObject({ renderStream: null });
+  });
+
   it("carries host capture reason codes without treating them as renderer descriptors", () => {
     expect(parseBrowserEnvelopeValue({ ...SESSION, renderStreamUnavailableReason: "no-matching-record" }))
       .toMatchObject({ renderStreamUnavailableReason: "no-matching-record" });

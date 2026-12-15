@@ -196,7 +196,7 @@ beforeEach(() => {
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
   // Widescreen stretch off unless a test turns it on: a streaming-seat request then carries no `aspect` (PRES-A).
   Object.assign(mirrorSettings, { renderer: "mirror", runtimeRenderer: "mirror", renderStreamUrl: null,
-    renderStreamProtocol: 16, refreshRate: DEFAULT_REFRESH_RATE, ...HEADLESS_FREEZES, staticBgEnabled: true,
+    refreshRate: DEFAULT_REFRESH_RATE, ...HEADLESS_FREEZES, staticBgEnabled: true,
     stretchEnabled: false, streamFreezeSpines: false, streamStillsPreference: undefined,
     streamStaticBg: false, streamStaticBgMode: "host", streamParticleMode: "dynamic" });
 });
@@ -827,7 +827,7 @@ describe("MirrorApp — the new renderer's stream branch", () => {
 describe("MirrorApp — pairing with the host's streaming seat", () => {
   const SEAT_TOKEN = "c".repeat(64);
   const descriptor = { url: "ws://127.0.0.1:13366/render-stream", resourceBase: "http://127.0.0.1:13366",
-    token: SEAT_TOKEN, protocol: 16, presentation: [1920, 1080] };
+    token: SEAT_TOKEN, protocol: 24, presentation: [1920, 1080] };
   const seatSession = (over: Record<string, unknown> = {}) => sessionMessage({
     session: { joined: true, name: "Alice", status: "assigned", playerId: "p:1003", connectionCount: 1 },
     ...HEADLESS_FREEZES, rendererState: { state: over.renderStream ? "armed" : "mirror" }, ...over
@@ -1080,7 +1080,7 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     }
   );
 
-  async function joinStreamingSeat(protocol = descriptor.protocol): Promise<MockWebSocket> {
+  async function joinStreamingSeat(): Promise<MockWebSocket> {
     canStream();
     mirrorSettings.renderer = "stream";
     app = mount(MirrorApp);
@@ -1092,18 +1092,18 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     latest().emit(sessionMessage({ headlessMirrorPort: 14000 }));
     await settle();
     const seat = latest();
-    seat.emit(seatSession({ renderStream: { ...descriptor, protocol } }));
+    seat.emit(seatSession({ renderStream: descriptor }));
     await settle();
     return seat;
   }
 
   it.each(["ended", "failed", "leave stream", "unmount"] as const)(
-    "votes for flip-books on an accepted /22 session and retracts on %s", async (exit) => {
-      const seat = await joinStreamingSeat(22);
+    "votes for flip-books on an accepted /24 session and retracts on %s", async (exit) => {
+      const seat = await joinStreamingSeat();
       const votes = () => seat.ofType("settings").flatMap((message) =>
         "streamClientFlipbooks" in message ? [message.streamClientFlipbooks] : []);
       expect(fake.clients.at(-1)?.options).toMatchObject({
-        endpoint: { protocol: 22 }, clientFlipbooks: true, clientTweens: true,
+        endpoint: { protocol: 24 }, clientFlipbooks: true, clientTweens: true,
         loadingPlaceholder: "preview", loadingPreview: { page: 64, region: 32 }
       });
       expect(votes()).toEqual([]);
@@ -1124,14 +1124,6 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
       expect(votes()).toEqual([true, false, true, false]);
     }
   );
-
-  it("sends no flip-book vote on an accepted /21 session", async () => {
-    const seat = await joinStreamingSeat(21);
-    expect(fake.clients.at(-1)?.options).not.toHaveProperty("clientFlipbooks");
-    fail({ kind: "streaming", firstFrame: false });
-    await settle();
-    expect(seat.ofType("settings").some((message) => "streamClientFlipbooks" in message)).toBe(false);
-  });
 
   // The host's LoadingView step completes on `client-frame-presented`; MirrorView is held under the stream, so
   // the stage's first drawn frame has to send it, for the attempt the join was answered with, on the host socket.
@@ -1582,14 +1574,14 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     expect(host.ofType("join")[0]).not.toHaveProperty("renderer");
   });
 
-  it.each([16, 21])("streams from the seat's own /%s descriptor, token included", async (protocol) => {
-    await joinStreamingSeat(protocol);
+  it("streams from the seat's own /24 descriptor, token included", async () => {
+    await joinStreamingSeat();
     expect(mirrorSettings.runtimeRenderer).toBe("stream");
     expect(fake.clients).toHaveLength(1);
-    expect(fake.clients[0].options.endpoint).toMatchObject({ url: descriptor.url, token: SEAT_TOKEN, protocol });
-    expect(fake.clients[0].options.loadingPlaceholder).toBe(protocol >= 21 ? "preview" : "none");
-    if (protocol >= 21) expect(fake.clients[0].options.loadingPreview).toEqual({ page: 64, region: 32 });
-    else expect(fake.clients[0].options).not.toHaveProperty("loadingPreview");
+    expect(fake.clients[0].options).toMatchObject({
+      endpoint: { url: descriptor.url, token: SEAT_TOKEN, protocol: 24 },
+      loadingPlaceholder: "preview", loadingPreview: { page: 64, region: 32 }
+    });
   });
 
   it("answers the stage's unauthorized ask with a session-refresh on the seat socket", async () => {
@@ -1803,7 +1795,7 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
 // A reconnected seat socket applies the saved choice again, independently of the retired connection.
 describe("MirrorApp — the new-renderer checkbox after a re-join", () => {
   const descriptor = { url: "ws://127.0.0.1:13366/render-stream", resourceBase: "http://127.0.0.1:13366",
-    token: "e".repeat(64), protocol: 16, presentation: [1920, 1080] };
+    token: "e".repeat(64), protocol: 24, presentation: [1920, 1080] };
   const seatSession = (over: Record<string, unknown> = {}) => sessionMessage({
     session: { joined: true, name: "Alice", status: "assigned", playerId: "p:1003", connectionCount: 1 },
     ...HEADLESS_FREEZES, rendererState: { state: over.renderStream ? "armed" : "mirror" }, ...over
@@ -1962,7 +1954,7 @@ describe("MirrorApp — the new-renderer checkbox after a re-join", () => {
 
 describe("MirrorApp — switching renderers with a mirror on screen", () => {
   const descriptor = { url: "ws://127.0.0.1:13366/render-stream", resourceBase: "http://127.0.0.1:13366",
-    token: "a".repeat(64), protocol: 16, presentation: [1920, 1080] };
+    token: "a".repeat(64), protocol: 24, presentation: [1920, 1080] };
   const seatSession = (over: Record<string, unknown> = {}) => sessionMessage({
     session: { joined: true, name: "Alice", status: "assigned", playerId: "p:1003", connectionCount: 1 },
     ...HEADLESS_FREEZES, rendererState: { state: "armed" }, renderStream: descriptor, ...over
@@ -3435,7 +3427,7 @@ describe("MirrorApp — switching renderers with a mirror on screen", () => {
 // the host's join would wait at "the browser is displaying the game" forever.
 describe("MirrorApp — the stage chunk fails to load", () => {
   const descriptor = { url: "ws://127.0.0.1:13366/render-stream", resourceBase: "http://127.0.0.1:13366",
-    token: "f".repeat(64), protocol: 16, presentation: [1920, 1080] };
+    token: "f".repeat(64), protocol: 24, presentation: [1920, 1080] };
   const seatSession = () => sessionMessage({
     session: { joined: true, name: "Alice", status: "assigned", playerId: "p:1003", connectionCount: 1 },
     ...HEADLESS_FREEZES, renderStream: descriptor
@@ -3616,7 +3608,7 @@ describe("MirrorApp — the stage chunk fails to load", () => {
 
 describe("MirrorApp — stream audio toggle", () => {
   const descriptor = { url: "ws://127.0.0.1:13366/render-stream", resourceBase: "http://127.0.0.1:13366",
-    token: "c".repeat(64), protocol: 19, audio: { token: "d".repeat(64) } };
+    token: "c".repeat(64), protocol: 24, audio: { token: "d".repeat(64) } };
 
   it.each(["mirror", "stream"] as const)("uses the legacy host audio lane in direct view with %s", async (renderer) => {
     streamAvailable();

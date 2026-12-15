@@ -100,11 +100,10 @@ public sealed partial class CouchCoopBrowserServer
         _streamParticleFreezeDesired = ComputeStreamParticleFreezeDesired(
             !_generationStopped && rendererSwapHost?.RendererStatus.State == "armed", particlePages);
         CouchCoopStreamStaticParticles.SetDesired(_streamParticleFreezeDesired);
-        var rendererStatus = rendererSwapHost?.RendererStatus;
-        var armed = !_generationStopped && rendererStatus?.State == "armed";
+        var armed = !_generationStopped && rendererSwapHost?.RendererStatus.State == "armed";
         var (decor, intents) = ComputeStreamClientDesired(armed, CouchCoopStreamSpineStills.IsHeadedInstance, decorPages);
         _streamDecorFreezeDesired = decor;
-        _streamIntentsFreezeDesired = intents && rendererStatus?.Snapshot?.StreamVersion >= StreamingSeatDescriptor.FlipbooksProtocol;
+        _streamIntentsFreezeDesired = intents;
         _streamClientTweensDesired = ComputeStreamTweenDesired(armed, tweenPages);
         CouchCoopStreamTweenAnnouncer.SetDesired(_streamClientTweensDesired);
         CouchCoopStreamDecorFreeze.SetDesired(_streamDecorFreezeDesired, _streamClientTweensDesired, _streamIntentsFreezeDesired);

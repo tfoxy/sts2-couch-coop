@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using CouchCoop.Mod.Diagnostics;
-using CouchCoop.Mod.Protocol;
 
 namespace CouchCoop.Mod.Session;
 
@@ -78,11 +77,7 @@ internal static class StreamingSeatLaunch
     /// </summary>
     internal const string PerfTimelineMaxBytes = "8388608";
 
-    /// <summary>
-    /// The seat offers render-stream/23 (UASTC opacity proofs) and /22 with optional client flip-books, alongside
-    /// /21 through /16.
-    /// </summary>
-    internal const int StreamVersion = StreamingSeatDescriptor.UastcOpacityProtocol;
+    internal const int StreamVersion = Protocol.StreamingSeatDescriptor.ProtocolVersion;
 
     /// <summary>
     /// The hub listens on the last port of the seat's 10-port band (<see cref="HeadlessClientManager.SlotToPort"/>

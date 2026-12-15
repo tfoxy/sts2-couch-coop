@@ -70,7 +70,7 @@ function fallbackClient<I>(query: ItemQuery, configure: RenderStreamWorkerSetup<
   const client = createRenderStreamWorkerClient({
     canvas: document.createElement("canvas"),
     core: { glueUrl: "/glue.js", wasmUrl: "/core.wasm", buildUrl: "/build.json" },
-    endpoint: { url: "/stream", resourceBase: "/assets", token: null, protocol: 18 },
+    endpoint: { url: "/stream", resourceBase: "/assets", token: null, protocol: 24 },
     worker: () => { throw new Error("jsdom must select the fallback"); },
     setup: configure,
     init

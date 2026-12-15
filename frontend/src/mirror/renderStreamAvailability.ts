@@ -32,10 +32,10 @@ import { validateEndpoint, type RenderStreamEndpoint } from "@scenewire/render-s
 
 import { hostBase, hostRouteUrl } from "@/join/hostBase";
 
-import type { BrowserRendererState } from "@/protocol/browserEnvelope";
+import { RENDER_STREAM_PROTOCOL, type BrowserRendererState } from "@/protocol/browserEnvelope";
 
 import { mirrorDesignSize } from "@/mirror/mirrorDesign";
-import { DEFAULT_RENDER_STREAM_PROTOCOL, mirrorSettings, type MirrorSettings, type RenderStreamWireVersion } from "@/mirror/mirrorSettings";
+import { mirrorSettings, type MirrorSettings } from "@/mirror/mirrorSettings";
 import { renderStreamCoreConfig, type RenderStreamCoreProblem } from "@/mirror/renderStreamCore";
 
 /** After this long in a hidden tab the stage disposes its client (its heap, and the hub's carried set for us, are
@@ -161,14 +161,14 @@ export function computeRenderStreamAvailability(inputs: RenderStreamAvailability
 
 /**
  * The `?renderStream=` descriptor: the hub's origin serves the resource GETs, no token (the QA hub runs
- * `GRC_LIVE_AUTH=none` on loopback), protocol 17 with client tweens or 16 without, presentation 1920×1080.
+ * `GRC_LIVE_AUTH=none` on loopback), the current wire protocol, presentation 1920×1080.
  */
-export function qaRenderStreamEndpoint(settings: Pick<MirrorSettings, "renderStreamUrl" | "streamClientTweens">): RenderStreamEndpoint | null {
+export function qaRenderStreamEndpoint(settings: Pick<MirrorSettings, "renderStreamUrl">): RenderStreamEndpoint | null {
   if (!settings.renderStreamUrl) return null;
   try {
     const url = new URL(settings.renderStreamUrl);
     const origin = `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}`;
-    return validateEndpoint({ url: url.href, resourceBase: origin, token: null, protocol: settings.streamClientTweens ? 17 : 16,
+    return validateEndpoint({ url: url.href, resourceBase: origin, token: null, protocol: RENDER_STREAM_PROTOCOL,
       presentation: [1920, 1080] });
   } catch {
     return null;
@@ -180,8 +180,7 @@ export function sessionRenderStreamEndpoint(raw: unknown, base = hostBase()): Re
   if (raw === null || raw === undefined) return null;
   try {
     const value = raw as Record<string, unknown>;
-    if ((value.protocol !== DEFAULT_RENDER_STREAM_PROTOCOL && value.protocol !== 17 && value.protocol !== 18 && value.protocol !== 19
-      && value.protocol !== 20 && value.protocol !== 21 && value.protocol !== 22 && value.protocol !== 23)
+    if (value.protocol !== RENDER_STREAM_PROTOCOL
       || typeof value.url !== "string" || typeof value.resourceBase !== "string") return null;
     const url = hostRouteUrl(value.url, base);
     if (url.protocol === "http:") url.protocol = "ws:";
@@ -316,7 +315,7 @@ export function seatRendererRequest(
 /** Check a renderer against this page's capabilities. Host watch intent speculates about self-capture before
  * admission advertises it; the server ignores that hint when it has no self-capture. */
 export function currentSeatRendererRequestFor(renderer: MirrorSettings["renderer"],
-  settings: Pick<MirrorSettings, "renderStreamUrl" | "streamClientTweens">,
+  settings: Pick<MirrorSettings, "renderStreamUrl">,
   hostWatchIntent = false): "stream" | undefined {
   return seatRendererRequest({
     renderer,
@@ -389,27 +388,9 @@ export function resolveRuntimeRenderer(
   return renderer === "stream" && availability.available && stopped === null ? "stream" : "mirror";
 }
 
-/**
- * The version a page speaks to a seat advertising `advertised`. /18 and later keep their advertised version: the credit
- * window keeps the stream at full rate when the round trip spans several frames, and client tweens stay a separate
- * opt-in on it. A /17 seat is used at /17 only for client tweens; otherwise the page keeps /16's bytes.
- */
-export function streamProtocolFor(advertised: number | undefined, clientTweens: boolean): RenderStreamWireVersion {
-  if (advertised === 23) return 23;
-  if (advertised === 22) return 22;
-  if (advertised === 21) return 21;
-  if (advertised === 20) return 20;
-  if (advertised === 19) return 19;
-  if (advertised === 18) return 18;
-  if (advertised === 17 && clientTweens) return 17;
-  return DEFAULT_RENDER_STREAM_PROTOCOL;
-}
-
-/** Re-derive `runtimeRenderer` (and the stream's protocol) after any input changed. */
+/** Re-derive `runtimeRenderer` after any input changed. */
 export function syncRuntimeRenderer(settings: MirrorSettings = mirrorSettings): void {
   const availability = renderStreamAvailability.value;
-  if (availability.available) settings.renderStreamProtocol = streamProtocolFor(
-    availability.endpoint?.protocol, settings.streamClientTweens);
   const next = renderStreamContext.returningToMirror ? "mirror"
     : resolveRuntimeRenderer(settings.renderer, availability, renderStreamContext.stopped);
   if (settings.runtimeRenderer !== next) settings.runtimeRenderer = next;

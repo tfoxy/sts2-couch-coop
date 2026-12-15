@@ -101,9 +101,7 @@ internal sealed partial class BrowserServerRouteTests
         await Connect(first);
         await Desired(true, false, "new pages default decor on and flip-books off");
         await Send(first, new { type = "settings", streamClientFlipbooks = true });
-        await Desired(true, false, "an older capture cannot freeze intents even if the page supports flip-books");
-        renderer.SetStreamVersion(22);
-        await Desired(true, true, "the capable page and the /22 capture can freeze intents");
+        await Desired(true, true, "the capable page can freeze intents");
         await Send(first, new { type = "settings", streamClientDecor = false, streamClientTweens = false });
         await Desired(false, false, "decor opt-out thaws intents even with flip-book capability");
         Check(!server.StreamClientTweensDesiredForTest, "tween opt-out reaches the aggregate");

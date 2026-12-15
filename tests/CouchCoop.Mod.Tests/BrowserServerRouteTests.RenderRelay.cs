@@ -91,8 +91,7 @@ internal sealed partial class BrowserServerRouteTests
                 RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync(resource)).StartsWith("HTTP/1.1 502"), "arm replacement fences a pending response");
                 fixture.OnRequest = null;
                 RelayExpect(fixture.SeatAlive, "render refusals and upstream failures never retire the managed seat");
-                foreach (var version in new[] { 16, StreamingSeatLaunch.StreamVersion })
-                    await fixture.AssertWebSocketAsync(version);
+                await fixture.AssertWebSocketAsync();
                 await AssertRenderRelayDeadlineAndEofAsync();
                 await AssertRendererNegotiationAsync(fixture);
                 await AssertHostSelfRelayAsync(fixture);
@@ -182,7 +181,7 @@ internal sealed partial class BrowserServerRouteTests
         fixture.Response = "websocket";
         using var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Origin", CouchCoopWebOrigin.DefaultOrigin);
-        socket.Options.AddSubProtocol("render-stream.16");
+        socket.Options.AddSubProtocol("render-stream.24");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{fixture.PublicUri.Port}/render-stream/{fixture.SelfHost.RenderStreamSeatRoute}/ws"), deadline.Token);
         await socket.SendAsync("host"u8.ToArray(), WebSocketMessageType.Binary, true, deadline.Token);
@@ -212,7 +211,7 @@ internal sealed partial class BrowserServerRouteTests
             fixture.HubEof = eof;
             using var socket = new ClientWebSocket();
             socket.Options.SetRequestHeader("Origin", CouchCoopWebOrigin.DefaultOrigin);
-            socket.Options.AddSubProtocol("render-stream.16");
+            socket.Options.AddSubProtocol("render-stream.24");
             await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{fixture.PublicUri.Port}{route}/ws"), deadline.Token);
             await socket.SendAsync("host"u8.ToArray(), WebSocketMessageType.Binary, true, deadline.Token);
             var bytes = new byte[16];
@@ -281,7 +280,7 @@ internal sealed partial class BrowserServerRouteTests
         var eof = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.HubEof = eof;
         using var relay = new ClientWebSocket();
-        relay.Options.AddSubProtocol("render-stream.16");
+        relay.Options.AddSubProtocol("render-stream.24");
         await relay.ConnectAsync(new Uri(controlUrl, endpoint), deadline.Token);
 
         async Task Echo(string marker)
@@ -697,12 +696,12 @@ internal sealed partial class BrowserServerRouteTests
             return output.ToArray();
         }
 
-        internal async Task AssertWebSocketAsync(int version)
+        internal async Task AssertWebSocketAsync()
         {
             Response = "websocket";
             using var ws = new ClientWebSocket();
             ws.Options.SetRequestHeader("Origin", CouchCoopWebOrigin.DefaultOrigin);
-            var protocol = $"render-stream.{version}";
+            const string protocol = "render-stream.24";
             ws.Options.AddSubProtocol(protocol);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{_public.BaseUri!.Port}/render-stream/{Host.RenderStreamSeatRoute}/ws"), deadline.Token);

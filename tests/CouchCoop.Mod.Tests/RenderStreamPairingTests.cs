@@ -21,7 +21,7 @@ internal static class RenderStreamPairingTests
 
     public static async Task RunAsync()
     {
-        DescriptorsAcceptTheRunningSeatVersion();
+        DescriptorsAcceptOnlyTheCurrentStreamProtocol();
         ConfigResolvesTheCalibrationBesideTheCapture();
         APackagedCaptureIsTheFallback();
         AllowedOriginsAreTheHostPageAndValidExtras();
@@ -170,7 +170,7 @@ internal static class RenderStreamPairingTests
             ["GRC_CALIBRATION"] = Calibration,
             ["GRC_LIVE_LISTEN"] = "127.0.0.1:13366",
             ["GRC_LIVE_CARRIERS"] = "ws",
-            ["GRC_STREAM_VERSION"] = "23",
+            ["GRC_STREAM_VERSION"] = "24",
             ["GRC_RESOURCE_HINTS"] = "integrator",
             ["GRC_RESOURCE_HINT_PATHS"] = CouchCoopStreamPreload.BuildHintPaths(CouchCoopAtlasManifest.Pages),
             ["GRC_LIVE_AUTH"] = "token",
@@ -486,17 +486,22 @@ internal static class RenderStreamPairingTests
         string? token = null, string hash = "", string listen = "127.0.0.1:13366", string rootSize = "1920x1080", int version = StreamingSeatLaunch.StreamVersion)
         => (listen, token ?? Token, hash, rootSize, version);
 
-    private static void DescriptorsAcceptTheRunningSeatVersion()
+    private static void DescriptorsAcceptOnlyTheCurrentStreamProtocol()
     {
         var env = SeatEnvironment(auth: "token");
-        foreach (var version in new[] { 16, 17, 18, 19, 20, 21, 22, 23 })
-        {
-            var snapshot = Snapshot(version: version);
-            var direct = StreamingSeatDescriptor.Build(snapshot, "http://127.0.0.1:13337", env.GetValueOrDefault);
-            var relayed = StreamingSeatDescriptor.BuildRelayed(snapshot, new string('c', 32));
-            Assert(direct?.Protocol == version, $"direct descriptor preserves seat wire version {version}");
-            Assert(relayed?.Protocol == version, $"relayed descriptor preserves seat wire version {version}");
-        }
+        const string origin = "http://127.0.0.1:13337";
+        var route = new string('c', 32);
+        var supported = Snapshot(version: 24);
+        Assert(StreamingSeatDescriptor.Build(supported, origin, env.GetValueOrDefault) is { Protocol: 24 },
+            "direct descriptors accept wire version 24");
+        Assert(StreamingSeatDescriptor.BuildRelayed(supported, route) is { Protocol: 24 },
+            "relayed descriptors accept wire version 24");
+
+        var unsupported = Snapshot(version: 25);
+        Assert(StreamingSeatDescriptor.Build(unsupported, origin, env.GetValueOrDefault) is null,
+            "direct descriptors reject unsupported wire version 25");
+        Assert(StreamingSeatDescriptor.BuildRelayed(unsupported, route) is null,
+            "relayed descriptors reject unsupported wire version 25");
     }
 
     private static void DescriptorOnlyForTheStreamingSeatAndAnAllowedOrigin()
@@ -516,15 +521,6 @@ internal static class RenderStreamPairingTests
             "no armed snapshot: no descriptor");
         Assert(StreamingSeatDescriptor.Build(Snapshot(listen: "0.0.0.0:13366"), "http://127.0.0.1:13337", env.GetValueOrDefault) is null,
             "a non-loopback listener without LAN exposure is never described");
-        foreach (var version in new[] { 8, 11, 12, 13, 14, 15, 24 })
-        {
-            Assert(StreamingSeatDescriptor.Build(Snapshot(version: version), "http://127.0.0.1:13337", env.GetValueOrDefault) is null,
-                $"direct descriptors reject unsupported wire version {version}");
-            Assert(StreamingSeatDescriptor.BuildRelayed(Snapshot(version: version), new string('c', 32)) is null,
-                $"relayed descriptors reject unsupported wire version {version}");
-        }
-        Assert(StreamingSeatDescriptor.BuildRelayed(Snapshot(), new string('c', 32)) is { Protocol: StreamingSeatLaunch.StreamVersion },
-            "relayed descriptors use the running seat wire version");
         var open = SeatEnvironment(auth: "none");
         Assert(StreamingSeatDescriptor.Build(Snapshot(token: ""), "http://127.0.0.1:13337", open.GetValueOrDefault) is { Token: null },
             "a hub without token auth is described with no token");
@@ -862,7 +858,7 @@ internal static class RenderStreamPairingTests
             || key == StreamingSeatDescriptor.LanPlaintextEnvironmentVariable), "host has no LAN, TLS or WT settings");
         Assert(!environment.Keys.Any(key => key is "GRC_HEADLESS_CANVAS_TEXTURE" or "GRC_HEADLESS_PARTICLES"
             or "GRC_PREDRAW_PUMP"), "host omits shims that refuse a rendered display");
-        Assert(environment["GRC_STREAM_VERSION"] == "23", "host uses the same wire version as the seat");
+        Assert(environment["GRC_STREAM_VERSION"] == "24", "host uses the same wire version as the seat");
         Assert(environment["GRC_RESOURCE_HINTS"] == "integrator"
             && environment["GRC_RESOURCE_HINT_PATHS"] == CouchCoopStreamPreload.BuildHintPaths(CouchCoopAtlasManifest.Pages),
             "host hints the same curated paths as a seat");
@@ -1094,7 +1090,7 @@ internal static class RenderStreamPairingTests
     {
         ["GRC_LIVE_ALLOWED_ORIGINS"] = "http://127.0.0.1:13337, http://localhost:13337",
         ["GRC_LIVE_LISTEN"] = "127.0.0.1:13366",
-        ["GRC_STREAM_VERSION"] = "23",
+        ["GRC_STREAM_VERSION"] = "24",
         ["GRC_LIVE_AUTH"] = auth,
         ["GRC_EVIDENCE_DIR"] = "/home/p/ev",
         ["GRC_ROOT_SIZE"] = "presentation:1920x1080",

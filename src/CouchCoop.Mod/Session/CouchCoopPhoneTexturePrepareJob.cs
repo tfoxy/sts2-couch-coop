@@ -129,7 +129,7 @@ internal sealed class CouchCoopPhoneTexturePrepareJob
             [CouchCoopModBuildIdentity.HostBuildEnvironmentVariable] = hostBuild,
             [RenderCaptureExtensionLoader.EnvironmentVariable] = config.Extension,
             ["GRC_MODE"] = "arm",
-            ["GRC_STREAM_VERSION"] = "9",
+            ["GRC_STREAM_VERSION"] = StreamingSeatLaunch.StreamVersion.ToString(CultureInfo.InvariantCulture),
             ["GRC_TEXTURE_PREPARE_ONLY"] = "1",
             ["GRC_EVIDENCE_DIR"] = scratch,
             ["GRC_HOOK_LOG"] = "off",

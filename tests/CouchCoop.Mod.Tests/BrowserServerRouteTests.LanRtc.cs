@@ -37,9 +37,9 @@ internal sealed partial class BrowserServerRouteTests
                 transport = new Transport();
                 await using (var tunnel = new LanRtcTunnel(transport, fixture.PublicServer, LanRtcWebSocketTests.Candidate))
                 {
-                    transport.WebSocketRequest($"/render-stream/{fixture.Host.RenderStreamSeatRoute}/ws", ["render-stream.16"],
+                    transport.WebSocketRequest($"/render-stream/{fixture.Host.RenderStreamSeatRoute}/ws", ["render-stream.24"],
                         [["Authorization", "Bearer test-token"]]);
-                    LanRtcWebSocketTests.ExpectUpgrade(await transport.ReadMessageAsync(), "render-stream.16");
+                    LanRtcWebSocketTests.ExpectUpgrade(await transport.ReadMessageAsync(), "render-stream.24");
                     LanRtcWebSocketTests.EmitMessage(transport, 2, [1, 255, 2]);
                     var echoed = await LanRtcWebSocketTests.ReadLogicalAsync(transport);
                     Expect(echoed.Opcode == 2 && echoed.Data.SequenceEqual(new byte[] { 1, 255, 2 }), "render-stream WebSocket relay echoes bytes through the tunnel");

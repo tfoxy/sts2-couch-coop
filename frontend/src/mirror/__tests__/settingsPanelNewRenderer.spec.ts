@@ -66,7 +66,7 @@ function available(): void {
 beforeEach(() => {
   localStorage.clear();
   Object.assign(mirrorSettings, VIEWER, {
-    renderer: "mirror", runtimeRenderer: "mirror", renderStreamUrl: null, renderStreamProtocol: 16,
+    renderer: "mirror", runtimeRenderer: "mirror", renderStreamUrl: null,
     stage: "dom", runtimeStage: "dom", panelOpen: true
   });
   Object.assign(renderStreamContext, {
@@ -82,7 +82,7 @@ afterEach(() => {
   wrapper = null;
   clearStoredMirrorSettings();
   Object.assign(mirrorSettings, { renderer: "mirror", runtimeRenderer: "mirror", renderStreamUrl: null,
-    renderStreamProtocol: 16, panelOpen: false, reproRecorder: false, latencyOverlay: false, audio: false });
+    panelOpen: false, reproRecorder: false, latencyOverlay: false, audio: false });
   Object.assign(renderStreamContext, { coreProblem: undefined, webgl2: undefined, pageLoopback: undefined, stopped: null,
     seatJoined: false, hostUnavailableReason: null, returningToMirror: false, sessionEndpoint: null, lanOffer: null, page: undefined });
 });
@@ -228,7 +228,7 @@ describe("SettingsPanel — Use new renderer (Beta)", () => {
     expect(mirrorSettings.runtimeRenderer).toBe("stream");
 
     for (const [testid, key, kind] of FORCED_ROWS) {
-      const forced = STREAM_RENDER_OVERRIDES[key](16);
+      const forced = STREAM_RENDER_OVERRIDES[key];
       if (kind === "select") {
         const select = el<HTMLSelectElement>(testid);
         expect(select.disabled, testid).toBe(true);
@@ -531,7 +531,7 @@ describe("SettingsPanel — Use new renderer (Beta)", () => {
   it("shows the saved choice even when the seat already streams, and can switch it off", async () => {
     renderStreamContext.seatJoined = true;
     renderStreamContext.sessionEndpoint = sessionRenderStreamEndpoint({ url: "ws://127.0.0.1:13366/render-stream",
-      resourceBase: "http://127.0.0.1:13366", token: "a".repeat(64), protocol: 16 });
+      resourceBase: "http://127.0.0.1:13366", token: "a".repeat(64), protocol: 24 });
     mountPanel();
     expect(el("mirror-renderer").checked).toBe(false);
     expect(el("mirror-renderer").disabled).toBe(false);
@@ -549,7 +549,7 @@ describe("SettingsPanel — Use new renderer (Beta)", () => {
     expect(wrapper!.get('[data-testid="mirror-renderer-reason"]').text()).toBe("Switching…");
     renderStreamContext.rendererState = { state: "armed" };
     renderStreamContext.sessionEndpoint = sessionRenderStreamEndpoint({ url: "ws://127.0.0.1:13366/render-stream",
-      resourceBase: "http://127.0.0.1:13366", token: "a".repeat(64), protocol: 16 });
+      resourceBase: "http://127.0.0.1:13366", token: "a".repeat(64), protocol: 24 });
     await nextTick();
     expect(wrapper!.get('[data-testid="mirror-renderer-reason"]').text()).toBe("Switching…");
     renderStreamContext.firstFrame = true;
@@ -561,7 +561,7 @@ describe("SettingsPanel — Use new renderer (Beta)", () => {
     renderStreamContext.seatJoined = true;
     renderStreamContext.rendererState = { state };
     renderStreamContext.sessionEndpoint = sessionRenderStreamEndpoint({ url: "ws://127.0.0.1:13366/render-stream",
-      resourceBase: "http://127.0.0.1:13366", token: "a".repeat(64), protocol: 16 });
+      resourceBase: "http://127.0.0.1:13366", token: "a".repeat(64), protocol: 24 });
     renderStreamContext.returningToMirror = true;
     mountPanel();
     expect(el("mirror-renderer").checked).toBe(false);
@@ -572,7 +572,7 @@ describe("SettingsPanel — Use new renderer (Beta)", () => {
     renderStreamContext.seatJoined = true;
     renderStreamContext.rendererState = { state, reason: "capture stopped" };
     renderStreamContext.sessionEndpoint = sessionRenderStreamEndpoint({ url: "ws://127.0.0.1:13366/render-stream",
-      resourceBase: "http://127.0.0.1:13366", token: "a".repeat(64), protocol: 16 });
+      resourceBase: "http://127.0.0.1:13366", token: "a".repeat(64), protocol: 24 });
     renderStreamContext.stopped = "capture stopped";
     mountPanel();
     expect(el("mirror-renderer").checked).toBe(false);

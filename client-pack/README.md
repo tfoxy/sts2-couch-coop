@@ -9,9 +9,10 @@ raising are outside this spike.
 ## Build and offline tests
 
 Install the non-mono Godot 4.5.1 editor through mise, along with Python 3, OpenSSL, Node.js with
-TypeScript module support, and the repository's frontend dependencies. By default the build reads the
-receiver's supported wire versions from the sibling `../godot-scenewire` checkout and uses the signing
-tool from `../godot-couch-client`. Override either checkout if needed.
+TypeScript module support, and the repository's frontend dependencies. The pack requires
+`render-stream/24` and advertises that version in its manifest. By default the build uses the pack
+inspection helper from `../godot-scenewire` and the signing tool from `../godot-couch-client`.
+Override either checkout if needed.
 
 ```sh
 export COUCHCOOP_SCENEWIRE_ROOT=/path/to/godot-scenewire

@@ -273,6 +273,8 @@ function normalizeRendererState(raw: unknown): BrowserRendererState | undefined 
     ...(value.restoreComplete !== undefined ? { restoreComplete: value.restoreComplete } : {}) };
 }
 
+export const RENDER_STREAM_PROTOCOL = 24;
+
 // The `renderStream` descriptor.
 export interface BrowserRenderStreamDescriptor {
   /** ws(s) URL of the hub's `/render-stream`, absolute or page-relative. */
@@ -282,7 +284,7 @@ export interface BrowserRenderStreamDescriptor {
   /** 64 lowercase hex, sent in the hello and as `Authorization: Bearer`; null when the hub needs none. */
   token: string | null;
   /** The seat's `GRC_STREAM_VERSION`. */
-  protocol: 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23;
+  protocol: typeof RENDER_STREAM_PROTOCOL;
   presentation?: [number, number];
   /** Independent audio capability, present only for opted-in streaming seats. */
   audio?: { token: string };
@@ -616,10 +618,8 @@ export function parseBrowserEnvelopeValue(raw: unknown): BrowserEnvelope {
       assetCacheToken: typeof value.assetCacheToken === "string" ? value.assetCacheToken : null,
       staticBackground: normalizeStaticBackground(value.staticBackground),
       atlasManifest: normalizeAtlasManifest(value.atlasManifest),
-      // Shape-checked where it is used (renderStreamAvailability's sessionRenderStreamEndpoint), which refuses
-      // anything the client could not connect with.
-      renderStream: value.renderStream !== null && typeof value.renderStream === "object"
-        ? value.renderStream as BrowserRenderStreamDescriptor : null,
+      // The rest of the descriptor is validated by sessionRenderStreamEndpoint before connecting.
+      renderStream: value.renderStream?.protocol === RENDER_STREAM_PROTOCOL ? value.renderStream : null,
       rendererState: normalizeRendererState(value.rendererState),
       renderStreamLan: value.renderStreamLan !== null && typeof value.renderStreamLan === "object" ? value.renderStreamLan : null,
       renderStreamUnavailableReason: typeof value.renderStreamUnavailableReason === "string"

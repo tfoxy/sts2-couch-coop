@@ -241,7 +241,7 @@ internal static class PhoneTexturePrepareTests
                 ["XDG_DATA_HOME"] = profile.SlotBase,
                 ["GRC_MODE"] = "arm",
                 ["GRC_CALIBRATION"] = "calibration",
-                ["GRC_STREAM_VERSION"] = "9",
+                ["GRC_STREAM_VERSION"] = "24",
                 ["GRC_TEXTURE_PREPARE_ONLY"] = "1",
                 ["GRC_EVIDENCE_DIR"] = root,
                 ["GRC_TEXTURE_DECODE"] = "engine",
