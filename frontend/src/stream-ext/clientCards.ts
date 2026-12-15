@@ -1,4 +1,7 @@
-import type { Affine2D, ExtensionFrame, ExtensionSession, ItemQuery, Point, RenderStreamExtension } from "@scenewire/render-stream-client";
+import {
+  queryEpoch, type Affine2D, type ExtensionFrame, type ExtensionSession, type ItemQuery, type Point,
+  type Rect, type RenderStreamExtension
+} from "@scenewire/render-stream-client";
 import { playZoneThreshold } from "@spirectl/presentation/render";
 
 import { pageLatProbe } from "@/mirror/latProbe";
@@ -65,6 +68,13 @@ interface Evidence {
   arrow: boolean;
 }
 
+interface DragGeometry {
+  query: ItemQuery;
+  epoch: number;
+  arrow?: boolean;
+  reticles?: Rect[];
+}
+
 interface HeldLift extends HeldLiftState {
   mode: HeldMode;
   fingerY: number;
@@ -113,10 +123,8 @@ function isFollowing(gesture: Gesture): boolean {
   return gesture.phase === "dragging" || gesture.phase === "overPlay";
 }
 
-function crossedReticle(query: ItemQuery, reticles: ReadonlySet<number>, from: Point, to: Point): boolean {
-  for (const id of reticles) {
-    const r = query.subtreeRect(id);
-    if (!r) continue;
+function crossedReticle(rects: Iterable<Rect>, from: Point, to: Point): boolean {
+  for (const r of rects) {
     const contains = ({ x, y }: Point) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
     if (contains(from) !== contains(to)) return true;
   }
@@ -147,14 +155,46 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   let highestAppliedFrame: number | undefined;
   let active: Gesture | null = null;
   let releaseToSend: Gesture | null = null;
+  let cachedGeometry: DragGeometry | null = null;
   const stopRaiseHeldCard = opts.subscribeRaiseHeldCard?.(enabled => {
     if (!enabled && active) active.heldLift = null;
     session?.requestRedraw();
   });
 
-  function arrowVisible(query: ItemQuery): boolean {
-    for (const id of arrows) if (query.visible(id)) return true;
-    return false;
+  function geometryFor(query: ItemQuery): DragGeometry | null {
+    // The query can advance as soon as a transaction is accepted, even before it draws.
+    const epoch = queryEpoch(query);
+    if (epoch === null) {
+      cachedGeometry = null;
+      return null;
+    }
+    if (cachedGeometry?.query !== query || cachedGeometry.epoch !== epoch) cachedGeometry = { query, epoch };
+    return cachedGeometry;
+  }
+
+  function arrowVisible(query: ItemQuery, geometry: DragGeometry | null): boolean {
+    if (geometry?.arrow !== undefined) return geometry.arrow;
+    let visible = false;
+    for (const id of arrows) {
+      if (query.visible(id)) {
+        visible = true;
+        break;
+      }
+    }
+    if (geometry) geometry.arrow = visible;
+    return visible;
+  }
+
+  function* readReticles(query: ItemQuery): Iterable<Rect> {
+    for (const id of reticles) {
+      const rect = query.subtreeRect(id);
+      if (rect) yield rect;
+    }
+  }
+
+  function reticleRects(query: ItemQuery, geometry: DragGeometry | null): Iterable<Rect> {
+    if (!geometry) return readReticles(query);
+    return geometry.reticles ??= [...readReticles(query)];
   }
 
   function forgetEdge(gesture: Gesture, kind: ClientCardsEdge): void {
@@ -190,6 +230,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     highestAppliedFrame = undefined;
     active = null;
     releaseToSend = null;
+    cachedGeometry = null;
   }
 
   function finish(gesture: Gesture, phase: Exit): void {
@@ -388,11 +429,17 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         returnPending: prior !== undefined && focus === null
       };
       cards.set(hit.card, active);
+      const geometry = geometryFor(query);
+      if (geometry) {
+        arrowVisible(query, geometry);
+        reticleRects(query, geometry);
+      }
       session?.requestRedraw();
     },
     move(gx, gy) {
       const gesture = active;
       if (!gesture || !lastDraw || gesture.phase === "blocked") return { ack: false };
+      const { query } = lastDraw;
       const point = { x: gx, y: gy };
       const previous = gesture.finger;
       gesture.finger = point;
@@ -408,20 +455,21 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         gesture.dragPose = gesture.pose.last;
         const drag: Ack = {};
         gesture.edges.drag = drag;
-        const container = lastDraw.query.parent(gesture.holder);
+        const container = query.parent(gesture.holder);
         if (container !== null && containers.has(container)) {
           reflow.start(lastDraw, container, gesture.holder, holders, drag, cards);
         }
       }
+      const geometry = geometryFor(query);
       let playCrossing = false;
-      if (isFollowing(gesture) && !arrowVisible(lastDraw.query)) {
+      if (isFollowing(gesture) && !arrowVisible(query, geometry)) {
         const overPlay = gesture.phase === "overPlay";
         const threshold = playZoneThreshold(MIRROR_DESIGN_HEIGHT, gesture.down.y);
         const inside = gy < threshold + (overPlay ? HELD_LIFT_HYSTERESIS_PX : 0);
         playCrossing = overPlay !== inside;
         gesture.phase = inside ? "overPlay" : "dragging";
       }
-      const crossing = playCrossing || crossedReticle(lastDraw.query, reticles, previous, point);
+      const crossing = playCrossing || crossedReticle(reticleRects(query, geometry), previous, point);
       if (crossing) {
         forgetEdge(gesture, "crossing");
         gesture.boundaryHold = starting ? gesture.edges.drag! : {};
@@ -503,16 +551,22 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       session = s;
     },
     onItemMeta(batch) {
-      if (batch.form === "full") for (const ids of groups.values()) ids.clear();
+      if (batch.form === "full") {
+        cachedGeometry = null;
+        for (const ids of groups.values()) ids.clear();
+      }
       for (const item of batch.items) {
         for (const [group, ids] of groups) {
-          if (item.groups.includes(group)) ids.add(item.id);
+          const member = item.groups.includes(group);
+          if ((ids === arrows || ids === reticles) && ids.has(item.id) !== member) cachedGeometry = null;
+          if (member) ids.add(item.id);
           else ids.delete(item.id);
         }
       }
     },
     onItemsRemoved(ids) {
       for (const id of ids) {
+        if (arrows.has(id) || reticles.has(id)) cachedGeometry = null;
         for (const entries of groups.values()) entries.delete(id);
         const gesture = cards.get(id);
         if (gesture) drop(gesture);
@@ -528,7 +582,8 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       if (hostFrame !== undefined) highestAppliedFrame = Math.max(highestAppliedFrame ?? hostFrame, hostFrame);
       const liftEnabled = opts.raiseHeldCard?.() === true;
       if (!liftEnabled && active) active.heldLift = null;
-      const arrow = cards.size > 0 && (applied || active?.heldLift?.dirty === true) && arrowVisible(frame.query);
+      const arrow = cards.size > 0 && (applied || active?.heldLift?.dirty === true) &&
+        arrowVisible(frame.query, geometryFor(frame.query));
       for (const gesture of cards.values()) {
         const base = hostPose(gesture.pose.id, frame.query, frame.overrides);
         if (base === null || changedRoot(gesture.pose, frame)) {

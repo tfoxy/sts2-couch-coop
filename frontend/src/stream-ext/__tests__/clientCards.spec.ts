@@ -3,6 +3,7 @@ import {
   invertAffine, mulAffine, type Affine2D, type ItemMeta, type ItemQuery, type OverrideTable, type OverrideValues,
   type Rect
 } from "@scenewire/render-stream-client";
+import { BATCH_QUERY, type BatchItemQuery } from "@render-stream-test/extensions";
 import { pageLatProbe } from "@/mirror/latProbe";
 import { HELD_CARD_DRAG_LIFT_PX, HELD_CARD_PEEK_LIFT_PX } from "@/mirror/raise/constants";
 import { createClientCardsExtension, RESUME_MS } from "@/stream-ext/clientCards";
@@ -1313,6 +1314,82 @@ describe("client card boundary holds", () => {
     expect(f.controller.move(220, 910, 22)).toEqual({ ack: false });
     expect(f.controller.move(220, 939, 23)).toEqual({ ack: false });
     expect(f.controller.move(220, 941, 24)).toEqual({ ack: true });
+  });
+});
+
+describe("client card drag query cache", () => {
+  function withEpoch(query: ItemQuery) {
+    let epoch = 1;
+    const batch: BatchItemQuery = {
+      [BATCH_QUERY]: { epoch: () => epoch, visibleMany: vi.fn(), rows: vi.fn() }
+    };
+    Object.assign(query, batch);
+    return () => { epoch++; };
+  }
+
+  it("reads each reticle and the arrow once across repeated moves in one query epoch", () => {
+    const f = fixture();
+    withEpoch(f.query);
+    const rect = vi.spyOn(f.query, "subtreeRect");
+    const visible = vi.spyOn(f.query, "visible");
+    f.press();
+    expect(rect.mock.calls).toEqual([[RETICLE_A], [RETICLE_B], [RETICLE_C]]);
+    expect(f.controller.move(220, 1000, 10)).toEqual({ ack: true });
+    expect(f.controller.move(250, 1000, 11)).toEqual({ ack: false });
+    expect(f.controller.move(310, 1000, 12)).toEqual({ ack: true });
+    expect(f.controller.move(350, 1000, 13)).toEqual({ ack: false });
+    expect(rect.mock.calls).toEqual([[RETICLE_A], [RETICLE_B], [RETICLE_C]]);
+    expect(visible.mock.calls.filter(([id]) => id === ARROW)).toEqual([[ARROW]]);
+  });
+
+  it.each([true, false])("reads an accepted transaction before the next draw (epoch available: %s)", cached => {
+    const f = fixture();
+    const accept = cached ? withEpoch(f.query) : () => {};
+    f.drag();
+    const rect = vi.spyOn(f.query, "subtreeRect");
+    const visible = vi.spyOn(f.query, "visible");
+    f.arrow.visible = true;
+    f.items.get(RETICLE_A)!.rect = { x: 250, y: 850, w: 40, h: 100 };
+    accept();
+    // The arrow disables the play-zone crossing. The next sample enters the moved reticle.
+    expect(f.controller.move(220, 880, 20)).toEqual({ ack: false });
+    expect(f.controller.move(260, 880, 21)).toEqual({ ack: true });
+    expect(rect.mock.calls.filter(([id]) => id === RETICLE_A)).toHaveLength(cached ? 1 : 2);
+    expect(visible.mock.calls.filter(([id]) => id === ARROW)).toHaveLength(cached ? 1 : 2);
+  });
+
+  it("holds on a reticle crossing in the first drag sample", () => {
+    const f = fixture();
+    withEpoch(f.query);
+    f.press();
+    const focus = f.shown();
+    expect(f.controller.move(310, 1000, 10)).toEqual({ ack: true });
+    f.controller.sent("drag", "drag");
+    f.draw(null, 10);
+    expectPose(f.shown(), focus);
+  });
+
+  it("refreshes the reticles when their metadata groups change at the same epoch", () => {
+    const f = fixture();
+    withEpoch(f.query);
+    f.drag();
+    const reticle = f.items.get(RETICLE_A)!.meta;
+    f.extension.onItemMeta!({ form: "delta", items: [{ ...reticle, groups: [] }] });
+    expect(f.controller.move(310, 1000, 20)).toEqual({ ack: false });
+    f.extension.onItemMeta!({ form: "delta", items: [reticle] });
+    expect(f.controller.move(360, 1000, 21)).toEqual({ ack: true });
+  });
+
+  it("still acknowledges reticle crossings while targeting", () => {
+    const f = fixture();
+    const accept = withEpoch(f.query);
+    f.drag();
+    f.arrow.visible = true;
+    accept();
+    f.draw(3, 15, 3);
+    f.drawUntilReleased();
+    expect(f.controller.move(250, 1000, 100)).toEqual({ ack: false });
+    expect(f.controller.move(310, 1000, 101)).toEqual({ ack: true });
   });
 });
 
