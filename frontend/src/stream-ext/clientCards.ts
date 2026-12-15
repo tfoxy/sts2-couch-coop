@@ -45,7 +45,7 @@ interface ClientCardsOptions {
 }
 
 type Exit = "idle" | "confirmed" | "refused" | "blocked";
-type Phase = "focused" | "dragging" | "overPlay" | "targeting" | "released" | "hostTargeting" | Exit;
+type Phase = "focused" | "dragging" | "overPlay" | "targeting" | "released" | "hostHeld" | "hostTargeting" | Exit;
 type HolderPosition = "hand" | "root" | "gone" | "other";
 
 interface Ack extends DragWatermark {
@@ -63,12 +63,14 @@ interface Gesture {
   pose: CardPose;
   holder: number;
   phase: Phase;
+  aimed: boolean;
   down: Point;
   finger: Point;
   focus: Affine2D | null;
   grabOffset: Point;
   dragPose: Affine2D | null;
   edges: Partial<Record<ClientCardsEdge, Ack>>;
+  heldDrag?: DragWatermark;
   boundaryHold: Ack | null;
   resume: Blend | null;
   handover: Handover | null;
@@ -199,18 +201,46 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   }
 
   function observe(gesture: Gesture, evidence: Evidence, now: number): void {
+    const aiming = evidence.holder === "root" && evidence.arrow;
+    if (aiming && (isFollowing(gesture) || gesture.phase === "released")) gesture.aimed = true;
+    if (gesture.heldDrag && (evidence.holder === "gone" || evidence.holder === "hand")) {
+      // A second touch can end before the host resolves the first drag's release.
+      const refused = evidence.holder === "hand";
+      if (refused) reflow.returnToHand(gesture.heldDrag);
+      gesture.heldDrag = undefined;
+      if (active === gesture) active = null;
+      finish(gesture, refused ? "refused" : "confirmed");
+      return;
+    }
+    if (gesture.heldDrag && aiming && (gesture.phase === "focused" || gesture.phase === "idle")) {
+      // The first release can start targeting while the second touch is still a tap.
+      gesture.phase = "hostTargeting";
+      gesture.handover = null;
+      gesture.returnPending = false;
+      if (active === gesture) active = null;
+      forgetRequests(gesture);
+      return;
+    }
     if (isFollowing(gesture) || gesture.phase === "targeting") {
       if (evidence.holder === "hand" && reached(gesture.edges.drag, evidence.frame)) {
         finish(gesture, "blocked");
-      } else if (isFollowing(gesture) && evidence.holder === "root" && evidence.arrow) {
+      } else if (isFollowing(gesture) && aiming) {
         gesture.phase = "targeting";
         startHandover(gesture, now);
       }
-    } else if (gesture.phase === "hostTargeting" ||
+    } else if (gesture.phase === "hostHeld" || gesture.phase === "hostTargeting" ||
         (gesture.phase === "released" && reached(gesture.edges.release, evidence.frame))) {
       if (evidence.holder === "gone") finish(gesture, "confirmed");
       else if (evidence.holder === "hand") finish(gesture, "refused");
-      else if (evidence.holder === "root" && evidence.arrow) gesture.phase = "hostTargeting";
+      else if (evidence.holder === "root") {
+        if (evidence.arrow || gesture.aimed) {
+          gesture.phase = "hostTargeting";
+          gesture.handover = null;
+        } else if (gesture.phase === "released") {
+          gesture.phase = "hostHeld";
+          startHandover(gesture, now);
+        }
+      }
     }
   }
 
@@ -231,10 +261,11 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       gesture.handover = null;
     }
     if (gesture.phase === "idle" || gesture.phase === "confirmed" || gesture.phase === "refused" || gesture.phase === "blocked") {
-      if (active !== gesture) drop(gesture);
+      if (gesture.heldDrag) pose.last = base;
+      else if (active !== gesture) drop(gesture);
       return;
     }
-    if (gesture.phase === "targeting" || (gesture.phase === "focused" && gesture.focus === null)) {
+    if (gesture.phase === "hostHeld" || gesture.phase === "targeting" || (gesture.phase === "focused" && gesture.focus === null)) {
       pose.last = base;
       return;
     }
@@ -266,24 +297,34 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     down(hitItem, gx, gy, t) {
       if (active || !lastDraw || hitItem === null) return;
       const { query, overrides } = lastDraw;
-      const hit = cardUnderHit(hitItem, query, holders);
+      let hit = cardUnderHit(hitItem, query, holders);
+      if (!hit) {
+        // The game's full-screen input item can cover the held card.
+        for (const gesture of cards.values()) {
+          if (gesture.phase !== "hostHeld") continue;
+          if (hit) return;
+          hit = { card: gesture.pose.id, holder: gesture.holder };
+        }
+      }
       if (!hit || !query.visible(hit.card)) return;
       const returning = cards.get(hit.card);
       if (returning) {
-        if (returning.phase !== "idle" && returning.phase !== "refused" && returning.phase !== "blocked") return;
+        if (returning.phase !== "idle" && returning.phase !== "refused" && returning.phase !== "blocked" &&
+            returning.phase !== "hostHeld") return;
         if (Object.values(returning.edges).some(ack => ack.id !== undefined && requests.has(ack.id))) return;
       }
       const base = hostPose(hit.card, query, overrides);
       if (base === null) return;
       const point = { x: gx, y: gy };
       const prior = returning?.pose ?? reflow.take(hit.card);
-      const focus = predictFocus(hit.card, hit.holder, lastDraw);
+      const heldDrag = returning?.heldDrag ?? (returning?.phase === "hostHeld" ? returning.edges.drag : undefined);
+      const focus = heldDrag ? null : predictFocus(hit.card, hit.holder, lastDraw);
       const grabOrigin = focus ?? prior?.last ?? base;
       active = {
         pose: prior ?? { id: hit.card, root: itemRoot(hit.card, query), last: base, base: null, raised: false },
-        holder: hit.holder, phase: "focused", down: point, finger: point,
+        holder: hit.holder, phase: "focused", aimed: false, down: point, finger: point,
         focus, grabOffset: { x: grabOrigin[4] - gx, y: grabOrigin[5] - gy }, dragPose: null,
-        edges: { press: {} }, boundaryHold: null, handover: null,
+        edges: { press: {} }, heldDrag, boundaryHold: null, handover: null,
         resume: returning && focus ? startBlend(returning.pose.last, Math.max(drawNow, t)) : null,
         returnPending: prior !== undefined && focus === null
       };

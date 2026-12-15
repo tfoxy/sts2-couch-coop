@@ -12,7 +12,7 @@ import {
 vi.mock("@/mirror/latProbe", () => ({ pageLatProbe: { localReaction: vi.fn() } }));
 
 const ROOT = 1, HAND = 2, CONTAINER = 3, PLAY = 4, OTHER_ROOT = 5;
-const OTHER_CONTAINER = 6;
+const OTHER_CONTAINER = 6, NON_CARD = 7;
 const HOLDER = 10, CARD = 11, HITBOX = 12, ART = 13;
 const ARROW = 20, RETICLE_A = 21, RETICLE_B = 22, RETICLE_C = 23;
 const LEFT_HOLDER = 30, LEFT_CARD = 31, RIGHT_HOLDER = 40, RIGHT_CARD = 41;
@@ -104,6 +104,7 @@ function fixture(hostSettleFrames?: number, neighbors = false) {
   item(CONTAINER, HAND, [RS_GROUP_HAND_CONTAINER]);
   item(OTHER_CONTAINER, HAND, [RS_GROUP_HAND_CONTAINER]);
   item(PLAY, ROOT);
+  item(NON_CARD, ROOT);
   const holder = item(HOLDER, CONTAINER, [RS_GROUP_HAND_HOLDER], null, at(100, 950, 0.72));
   const card = item(CARD, HOLDER, [], ".", at(100, 950, 0.72));
   card.rect = { x: 0, y: 0, w: WIDTH, h: 180 };
@@ -212,6 +213,14 @@ function returningCard() {
   return { ...f, last: f.shown() };
 }
 
+function releasedCard(neighbors = false) {
+  const f = fixture(undefined, neighbors);
+  f.drag();
+  f.controller.inputResult({ requestId: "press", success: true, frame: 1 });
+  f.release();
+  return f;
+}
+
 const CARD_FRAME: Rect = { x: -150, y: -211, w: 300, h: 422 };
 const CARD_SUBTREE_WITH_OVERHANG: Rect = { x: -381, y: -379, w: 759, h: 759 };
 
@@ -311,6 +320,314 @@ describe("client card state and handover", () => {
     f.drawUntilReleased();
   });
 
+  it.each(["reply first", "picture first"])("hands a held card over to the host with the %s", order => {
+    const f = releasedCard();
+    let previous = f.shown();
+    const reply = () => f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+    f.holder.pose = f.card.pose = at(340, 700);
+    if (order === "reply first") reply();
+    f.draw(3, 30, 3);
+    expectPose(f.shown(), previous);
+    if (order === "picture first") {
+      expect(f.redraw).not.toHaveBeenCalled();
+      f.draw(null, 40);
+      expectPose(f.shown(), previous);
+      reply();
+    }
+
+    for (let now = 50; now <= 250; now += 16) {
+      f.draw(null, now);
+      const shown = f.shown();
+      expect(cornerStep(f.card.rect!, previous, shown)).toBeLessThanOrEqual(30.001);
+      previous = shown;
+    }
+    expectPose(previous, f.card.pose);
+    expect(f.overrides.get(CARD)).toBeNull();
+    f.holder.pose = f.card.pose = at(380, 740);
+    f.draw(4, 260, 4);
+    expectPose(f.shown(), f.card.pose);
+    expect(f.redraw).not.toHaveBeenCalled();
+  });
+
+  it("pins a host-held card if an arrow appears during handover", () => {
+    const f = releasedCard();
+    const pinned = f.shown()[4];
+    f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+    f.holder.pose = f.card.pose = at(340, 700);
+    f.draw(3, 30, 3);
+    f.draw(null, 46);
+    const last = f.shown();
+    expect(last[4]).toBeGreaterThan(pinned);
+    expect(last[4]).toBeLessThan(340);
+    f.arrow.visible = true;
+    f.draw(4, 60, 4);
+    expectPose(f.shown(), last);
+    expect(f.redraw).not.toHaveBeenCalled();
+    f.controller.down(HITBOX, 140, 1000, 61);
+    f.controller.sent("second-press", "press");
+    expect(f.controller.move(160, 1000, 70)).toEqual({ ack: false });
+  });
+
+  it("allows another drag only after the release watermark has been applied", () => {
+    const f = releasedCard();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 5 });
+    f.holder.pose = f.card.pose = at(140, 750);
+    f.draw(3, 30, 5);
+    f.controller.down(HITBOX, 140, 1000, 31);
+    f.controller.sent("early-press", "press");
+    expect(f.controller.move(160, 1000, 35)).toEqual({ ack: false });
+
+    f.draw(4, 40, 6);
+    f.drawUntilReleased();
+    f.controller.down(HITBOX, 140, 1000, 100);
+    f.controller.sent("second-press", "press");
+    expect(f.controller.move(145, 1000, 103)).toEqual({ ack: false });
+    expect(f.controller.move(160, 1000, 110)).toEqual({ ack: true });
+    f.draw(null, 110);
+    expectPose(f.shown(), at(160, 750));
+    expect(f.controller.move(180, 1000, 120)).toEqual({ ack: false });
+    f.draw(null, 120);
+    expectPose(f.shown(), at(180, 750));
+  });
+
+  it("refuses to take over a host-held card while its press request is still pending", () => {
+    const f = fixture();
+    f.drag();
+    f.release();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+    f.draw(3, 30, 3);
+    f.controller.down(HITBOX, 200, 1000, 31);
+    f.controller.sent("early-press", "press");
+    expect(f.controller.move(230, 1000, 35)).toEqual({ ack: false });
+    f.controller.inputResult({ requestId: "press", success: true, frame: 1 });
+    f.controller.down(HITBOX, 200, 1000, 40);
+    f.controller.sent("second-press", "press");
+    expect(f.controller.move(230, 1000, 50)).toEqual({ ack: true });
+  });
+
+  it("re-grabs the host-held card through a non-card hit at its drawn offset", () => {
+    const f = releasedCard();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+    f.holder.pose = f.card.pose = at(340, 700);
+    f.draw(3, 30, 3);
+    const last = f.shown();
+    expect(f.controller.handCardFor(NON_CARD)).toBeNull();
+    f.controller.down(NON_CARD, 775, 1000, 31);
+    f.draw(null, 32);
+    expectPose(f.shown(), last);
+    expect(f.controller.move(790, 1008, 33)).toEqual({ ack: false });
+    f.controller.sent("second-press", "press");
+    expect(f.controller.move(780, 1000, 34)).toEqual({ ack: false });
+    expect(f.controller.move(790, 1008, 35)).toEqual({ ack: true });
+    f.draw(null, 35);
+    expectPose(f.shown(), [last[0], last[1], last[2], last[3], last[4] + 15, last[5] + 8]);
+    expect(f.controller.move(810, 1008, 36)).toEqual({ ack: false });
+    f.draw(null, 36);
+    expectPose(f.shown(), [last[0], last[1], last[2], last[3], last[4] + 35, last[5] + 8]);
+  });
+
+  it.each(["no host-held card", "a pending press"])("ignores a non-card hit with %s until the card is eligible", blocker => {
+    const f = fixture();
+    f.drag();
+    f.release();
+    const ackPress = () => f.controller.inputResult({ requestId: "press", success: true, frame: 1 });
+    if (blocker === "no host-held card") ackPress();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 3 });
+    f.draw(3, 30, blocker === "no host-held card" ? 3 : 4);
+    f.controller.down(NON_CARD, 775, 1000, 31);
+    f.controller.sent("early-press", "press");
+    expect(f.controller.move(790, 1000, 35)).toEqual({ ack: false });
+    if (blocker === "no host-held card") f.draw(4, 40, 4);
+    else ackPress();
+    f.controller.down(NON_CARD, 775, 1000, 41);
+    f.controller.sent("second-press", "press");
+    expect(f.controller.move(790, 1000, 45)).toEqual({ ack: true });
+  });
+
+  it("ignores a non-card hit while two cards are held", () => {
+    const f = releasedCard();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+    f.draw(3, 30, 3);
+    f.controller.down(LEFT_CARD, 20, 1000, 31);
+    f.controller.sent("left-press", "press");
+    expect(f.controller.move(40, 1000, 32)).toEqual({ ack: true });
+    f.controller.sent("left-drag", "drag");
+    f.items.get(LEFT_HOLDER)!.parent = HAND;
+    f.controller.up(40, 1000, 33);
+    f.controller.sent("left-release", "release");
+    for (const requestId of ["left-press", "left-drag", "left-release"]) {
+      f.controller.inputResult({ requestId, success: true, frame: 3 });
+    }
+    f.draw(4, 40, 4);
+    f.controller.down(NON_CARD, 775, 1000, 41);
+    f.controller.sent("early-press", "press");
+    expect(f.controller.move(790, 1000, 45)).toEqual({ ack: false });
+
+    f.remove(LEFT_HOLDER, LEFT_CARD);
+    f.draw(5, 50, 5);
+    f.controller.down(NON_CARD, 775, 1000, 51);
+    f.controller.sent("second-press", "press");
+    expect(f.controller.move(790, 1000, 55)).toEqual({ ack: true });
+  });
+
+  it.each(["untouched", "re-grabbed"])("keeps the %s play out of the hand through four held frames and confirmation", touch => {
+    const f = releasedCard();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+    f.holder.pose = f.card.pose = at(130, 730);
+    for (const seq of [3, 4, 5, 6]) {
+      f.draw(seq, seq * 20, seq);
+      expect(f.shown()[5]).toBeLessThan(850);
+      if (seq === 4 && touch === "re-grabbed") {
+        f.controller.down(HITBOX, 130, 1000, 81);
+        f.controller.sent("second-press", "press");
+        expect(f.controller.move(150, 1000, 90)).toEqual({ ack: true });
+      }
+    }
+    f.card.parent = PLAY;
+    f.card.pose = at(300, 550);
+    f.remove(HOLDER);
+    f.draw(7, 140, 7);
+    for (let now = 156; now <= 400; now += 16) {
+      f.draw(null, now);
+      expect(f.shown()[5]).toBeLessThan(850);
+    }
+    expect(f.overrides.get(CARD)).toBeNull();
+    f.controller.down(LEFT_CARD, 20, 1000, 410);
+    f.controller.sent("another-press", "press");
+    expect(f.controller.move(40, 1000, 420)).toEqual({ ack: true });
+  });
+
+  describe.each([HITBOX, NON_CARD].flatMap(hitItem =>
+    ["lift", "cancel", "pending release", "acknowledged release"].map(touch => ({ hitItem, touch }))
+  ))("after a second touch on item $hitItem ends with $touch", ({ hitItem, touch }) => {
+    it.each(["gone", "hand"])("resolves the first release when its holder is %s", outcome => {
+      const f = releasedCard(true);
+      f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+      f.holder.pose = f.card.pose = at(130, 730);
+      function drawHost(seq: number) {
+        // Keep both neighbours moving short of their predicted shifts.
+        f.items.get(LEFT_CARD)!.pose = at(20 + seq, 950, 0.72);
+        f.items.get(RIGHT_CARD)!.pose = at(220 + seq, 950, 0.72);
+        f.draw(seq, seq * 30, seq);
+      }
+      drawHost(3);
+      f.drawThrough(100);
+      f.requestRedraw.mockClear();
+      f.controller.down(hitItem, 130, 1000, 101);
+      expect(f.requestRedraw).toHaveBeenCalled();
+      if (touch === "cancel") {
+        f.controller.cancel();
+      } else if (touch === "lift") {
+        f.controller.up(130, 1000, 102);
+      } else {
+        f.controller.sent("second-press", "press");
+        expect(f.controller.move(150, 1000, 102)).toEqual({ ack: true });
+        f.controller.sent("second-drag", "drag");
+        f.draw(null, 110);
+        f.controller.up(150, 1000, 111);
+        f.controller.sent("second-release", "release");
+        if (touch === "acknowledged release") {
+          for (const requestId of ["second-press", "second-drag", "second-release"]) {
+            f.controller.inputResult({ requestId, success: true, frame: 3 });
+          }
+        }
+      }
+      drawHost(4);
+      f.drawThrough(140);
+      const last = f.shown();
+      if (outcome === "gone") {
+        f.card.parent = PLAY;
+        f.card.pose = at(300, 550);
+        f.remove(HOLDER);
+      } else {
+        f.holder.parent = CONTAINER;
+        f.holder.pose = f.card.pose = at(100, 950, 0.72);
+      }
+      drawHost(5);
+      expectPose(f.shown(), last);
+      for (let now = 166; now <= 400; now += 16) {
+        f.draw(null, now);
+        if (outcome === "gone") expect(f.shown()[5]).toBeLessThan(850);
+      }
+      expect(f.overrides.get(CARD)).toBeNull();
+      if (outcome === "gone") {
+        expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(60);
+        expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
+        f.controller.down(LEFT_CARD, 20, 1000, 410);
+        f.controller.sent("another-press", "press");
+        expect(f.controller.move(40, 1000, 420)).toEqual({ ack: true });
+      } else {
+        expectPose(f.shown(), f.card.pose);
+        expect(f.overrides.get(LEFT_CARD)).toBeNull();
+        expect(f.overrides.get(RIGHT_CARD)).toBeNull();
+      }
+    });
+  });
+
+  describe.each(["lifted", "cancelled", "held through aiming"])("when a second touch is %s", touch => {
+    it.each(["gone", "hand"])("pins the original targeting release until its holder is %s", outcome => {
+      const f = releasedCard(true);
+      f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
+      f.holder.pose = f.card.pose = at(130, 740);
+      function drawHost(seq: number, now: number) {
+        // Keep both neighbours moving short of their predicted shifts.
+        f.items.get(LEFT_CARD)!.pose = at(20 + seq, 950, 0.72);
+        f.items.get(RIGHT_CARD)!.pose = at(220 + seq, 950, 0.72);
+        f.draw(seq, now, seq);
+      }
+      drawHost(3, 30);
+      f.drawThrough(175);
+      const pinned = f.shown();
+      expectPose(pinned, f.card.pose);
+      f.controller.down(HITBOX, 130, 1000, 176);
+      if (touch === "lifted") f.controller.up(130, 1000, 177);
+      else if (touch === "cancelled") f.controller.cancel();
+      else f.controller.sent("second-press", "press");
+
+      f.arrow.visible = true;
+      drawHost(4, 190);
+      expect(f.redraw).not.toHaveBeenCalled();
+      f.arrow.visible = false;
+      f.holder.pose = f.card.pose = at(130, 950);
+      drawHost(5, 210);
+      f.drawThrough(325);
+      expect(f.shown()[5]).toBeLessThan(850);
+      expectPose(f.shown(), pinned);
+      expect(f.redraw).not.toHaveBeenCalled();
+      if (touch === "held through aiming") {
+        expect(f.controller.move(320, 1000, 326)).toEqual({ ack: false });
+        f.controller.up(130, 1000, 327);
+        f.controller.inputResult({ requestId: "second-press", success: false });
+      }
+      f.controller.down(HITBOX, 130, 1000, 328);
+      f.controller.sent("third-press", "press");
+      expect(f.controller.move(150, 1000, 329)).toEqual({ ack: false });
+      f.draw(null, 330);
+      expectPose(f.shown(), pinned);
+      expect(f.redraw).not.toHaveBeenCalled();
+
+      if (outcome === "gone") {
+        f.card.parent = PLAY;
+        f.card.pose = at(300, 550);
+        f.remove(HOLDER);
+      } else {
+        f.holder.parent = CONTAINER;
+      }
+      drawHost(6, 350);
+      expectPose(f.shown(), pinned);
+      f.drawThrough(600);
+      expectPose(f.shown(), f.card.pose);
+      expect(f.overrides.get(CARD)).toBeNull();
+      if (outcome === "gone") {
+        expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(60);
+        expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
+      } else {
+        expect(f.overrides.get(LEFT_CARD)).toBeNull();
+        expect(f.overrides.get(RIGHT_CARD)).toBeNull();
+      }
+    });
+  });
+
   it("blocks a drag whose return appears only at the watermark before a late reply", () => {
     const f = fixture();
     f.drag(false);
@@ -408,6 +725,36 @@ describe("client card state and handover", () => {
     f.draw(5, 30, 5);
     expectPose(f.shown(), last);
     f.drawUntilReleased();
+  });
+
+  it("pins an aimed release whose arrow disappears before its release watermark", () => {
+    const f = fixture();
+    f.drag();
+    f.controller.inputResult({ requestId: "press", success: true, frame: 1 });
+    f.arrow.visible = true;
+    f.card.pose = at(230, 740);
+    f.draw(3, 20, 3);
+    f.drawUntilReleased();
+    const aimed = f.shown();
+    f.release();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 3 });
+    f.arrow.visible = false;
+    f.card.pose = at(160, 830);
+    f.draw(4, 130, 4);
+    expect(f.redraw).not.toHaveBeenCalled();
+    f.controller.down(HITBOX, 230, 1000, 131);
+    f.controller.sent("second-press", "press");
+    expect(f.controller.move(250, 1000, 140)).toEqual({ ack: false });
+    f.draw(null, 140);
+    expectPose(f.shown(), aimed);
+    expect(f.redraw).not.toHaveBeenCalled();
+
+    f.card.parent = PLAY;
+    f.card.pose = at(300, 550);
+    f.remove(HOLDER);
+    f.draw(5, 150, 5);
+    f.drawUntilReleased();
+    expectPose(f.shown(), f.card.pose);
   });
 
   it.each(["press", "release"] as const)("returns immediately on a failed %s reply", edge => {
