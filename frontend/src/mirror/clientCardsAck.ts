@@ -1,7 +1,8 @@
 import type { BrowserInputResultEnvelope } from "@/protocol/browserEnvelope";
 
+/** Client cards are on unless the page URL turns them off with `?clientCards=0`. */
 export function clientCardsFromSearch(search: string): boolean {
-  return search.includes("clientCards=1") && new URLSearchParams(search).get("clientCards") === "1";
+  return new URLSearchParams(search).get("clientCards") !== "0";
 }
 
 export type ClientCardsAckKind = "press" | "hover" | "release";

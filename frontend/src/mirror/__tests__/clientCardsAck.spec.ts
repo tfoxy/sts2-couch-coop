@@ -8,14 +8,21 @@ afterEach(() => {
 });
 
 describe("client card acknowledgements", () => {
-  it("uses an explicit page opt-in", async () => {
-    expect(clientCardsFromSearch("")).toBe(false);
-    expect(clientCardsFromSearch("?another=clientCards=1")).toBe(false);
-    expect(clientCardsFromSearch("?clientCards=0&clientCards=1")).toBe(false);
+  it("is on unless the page opts out", async () => {
+    expect(clientCardsFromSearch("")).toBe(true);
+    expect(clientCardsFromSearch("?another=clientCards=0")).toBe(true);
     expect(clientCardsFromSearch("?latProbe=1&clientCards=1")).toBe(true);
+    expect(clientCardsFromSearch("?clientCards=0")).toBe(false);
+    expect(clientCardsFromSearch("?latProbe=1&clientCards=0")).toBe(false);
+    expect(clientCardsFromSearch("?clientCards=0&clientCards=1")).toBe(false);
+
+    window.history.replaceState(null, "", "?clientCards=0");
+    delete window.__couchClientCards;
+    vi.resetModules();
+    expect((await import("@/mirror/clientCardsAck")).clientCardsAck).toBeUndefined();
     expect(window.__couchClientCards).toBeUndefined();
 
-    window.history.replaceState(null, "", "?clientCards=1");
+    window.history.replaceState(null, "", "/");
     vi.resetModules();
     const { clientCardsAck, frameOfSeq } = await import("@/mirror/clientCardsAck");
     expect(window.__couchClientCards).toBe(clientCardsAck!.debug);
