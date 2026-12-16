@@ -7,6 +7,7 @@ import { BATCH_QUERY, type BatchItemQuery } from "@render-stream-test/extensions
 import { pageLatProbe } from "@/mirror/latProbe";
 import { HELD_CARD_DRAG_LIFT_PX, HELD_CARD_PEEK_LIFT_PX } from "@/mirror/raise/constants";
 import { createClientCardsExtension, RESUME_MS } from "@/stream-ext/clientCards";
+import { createHandTargets, type HandTargets } from "@/stream-ext/handTargets";
 import {
   RS_GROUP_CREATURE_RETICLE, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
 } from "@/stream-ext/groups";
@@ -91,7 +92,10 @@ interface Item {
   meta: ItemMeta;
 }
 
-function fixture(hostSettleFrames?: number, neighbors = false, raiseHeldCard?: () => boolean) {
+function fixture(
+  hostSettleFrames?: number, neighbors = false, raiseHeldCard?: () => boolean,
+  options: { handTargets?: HandTargets; presentation?: readonly [number, number] } = {}
+) {
   const items = new Map<number, Item>();
   const holderTweens = new Map<number, Affine2D>();
   function item(id: number, parent: number | null, groups: string[] = [], path: string | null = null, pose = IDENTITY): Item {
@@ -151,7 +155,7 @@ function fixture(hostSettleFrames?: number, neighbors = false, raiseHeldCard?: (
   };
   const frames = new Map<number, number>();
   const { extension, controller } = createClientCardsExtension({
-    frameOfSeq: seq => frames.get(seq), hostSettleFrames, raiseHeldCard
+    frameOfSeq: seq => frames.get(seq), hostSettleFrames, raiseHeldCard, handTargets: options.handTargets
   });
   const overrides = new FakeOverrides(query);
   const requestRedraw = vi.fn();
@@ -159,7 +163,7 @@ function fixture(hostSettleFrames?: number, neighbors = false, raiseHeldCard?: (
   let lastDrawMs = 0;
 
   function reset() {
-    extension.onSession!({ sessionId: "s", streamId: "s", presentation: null, itemMeta: null, requestRedraw, mouseFilter() {}, pickOrder() {} });
+    extension.onSession!({ sessionId: "s", streamId: "s", presentation: options.presentation ?? null, itemMeta: null, requestRedraw, mouseFilter() {}, pickOrder() {} });
     extension.onItemMeta!({ form: "full", items: [...items.values()].map(value => value.meta) });
   }
   function draw(seq: number | null, now: number, hostFrame?: number) {
@@ -1558,6 +1562,389 @@ describe("client card boundary holds", () => {
     expect(f.controller.move(220, 910, 22)).toEqual({ ack: false });
     expect(f.controller.move(220, 939, 23)).toEqual({ ack: false });
     expect(f.controller.move(220, 941, 24)).toEqual({ ack: true });
+  });
+});
+
+describe("client card targeting prediction", () => {
+  const CROSSING_MS = 60;
+  const TARGET = at(1201, 921.75, 0.75);
+  const INSTANCE_ID = "9007199254740999";
+
+  function heldCard({ single = true, lift = false, immediate = false } = {}) {
+    const targets = createHandTargets();
+    const f = fixture(undefined, false, () => lift, { handTargets: targets, presentation: [2402, 1080] });
+    f.holder.meta = { ...f.holder.meta, instanceId: INSTANCE_ID };
+    targets.replace(single ? [{ instanceId: INSTANCE_ID, single: true }] : []);
+    f.drag(true, [1782, 1000]);
+    f.controller.inputResult({ requestId: "press", success: true, frame: 1 });
+    f.controller.up(1782, 1000, 20);
+    f.controller.sent("first-release", "release");
+    f.controller.inputResult({ requestId: "first-release", success: true, frame: 2 });
+    f.holder.pose = f.card.pose = at(1782, 1000);
+    f.draw(3, 30, 3);
+    f.draw(null, 40);
+
+    expect(f.controller.handCardFor(NON_CARD)).toBeNull();
+    f.controller.down(NON_CARD, 1782, 1000, 41);
+    expect(f.controller.activeCard()).toBe(CARD);
+    f.controller.sent("second-press", "press");
+    const y = immediate ? 880 : 1000;
+    expect(f.controller.move(1797, y, immediate ? CROSSING_MS : 50)).toEqual({ ack: true });
+    f.controller.sent("second-drag", "drag");
+    f.controller.setHeld(NON_CARD, y, "drag");
+    if (!immediate) f.draw(null, 50);
+
+    function cross() {
+      expect(f.controller.move(1797, 880, CROSSING_MS)).toEqual({ ack: true });
+      f.controller.sent("line", "crossing");
+      f.controller.setHeld(NON_CARD, 880, "drag");
+      f.draw(null, CROSSING_MS);
+    }
+    function reticle() {
+      const r = f.items.get(RETICLE_A)!;
+      r.rect = { x: 1700, y: 700, w: 200, h: 150 };
+      r.visible = true;
+      expect(f.controller.move(1800, 780, 75)).toEqual({ ack: true });
+      f.controller.sent("reticle", "crossing");
+    }
+    function hostPose(pose: Affine2D) {
+      f.holder.pose = f.card.pose = pose;
+    }
+
+    return { ...f, targets, cross, reticle, hostPose };
+  }
+
+  it("starts at the play-line crossing, drops the lift, and reaches 63% at 134 ms", () => {
+    const f = heldCard({ lift: true });
+    expectPose(f.shown(), at(1797, 1000 - HELD_CARD_DRAG_LIFT_PX));
+    f.cross();
+    expectPose(f.shown(), at(1797, 1000));
+    f.draw(null, CROSSING_MS + 134);
+    expect(Math.abs(f.shown()[4] - (1797 + (1201 - 1797) * 0.632))).toBeLessThan(2);
+    expect(Math.abs(f.shown()[5] - (1000 + (921.75 - 1000) * 0.632))).toBeLessThan(2);
+    expect(f.shown()[0]).toBeCloseTo(1 - 0.25 * 0.632, 3);
+    expect(f.extension.wants?.fields).toContain("instance_id");
+  });
+
+  it.each([false, undefined])("keeps the boundary hold and drag lift for a %s report", single => {
+    const f = heldCard({ single: false, lift: true });
+    if (single !== undefined) f.targets.replace([{ instanceId: INSTANCE_ID, single }]);
+    const last = f.shown();
+    f.cross();
+    f.draw(null, CROSSING_MS + 134);
+    expectPose(f.shown(), last);
+    expect(f.redraw).not.toHaveBeenCalled();
+
+    f.reticle();
+    f.requestRedraw.mockClear();
+    f.controller.inputResult({ requestId: "line", success: true, frame: 4 });
+    expect(f.requestRedraw).not.toHaveBeenCalled();
+  });
+
+  it("ignores the moving finger while easing to the target", () => {
+    const f = heldCard();
+    const still = heldCard();
+    f.cross();
+    still.cross();
+    f.controller.move(330, 670, 97);
+    f.controller.move(1600, 405, 125);
+    f.draw(null, 194);
+    still.draw(null, 194);
+    expectPose(f.shown(), still.shown());
+    expect(f.shown()[4]).toBeCloseTo(1420.26, 1);
+    f.draw(null, 600);
+    expect(Math.abs(f.shown()[4] - 1201)).toBeLessThan(11);
+  });
+
+  it("hands over to a matching arrow frame without a jump", () => {
+    const f = heldCard();
+    f.cross();
+    f.draw(null, 194);
+    const previous = f.shown();
+    f.hostPose(previous);
+    f.arrow.visible = true;
+    f.draw(4, 210, 4);
+    expect(cornerStep({ x: 0, y: 0, w: WIDTH, h: 180 }, previous, f.shown())).toBeLessThanOrEqual(4);
+    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.redraw).not.toHaveBeenCalled();
+  });
+
+  it("keeps the card offset inside the scaled and centred holder", () => {
+    const f = heldCard();
+    f.card.pose = at(1782 + 12, 1000 - 162);
+    f.cross();
+    f.draw(null, 1800);
+    expect(Math.abs(f.shown()[4] - (1201 + 12 * 0.75))).toBeLessThan(0.01);
+    expect(Math.abs(f.shown()[5] - (921.75 - 162 * 0.75))).toBeLessThan(0.01);
+  });
+
+  it("resumes following after a downward exit through the hysteresis band", () => {
+    const f = heldCard({ lift: true });
+    f.cross();
+    expect(f.controller.move(600, 939, 125)).toEqual({ ack: false });
+    f.controller.setHeld(NON_CARD, 939, "drag");
+    f.draw(null, 125);
+    const last = f.shown();
+    expect(last[4]).toBeGreaterThan(1500);
+    expect(f.controller.move(600, 941, 125)).toEqual({ ack: true });
+    f.controller.sent("leave", "crossing");
+    f.controller.setHeld(NON_CARD, 941, "drag");
+    f.draw(null, 125);
+    expectPose(f.shown(), last);
+    f.drawThrough(125 + RESUME_MS);
+    expectPose(f.shown(), at(600, 941));
+  });
+
+  it("starts from the drawn pose when a false report turns true above the line", () => {
+    const f = heldCard({ single: false });
+    f.targets.replace([{ instanceId: INSTANCE_ID, single: false }]);
+    f.cross();
+    f.controller.inputResult({ requestId: "line", success: true, frame: 4 });
+    f.draw(4, 75, 4);
+    const last = f.shown();
+    f.targets.replace([{ instanceId: INSTANCE_ID, single: true }]);
+    f.draw(5, 100, 5);
+    expectPose(f.shown(), last);
+    f.draw(null, 234);
+    expect(Math.abs(f.shown()[4] - (last[4] + (1201 - last[4]) * 0.632))).toBeLessThan(2);
+  });
+
+  it("requests the next draw on a new report with a still finger and no host picture", () => {
+    const f = heldCard({ single: false });
+    f.cross();
+    const last = f.shown();
+    f.requestRedraw.mockClear();
+    f.targets.replace([{ instanceId: INSTANCE_ID, single: true }]);
+    expect(f.requestRedraw).toHaveBeenCalledOnce();
+    f.draw(null, 100);
+    expectPose(f.shown(), last);
+    expect(f.redraw).toHaveBeenCalledOnce();
+    f.draw(null, 234);
+    expect(f.shown()[4]).toBeLessThan(last[4] - 300);
+
+    f.extension.dispose!();
+    f.requestRedraw.mockClear();
+    f.targets.replace([]);
+    expect(f.requestRedraw).not.toHaveBeenCalled();
+  });
+
+  it("continues converging on release before the arrow, then hands over to the host", () => {
+    const f = heldCard();
+    f.cross();
+    f.draw(null, 95);
+    const released = f.shown();
+    f.controller.up(1797, 880, 97);
+    f.controller.sent("release", "release");
+    f.controller.inputResult({ requestId: "release", success: true, frame: 4 });
+    f.draw(4, 135, 5);
+    expect(f.shown()[4]).toBeLessThan(released[4] - 100);
+    const beforeArrow = f.shown();
+
+    f.arrow.visible = true;
+    f.hostPose(at(1710, 960, 0.94));
+    f.draw(5, 185, 6);
+    expect(f.shown()[4]).toBeLessThan(beforeArrow[4] - 100);
+    expect(f.overrides.get(CARD)).not.toBeNull();
+    f.hostPose(at(1450, 940, 0.87));
+    f.draw(6, 280, 7);
+    expect(f.shown()[4]).toBeLessThan(1320);
+    f.hostPose(TARGET);
+    f.draw(7, 800, 8);
+    expectPose(f.shown(), TARGET);
+    expect(f.overrides.get(CARD)).toBeNull();
+    f.draw(null, 816);
+    expect(f.overrides.get(CARD)).toBeNull();
+  });
+
+  it.each(["reply", "pictures"])("hands over after two settled held pictures without an arrow (%s first)", first => {
+    const f = heldCard();
+    f.cross();
+    f.draw(null, 95);
+    f.controller.up(1797, 880, 97);
+    f.controller.sent("release", "release");
+    const releaseReply = () => f.controller.inputResult({ requestId: "release", success: true, frame: 4 });
+    if (first === "reply") releaseReply();
+
+    f.draw(4, 110, 4);
+    f.draw(5, 135, 5);
+    const firstSettled = f.shown();
+    f.draw(6, 175, 5);
+    const last = f.shown();
+    expect(last[4]).toBeLessThan(firstSettled[4]);
+    expect(f.redraw).toHaveBeenCalledOnce();
+    f.draw(7, 200, 6);
+    if (first === "pictures") releaseReply();
+    f.draw(null, 200);
+    if (first === "reply") expectPose(f.shown(), last);
+    const handover = f.shown();
+    f.draw(8, 217, 7);
+    expect(f.shown()[4]).toBeGreaterThan(handover[4]);
+    f.drawUntilReleased();
+    f.draw(null, 1100);
+    expectPose(f.shown(), at(1782, 1000));
+    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.redraw).not.toHaveBeenCalled();
+  });
+
+  function releaseBeforeLateArrow(single: boolean, picturesFirst = false) {
+    const f = heldCard({ single });
+    f.cross();
+    f.draw(null, 95);
+    f.controller.up(1797, 880, 97);
+    f.controller.sent("release", "release");
+    const releaseReply = () => f.controller.inputResult({ requestId: "release", success: true, frame: 4 });
+    if (!picturesFirst) releaseReply();
+    f.draw(4, 135, 5);
+    f.draw(5, 170, 6);
+    const beforeArrow = f.shown();
+
+    f.arrow.visible = true;
+    f.hostPose(at(1450, 940, 0.87));
+    f.draw(6, 185, 7);
+    const beforeTargeting = picturesFirst ? f.shown() : beforeArrow;
+    if (picturesFirst) {
+      releaseReply();
+      f.draw(null, 185);
+    }
+    return { ...f, beforeTargeting };
+  }
+
+  it.each(["reply", "pictures"])("resumes centring when the arrow appears after a held release (%s first)", first => {
+    const f = releaseBeforeLateArrow(true, first === "pictures");
+    let last = f.shown()[4];
+    expect(f.redraw).toHaveBeenCalledOnce();
+    expectPose(f.shown(), f.beforeTargeting);
+    for (const now of [201, 233, 280]) {
+      f.draw(null, now);
+      expect(f.shown()[4]).toBeLessThan(last);
+      expect(f.redraw).toHaveBeenCalledOnce();
+      last = f.shown()[4];
+    }
+
+    f.hostPose(TARGET);
+    f.draw(7, 1200, 8);
+    expectPose(f.shown(), TARGET);
+    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.redraw).not.toHaveBeenCalled();
+    f.draw(null, 1216);
+    expectPose(f.shown(), TARGET);
+    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.redraw).not.toHaveBeenCalled();
+  });
+
+  it("keeps the held pose through the same late arrow without a single-target report", () => {
+    const f = releaseBeforeLateArrow(false);
+    f.hostPose(TARGET);
+    f.draw(7, 1200, 8);
+    expectPose(f.shown(), at(1782, 1000));
+    expect(f.redraw).not.toHaveBeenCalled();
+  });
+
+  it("restores hand focus after a predicted re-grab is refused on release", () => {
+    const f = heldCard();
+    f.controller.inputResult({ requestId: "second-drag", success: false });
+    f.cross();
+    f.controller.inputResult({ requestId: "line", success: true, frame: 3 });
+    f.draw(null, 95);
+    f.controller.up(1797, 880, 97);
+    f.controller.sent("release", "release");
+    f.controller.inputResult({ requestId: "release", success: true, frame: 4 });
+    f.holder.parent = CONTAINER;
+    f.hostPose(at(800, 950, 0.8));
+    f.draw(4, 110, 4);
+    expect(f.shown()[4]).toBeGreaterThan(1400);
+    f.draw(5, 135, 5);
+    f.drawUntilReleased();
+
+    f.controller.down(HITBOX, 800, 950, 2000);
+    expect(f.controller.activeCard()).toBe(CARD);
+    expect(f.controller.wantsFocusAck()).toBe(true);
+  });
+
+  it("keeps easing through a lagging host arrow and requests each draw until handover", () => {
+    const f = heldCard();
+    f.cross();
+    f.draw(null, 143);
+    let last = f.shown()[4];
+    f.arrow.visible = true;
+    f.hostPose(at(1607.46, 973, 0.91));
+    f.draw(4, 153.8, 4);
+    expect(f.shown()[4]).toBeCloseTo(1497, -1);
+    for (const now of [153.8, 170, 186, 202, 218, 234]) {
+      if (now > 153.8) f.draw(null, now);
+      expect(f.shown()[4]).toBeLessThan(last);
+      expect(f.redraw).toHaveBeenCalledOnce();
+      expect(f.overrides.get(CARD)).not.toBeNull();
+      last = f.shown()[4];
+    }
+
+    f.hostPose(TARGET);
+    f.draw(5, 800, 5);
+    expectPose(f.shown(), TARGET);
+    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.redraw).not.toHaveBeenCalled();
+  });
+
+  it.each(["reply", "picture"])("returns from the predicted pose when refusal evidence arrives %s first", first => {
+    const f = heldCard();
+    f.cross();
+    f.reticle();
+    const dragReply = () => f.controller.inputResult({ requestId: "second-drag", success: true, frame: 6 });
+    const lineReply = () => f.controller.inputResult({ requestId: "line", success: true, frame: 3 });
+    lineReply();
+    f.controller.inputResult({ requestId: "reticle", success: true, frame: 4 });
+    if (first === "reply") dragReply();
+    f.draw(4, 140, 5);
+    expect(f.shown()[4]).toBeLessThan(1550);
+
+    const resting = at(800, 950, 0.8);
+    f.holder.parent = CONTAINER;
+    f.hostPose(resting);
+    f.draw(5, 165, 6);
+    expect(f.shown()[4]).toBeGreaterThan(1400);
+    const previous = f.shown();
+    f.draw(6, 165, 7);
+    if (first === "picture") dragReply();
+    f.draw(null, 165);
+    expectPose(f.shown(), previous);
+    f.draw(null, 182);
+    expect(f.shown()[4]).toBeLessThan(previous[4]);
+    f.drawUntilReleased();
+    expectPose(f.shown(), resting);
+  });
+
+  it.each([
+    { immediate: false, picturesFirst: false },
+    { immediate: false, picturesFirst: true },
+    { immediate: true, picturesFirst: false },
+    { immediate: true, picturesFirst: true }
+  ])("resumes after two settled no-arrow frames (drag-start crossing: $immediate, pictures first: $picturesFirst)", ({
+    immediate, picturesFirst
+  }) => {
+    const f = heldCard({ immediate, lift: true });
+    if (!immediate) f.cross();
+    f.reticle();
+    const lineReply = () => f.controller.inputResult({ requestId: immediate ? "second-drag" : "line", success: true, frame: 6 });
+    f.controller.inputResult({ requestId: "reticle", success: true, frame: 4 });
+    if (!picturesFirst) lineReply();
+
+    f.draw(4, 110, 6);
+    f.draw(5, 130, 7);
+    f.draw(6, 150, 7);
+    f.draw(null, 160);
+    const last = f.shown();
+    expect(last[4]).toBeLessThan(1520);
+    expect(last[5]).toBeGreaterThan(900);
+    expect(f.redraw).toHaveBeenCalledOnce();
+
+    f.draw(7, 160, 8);
+    if (picturesFirst) lineReply();
+    f.draw(null, 160);
+    expectPose(f.shown(), last);
+    f.controller.move(1720, 760, 161);
+    f.controller.setHeld(NON_CARD, 760, "drag");
+    f.drawThrough(160 + RESUME_MS);
+    expectPose(f.shown(), at(1720, 760 - HELD_CARD_DRAG_LIFT_PX));
   });
 });
 

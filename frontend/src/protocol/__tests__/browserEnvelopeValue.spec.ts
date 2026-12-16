@@ -52,6 +52,21 @@ const SESSION = {
 };
 
 describe("parseBrowserEnvelopeValue — the string and object entry points agree", () => {
+  it("preserves hand holder IDs beyond JavaScript integer precision", () => {
+    const frame = { type: "hand-targets", holders: [{ instanceId: "18446744073709551615", single: false }] };
+    expect(parseBrowserEnvelopeValue(frame)).toEqual(frame);
+    expect(parseBrowserEnvelope(JSON.stringify(frame))).toEqual(frame);
+  });
+
+  it.each([
+    null, {}, [null], ["42"], [{ instanceId: 42, single: true }], [{ instanceId: "42", single: 1 }],
+    [{ instanceId: "", single: true }], [{ instanceId: "01", single: true }],
+    [{ instanceId: "18446744073709551616", single: true }],
+    [{ instanceId: "42", single: true }, { instanceId: "42", single: false }]
+  ].map((holders) => [holders]))("rejects malformed hand holders (%j)", (holders) => {
+    expect(() => parseBrowserEnvelopeValue({ type: "hand-targets", holders })).toThrow("Invalid hand target");
+  });
+
   it("accepts a successful input result without inventing an error code", () => {
     const result = { type: "input-result", requestId: "input:1", success: true };
     for (const parsed of [parseBrowserEnvelopeValue(result), parseBrowserEnvelope(JSON.stringify(result))]) {

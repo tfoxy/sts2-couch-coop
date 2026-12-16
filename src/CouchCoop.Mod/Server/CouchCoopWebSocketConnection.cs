@@ -488,6 +488,7 @@ public sealed partial class CouchCoopWebSocketConnection
         finally
         {
             _closing = true;
+            SyncHandTargets();
             Volatile.Write(ref _streamStaticBgSource, null);
             if (_presentationClaimed)
             {
@@ -647,6 +648,7 @@ public sealed partial class CouchCoopWebSocketConnection
         if (PresentationHost is { } presentation)
             presentation.UpdatePresentationPage(RendererPageId, _id.ToString("N"), _watchRequested, stream, aspect);
         else _rendererSwapHost?.RequestRenderer(RendererPageId, stream, aspect);
+        if (!stream) SyncHandTargets();
         _onStaticBgChanged?.Invoke(_wantsStaticBg);
     }
 
@@ -689,6 +691,7 @@ public sealed partial class CouchCoopWebSocketConnection
             }
         }
         SyncPresentationPage();
+        if (!requested) SyncHandTargets();
         if (_watchCounted == requested) return;
         _watchCounted = requested;
         if (requested)
@@ -706,6 +709,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private void OnHostAccessChanged(HostBrowserAccessState state)
     {
         // The authoritative state has already changed synchronously. Do no scene/game reads in this callback.
+        if (_handTargets is not null) SyncHandTargets();
         if (_accessReady && _watchRequested && !_closing) _ = Task.Run(() => RefreshHostAccessAsync(granted: state.Allowed));
     }
 
@@ -731,6 +735,7 @@ public sealed partial class CouchCoopWebSocketConnection
             if (_closing) return;
             var state = AccessState;
             SyncPresentationPage();
+            if (_handTargets is not null) SyncHandTargets();
             var watchEpoch = Interlocked.Read(ref _watchEpoch);
             // Even a revoke/reopen that completed before this worker ran invalidates the old retained scene.
             if (MirrorRestorePending || SuppressHostMirrorScene || !state.Allowed || _streamAccessGeneration != state.Generation || _streamWatchEpoch != watchEpoch

@@ -1123,6 +1123,7 @@ const viewControls = computed(() => {
       ? client.sendInput({ ...message, ...(epoch !== undefined ? { presentationEpoch: epoch } : {}) })
       : null,
     onInputResult: client.onInputResult,
+    handTargets: client.handTargets,
     sendAction: (message: MirrorActionMessage) => { if (current() && (message.presentationEpoch === undefined
       || message.presentationEpoch === epoch)) client.sendAction({ ...message, ...(epoch !== undefined ? { presentationEpoch: epoch } : {}) }); },
     sendScroll: (elementId: string, offsetY: number): string | null => current()
@@ -1288,6 +1289,7 @@ function openSeatView(target: string | number): void {
   if (audioRoute.value?.kind !== "seat" || audioRoute.value.route !== target) {
     audioRoute.value = { kind: "seat", route: target };
   }
+  activeClient.retireHandTargets();
   activeClient = makeClient(
     buildSeatMirrorWebSocketUrl(
       target,
@@ -1640,6 +1642,7 @@ onBeforeUnmount(() => {
         :texture-transcoder="textureTranscoder"
         :send-input="viewControls.sendInput"
         :on-input-result="viewControls.onInputResult"
+        :hand-targets="viewControls.handTargets"
         :input-enabled="renderStreamContext.firstFrame && !hostAccessBlocked"
         :presentation-epoch="viewRendererState?.presentationEpoch"
         :presentation-revision="viewRendererState?.presentationRevision"

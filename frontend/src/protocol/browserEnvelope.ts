@@ -1,6 +1,6 @@
 import { hostUrl } from "@/join/hostBase";
 
-export type BrowserEnvelopeType = "session" | "action-result" | "input-result" | "error" | "server-reload";
+export type BrowserEnvelopeType = "session" | "action-result" | "input-result" | "error" | "server-reload" | "hand-targets";
 
 export type BrowserConnectionStatus =
   | "connecting"
@@ -349,12 +349,23 @@ export interface BrowserServerReloadEnvelope {
  */
 export const HEADLESS_HOST_DISCONNECTED_REASON = "headless-host-disconnected";
 
+export interface BrowserHandTarget {
+  instanceId: string;
+  single: boolean;
+}
+
+export interface BrowserHandTargetsEnvelope extends BrowserEnvelopeBase {
+  type: "hand-targets";
+  holders: BrowserHandTarget[];
+}
+
 export type BrowserEnvelope =
   | BrowserSessionEnvelope
   | BrowserActionResultEnvelope
   | BrowserInputResultEnvelope
   | BrowserErrorEnvelope
-  | BrowserServerReloadEnvelope;
+  | BrowserServerReloadEnvelope
+  | BrowserHandTargetsEnvelope;
 
 /**
  * `join-progress` — what the host is DOING about a join that has not answered yet.
@@ -572,8 +583,26 @@ export function parseBrowserEnvelopeValue(raw: unknown): BrowserEnvelope {
     && value.type !== "input-result"
     && value.type !== "error"
     && value.type !== "server-reload"
+    && value.type !== "hand-targets"
   ) {
     throw new Error("Unsupported browser envelope type.");
+  }
+
+  if (value.type === "hand-targets") {
+    if (!Array.isArray(value.holders)) throw new Error("Invalid hand target holders.");
+    const ids = new Set<string>();
+    const holders: BrowserHandTarget[] = [];
+    for (const holder of value.holders) {
+      const { instanceId, single } = (holder ?? {}) as Partial<BrowserHandTarget>;
+      if (typeof instanceId !== "string" || !/^(0|[1-9][0-9]{0,19})$/.test(instanceId)
+        || (instanceId.length === 20 && instanceId > "18446744073709551615")
+        || typeof single !== "boolean" || ids.has(instanceId)) {
+        throw new Error("Invalid hand target holder.");
+      }
+      ids.add(instanceId);
+      holders.push({ instanceId, single });
+    }
+    return { type: "hand-targets", holders };
   }
 
   if (value.type === "server-reload") {

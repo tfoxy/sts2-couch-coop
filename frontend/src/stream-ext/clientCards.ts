@@ -1,5 +1,5 @@
 import {
-  queryEpoch, type Affine2D, type ExtensionFrame, type ExtensionSession, type ItemQuery, type Point,
+  invertAffine, mulAffine, queryEpoch, type Affine2D, type ExtensionFrame, type ExtensionSession, type ItemQuery, type Point,
   type Rect, type RenderStreamExtension
 } from "@scenewire/render-stream-client";
 import { playZoneThreshold } from "@spirectl/presentation/render";
@@ -7,7 +7,7 @@ import { playZoneThreshold } from "@spirectl/presentation/render";
 import { pageLatProbe } from "@/mirror/latProbe";
 import { HELD_LIFT_HYSTERESIS_PX } from "@/mirror/raise/constants";
 import { decideHeldLift, heldLiftPx, type HeldLiftState, type HeldMode } from "@/mirror/raise/heldLift";
-import { MIRROR_DESIGN_HEIGHT } from "@/mirror/sceneTree";
+import { MIRROR_DESIGN_HEIGHT, MIRROR_DESIGN_WIDTH } from "@/mirror/sceneIdentity";
 import type { BrowserInputResultEnvelope } from "@/protocol/browserEnvelope";
 import { cardInHolder, hostAtFocusHeight, hostFocused, predictFocus } from "@/stream-ext/clientCards/focus";
 import { createHandReflow, type DragWatermark, type RaisedHandPickup } from "@/stream-ext/clientCards/handReflow";
@@ -15,19 +15,22 @@ import {
   advanceBlend, changedRoot, clearPose, drawHandover, hostPose, interpolate, itemRoot, startBlend, translatePose, writePose,
   type Blend, type CardPose, type Handover
 } from "@/stream-ext/clientCards/pose";
+import { approachTarget, targetingHolderPose } from "@/stream-ext/clientCards/targetPose";
 import {
   createDragReturnEvidence, handHolderPosition, handHolderUnderHit, HOST_SETTLE_FRAMES, type DragReturnSource, type HolderPosition
 } from "@/stream-ext/dragReturn";
 import {
   RS_GROUP_CREATURE_RETICLE, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
 } from "@/stream-ext/groups";
+import type { HandTargets } from "@/stream-ext/handTargets";
 import type { GateSource } from "@/stream-ext/settingGated";
 
 export const RESUME_MS = 60;
 
 const DRAG_THRESHOLD_PX = 8;
 const MAX_PENDING_PICTURES = 64;
-const PICTURE_EDGES = ["press", "drag", "release"] as const;
+const TARGET_HANDOVER_PX = 4;
+const TARGET_HANDOVER_SCALE = 0.01;
 const GROUPS = [
   RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW, RS_GROUP_CREATURE_RETICLE
 ] as const;
@@ -52,6 +55,7 @@ export interface ClientCardsController {
 interface ClientCardsOptions {
   frameOfSeq(seq: number): number | undefined;
   hostSettleFrames?: number;
+  handTargets?: HandTargets;
   holderLift?(holder: number): number | undefined;
   raisedHand?: RaisedHandPickup;
   raiseHeldCard?: GateSource["get"];
@@ -97,6 +101,26 @@ interface BoundaryHold {
   pose?: Affine2D;
 }
 
+interface PlayLine {
+  ack: Ack;
+  noArrowFrame?: number;
+  rejected?: boolean;
+}
+
+interface TargetGeometry {
+  target: Affine2D;
+  cardLocal: Affine2D;
+  holderFromCard: Affine2D;
+}
+
+interface TargetPrediction extends TargetGeometry {
+  from: Affine2D;
+  startedAt: number;
+  drawnHolder?: Affine2D;
+  handedOver?: boolean;
+  noArrowReleaseFrame?: number;
+}
+
 interface Gesture {
   pose: CardPose;
   holder: number;
@@ -113,7 +137,11 @@ interface Gesture {
   heldDrag?: DragWatermark;
   boundaryHold: BoundaryHold | null;
   releasePin?: Affine2D;
-  resume: Blend | null;
+  playLine?: PlayLine;
+  targetPrediction?: TargetPrediction;
+  releasedTarget?: TargetGeometry;
+  targetReportChanged?: boolean;
+  resume: (Blend & { fromPrediction?: boolean }) | null;
   handover: Handover | null;
   heldLift: HeldLift | null;
   returnPending: boolean;
@@ -153,6 +181,12 @@ function reached(ack: Ack | undefined, frame: number | undefined): boolean {
   return ack?.afterFrame !== undefined && frame !== undefined && frame >= ack.afterFrame;
 }
 
+function targetingPosesClose(a: Affine2D, b: Affine2D): boolean {
+  return Math.hypot(a[4] - b[4], a[5] - b[5]) <= TARGET_HANDOVER_PX &&
+    Math.hypot(a[0] - b[0], a[1] - b[1]) <= TARGET_HANDOVER_SCALE &&
+    Math.hypot(a[2] - b[2], a[3] - b[3]) <= TARGET_HANDOVER_SCALE;
+}
+
 export function createClientCardsExtension(opts: ClientCardsOptions): {
   extension: RenderStreamExtension;
   controller: ClientCardsController;
@@ -184,6 +218,12 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   let cachedGeometry: DragGeometry | null = null;
   const stopRaiseHeldCard = opts.subscribeRaiseHeldCard?.(enabled => {
     if (!enabled && active) active.heldLift = null;
+    session?.requestRedraw();
+  });
+  const stopHandTargets = opts.handTargets?.onChange(() => {
+    if (active?.phase !== "overPlay" || active.targetPrediction || active.playLine?.rejected || active.arrowSeen || !lastDraw) return;
+    if (!hasSingleTarget(active, lastDraw.query)) return;
+    active.targetReportChanged = true;
     session?.requestRedraw();
   });
   const dragReturn = createDragReturnEvidence(
@@ -228,14 +268,26 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     return geometry.reticles ??= [...readReticles(query)];
   }
 
+  function forgetAck(ack: Ack): void {
+    if (ack.id !== undefined) requests.delete(ack.id);
+    delete ack.pictures;
+  }
+
   function forgetEdge(gesture: Gesture, kind: ClientCardsEdge): void {
     const ack = gesture.edges[kind];
-    if (ack?.id !== undefined) requests.delete(ack.id);
-    if (ack) delete ack.pictures;
+    // Reticle samples replace the crossing edge while the play-line reply can still be pending.
+    if (ack && ack !== gesture.playLine?.ack) forgetAck(ack);
     delete gesture.edges[kind];
   }
 
+  function forgetPlayLine(gesture: Gesture): void {
+    const ack = gesture.playLine?.ack;
+    if (ack && ack !== gesture.edges.drag && ack !== gesture.edges.crossing) forgetAck(ack);
+    delete gesture.playLine;
+  }
+
   function forgetRequests(gesture: Gesture): void {
+    forgetPlayLine(gesture);
     const drag = gesture.edges.drag;
     for (const kind of ["focus", "press", "drag", "crossing", "release"] as const) {
       if (kind !== "drag" || !drag || !reflow.needsAck(drag)) forgetEdge(gesture, kind);
@@ -268,6 +320,8 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   function finish(gesture: Gesture, phase: Exit): void {
     gesture.phase = phase;
     gesture.returnPending = true;
+    delete gesture.targetPrediction;
+    delete gesture.releasedTarget;
     gesture.boundaryHold = null;
     gesture.resume = null;
     if (phase !== "confirmed" && gesture.edges.drag) reflow.returnToHand(gesture.edges.drag);
@@ -308,10 +362,56 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     }
   }
 
+  function hasSingleTarget(gesture: Gesture, query: ItemQuery): boolean {
+    const instanceId = query.meta(gesture.holder)?.instanceId;
+    return instanceId != null && opts.handTargets?.isSingleTarget(instanceId) === true;
+  }
+
+  function predictTarget(gesture: Gesture, query: ItemQuery, from: Affine2D, now: number): void {
+    if (gesture.phase !== "overPlay" || !gesture.playLine || gesture.playLine.rejected ||
+        gesture.targetPrediction || gesture.arrowSeen || !hasSingleTarget(gesture, query)) return;
+    const cardLocal = cardInHolder(gesture.pose.id, gesture.holder, query);
+    if (!cardLocal) return;
+
+    const holderFromCard = invertAffine(cardLocal);
+    const size = session?.presentation ?? [MIRROR_DESIGN_WIDTH, MIRROR_DESIGN_HEIGHT];
+    gesture.targetPrediction = {
+      from: mulAffine(from, holderFromCard), target: targetingHolderPose(size), cardLocal, holderFromCard, startedAt: now
+    };
+    gesture.boundaryHold = null;
+    gesture.resume = null;
+  }
+
+  function resumeDrag(gesture: Gesture, now: number): void {
+    delete gesture.targetPrediction;
+    const { last, lift } = gesture.pose;
+    gesture.resume = { ...startBlend(translatePose(last, 0, -lift), now), fromPrediction: true };
+  }
+
+  function observePlayLine(gesture: Gesture, { frame, holder, arrow }: Evidence): void {
+    const line = gesture.playLine;
+    if (!line || line.rejected || gesture.phase !== "overPlay" || gesture.arrowSeen ||
+        holder !== "root" || arrow || frame === undefined || !reached(line.ack, frame)) return;
+    if (line.noArrowFrame === undefined) line.noArrowFrame = frame;
+    else if (frame > line.noArrowFrame) {
+      line.rejected = true;
+      if (gesture.targetPrediction) resumeDrag(gesture, drawNow);
+    }
+  }
+
   function observe(gesture: Gesture, evidence: Evidence, now: number): void {
     const aiming = evidence.holder === "root" && evidence.arrow;
+    const releaseSettled = reached(gesture.edges.release, evidence.frame);
     if (aiming && (isFollowing(gesture) || gesture.phase === "released")) gesture.aimed = true;
-    if (gesture.heldDrag && (evidence.holder === "gone" || evidence.holder === "hand")) {
+    // A re-grab can still carry the prior release's evidence. Refusal at the line uses the current drag.
+    if (gesture.targetPrediction && evidence.holder === "hand" && reached(gesture.edges.drag, evidence.frame)) {
+      if (gesture.heldDrag) reflow.returnToHand(gesture.heldDrag);
+      gesture.heldDrag = undefined;
+      finish(gesture, gesture === active ? "blocked" : "refused");
+      return;
+    }
+    if (gesture.heldDrag && (evidence.holder === "gone" ||
+        evidence.holder === "hand" && (!gesture.targetPrediction || releaseSettled))) {
       // A second touch can end before the host resolves the first drag's release.
       const refused = evidence.holder === "hand";
       if (refused) reflow.returnToHand(gesture.heldDrag);
@@ -334,18 +434,42 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         finish(gesture, "blocked");
       } else if (isFollowing(gesture) && aiming) {
         gesture.phase = "targeting";
-        startHandover(gesture, now);
+        if (!gesture.targetPrediction) startHandover(gesture, now);
       }
     } else if (gesture.phase === "hostHeld" || gesture.phase === "hostTargeting" ||
-        (gesture.phase === "released" && reached(gesture.edges.release, evidence.frame))) {
+        (gesture.phase === "released" && releaseSettled)) {
+      if (gesture.targetPrediction && !releaseSettled) return;
       if (evidence.holder === "gone") finish(gesture, "confirmed");
       else if (evidence.holder === "hand") finish(gesture, "refused");
       else if (evidence.holder === "root") {
-        if (evidence.arrow || gesture.aimed) {
+        if (evidence.arrow || gesture.aimed && !gesture.targetPrediction) {
+          const releasedTarget = gesture.releasedTarget;
+          if (evidence.arrow && releasedTarget) {
+            gesture.targetPrediction = {
+              ...releasedTarget, from: mulAffine(gesture.pose.last, releasedTarget.holderFromCard), startedAt: now
+            };
+            delete gesture.releasedTarget;
+          }
           gesture.phase = "hostTargeting";
           gesture.handover = null;
-        } else if (gesture.phase === "released") {
+        } else if (gesture.phase === "released" || (gesture.phase === "hostHeld" && gesture.targetPrediction)) {
           gesture.phase = "hostHeld";
+          const prediction = gesture.targetPrediction;
+          if (prediction) {
+            // Keep easing through the first settled picture in case the arrow is still on its way.
+            const { frame } = evidence;
+            if (frame === undefined) return;
+            if (prediction.noArrowReleaseFrame === undefined) {
+              prediction.noArrowReleaseFrame = frame;
+              return;
+            }
+            if (frame <= prediction.noArrowReleaseFrame) return;
+            const { target, cardLocal, holderFromCard } = prediction;
+            // An arrow can still arrive while the host is taking over the held card.
+            gesture.releasedTarget = { target, cardLocal, holderFromCard };
+            delete gesture.targetPrediction;
+            gesture.aimed = false;
+          }
           startHandover(gesture, now);
         }
       }
@@ -356,7 +480,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     if (!enabled || gesture.phase === "idle" || gesture.phase === "targeting" || gesture.phase === "hostTargeting") return 0;
     if (active !== gesture) {
       const waitingForHost = gesture.phase === "released" || gesture.phase === "hostHeld";
-      return targeting && waitingForHost ? 0 : undefined;
+      return gesture.targetPrediction || targeting && waitingForHost ? 0 : undefined;
     }
     const held = gesture.heldLift;
     if (!held) return 0;
@@ -365,7 +489,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       held.dirty = false;
     }
     const applies = held.mode === "peek" ? gesture.phase === "focused" : isFollowing(gesture);
-    return heldLiftPx(applies, held.mode, held.lifted);
+    return gesture.targetPrediction ? 0 : heldLiftPx(applies, held.mode, held.lifted);
   }
 
   function draw(gesture: Gesture, frame: ExtensionFrame, base: Affine2D, lift: number | undefined): void {
@@ -395,24 +519,54 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       pose.last = base;
       return;
     }
-    if (gesture.phase === "hostHeld" || gesture.phase === "targeting") {
-      pose.last = base;
-      return;
+    const prediction = gesture.targetPrediction;
+    let next: Affine2D;
+    let paintsDrag: boolean;
+    let drawnHolder: Affine2D | undefined;
+    if (prediction) {
+      if (prediction.handedOver) {
+        pose.last = base;
+        return;
+      }
+      const holder = approachTarget(prediction.from, prediction.target, drawNow - prediction.startedAt);
+      if (gesture.phase === "targeting" || gesture.phase === "hostTargeting") {
+        // The first arrow picture can still have the host holder well short of the centre.
+        const host = mulAffine(base, prediction.holderFromCard);
+        if (prediction.drawnHolder && targetingPosesClose(host, prediction.drawnHolder) ||
+            targetingPosesClose(host, holder) ||
+            targetingPosesClose(host, prediction.target) && targetingPosesClose(holder, prediction.target)) {
+          clearPose(pose, frame.overrides);
+          pose.last = base;
+          prediction.handedOver = true;
+          return;
+        }
+      }
+      next = mulAffine(holder, prediction.cardLocal);
+      drawnHolder = holder;
+      paintsDrag = true;
+      frame.requestRedraw();
+    } else {
+      if (gesture.phase === "hostHeld" || gesture.phase === "targeting") {
+        pose.last = base;
+        return;
+      }
+      const dragPose = isFollowing(gesture) && !gesture.boundaryHold ? gesture.dragPose : null;
+      const pin = gesture.releasePin ?? gesture.boundaryHold?.pose;
+      next = (gesture.phase === "focused" ? gesture.focus?.pose : pin) ?? pose.last;
+      if (dragPose) next = translatePose(dragPose, gesture.finger.x, gesture.finger.y);
+      if (gesture.resume && (dragPose || gesture.phase === "focused")) {
+        const progress = advanceBlend(gesture.resume, drawNow, RESUME_MS);
+        const from = gesture.resume.fromPrediction ? translatePose(gesture.resume.from, 0, lift ?? 0) : gesture.resume.from;
+        next = interpolate(from, next, progress);
+        if (progress < 1) frame.requestRedraw();
+        else gesture.resume = null;
+      }
+      paintsDrag = !!(dragPose || gesture.boundaryHold?.pose);
     }
-    const dragPose = isFollowing(gesture) && !gesture.boundaryHold ? gesture.dragPose : null;
-    const pin = gesture.releasePin ?? gesture.boundaryHold?.pose;
-    let next = (gesture.phase === "focused" ? gesture.focus?.pose : pin) ?? pose.last;
-    if (dragPose) {
-      next = translatePose(dragPose, gesture.finger.x, gesture.finger.y);
-    }
-    if (gesture.resume && (dragPose || gesture.phase === "focused")) {
-      const progress = advanceBlend(gesture.resume, drawNow, RESUME_MS);
-      next = interpolate(gesture.resume.from, next, progress);
-      if (progress < 1) frame.requestRedraw();
-      else gesture.resume = null;
-    }
-    if (!frame.query.visible(pose.id) || !writePose(pose, frame, base, next, !gesture.arrowSeen, lift ?? pose.lift)) return;
-    if (dragPose || gesture.boundaryHold?.pose) gesture.dragPosePainted = true;
+    if (!frame.query.visible(pose.id)) return;
+    if (prediction && drawnHolder) prediction.drawnHolder = drawnHolder;
+    if (!writePose(pose, frame, base, next, !gesture.arrowSeen, lift ?? pose.lift)) return;
+    if (paintsDrag) gesture.dragPosePainted = true;
     if (pageLatProbe && gesture.firstLocalMs === undefined) {
       gesture.firstLocalMs = frame.now;
       const pressId = gesture.edges.press?.id;
@@ -496,7 +650,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       }
       session?.requestRedraw();
     },
-    move(gx, gy) {
+    move(gx, gy, t) {
       const gesture = active;
       if (!gesture || !lastDraw || gesture.phase === "blocked") return { ack: false };
       const { query } = lastDraw;
@@ -543,9 +697,19 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         const ack = starting ? gesture.edges.drag! : {};
         const pose = !gesture.dragPosePainted && !gesture.grabOffset && gesture.dragPose
           ? translatePose(gesture.dragPose, point.x, point.y) : gesture.boundaryHold?.pose;
-        gesture.boundaryHold = { ack, pose };
         if (!starting) gesture.edges.crossing = ack;
-        gesture.resume = null;
+        if (opts.handTargets && playCrossing && gesture.phase === "overPlay") {
+          gesture.playLine = { ack };
+          predictTarget(gesture, query, pose ?? gesture.pose.last, Math.max(drawNow, t));
+        } else if (playCrossing) {
+          forgetPlayLine(gesture);
+        }
+        if (playCrossing && gesture.phase === "dragging" && gesture.targetPrediction && !gesture.arrowSeen) {
+          resumeDrag(gesture, Math.max(drawNow, t));
+        } else if (!gesture.targetPrediction) {
+          gesture.boundaryHold = { ack, pose };
+          gesture.resume = null;
+        }
       }
       if (isFollowing(gesture)) session?.requestRedraw();
       return { ack: starting || crossing };
@@ -566,6 +730,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         gesture.handover = null;
         gesture.resume = null;
         gesture.boundaryHold = null;
+        forgetPlayLine(gesture);
         forgetEdge(gesture, "crossing");
         gesture.edges.release = {};
         releaseToSend = gesture;
@@ -583,7 +748,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       const ack = gesture?.edges[kind];
       if (!gesture || !ack || ack.id !== undefined) return;
       ack.id = requestId;
-      if (kind !== "crossing" && kind !== "focus") ack.pictures = [];
+      if (kind !== "focus" && (kind !== "crossing" || ack === gesture.playLine?.ack)) ack.pictures = [];
       requests.set(requestId, { gesture, kind, ack });
       if (kind === "press" && gesture.firstLocalMs !== undefined) pageLatProbe?.localReaction(requestId, gesture.firstLocalMs);
       if (kind === "release") releaseToSend = null;
@@ -601,6 +766,8 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       if (!request) return;
       requests.delete(requestId);
       const { gesture, kind, ack } = request;
+      const redraw = kind !== "crossing" || gesture.edges.crossing === ack;
+      const prediction = gesture.targetPrediction;
       const pictures = ack.pictures;
       delete ack.pictures;
       if (success === true && (kind !== "focus" || frame !== undefined)) {
@@ -608,20 +775,25 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
           ack.afterFrame = frame + settleFrames;
           const classifies = kind === "drag" && (isFollowing(gesture) || gesture.phase === "targeting") ||
             kind === "release" && gesture.phase === "released";
-          if (classifies && pictures && lastDraw) {
+          const predictsDrag = kind === "drag" && gesture.targetPrediction !== undefined;
+          const playLine = ack === gesture.playLine?.ack;
+          if ((classifies || predictsDrag || playLine) && pictures && lastDraw) {
             for (const picture of pictures) {
-              if (reached(ack, picture.frame)) observe(gesture, picture, drawNow);
+              if ((classifies || predictsDrag && picture.holder === "hand") && reached(ack, picture.frame)) {
+                observe(gesture, picture, drawNow);
+              }
+              if (playLine) observePlayLine(gesture, picture);
             }
           }
         }
       } else failEdge(gesture, kind, ack);
-      session?.requestRedraw();
+      if (redraw || prediction !== gesture.targetPrediction) session?.requestRedraw();
     }
   };
 
   const extension: RenderStreamExtension = {
     id: "couch.clientCards",
-    wants: { fields: ["path"], groups: GROUPS },
+    wants: { fields: ["path", "instance_id"], groups: GROUPS },
     onSession(s) {
       reset();
       session = s;
@@ -673,13 +845,20 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         // that picture as evidence, so an outcome can start its blend one draw early.
         if (applied) {
           const picture = { frame: highestAppliedFrame, holder: handHolderPosition(gesture.holder, frame.query, containers, roots), arrow };
-          for (const kind of PICTURE_EDGES) {
-            const pictures = gesture.edges[kind]?.pictures;
+          const { press, drag, release } = gesture.edges;
+          const playLine = gesture.playLine?.ack;
+          for (const ack of [press, drag, release, playLine === drag ? undefined : playLine]) {
+            const pictures = ack?.pictures;
             if (!pictures) continue;
             pictures.push(picture);
             if (pictures.length > MAX_PENDING_PICTURES) pictures.shift();
           }
           observe(gesture, picture, drawNow);
+          observePlayLine(gesture, picture);
+        }
+        if (gesture.targetReportChanged) {
+          gesture.targetReportChanged = false;
+          predictTarget(gesture, frame.query, gesture.pose.last, drawNow);
         }
         settleFocus(gesture, frame, base);
         draw(gesture, frame, base, liftFor(gesture, liftEnabled, arrow, applied));
@@ -691,6 +870,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     },
     dispose() {
       stopRaiseHeldCard?.();
+      stopHandTargets?.();
       reset();
       session = null;
     }

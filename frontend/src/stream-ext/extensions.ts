@@ -3,6 +3,7 @@ import { reactive, watch } from "vue";
 
 import type { MirrorSettings } from "@/mirror/mirrorSettings";
 import { createClientCardsExtension, type ClientCardsController } from "@/stream-ext/clientCards";
+import type { HandTargets } from "@/stream-ext/handTargets";
 import { createRaisedHandExtension } from "@/stream-ext/raisedHand";
 import { buildReceiverExtensions, type StreamExtensions as ReceiverExtensions } from "@/stream-ext/receiverSetup";
 import type { GateSource } from "@/stream-ext/settingGated";
@@ -30,6 +31,7 @@ export interface StreamExtensionsOptions {
   readonly clientFlipbooks?: boolean;
   /** Frame lookup supplied by the page when client cards are enabled. */
   readonly frameOfSeq?: (seq: number) => number | undefined;
+  readonly handTargets?: HandTargets;
   /** Includes the button's momentary press override, when mounted by an interactive stage. */
   readonly raiseHandCards?: () => boolean;
   readonly onHandPresent?: (present: boolean, covered: boolean) => void;
@@ -43,8 +45,9 @@ export function buildStreamExtensions(options: StreamExtensionsOptions): StreamE
   const raiseHeldCard = vueGate(() => options.settings.raiseHeldCard);
   const raiseHandCards = options.raiseHandCards ?? (() => options.settings.raiseHandCards);
   const raisedHand = options.frameOfSeq ? createRaisedHandExtension() : undefined;
-  const cards = options.frameOfSeq ? createClientCardsExtension({
+  const cardOptions = options.frameOfSeq && {
     frameOfSeq: options.frameOfSeq,
+    handTargets: options.handTargets,
     holderLift: raisedHand?.holderLift,
     raisedHand: raisedHand && {
       enabled: raiseHandCards,
@@ -52,7 +55,8 @@ export function buildStreamExtensions(options: StreamExtensionsOptions): StreamE
     },
     raiseHeldCard: raiseHeldCard.get,
     subscribeRaiseHeldCard: raiseHeldCard.subscribe
-  }) : null;
+  };
+  const cards = cardOptions ? createClientCardsExtension(cardOptions) : null;
   const built = buildReceiverExtensions({
     ...options,
     designWidth: options.presentationWidth,

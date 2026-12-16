@@ -339,6 +339,13 @@ if (args is ["render-stream-tagger", ..])
     return;
 }
 
+if (args is ["hand-targets", ..])
+{
+    HandTargetEnvelopeTests.Run();
+    HandTargetReporterTests.Run();
+    return;
+}
+
 if (args is [RenderStreamPairingTests.Verb, ..])
 {
     await RenderStreamPairingTests.RunAsync();
@@ -1318,6 +1325,8 @@ RunGroup(StreamingSeatRoleTests.Run);
 RunGroup(RenderCaptureAvailabilityTests.Run);
 RunGroup(StreamTextureLaunchTests.Run);
 await RunGroupAsync(RenderStreamPairingTests.RunAsync);
+RunGroup(HandTargetEnvelopeTests.Run);
+RunGroup(HandTargetReporterTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunRenderStreamDescriptorRoutesAsync);
 // The composite Steam+ENet host — its shape (a missed override silently makes a message type Steam-only)
 // and its peer routing (unknown ids must reach ENet, never Steam, which throws on an unknown peer).

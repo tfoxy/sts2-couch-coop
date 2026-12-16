@@ -69,7 +69,7 @@ public sealed partial class CouchCoopWebSocketConnection
 
     private async Task SendBytesAsync(byte[] bytes, CancellationToken cancellationToken,
         long? sceneGeneration = null, long? sceneWatchEpoch = null, BrowserEnvelope? sessionEnvelope = null, bool accessUpdate = false, bool sceneFull = false,
-        long scenePresentationEpoch = 0, long scenePresentationRevision = 0)
+        long scenePresentationEpoch = 0, long scenePresentationRevision = 0, HandTargetDelivery? handTargets = null)
     {
         var socket = _socket;
         if (socket is null || socket.State != WebSocketState.Open)
@@ -80,6 +80,7 @@ public sealed partial class CouchCoopWebSocketConnection
         await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (handTargets is not null && !handTargets.IsAllowed()) return;
             var watchEpoch = sceneWatchEpoch ?? -1;
             if (sceneGeneration is { } generation)
             {
@@ -88,12 +89,14 @@ public sealed partial class CouchCoopWebSocketConnection
                     if (!AllowsSceneFrame(generation, watchEpoch, scenePresentationEpoch, scenePresentationRevision)) return;
                 }
             }
+            BrowserEnvelope? sentSession = null;
             if (sessionEnvelope is not null || accessUpdate)
             {
                 var state = AccessState;
                 var access = new BrowserHostAccess(state.Allowed, state.Reason, state.Generation, state.SceneResetGeneration);
-                bytes = sessionEnvelope is not null
-                    ? Encoding.UTF8.GetBytes(BrowserJson.Serialize(WithRenderStream(sessionEnvelope) with { HostAccess = access }))
+                sentSession = sessionEnvelope is not null ? WithRenderStream(sessionEnvelope) with { HostAccess = access } : null;
+                bytes = sentSession is not null
+                    ? Encoding.UTF8.GetBytes(BrowserJson.Serialize(sentSession))
                     : Encoding.UTF8.GetBytes(BrowserJson.Serialize(new BrowserHostAccessEnvelope("host-access", access)));
             }
             if (socket.State == WebSocketState.Open)
@@ -129,6 +132,9 @@ public sealed partial class CouchCoopWebSocketConnection
                         }
                     }
                 }
+                if (sentSession is not null)
+                    SyncHandTargets(sentSession.RenderStream is not null && sentSession.HostAccess is { Allowed: true } access
+                        ? access.Generation : null);
             }
         }
         finally

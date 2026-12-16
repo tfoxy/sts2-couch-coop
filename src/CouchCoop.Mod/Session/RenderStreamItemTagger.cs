@@ -20,8 +20,8 @@ namespace CouchCoop.Mod.Session;
 /// carry their current context when the capture refreshes their identity.</para>
 ///
 /// <para><b>Cost.</b> Runs only where a local capture reads groups. Windowed hosts install on attachment and
-/// remove on detachment; headless captures retain their startup observer. While installed it is one
-/// <c>SceneTree.NodeAdded</c> handler; the per-node work reads the managed type leaf,
+/// remove on detachment; headless captures retain their startup observer. The <c>SceneTree.NodeAdded</c>
+/// handler reads the managed type leaf,
 /// name and current group membership. Context is read only for the nodes that can use it: the parent's scene path and name
 /// only for the four creature HUD names, and the bounded ancestor walk only for NCard nodes. Only this tagger's
 /// groups are changed; groups owned by the game or other mods are preserved.</para>
@@ -109,7 +109,11 @@ internal static class RenderStreamItemTagger
 
     internal static void Remove()
     {
-        if (_tree is { } tree && GodotObject.IsInstanceValid(tree)) tree.NodeAdded -= OnNodeAdded;
+        if (_tree is { } tree && GodotObject.IsInstanceValid(tree))
+        {
+            tree.NodeAdded -= OnNodeAdded;
+            tree.NodeRemoved -= HandTargetReporter.Record;
+        }
         _tree = null;
         _installed = false;
     }
@@ -123,14 +127,17 @@ internal static class RenderStreamItemTagger
 
         _tree = tree;
         tree.NodeAdded += OnNodeAdded;
+        tree.NodeRemoved += HandTargetReporter.Record;
         // The capture's GRC_ADOPT=arm covers anything pre-existing; walking here keeps a node added between the
         // mod's very early Init and the SceneTree's existence tagged too.
         TagRecursive(root);
+        HandTargetReporter.Reseed();
         CouchCoopLog.Info("[rs-tag] render-stream item tagger ready");
     }
 
     private static void OnNodeAdded(Node node)
     {
+        HandTargetReporter.Record(node);
         Tag(node);
     }
 

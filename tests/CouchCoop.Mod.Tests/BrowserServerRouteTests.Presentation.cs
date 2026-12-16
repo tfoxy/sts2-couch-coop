@@ -228,7 +228,7 @@ internal sealed partial class BrowserServerRouteTests
         void Set(string name, object value) => type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(connection, value);
         bool Allows(long epoch) => (bool)type.GetMethod("AllowsPresentationInput", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(connection, [epoch, null])!;
         var send = type.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
-            .Single(m => m.Name == "SendBytesAsync" && m.GetParameters().Length == 9);
+            .Single(m => m.Name == "SendBytesAsync" && m.GetParameters().Length == 10);
         var gate = (SemaphoreSlim)type.GetField("_sendGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!;
         using var socket = new PresentationSocket();
         Set("_socket", socket);
@@ -241,7 +241,7 @@ internal sealed partial class BrowserServerRouteTests
         Set("_fullPresentationEpoch", -1L);
         Set("_fullPresentationRevision", -1L);
         Task Send(long epoch, bool full, long revision = 0) => (Task)send.Invoke(connection,
-            [Encoding.UTF8.GetBytes("scene"), CancellationToken.None, epoch, 0L, null, false, full, epoch, revision])!;
+            [Encoding.UTF8.GetBytes("scene"), CancellationToken.None, epoch, 0L, null, false, full, epoch, revision, null])!;
         await gate.WaitAsync();
         Task oldFull;
         try
@@ -363,12 +363,12 @@ internal sealed partial class BrowserServerRouteTests
                 "host scenes carry the presentation epoch rather than the access generation");
         Expect(Allows(18), "a matching host full scene opens mirror input");
         var send = type.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
-            .Single(m => m.Name == "SendBytesAsync" && m.GetParameters().Length == 9);
+            .Single(m => m.Name == "SendBytesAsync" && m.GetParameters().Length == 10);
         var gate = (SemaphoreSlim)type.GetField("_sendGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!;
         await gate.WaitAsync();
         var sends = socket.Sends;
         var old = (Task)send.Invoke(connection, [Encoding.UTF8.GetBytes("old-host-full"), CancellationToken.None,
-            access.State.Generation, 0L, null, false, true, 18L, 0L])!;
+            access.State.Generation, 0L, null, false, true, 18L, 0L, null])!;
         host.Epoch = 19;
         Set("_streamPresentationEpoch", 19L);
         gate.Release();
@@ -380,7 +380,7 @@ internal sealed partial class BrowserServerRouteTests
             RendererState: new("armed", null, true, 19, true, 1920, 1080));
         await gate.WaitAsync();
         var pendingSend = (Task)send.Invoke(connection, [Array.Empty<byte>(), CancellationToken.None,
-            null, null, pending, false, false, 0L, 0L])!;
+            null, null, pending, false, false, 0L, 0L, null])!;
         access.Set(false);
         gate.Release();
         await pendingSend;

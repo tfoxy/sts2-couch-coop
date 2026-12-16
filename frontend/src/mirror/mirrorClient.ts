@@ -17,6 +17,7 @@ import {
   type BrowserSessionEnvelope
 } from "@/protocol/browserEnvelope";
 import type { MirrorActionMessage } from "@/mirror/mapNodeTap";
+import { createHandTargets, type HandTargets } from "@/stream-ext/handTargets";
 import {
   collectClientVitals,
   defaultClientVitalsSources,
@@ -212,6 +213,8 @@ function publishAssetCacheToken(token: string | null): void {
 }
 
 export interface MirrorClient {
+  readonly handTargets: HandTargets;
+  retireHandTargets(): void;
   /** Opaque, opt-in harness correlation only. */
   diagnosticTraceId?: number;
   hostAccess: BrowserHostAccess;
@@ -381,7 +384,15 @@ export function connectMirrorClient(options: {
   // sent exactly once and a pre-open change is flushed on open.
   let watching = options.watch !== false;
   let hostWatching = watching;
+  const handTargets = createHandTargets();
+  const clearHandTargets = () => handTargets.replace([]);
+  let acceptsHandTargets = true;
   const client: MirrorClient = {
+    handTargets,
+    retireHandTargets() {
+      acceptsHandTargets = false;
+      clearHandTargets();
+    },
     hostAccess: normalizeHostAccess(null),
     sceneGeneration: null,
     scenePresentationEpoch: null,
@@ -520,6 +531,7 @@ export function connectMirrorClient(options: {
 
   function finishConnection(): void {
     closed = true;
+    clearHandTargets();
     stopWakeChecks();
     stopPing();
     cancelPendingJoin();
@@ -929,6 +941,7 @@ export function connectMirrorClient(options: {
     }
     client.hostAccess = access;
     if (client.session) client.session = { ...client.session, hostAccess: access };
+    if (clear || !access.allowed) clearHandTargets();
   }
 
   socket.addEventListener("message", (event) => {
@@ -950,6 +963,16 @@ export function connectMirrorClient(options: {
     if (raw && typeof raw === "object" && (raw as { type?: unknown }).type === "host-access") {
       updateHostAccess(normalizeHostAccess((raw as { hostAccess?: unknown }).hostAccess));
       notify();
+      return;
+    }
+
+    if ((raw as { type?: unknown } | null)?.type === "hand-targets") {
+      if (acceptsHandTargets && client.session && client.hostAccess.allowed) {
+        let envelope;
+        try { envelope = parseBrowserEnvelopeValue(raw); }
+        catch { return; }
+        if (envelope.type === "hand-targets") handTargets.replace(envelope.holders);
+      }
       return;
     }
 
@@ -1204,6 +1227,7 @@ export function connectMirrorClient(options: {
 
   function close() {
     closed = true;
+    clearHandTargets();
     stopWakeChecks();
     stopPing();
     socket.close();

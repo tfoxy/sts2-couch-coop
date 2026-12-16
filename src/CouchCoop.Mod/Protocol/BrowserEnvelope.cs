@@ -140,6 +140,13 @@ public sealed record BrowserErrorEnvelope(
     string? GameVersion = null,
     string? LogPath = null);
 
+public sealed record BrowserHandTarget(string InstanceId, bool Single);
+
+public sealed record BrowserHandTargetsEnvelope(IReadOnlyList<BrowserHandTarget> Holders)
+{
+    public string Type => "hand-targets";
+}
+
 // BrowserPongEnvelope + BrowserSettingsRequestEnvelope moved to CouchCoop.MirrorProtocol (namespace
 // CouchCoop.MirrorProtocol.Envelopes) — wire bytes unchanged. See ServerDtos.cs in the shared library.
 public static class BrowserJson

@@ -74,6 +74,7 @@ const props = withDefaults(defineProps<{
   /** The upstream input sender (the seat socket's `input` message); absent ⇒ the stage stays view-only. */
   sendInput?: (message: MirrorInputMessage) => string | null;
   onInputResult?: MirrorClient["onInputResult"];
+  handTargets?: MirrorClient["handTargets"];
   /** A hidden stage can draw its first frame while the visible mirror still owns input. */
   inputEnabled?: boolean;
   /** Landscape chrome belongs to the visible picture; the pending stream must not duplicate the mirror's pair. */
@@ -174,6 +175,7 @@ const layoutTick = ref(0);
 let layoutObserver: ResizeObserver | null = null;
 // The extension inputs for the current mount, including while the worker factory loads.
 let mountedExtensionsKey: string | null = null;
+let mountedHandTargets: MirrorClient["handTargets"] | undefined;
 let hiddenTimer: ReturnType<typeof setTimeout> | null = null;
 let stopped = false;
 // Whether the current client has drawn a frame; replacements must report their own first frame.
@@ -406,6 +408,7 @@ function mountClient(): void {
   const canvas = canvasEl.value;
   if (!canvas || mountedExtensionsKey !== null || stopped) return;
   mountedExtensionsKey = extensionsKey();
+  mountedHandTargets = props.handTargets;
   firstFrameReported.value = false;
   const epoch = ++clientEpoch;
   emit("frame-reset");
@@ -482,6 +485,7 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
     interactive,
     clientFlipbooks: true,
     ...(clientCardsAck ? { frameOfSeq: clientCardsAck.frameOfSeq } : {}),
+    handTargets: props.handTargets,
     raiseHandCards: () => effectiveRaiseHandCards.value,
     onHandPresent: updateHandPresence
   });
@@ -716,6 +720,7 @@ function disposeClient(): void {
   handCovered.value = false;
   confirmState.value = null;
   mountedExtensionsKey = null;
+  mountedHandTargets = undefined;
   carrier.value = null;
   pacing.value = null;
   pacingFallback.value = false;
@@ -760,7 +765,8 @@ function onVisibilityChange(): void {
 // Start a fresh client when its extensions or hello options change. Disposal loses the canvas context, so use a
 // fresh canvas. A suspended stage builds from the current values when it next mounts.
 function remountIfStale(): void {
-  if (stopped || mountedExtensionsKey === null || mountedExtensionsKey === extensionsKey()) return;
+  if (stopped || mountedExtensionsKey === null
+    || (mountedExtensionsKey === extensionsKey() && mountedHandTargets === props.handTargets)) return;
   if (!client) canvasGeneration.value += 1;
   disposeClient();
   phase.value = "connecting";
@@ -768,6 +774,7 @@ function remountIfStale(): void {
 }
 
 watch(extensionsKey, remountIfStale);
+watch(() => props.handTargets, remountIfStale);
 watch(() => props.sendInput || clientCardsAck ? props.onInputResult : undefined, (subscribe, _, onCleanup) => {
   inputAcks.resetPending();
   if (subscribe) onCleanup(subscribe((reply) => {
