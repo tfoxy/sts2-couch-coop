@@ -44,6 +44,8 @@ export const VIEW_SCALE_GROUPS = [
 /** The groups the held-card (raiseHeldCard / unfocusOnRelease) module reads. */
 export const HELD_CARD_GROUPS = [
   RS_GROUP_HAND_HOLDER,
+  RS_GROUP_HAND_ROOT,
+  RS_GROUP_HAND_CONTAINER,
   RS_GROUP_TARGETING_ARROW
 ] as const;
 

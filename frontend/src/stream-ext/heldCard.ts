@@ -18,20 +18,21 @@
 // long-press hand-card gesture the lift enables.
 //
 // DIRTY ONLY. The desired override is a function of the held card, the finger's game y, the gesture mode and the
-// targeting arrow's visibility (the game aiming drops a drag's lift), so it recomputes on a new transaction or a
-// controller call — never per frame otherwise. A controller call asks the session for a redraw, so the lift shows
-// on the next frame callback rather than waiting for the seat's next transaction.
+// host's drag state, so it recomputes on a new transaction or a controller call. A controller call asks the
+// session for a redraw, so the lift shows on the next frame callback rather than waiting for the seat.
 
 import type {
   ExtensionSession,
   ItemMeta,
-  ItemMetaBatch,
   ItemQuery
 } from "@scenewire/render-stream-client";
 import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
 import { decideHeldLift, heldLiftPx, type HeldMode } from "@/mirror/raise/heldLift";
-import { HELD_CARD_GROUPS, RS_GROUP_HAND_HOLDER, RS_GROUP_TARGETING_ARROW } from "@/stream-ext/groups";
+import { handHolderPosition } from "@/stream-ext/dragReturn";
+import {
+  HELD_CARD_GROUPS, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
+} from "@/stream-ext/groups";
 
 /** The hand holder (and its card child) that owns a drawn item, or null when it is not under a hand card. */
 export interface HeldCardResolve {
@@ -62,30 +63,39 @@ const MAX_CLIMB = 16;
 
 export function createHeldCardExtension(): { extension: SplitExtension; controller: HeldCardController } {
   const holders = new Set<number>();
+  const handRoots = new Set<number>();
+  const containers = new Set<number>();
   const arrows = new Set<number>();
   const written = new Set<number>();
 
   let query: ItemQuery | null = null;
   let session: ExtensionSession | null = null;
-  let heldCard: number | null = null;
+  let heldCard: HeldCardResolve | null = null;
   let heldMode: HeldMode = "drag";
   let heldFingerY = 0;
   let dragStartY: number | null = null;
   let heldLifted = false;
   let heldEnteredPlayZone = false;
+  let hostDrag: "pending" | "pickedUp" | "returned" = "pending";
   let dirty = true;
   let lastSeq: number | null = null;
 
   function indexMeta(m: ItemMeta): void {
     for (const g of m.groups) {
-      if (g === RS_GROUP_HAND_HOLDER) holders.add(m.id);
-      else if (g === RS_GROUP_TARGETING_ARROW) arrows.add(m.id);
+      switch (g) {
+        case RS_GROUP_HAND_HOLDER: holders.add(m.id); break;
+        case RS_GROUP_HAND_ROOT: handRoots.add(m.id); break;
+        case RS_GROUP_HAND_CONTAINER: containers.add(m.id); break;
+        case RS_GROUP_TARGETING_ARROW: arrows.add(m.id); break;
+      }
     }
   }
 
   function clearIds(ids: Iterable<number>): void {
     for (const id of ids) {
       holders.delete(id);
+      handRoots.delete(id);
+      containers.delete(id);
       arrows.delete(id);
     }
   }
@@ -127,22 +137,22 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
         }
         return;
       }
-      if (resolved.card !== heldCard) {
-        heldCard = resolved.card;
-        heldMode = mode;
-        heldFingerY = gameY;
+      if (heldCard === null || resolved.card !== heldCard.card || resolved.holder !== heldCard.holder) {
+        heldCard = resolved;
         dragStartY = gameY;
         heldLifted = false;
         heldEnteredPlayZone = false;
-      } else {
-        heldMode = mode;
-        heldFingerY = gameY;
+        hostDrag = "pending";
       }
+      heldMode = mode;
+      heldFingerY = gameY;
       dirty = true;
       session?.requestRedraw();
     },
     dispose() {
       holders.clear();
+      handRoots.clear();
+      containers.clear();
       arrows.clear();
       written.clear();
       query = null;
@@ -169,6 +179,8 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
     onItemMeta: (b) => {
       if (b.form === "full") {
         holders.clear();
+        handRoots.clear();
+        containers.clear();
         arrows.clear();
       }
       for (const m of b.items) indexMeta(m);
@@ -177,7 +189,7 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
     onItemsRemoved: (ids) => {
       clearIds(ids);
       for (const id of ids) {
-        if (id === heldCard) {
+        if (id === heldCard?.card) {
           heldCard = null;
           heldLifted = false;
           heldEnteredPlayZone = false;
@@ -194,7 +206,14 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
       if (!dirty && !newTx) return;
       dirty = false;
 
-      if (heldCard === null) {
+      if (newTx && heldCard !== null && heldMode === "drag" && hostDrag !== "returned") {
+        const position = handHolderPosition(heldCard.holder, f.query, containers, handRoots);
+        // The first in-hand picture can precede the host's pickup. Only a return after pickup ends the lift.
+        if (position === "root") hostDrag = "pickedUp";
+        else if (position === "hand" && hostDrag === "pickedUp") hostDrag = "returned";
+      }
+
+      if (heldCard === null || (heldMode === "drag" && hostDrag === "returned")) {
         for (const id of written) f.overrides.clear(id);
         written.clear();
         return;
@@ -218,18 +237,19 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
       });
       heldLifted = decided.lifted;
       heldEnteredPlayZone = decided.enteredPlayZone;
-      const dy = -heldLiftPx(heldCard !== null, heldMode, heldLifted);
+      const card = heldCard.card;
+      const dy = -heldLiftPx(true, heldMode, heldLifted);
 
       if (dy !== 0) {
-        f.overrides.translate(heldCard, 0, dy);
-        written.add(heldCard);
+        f.overrides.translate(card, 0, dy);
+        written.add(card);
       } else {
-        f.overrides.clear(heldCard);
-        written.delete(heldCard);
+        f.overrides.clear(card);
+        written.delete(card);
       }
       // A card the plan no longer holds is cleared, so a stale lift never outlives the hold.
       for (const id of written) {
-        if (id !== heldCard) {
+        if (id !== card) {
           written.delete(id);
           f.overrides.clear(id);
         }

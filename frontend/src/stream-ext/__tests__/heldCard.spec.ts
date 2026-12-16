@@ -4,7 +4,7 @@ import type { Affine2D, ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, Over
 
 import { HELD_CARD_DRAG_LIFT_PX, HELD_CARD_PEEK_LIFT_PX } from "@/mirror/raise/constants";
 import { createHeldCardExtension } from "@/stream-ext/heldCard";
-import { HELD_CARD_GROUPS, RS_GROUP_HAND_HOLDER, RS_GROUP_TARGETING_ARROW } from "@/stream-ext/groups";
+import { HELD_CARD_GROUPS, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW } from "@/stream-ext/groups";
 
 // The stream's HELD-CARD LIFT module: the identity climb (a card's child → the hand holder's card) and the per-hold
 // translate override. The gesture itself is the input channel's; here the controller drives it and the extension's
@@ -54,8 +54,16 @@ function fakeQuery(parents: Record<number, number | null>, visible: Record<numbe
   };
 }
 
-function frame(seq: number, overrides: OverrideTable, query: ItemQuery): ExtensionFrame {
+function frame(seq: number | null, overrides: OverrideTable, query: ItemQuery): ExtensionFrame {
   return { seq, now: 0, overrides, query, requestRedraw: () => {} };
+}
+
+function handPictures() {
+  return {
+    metadata: batch([meta(10, [RS_GROUP_HAND_HOLDER]), meta(9, [RS_GROUP_HAND_CONTAINER]), meta(8, [RS_GROUP_HAND_ROOT])]),
+    inHand: fakeQuery({ 12: 11, 11: 10, 10: 9, 9: 8 }),
+    held: fakeQuery({ 12: 11, 11: 10, 10: 8, 9: 8 })
+  };
 }
 
 describe("heldCard — identity + override", () => {
@@ -132,15 +140,18 @@ describe("heldCard — identity + override", () => {
     extension.dispose!();
   });
 
-  it("writes the peek lift on the card above the fingertip", () => {
+  it("keeps the peek lift when the holder is in the hand and when it returns", () => {
     const { extension, controller } = createHeldCardExtension();
-    const query = fakeQuery({ 12: 11, 11: 10, 10: 9, 9: null });
+    const { metadata, inHand, held } = handPictures();
     const overrides = new FakeOverrides();
-    extension.onItemMeta!(batch([meta(10, [RS_GROUP_HAND_HOLDER])]));
-    extension.beforeDraw!(frame(1, overrides, query));
+    extension.onItemMeta!(metadata);
+    extension.beforeDraw!(frame(1, overrides, inHand));
 
     controller.setHeld(12, 1000, "peek");
-    extension.beforeDraw!(frame(2, overrides, query));
+    extension.beforeDraw!(frame(null, overrides, inHand));
+    expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_PEEK_LIFT_PX]);
+    extension.beforeDraw!(frame(2, overrides, held));
+    extension.beforeDraw!(frame(3, overrides, inHand));
     expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_PEEK_LIFT_PX]);
     extension.dispose!();
   });
@@ -161,6 +172,41 @@ describe("heldCard — identity + override", () => {
     query = fakeQuery({ 12: 11, 11: 10, 10: 9, 9: null, 30: null }, { 30: true });
     extension.beforeDraw!(frame(3, overrides, query));
     expect(overrides.written.has(11)).toBe(false);
+    extension.dispose!();
+  });
+
+  it("drops the drag lift on the first applied return to the hand until the next pickup", () => {
+    const { extension, controller } = createHeldCardExtension();
+    const { metadata, inHand, held } = handPictures();
+    const overrides = new FakeOverrides();
+    extension.onItemMeta!(metadata);
+    extension.beforeDraw!(frame(1, overrides, inHand));
+
+    controller.setHeld(12, 1000, "drag");
+    extension.beforeDraw!(frame(null, overrides, inHand));
+    expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_DRAG_LIFT_PX]);
+    extension.beforeDraw!(frame(2, overrides, inHand));
+    expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_DRAG_LIFT_PX]);
+    extension.beforeDraw!(frame(3, overrides, held));
+    expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_DRAG_LIFT_PX]);
+
+    controller.setHeld(12, 500, "drag");
+    extension.beforeDraw!(frame(null, overrides, inHand));
+    expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_DRAG_LIFT_PX]);
+    extension.beforeDraw!(frame(4, overrides, inHand));
+    expect(overrides.written.has(11)).toBe(false);
+
+    controller.setHeld(12, 400, "drag");
+    extension.beforeDraw!(frame(null, overrides, inHand));
+    expect(overrides.written.has(11)).toBe(false);
+    extension.beforeDraw!(frame(5, overrides, held));
+    expect(overrides.written.has(11)).toBe(false);
+
+    controller.setHeld(null, 0, "drag");
+    extension.beforeDraw!(frame(6, overrides, inHand));
+    controller.setHeld(12, 1000, "drag");
+    extension.beforeDraw!(frame(7, overrides, held));
+    expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_DRAG_LIFT_PX]);
     extension.dispose!();
   });
 

@@ -43,4 +43,13 @@ describe("stream-ext group names", () => {
       for (const g of list) expect(names.has(g)).toBe(true);
     }
   });
+
+  it("requests the holder and both parent roles for the held-card lift", () => {
+    expect(groups.HELD_CARD_GROUPS).toEqual([
+      groups.RS_GROUP_HAND_HOLDER,
+      groups.RS_GROUP_HAND_ROOT,
+      groups.RS_GROUP_HAND_CONTAINER,
+      groups.RS_GROUP_TARGETING_ARROW
+    ]);
+  });
 });
