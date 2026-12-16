@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { Affine2D, ExtensionFrame, ExtensionSession, ItemMeta, ItemQuery, OverrideTable, OverrideValues } from "@scenewire/render-stream-client";
+import { invertAffine, mulAffine, type Affine2D, type ExtensionFrame, type ExtensionSession, type ItemMeta, type ItemQuery, type OverrideTable, type OverrideValues } from "@scenewire/render-stream-client";
 import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
 import { createMirrorSettings } from "@/mirror/mirrorSettings";
@@ -9,7 +9,7 @@ import { buildStreamExtensions } from "@/stream-ext/extensions";
 import { RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
 import { settingGated } from "@/stream-ext/settingGated";
 
-const rows: ItemMeta[] = [
+const baseRows: ItemMeta[] = [
   { id: 1, groups: [RS_GROUP_HAND_ROOT], path: "Hand" },
   { id: 2, groups: [RS_GROUP_HAND_CONTAINER], path: "Container" },
   { id: 3, groups: [RS_GROUP_HAND_HOLDER], path: "Holder" },
@@ -18,11 +18,11 @@ const rows: ItemMeta[] = [
   { id: 6, groups: [], path: ".", scene: "res://scenes/combat/draw_pile.tscn" }
 ].map((row) => ({ node: true, meta: {}, ...row }));
 
-function fixture(frameOfSeq?: (seq: number) => number | undefined) {
+function fixture(frameOfSeq?: (seq: number) => number | undefined, rows = baseRows, extraParents: Record<number, number> = {}) {
   const settings = createMirrorSettings(undefined, "", { storage: null });
   settings.raiseHandCards = settings.raiseHeldCard = settings.uiScaling = settings.confirmTap = false;
   const built = buildStreamExtensions({ settings, presentationWidth: 1920, interactive: true, frameOfSeq });
-  const parents: Record<number, number> = { 2: 1, 3: 2, 4: 3 };
+  const parents: Record<number, number> = { 2: 1, 3: 2, 4: 3, ...extraParents };
   const parent = (id: number) => parents[id] ?? null;
   const query: ItemQuery = {
     parent: vi.fn(parent),
@@ -57,7 +57,46 @@ function fixture(frameOfSeq?: (seq: number) => number | undefined) {
   }
   const frame: ExtensionFrame = { seq: 1, now: 0, query, overrides, requestRedraw };
   const dispose = () => built.extensions.forEach((extension) => extension.dispose?.());
-  return { settings, built, query, overrides, values, requestRedraw, session, frame, dispose };
+  return { settings, built, parents, query, overrides, values, requestRedraw, session, frame, dispose };
+}
+
+function raisedFanFixture(clientCards: boolean) {
+  const neighbours = [7, 9, 11, 13];
+  const rows = [...baseRows];
+  const parents: Record<number, number> = {};
+  const positions = new Map<number, Affine2D>();
+  const tweens = new Map<number, Affine2D>();
+  const identity: Affine2D = [1, 0, 0, 1, 0, 0];
+  const container: Affine2D = [1, 0, 0, 1, 0, 1080];
+  positions.set(3, [0.8, 0, 0, 0.8, 1000, 1090]);
+  neighbours.forEach((id, i) => {
+    rows.push({ ...baseRows[2], id }, { ...baseRows[3], id: id + 1 });
+    parents[id] = 2;
+    parents[id + 1] = id;
+    positions.set(id, [0.8, 0, 0, 0.8, 800 + 100 * i + (i >= 2 ? 100 : 0), 1090]);
+  });
+  const f = fixture(clientCards ? seq => seq : undefined, rows, parents);
+  f.settings.raiseHandCards = true;
+  const transform = (id: number) => positions.get(id) ?? positions.get(f.parents[id]) ?? container;
+  f.query.transform = vi.fn(transform);
+  f.query.displayedTransform = id => tweens.get(f.parents[id]) ?? transform(id);
+  vi.mocked(f.overrides.get).mockImplementation(id => {
+    const value = f.values.get(id);
+    if (!value) return null;
+    return { transform: identity, modulate: [1, 1, 1, 1], visible: true, frozen: false, raise: false, clipOutset: [0, 0, 0, 0], ...value };
+  });
+  f.overrides.effective = id => {
+    const own = f.values.get(id)?.transform ?? identity;
+    const parent = f.query.parent(id);
+    return parent === null ? own : mulAffine(own, f.overrides.effective(parent));
+  };
+  f.overrides.setGlobal = (id, pose) => {
+    const base = mulAffine(f.overrides.effective(f.parents[id]), f.query.displayedTransform!(id)!);
+    f.values.set(id, { ...f.values.get(id), transform: mulAffine(pose, invertAffine(base)) });
+  };
+  const draw = (seq: number | null, now: number) => f.built.extensions.forEach(e => e.beforeDraw?.({ ...f.frame, seq, now }));
+  const shown = (id: number) => mulAffine(f.overrides.effective(id), f.query.displayedTransform!(id)!);
+  return { ...f, draw, shown, neighbours, tweens };
 }
 
 describe("stream extension live settings", () => {
@@ -155,6 +194,146 @@ describe("stream extension live settings", () => {
     }
   });
 
+  it("predicts the host focus pose for an edge card when Raise Hand is on", () => {
+    const neighbours = [7, 8, 9, 10];
+    const rows = [...baseRows, ...neighbours.map(id => ({ ...baseRows[2], id }))];
+    const f = fixture(seq => seq, rows, { 7: 2, 8: 2, 9: 2, 10: 2 });
+    const hand = f.built.extensions.filter(e => e.id === "couchcoop.raisedHand" || e.id === "couch.clientCards");
+    const identity: Affine2D = [1, 0, 0, 1, 0, 0];
+    const container: Affine2D = [1, 0, 0, 1, 0, 1080];
+    let edge: Affine2D = [0.79, -0.12, 0.12, 0.79, 775.65, 1090];
+    f.query.transform = (id) => id === 3 || id === 4 ? edge : container;
+    f.query.displayedTransform = f.query.transform;
+    f.overrides.get = (id) => {
+      const transform = f.values.get(id)?.transform;
+      return transform ? { transform, modulate: [1, 1, 1, 1], visible: true, frozen: false, raise: false, clipOutset: [0, 0, 0, 0] } : null;
+    };
+    f.overrides.effective = (id) => {
+      const own = f.values.get(id)?.transform ?? identity;
+      const parent = f.query.parent(id);
+      return parent === null ? own : mulAffine(own, f.overrides.effective(parent));
+    };
+
+    try {
+      const draw = (seq: number | null, now: number) => hand.forEach(e => e.beforeDraw!({ ...f.frame, seq, now }));
+      f.values.set(2, { transform: [1, 0, 0, 1, 18, 0] });
+      f.settings.raiseHandCards = true;
+      draw(1, 0);
+      expect(f.values.get(3)?.transform?.[5]).toBe(-119);
+      f.built.clientCards!.down(4, edge[4], 1000, 1);
+      draw(null, 1);
+      const predicted = vi.mocked(f.overrides.setGlobal).mock.lastCall![1];
+      expect(predicted[5] - predicted[3] * 162.5).toBeCloseTo(708.5);
+
+      edge = [1, 0, 0, 1, 775.65, 871];
+      draw(2, 16);
+      mulAffine(f.overrides.effective(3), edge).forEach((value, i) => expect(predicted[i]).toBeCloseTo(value, 8));
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it.each([true, false])("drops the raised fan together with client cards enabled=%s", enabled => {
+    const f = raisedFanFixture(enabled);
+    const cards = f.built.clientCards;
+    const cardIds = f.neighbours.map(id => id + 1);
+    try {
+      f.draw(1, 0);
+      const heights = () => cardIds.map(id => f.shown(id)[5]);
+      const raised = heights();
+      expect(raised).toEqual([971, 971, 971, 971]);
+      cards?.down(4, 1000, 980, 1);
+      cards?.sent("press", "press");
+      f.draw(null, 1);
+      expect(heights()).toEqual(raised);
+      cards?.move(1000, 960, 16);
+      cards?.sent("drag", "drag");
+      f.draw(null, 16);
+      expect(heights()).toEqual(enabled ? [1090, 1090, 1090, 1090] : raised);
+      vi.mocked(f.query.transform).mockClear();
+      cards?.up(1000, 960, 40);
+      cards?.sent("release", "release");
+      f.draw(null, 46);
+      expect(f.query.transform).not.toHaveBeenCalledWith(2);
+      expect(heights()).toEqual(enabled ? [1090, 1090, 1090, 1090] : raised);
+      expect(cardIds.map(id => f.shown(id)[4])).toEqual(enabled ? [812.5, 912.5, 1087.5, 1187.5] : [800, 900, 1100, 1200]);
+
+      f.parents[3] = 1;
+      // The neighbours reach different points in their host tween on the pickup frame.
+      const hostHeights = [1114, 1104, 1105, 1113];
+      f.neighbours.forEach((id, i) => f.tweens.set(id, [0.8, 0, 0, 0.8, 840 + 100 * i, hostHeights[i]]));
+      f.draw(2, 60);
+      expect(heights()).toEqual(hostHeights);
+      expect(cardIds.every(id => !f.values.has(id))).toBe(true);
+
+      f.parents[3] = 2;
+      f.draw(3, 75);
+      expect(heights().every((y, i) => y < hostHeights[i])).toBe(true);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it.each(["cancelled", "refused"])("restores the raised fan after a %s pickup", outcome => {
+    const f = raisedFanFixture(true);
+    const cards = f.built.clientCards!;
+    try {
+      f.draw(1, 0);
+      cards.down(4, 1000, 980, 1);
+      cards.sent("press", "press");
+      cards.move(1000, 960, 2);
+      cards.sent("drag", "drag");
+      f.draw(null, 2);
+      expect(f.neighbours.map(id => f.shown(id + 1)[5])).toEqual([1090, 1090, 1090, 1090]);
+      if (outcome === "cancelled") cards.cancel();
+      else {
+        cards.inputResult({ requestId: "drag", success: true, frame: 1 });
+        f.draw(2, 18);
+      }
+      for (let now = 34; now <= 146; now += 16) f.draw(null, now);
+      expect(f.neighbours.map(id => f.shown(id + 1)[5])).toEqual([971, 971, 971, 971]);
+      expect(f.neighbours.every(id => !f.values.has(id + 1))).toBe(true);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("drops a tapped card with the raised fan when another card is picked up before its focus watermark", () => {
+    const f = raisedFanFixture(true);
+    const cards = f.built.clientCards!;
+    const cardIds = f.neighbours.map(id => id + 1);
+    const heights = () => cardIds.map(id => f.shown(id)[5]);
+    try {
+      f.draw(1, 0);
+      cards.down(cardIds[0], 800, 980, 1);
+      cards.sent("focus", "focus");
+      f.draw(null, 1);
+      cards.up(800, 980, 2);
+      expect(heights()).toEqual([871, 971, 971, 971]);
+
+      cards.down(4, 1000, 980, 3);
+      cards.sent("press", "press");
+      cards.move(1000, 960, 4);
+      cards.sent("drag", "drag");
+      f.draw(null, 4);
+      expect(heights()).toEqual([1090, 1090, 1090, 1090]);
+      expect(cardIds.every(id => f.values.has(id))).toBe(true);
+
+      f.parents[3] = 1;
+      const hostHeights = [1114, 1104, 1105, 1113];
+      f.neighbours.forEach((id, i) => f.tweens.set(id, [0.8, 0, 0, 0.8, 840 + 100 * i, hostHeights[i]]));
+      f.draw(2, 20);
+      expect(heights()).toEqual(hostHeights);
+      expect(cardIds.every(id => !f.values.has(id))).toBe(true);
+
+      f.requestRedraw.mockClear();
+      cards.inputResult({ requestId: "focus", success: true, frame: 3 });
+      expect(f.requestRedraw).not.toHaveBeenCalled();
+    } finally {
+      f.dispose();
+    }
+  });
+
   it("redraws and drops the client drag lift when the setting is switched off", () => {
     const f = fixture(seq => seq);
     const extension = f.built.extensions.find(e => e.id === "couch.clientCards")!;
@@ -170,17 +349,17 @@ describe("stream extension live settings", () => {
       cards.move(120, 1000, 10);
       cards.setHeld(4, 1000, "drag");
       draw();
-      const lifted = lastPose()!;
-      expect(lifted[5]).toBe(1000 - HELD_CARD_DRAG_LIFT_PX);
+      const unlifted: Affine2D = [1, 0, 0, 1, 120, 1059];
+      expect(lastPose()).toEqual([1, 0, 0, 1, unlifted[4], unlifted[5] - HELD_CARD_DRAG_LIFT_PX]);
 
       f.requestRedraw.mockClear();
       f.settings.raiseHeldCard = false;
       expect(f.requestRedraw).toHaveBeenCalledOnce();
       draw();
-      expect(lastPose()).toEqual([1, 0, 0, 1, 20, 1000]);
+      expect(lastPose()).toEqual(unlifted);
       f.settings.raiseHeldCard = true;
       draw();
-      expect(lastPose()).toEqual([1, 0, 0, 1, 20, 1000]);
+      expect(lastPose()).toEqual(unlifted);
     } finally {
       f.dispose();
     }

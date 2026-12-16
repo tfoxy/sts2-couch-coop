@@ -150,7 +150,8 @@ function cornerDistance(from: Affine2D, to: Affine2D, corners: Point[]): number 
 // that step at the pivot so overhanging art cannot raise the cap. If the resulting host
 // step exceeds 30 px, allow it plus 30 px to catch up during a fast fly-out.
 export function drawHandover(
-  pose: CardPose, frame: ExtensionFrame, base: Affine2D, handover: Handover, now: number, heldLift?: number
+  pose: CardPose, frame: ExtensionFrame, base: Affine2D, handover: Handover, now: number,
+  heldLift?: number, raise = pose.raised
 ): boolean {
   let next = pose.last;
   // A live lift applies instantly to both ends. After release the handover starts from
@@ -182,7 +183,7 @@ export function drawHandover(
     next = interpolate(pose.last, base, progress);
     lift -= liftGap * progress;
   }
-  writePose(pose, frame, base, next, pose.raised, lift);
+  writePose(pose, frame, base, next, raise, lift);
   frame.requestRedraw();
   return true;
 }

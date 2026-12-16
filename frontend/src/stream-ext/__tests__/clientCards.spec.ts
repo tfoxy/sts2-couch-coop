@@ -103,7 +103,7 @@ function fixture(hostSettleFrames?: number, neighbors = false, raiseHeldCard?: (
   item(ROOT, null);
   item(OTHER_ROOT, null);
   item(HAND, ROOT, [RS_GROUP_HAND_ROOT]);
-  item(CONTAINER, HAND, [RS_GROUP_HAND_CONTAINER]);
+  item(CONTAINER, HAND, [RS_GROUP_HAND_CONTAINER], null, at(0, 950));
   item(OTHER_CONTAINER, HAND, [RS_GROUP_HAND_CONTAINER]);
   item(PLAY, ROOT);
   item(NON_CARD, ROOT);
@@ -183,21 +183,21 @@ function fixture(hostSettleFrames?: number, neighbors = false, raiseHeldCard?: (
     for (const id of ids) items.delete(id);
     extension.onItemsRemoved!(Uint32Array.from(ids));
   }
-  function press(hit = HITBOX) {
-    controller.down(hit, 200, 1000, 0);
+  function press(hit = HITBOX, y = 1000) {
+    controller.down(hit, 200, y, 0);
     controller.sent("press", "press");
     draw(null, 0);
   }
-  function drag(ack = true) {
-    press();
-    expect(controller.move(220, 1000, 10)).toEqual({ ack: true });
+  function drag(ack = true, [x, y] = [220, 1000]) {
+    press(HITBOX, y);
+    expect(controller.move(x, y, 10)).toEqual({ ack: true });
     controller.sent("drag", "drag");
     holder.parent = HAND;
     if (ack) controller.inputResult({ requestId: "drag", success: true, frame: 1 });
     draw(2, 10, 2);
   }
-  function release() {
-    controller.up(220, 1000, 20);
+  function release([x, y] = [220, 1000]) {
+    controller.up(x, y, 20);
     controller.sent("release", "release");
   }
 
@@ -217,11 +217,24 @@ function returningCard() {
   return { ...f, last: f.shown() };
 }
 
+function risingFocusedCard() {
+  const f = fixture();
+  f.controller.down(HITBOX, 200, 1000, 0);
+  f.draw(null, 0);
+  f.controller.sent("focus", "focus");
+  f.controller.up(200, 1000, 10);
+  f.controller.inputResult({ requestId: "focus", success: true, frame: 1 });
+  f.holder.pose = f.card.pose = at(100, 900);
+  f.draw(2, 20, 2);
+  expectPose(f.shown(), at(100, 741));
+  return f;
+}
+
 function releasedCard(neighbors = false) {
   const f = fixture(undefined, neighbors);
-  f.drag();
+  f.drag(true, [130, 740]);
   f.controller.inputResult({ requestId: "press", success: true, frame: 1 });
-  f.release();
+  f.release([130, 740]);
   return f;
 }
 
@@ -239,13 +252,14 @@ describe("client cards held lift", () => {
   function liftedDrag(enabled = true) {
     const f = fixture(undefined, false, () => enabled);
     f.press();
-    const focus = f.shown();
+    const pickup = at(220, 1000);
     expect(f.controller.move(220, 1000, 10)).toEqual({ ack: true });
     f.controller.setHeld(HITBOX, 1000, "drag");
     f.controller.sent("drag", "drag");
     f.holder.parent = HAND;
+    f.holder.pose = f.card.pose = pickup;
     f.draw(2, 10, 2);
-    return { ...f, pickup: at(focus[4] + 20, focus[5]) };
+    return { ...f, pickup };
   }
 
   it.each([true, false])("applies the pickup lift only when enabled (%s)", enabled => {
@@ -381,6 +395,151 @@ describe("client cards held lift", () => {
 });
 
 describe("client card state and handover", () => {
+  it.each(["focused", "refused"])("keeps a quick tap focused until its hover watermark (%s)", outcome => {
+    const f = fixture(1);
+    f.press();
+    const predicted = f.shown();
+    const reply = () => f.controller.inputResult({ requestId: "focus", success: true, frame: 3 });
+    f.controller.sent("focus", "focus");
+    if (outcome === "focused") reply();
+    f.controller.up(200, 1000, 10);
+    expect(f.controller.activeCard()).toBeNull();
+
+    f.draw(2, 20, 2);
+    f.draw(3, 40, 3);
+    f.draw(null, 60);
+    expectPose(f.shown(), predicted);
+
+    if (outcome === "focused") f.holder.pose = f.card.pose = predicted;
+    f.draw(4, 70, 4);
+    if (outcome === "refused") {
+      f.draw(null, 80);
+      expectPose(f.shown(), predicted);
+      reply();
+    }
+    f.draw(null, 90);
+    expectPose(f.shown(), predicted);
+    f.drawUntilReleased();
+    expectPose(f.shown(), f.card.pose!);
+  });
+
+  it.each(["unsent", "failed", "missing frame"])("returns focus to the host when the tap hover is %s", outcome => {
+    const f = fixture();
+    f.press();
+    if (outcome === "unsent") f.controller.unsent("focus");
+    else f.controller.sent("focus", "focus");
+    f.controller.up(200, 1000, 10);
+    if (outcome !== "unsent") f.controller.inputResult({ requestId: "focus", success: outcome === "missing frame" });
+    f.draw(null, 20);
+    f.drawUntilReleased();
+    expectPose(f.shown(), f.card.pose!);
+  });
+
+  it.each(["quick tap", "finger held"])("keeps the focus height while the host card rises (%s)", mode => {
+    const f = fixture();
+    f.press();
+    if (mode === "quick tap") {
+      f.controller.sent("focus", "focus");
+      f.controller.up(200, 1000, 10);
+      f.controller.inputResult({ requestId: "focus", success: true, frame: 1 });
+    }
+
+    let previousY = f.shown()[5];
+    function checkDraw(seq: number | null, now: number) {
+      f.draw(seq, now, seq ?? undefined);
+      const y = f.shown()[5];
+      expect(y).toBeLessThanOrEqual(previousY);
+      previousY = y;
+    }
+    for (const [i, y] of [950, 900, 840, 741].entries()) {
+      f.holder.pose = f.card.pose = at(100, y);
+      checkDraw(i + 2, 20 + i * 32);
+      checkDraw(null, 36 + i * 32);
+    }
+    expect(f.overrides.get(CARD)).toBeNull();
+    expectPose(f.shown(), at(100, 741));
+  });
+
+  it("returns the card if the host loses focus before it reaches the predicted height", () => {
+    const f = fixture();
+    f.press();
+    const predicted = f.shown();
+    f.holder.pose = f.card.pose = at(100, 900);
+    f.draw(2, 20, 2);
+    f.draw(null, 36);
+    expectPose(f.shown(), predicted);
+
+    f.holder.pose = f.card.pose = at(100, 950, 0.72);
+    f.draw(3, 50, 3);
+    f.draw(null, 66);
+    expect(f.shown()[5]).toBeGreaterThan(predicted[5]);
+    f.drawUntilReleased();
+    expectPose(f.shown(), f.card.pose);
+  });
+
+  it.each(["hold", "drag"])("keeps the rising focus prediction on a second touch (%s)", action => {
+    const f = risingFocusedCard();
+    let previousY = f.shown()[5];
+    function checkDraw(seq: number | null, now: number) {
+      f.draw(seq, now, seq ?? undefined);
+      const y = f.shown()[5];
+      expect(y).toBeLessThanOrEqual(previousY);
+      previousY = y;
+    }
+
+    f.controller.down(HITBOX, 200, 1000, 25);
+    checkDraw(null, 30);
+    f.holder.pose = f.card.pose = at(100, 880);
+    checkDraw(3, 50);
+    checkDraw(null, 66);
+    if (action === "drag") {
+      f.controller.sent("second-press", "press");
+      expect(f.controller.move(230, 1000, 70)).toEqual({ ack: true });
+      f.draw(null, 70);
+      expectPose(f.shown(), at(230, 1000));
+      return;
+    }
+
+    f.holder.pose = f.card.pose = at(100, 840);
+    checkDraw(4, 80);
+    checkDraw(null, 96);
+    f.holder.pose = f.card.pose = at(100, 741);
+    checkDraw(5, 110);
+    checkDraw(null, 126);
+    expect(f.overrides.get(CARD)).toBeNull();
+    expectPose(f.shown(), f.card.pose);
+  });
+
+  it("hands focus back when the displayed holder tween reaches the prediction without a new host frame", () => {
+    const f = risingFocusedCard();
+    let previousY = f.shown()[5];
+    for (const [i, y] of [880, 840, 741].entries()) {
+      f.holderTweens.set(HOLDER, at(100, y));
+      f.draw(null, 36 + i * 16);
+      const shownY = f.shown()[5];
+      expect(shownY).toBeLessThanOrEqual(previousY);
+      previousY = shownY;
+      if (y > 741) expect(f.overrides.get(CARD)?.raise).toBe(true);
+    }
+    f.drawUntilReleased();
+    expect(f.shown()[5]).toBeLessThanOrEqual(previousY);
+    expectPose(f.shown(), f.query.displayedTransform!(CARD)!);
+  });
+
+  it("lets a new touch drag the same card while the previous tap's focus reply is pending", () => {
+    const f = fixture();
+    f.controller.down(HITBOX, 200, 1000, 0);
+    f.controller.sent("focus", "focus");
+    f.draw(null, 0);
+    f.controller.up(200, 1000, 10);
+    f.controller.down(HITBOX, 210, 1000, 12);
+    f.controller.inputResult({ requestId: "focus", success: false });
+    f.controller.sent("press", "press");
+    expect(f.controller.move(230, 1000, 15)).toEqual({ ack: true });
+    f.draw(null, 15);
+    expectPose(f.shown(), at(230, 1000));
+  });
+
   it("keeps focus while the capture has yet to send its drag press", () => {
     const f = fixture();
     f.controller.down(HITBOX, 200, 1000, 0);
@@ -876,6 +1035,32 @@ describe("client card state and handover", () => {
     f.drawUntilReleased();
   });
 
+  it.each(["before", "after"])("keeps a card below the arrow that appears %s its release on empty space", timing => {
+    const f = fixture();
+    f.drag();
+    expect(f.overrides.get(CARD)?.raise).toBe(true);
+    const writes = vi.spyOn(f.overrides, "set");
+    if (timing === "after") f.release();
+    f.arrow.visible = true;
+    f.card.pose = at(230, 900);
+    f.draw(3, 20, 3);
+    expect(f.overrides.get(CARD)?.raise).toBe(false);
+    if (timing === "before") f.release();
+    f.draw(null, 21);
+    expect(f.overrides.get(CARD)?.raise).toBe(false);
+
+    f.arrow.visible = false;
+    f.controller.inputResult({ requestId: "release", success: true, frame: 3 });
+    f.draw(4, 30, 4);
+    expect(f.overrides.get(CARD)?.raise).toBe(false);
+
+    f.holder.parent = CONTAINER;
+    f.card.pose = at(100, 950, 0.72);
+    f.draw(5, 40, 5);
+    f.drawUntilReleased();
+    expect(writes.mock.calls.filter(([id]) => id === CARD).every(([, values]) => values.raise === false)).toBe(true);
+  });
+
   it("pins an aimed release whose arrow disappears before its release watermark", () => {
     const f = fixture();
     f.drag();
@@ -993,7 +1178,6 @@ describe("client card state and handover", () => {
   it("takes over a returning card from its last drawn pose on a second touch", () => {
     const f = fixture();
     f.press();
-    const focusY = f.shown()[5];
     f.controller.up(200, 1000, 10);
     f.draw(null, 10);
     f.draw(null, 40);
@@ -1004,10 +1188,10 @@ describe("client card state and handover", () => {
     expectPose(f.shown(), last);
     expect(f.controller.move(230, 1000, 50)).toEqual({ ack: true });
     f.draw(null, 50);
-    expectPose(f.shown(), [last[0], last[1], last[2], last[3], last[4] + 30, focusY]);
+    expectPose(f.shown(), at(230, 1000));
     expect(f.controller.move(250, 1000, 60)).toEqual({ ack: false });
     f.draw(null, 180);
-    expect(f.shown()[4]).toBeCloseTo(last[4] + 50);
+    expectPose(f.shown(), at(250, 1000));
     expect(f.overrides.get(CARD)?.raise).toBe(true);
   });
 
@@ -1275,7 +1459,6 @@ describe("client card boundary holds", () => {
   it("releases the hold and hands neighbours back after an unsent drag edge", () => {
     const f = fixture(undefined, true);
     f.press();
-    const last = f.shown();
     expect(f.controller.move(310, 1000, 10)).toEqual({ ack: true });
     f.draw(null, 10);
     f.drawThrough(70);
@@ -1283,27 +1466,88 @@ describe("client card boundary holds", () => {
     f.controller.unsent("drag");
     expect(f.controller.move(330, 1000, 71)).toEqual({ ack: false });
     f.draw(null, 71);
-    expectPose(f.shown(), last);
+    expectPose(f.shown(), at(310, 1000));
     f.drawUntilReleased(LEFT_CARD);
     f.drawUntilReleased(RIGHT_CARD);
     f.drawThrough(71 + RESUME_MS);
-    expect(f.shown()[4]).toBeCloseTo(last[4] + 130);
+    expect(f.shown()[4]).toBeCloseTo(330);
   });
 
   it("uses the drag acknowledgement if the drag-start sample also crosses a boundary", () => {
     const f = fixture();
     f.press();
-    const last = f.shown()[4];
     expect(f.controller.move(310, 1000, 10)).toEqual({ ack: true });
     f.controller.sent("drag", "drag");
     f.holder.parent = HAND;
     f.controller.move(325, 1000, 20);
     f.controller.inputResult({ requestId: "drag", success: true, frame: 2 });
     f.draw(2, 22, 2);
-    expect(f.shown()[4]).toBeCloseTo(last);
+    expectPose(f.shown(), at(310, 1000));
     f.draw(3, 30, 3);
     f.drawThrough(30 + RESUME_MS);
-    expect(f.shown()[4]).toBeCloseTo(last + 125);
+    expect(f.shown()[4]).toBeCloseTo(325);
+  });
+
+  it("holds the first upright drag pose when the pickup immediately enters the play zone", () => {
+    const f = fixture();
+    f.holder.pose = f.card.pose = [0.79, 0.12, -0.12, 0.79, 100, 950];
+    f.controller.down(HITBOX, 200, 1000, 0);
+    f.controller.sent("press", "press");
+    expect(f.controller.move(220, 850, 10)).toEqual({ ack: true });
+    f.controller.sent("drag", "drag");
+    f.controller.move(230, 820, 11);
+    f.draw(null, 12);
+    expectPose(f.shown(), at(220, 850));
+    f.draw(null, 28);
+    expectPose(f.shown(), at(220, 850));
+  });
+
+  it.each(["without", "with"])("holds a flicked pickup at the crossing sample %s a prior focus draw", focusDraw => {
+    const f = fixture();
+    f.holder.pose = f.card.pose = [0.79, 0.12, -0.12, 0.79, 100, 950];
+    f.controller.down(HITBOX, 200, 1000, 0);
+    f.controller.sent("press", "press");
+    if (focusDraw === "with") f.draw(null, 0);
+    expect(f.controller.move(220, 1000, 10)).toEqual({ ack: true });
+    f.controller.sent("drag", "drag");
+    expect(f.controller.move(240, 800, 11)).toEqual({ ack: true });
+    f.controller.sent("crossing", "crossing");
+    for (const now of [12, 28]) {
+      f.draw(null, now);
+      expectPose(f.shown(), at(240, 800));
+    }
+
+    f.controller.up(240, 800, 29);
+    f.controller.sent("release", "release");
+    f.draw(null, 30);
+    expectPose(f.shown(), at(240, 800));
+    f.holder.parent = HAND;
+    f.draw(2, 46, 2);
+    expectPose(f.shown(), at(240, 800));
+  });
+
+  it.each([
+    { focusDraw: false, y: 800 },
+    { focusDraw: true, y: 800 },
+    { focusDraw: false, y: 980 }
+  ])("pins a pickup released before its first drag draw (focus draw: $focusDraw, y: $y)", ({ focusDraw, y }) => {
+    const f = fixture();
+    f.holder.pose = f.card.pose = [0.79, 0.12, -0.12, 0.79, 100, 950];
+    f.controller.down(HITBOX, 200, 1000, 0);
+    f.controller.sent("press", "press");
+    if (focusDraw) f.draw(null, 0);
+    expect(f.controller.move(220, 1000, 10)).toEqual({ ack: true });
+    f.controller.sent("drag", "drag");
+    const crossing = y === 800;
+    expect(f.controller.move(240, y, 11)).toEqual({ ack: crossing });
+    if (crossing) f.controller.sent("crossing", "crossing");
+    f.controller.up(240, y, 11.5);
+    f.controller.sent("release", "release");
+    f.draw(null, 12);
+    expectPose(f.shown(), at(240, y));
+    f.holder.parent = HAND;
+    f.draw(2, 28, 2);
+    expectPose(f.shown(), at(240, y));
   });
 
   it("uses the play-zone line with hysteresis on exit", () => {
@@ -1362,11 +1606,10 @@ describe("client card drag query cache", () => {
     const f = fixture();
     withEpoch(f.query);
     f.press();
-    const focus = f.shown();
     expect(f.controller.move(310, 1000, 10)).toEqual({ ack: true });
     f.controller.sent("drag", "drag");
     f.draw(null, 10);
-    expectPose(f.shown(), focus);
+    expectPose(f.shown(), at(310, 1000));
   });
 
   it("refreshes the reticles when their metadata groups change at the same epoch", () => {
@@ -1394,6 +1637,29 @@ describe("client card drag query cache", () => {
 });
 
 describe("client card geometry", () => {
+  it.each([-8, 8])("focuses a five-card hand's %s-degree edge card upright at full scale", degrees => {
+    const f = fixture();
+    const x = degrees < 0 ? 775.65 : 1626.35;
+    const radians = degrees * Math.PI / 180;
+    const c = 0.8 * Math.cos(radians), s = 0.8 * Math.sin(radians);
+    f.items.get(CONTAINER)!.pose = at(0, 1080);
+    f.holder.pose = f.card.pose = [c, s, -s, c, x, 1090];
+    f.press();
+    const pose = f.shown();
+    expectPose(pose, at(x, 871));
+    expect(pose[5] - pose[3] * 162.5).toBeCloseTo(708.5);
+  });
+
+  it.each([false, true])("places the upright holder on the finger after a fresh pickup (focused: %s)", focused => {
+    const f = fixture();
+    f.holder.pose = focused ? at(100, 741) : [0.79, 0.12, -0.12, 0.79, 100, 950];
+    f.card.pose = mulAffine(f.holder.pose, at(10, -5));
+    f.press();
+    expect(f.controller.move(230, 980, 10)).toEqual({ ack: true });
+    f.draw(null, 10);
+    expectPose(f.shown(), at(240, 975));
+  });
+
   it("uses tweened holders for focus, neighbour spacing and handover", () => {
     const f = fixture(undefined, true);
     const tweenedCard: Affine2D = [0, 0.8, -0.8, 0, 140, 930];
@@ -1403,7 +1669,7 @@ describe("client card geometry", () => {
     f.draw(null, 0);
 
     f.press();
-    expectPose(f.shown(), [0, 1, -1, 0, 140, 721]);
+    expectPose(f.shown(), at(140, 741));
 
     expect(f.controller.move(220, 1000, 10)).toEqual({ ack: true });
     f.controller.sent("drag", "drag");
@@ -1444,10 +1710,10 @@ describe("client card geometry", () => {
     f.overrides.set(HOLDER, { transform: at(0, -25) });
 
     f.press();
-    const focus: Affine2D = [0, 1.5, -1.5, 0, -699, 220];
+    const focus: Affine2D = [0, 1.5, -1.5, 0, 651, 220];
     expectPose(f.shown(), focus);
     expect(f.overrides.get(CARD)?.raise).toBe(true);
-    f.holder.pose = mulAffine(parent, at(110, 690));
+    f.holder.pose = mulAffine(parent, at(110, -209));
     f.card.pose = mulAffine(f.holder.pose, cardLocal);
     f.draw(null, 20);
     expectPose(f.shown(), focus);
@@ -1458,22 +1724,23 @@ describe("client card geometry", () => {
     expect(f.shown()[5]).toBeCloseTo(225);
   });
 
-  it("keeps the grab offset across the drag threshold and holds the last drawn pose on release", () => {
+  it("moves the holder to the finger across the drag threshold and holds the last drawn pose on release", () => {
     const f = fixture();
     f.press();
     const focus = f.shown();
     expect(f.controller.move(206, 1002, 10)).toEqual({ ack: false });
+    f.draw(null, 10);
+    expectPose(f.shown(), focus);
     expect(f.controller.move(215, 995, 20)).toEqual({ ack: true });
     expect(f.controller.move(200, 1000, 21)).toEqual({ ack: false });
     f.draw(null, 21);
-    expectPose(f.shown(), focus);
+    expectPose(f.shown(), at(200, 1000));
     expect(f.overrides.get(CARD)?.raise).toBe(true);
 
     expect(f.controller.move(236, 976, 30)).toEqual({ ack: false });
     f.draw(null, 30);
     const dragged = f.shown();
-    expect(dragged[4]).toBeCloseTo(focus[4] + 36);
-    expect(dragged[5]).toBeCloseTo(focus[5] - 24);
+    expectPose(dragged, at(236, 976));
     f.controller.move(246, 966, 31);
     f.controller.up(250, 962, 32);
     f.controller.sent("release", "release");
@@ -1485,14 +1752,12 @@ describe("client card geometry", () => {
     f.drawUntilReleased();
   });
 
-  it("follows a single large first move at the touch-down offset", () => {
+  it("follows a single large first move at the finger", () => {
     const f = fixture();
     f.press();
-    const focus = f.shown();
     expect(f.controller.move(580, 980, 10)).toEqual({ ack: true });
     f.draw(null, 10);
-    expect(f.shown()[4]).toBeCloseTo(focus[4] + 380);
-    expect(f.shown()[5]).toBeCloseTo(focus[5] - 20);
+    expectPose(f.shown(), at(580, 980));
   });
 
   it("moves neighbours toward the gap until their host pose reaches it or stabilizes after the watermark", () => {

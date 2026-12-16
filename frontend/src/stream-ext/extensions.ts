@@ -3,6 +3,7 @@ import { reactive, watch } from "vue";
 
 import type { MirrorSettings } from "@/mirror/mirrorSettings";
 import { createClientCardsExtension, type ClientCardsController } from "@/stream-ext/clientCards";
+import { createRaisedHandExtension } from "@/stream-ext/raisedHand";
 import { buildReceiverExtensions, type StreamExtensions as ReceiverExtensions } from "@/stream-ext/receiverSetup";
 import type { GateSource } from "@/stream-ext/settingGated";
 import type { TextScaleDebug } from "@/stream-ext/textScale";
@@ -40,8 +41,15 @@ export interface StreamExtensions extends ReceiverExtensions {
 
 export function buildStreamExtensions(options: StreamExtensionsOptions): StreamExtensions {
   const raiseHeldCard = vueGate(() => options.settings.raiseHeldCard);
+  const raiseHandCards = options.raiseHandCards ?? (() => options.settings.raiseHandCards);
+  const raisedHand = options.frameOfSeq ? createRaisedHandExtension() : undefined;
   const cards = options.frameOfSeq ? createClientCardsExtension({
     frameOfSeq: options.frameOfSeq,
+    holderLift: raisedHand?.holderLift,
+    raisedHand: raisedHand && {
+      enabled: raiseHandCards,
+      setLocalDragging: raisedHand.setLocalDragging
+    },
     raiseHeldCard: raiseHeldCard.get,
     subscribeRaiseHeldCard: raiseHeldCard.subscribe
   }) : null;
@@ -51,6 +59,8 @@ export function buildStreamExtensions(options: StreamExtensionsOptions): StreamE
     gate: vueGate,
     wrapConfirmState: reactive,
     installTextScaleDebug,
+    raiseHandCards,
+    raisedHand,
     replaceHeldCard: cards?.extension
   });
   return { ...built, clientCards: cards?.controller ?? null };

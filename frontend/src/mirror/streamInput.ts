@@ -248,6 +248,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   let cardTouch: { pointerId: number; pressed: boolean; dragAcked: boolean } | null = null;
   let startingCardDrag = false;
   let cardHover: { clientX: number; clientY: number; edge: "drag" | "crossing"; time: number; ready: boolean } | null = null;
+  let focusHover = false;
 
   // ── mapping ──────────────────────────────────────────────────────────────────────────────────────────────────
   // Inside one stage event (a press, a release, a touch's down or up, a commit) GSW maps the event's point and a
@@ -362,8 +363,10 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       if (record.event === "mouse_motion") {
         const hover = cardHover?.ready ? cardHover : null;
         if (hover !== null) cardHover = null;
-        const mark = hover !== null || clientCardsAck?.wantsHoverAck();
-        send({ kind: "hover", ...coord(record.position), ...stampOf(record) }, mark ? "hover" : undefined, hover?.edge, hover?.time);
+        const edge = focusHover ? "focus" : hover?.edge;
+        focusHover = false;
+        const mark = edge !== undefined || clientCardsAck?.wantsHoverAck();
+        send({ kind: "hover", ...coord(record.position), ...stampOf(record) }, mark ? "hover" : undefined, edge, hover?.time);
         focusedItem = mappedItem === null ? null : touchPolicy?.touchTargetFor(mappedItem) ?? null;
         return;
       }
@@ -678,6 +681,11 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         return "swallow";
       }
       case "tap": {
+        if (!touch?.peeking && cardTouch?.pointerId === gesture.pointerId && clientCards?.wantsFocusAck()) {
+          // Only the tap's own hover can confirm focus. Flush any earlier motion first.
+          capture.flush();
+          focusHover = true;
+        }
         const decision = interceptTap(gesture, at);
         // GSW's default tap records (motion, LEFT press + release) are couch's hover + ONE full click.
         if (decision === "send") clickScope += 1;
@@ -713,6 +721,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         startingCardDrag = false;
         return;
       case "tap":
+        focusHover = false;
         if (decision === "send") {
           clickScope -= 1;
           if (clickScope === 0) flushScopedPress();

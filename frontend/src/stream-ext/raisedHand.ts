@@ -12,14 +12,12 @@
 //   * No modulate in `ItemQuery` (transforms/visibility/rects only), so the hand-root DIM stand-down (the game greys
 //     the hand during a multiplayer end-turn wait) is not detectable here. The three other stand-downs are. Exposing
 //     modulate in the query is a GSW change, out of scope for this couch increment.
-//   * View-only: there is no held-card input, so "dragging" is only the game's own reparent of a holder onto the hand
-//     root (the same signal the old mirror used for a drag it did not originate).
+//   * A locally predicted pickup drops the fan before the game's reparent of a holder onto the hand root arrives.
 //   * The creature geometry is read as global-transform-minus-root-origin, exact while the creature's ancestors are
 //     identity-scale (the common case); a scaled creature reads its geometry scaled by its own factor, which the old
 //     mirror avoided by reading parent-relative transforms the stream query does not expose.
 //
-// DIRTY ONLY. The desired overrides are a pure function of the identity table and the newest applied transaction, so
-// the module recomputes and writes only when a new transaction arrived or an item was removed. The ramp itself is
+// DIRTY ONLY. The module recomputes on identity changes, new transactions or changes to local pickup state. The ramp is
 // spatial — a function of the holder's own pose — and the game's own focus tween delivers that pose across
 // transactions, so there is no client-side ease to animate. Writing the values an item already has is already a no-op
 // in the core; recomputing per frame is the cost the "dirty only" spec forbids.
@@ -200,7 +198,10 @@ function readFacts(q: ItemQuery, id: number): PoseFacts {
  * The raised-hand extension. Enabled is the viewer's `mirrorSettings.raiseHandCards`; when false the module is not
  * created at all, so a viewer who never turned it on sends an empty extension list and a byte-identical hello.
  */
-export function createRaisedHandExtension(): RenderStreamExtension {
+export function createRaisedHandExtension(): RenderStreamExtension & {
+  holderLift(id: number): number | undefined;
+  setLocalDragging(dragging: boolean): void;
+} {
   // ids by group, from the last full/delta item_meta table (static identity).
   const holders = new Set<number>();
   const handRoots = new Set<number>();
@@ -212,9 +213,10 @@ export function createRaisedHandExtension(): RenderStreamExtension {
   const powers = new Set<number>();
 
   // The ids this module has an override on right now (so a holder the plan stopped moving is cleared).
-  const written = new Set<number>();
+  const written = new Map<number, number>();
   let dirty = true;
   let lastSeq: number | null = null;
+  let localDragging = false;
 
   function indexGroup(m: ItemMeta): void {
     for (const g of m.groups) {
@@ -246,6 +248,12 @@ export function createRaisedHandExtension(): RenderStreamExtension {
 
   return {
     id: "couchcoop.raisedHand",
+    holderLift: (id) => holders.has(id) ? written.get(id) : undefined,
+    setLocalDragging(dragging) {
+      if (localDragging === dragging) return;
+      localDragging = dragging;
+      dirty = true;
+    },
     wants: { fields: ["scene", "path"], groups: [...RAISE_GROUPS] },
     onItemMeta: (b) => {
       if (b.form === "full") {
@@ -266,9 +274,7 @@ export function createRaisedHandExtension(): RenderStreamExtension {
       dirty = true;
     },
     beforeDraw: (f) => {
-      // Recompute only on a new applied transaction or a changed identity table. A redraw (seq null) with neither
-      // is a no-op; the ramp itself is spatial (a function of the holder's own pose), and the game's own tween
-      // delivers that pose across transactions, so there is nothing to animate client-side.
+      // A redraw (seq null) with neither dirty state nor a new transaction is a no-op.
       const newTx = f.seq !== null && f.seq !== lastSeq;
       if (f.seq !== null) lastSeq = f.seq;
       if (!dirty && !newTx) return;
@@ -310,8 +316,8 @@ export function createRaisedHandExtension(): RenderStreamExtension {
           break;
         }
       }
-      let dragging = false;
-      if (handRootId !== undefined) {
+      let dragging = localDragging;
+      if (!dragging && handRootId !== undefined) {
         for (const id of holders) {
           if (q.parent(id) === handRootId) {
             dragging = true;
@@ -346,10 +352,10 @@ export function createRaisedHandExtension(): RenderStreamExtension {
 
       for (const [id, target] of desired) {
         f.overrides.translate(id, 0, target);
-        written.add(id);
+        written.set(id, target);
       }
       // A holder / HUD group the plan no longer moves is cleared, so a stale lift never outlives its gate.
-      for (const id of written) {
+      for (const id of written.keys()) {
         if (!desired.has(id)) {
           written.delete(id);
           f.overrides.clear(id);
@@ -366,6 +372,7 @@ export function createRaisedHandExtension(): RenderStreamExtension {
       reticles.clear();
       powers.clear();
       written.clear();
+      localDragging = false;
       dirty = false;
     }
   };

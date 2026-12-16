@@ -36,8 +36,9 @@ interface ReceiverExtensionsOptions {
   readonly publishHandPresence?: boolean;
   readonly wrapConfirmState?: (state: StreamConfirmState) => StreamConfirmState;
   readonly installTextScaleDebug?: (debug: TextScaleDebug) => () => void;
-  /** A replacement for held-card lift that draws before view scaling. */
+  /** A replacement for held-card lift that draws after raised hand and before view scaling. */
   readonly replaceHeldCard?: SplitExtension;
+  readonly raisedHand?: ReturnType<typeof createRaisedHandExtension>;
 }
 
 /** The extension list plus the input-side controllers of the modules the input channel drives. */
@@ -60,7 +61,9 @@ export function buildReceiverExtensions(options: ReceiverExtensionsOptions): Str
     options.interactive === true || options.settings[key];
   const viewScale = install("uiScaling") ? createViewScaleExtension({ designWidth: options.designWidth }) : null;
   const hoverTips = viewScale ? createHoverTipsModule({ designWidth: options.designWidth }) : null;
-  if (install("raiseHandCards")) extensions.push(settingGated(createRaisedHandExtension(), options.gate(enabled("raiseHandCards"))));
+  if (install("raiseHandCards")) {
+    extensions.push(settingGated(options.raisedHand ?? createRaisedHandExtension(), options.gate(enabled("raiseHandCards"))));
+  }
   if (options.replaceHeldCard) extensions.push(options.replaceHeldCard);
   if (viewScale) {
     extensions.push(settingGated(viewScale, options.gate(enabled("uiScaling"))));

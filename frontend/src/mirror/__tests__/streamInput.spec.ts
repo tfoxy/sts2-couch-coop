@@ -352,6 +352,7 @@ describe("createStreamInput — client card acknowledgements", () => {
   const controller = () => ({
     handCardFor: vi.fn<ClientCardsController["handCardFor"]>(() => null),
     activeCard: vi.fn<ClientCardsController["activeCard"]>(() => null),
+    wantsFocusAck: vi.fn(() => false),
     setHeld: vi.fn<ClientCardsController["setHeld"]>(),
     down: vi.fn<ClientCardsController["down"]>(),
     move: vi.fn<ClientCardsController["move"]>(() => ({ ack: false })),
@@ -647,6 +648,33 @@ describe("createStreamInput — client card acknowledgements", () => {
     stage.dispatchEvent(touch("pointerup", { clientX: 102, clientY: 101 }));
     expect(cards.up).toHaveBeenCalledExactlyOnceWith(102, 101, 50);
     expect(cards.sent).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("acknowledges the card tap hover before reporting the lift (sent: %s)", succeeds => {
+    const acks = createClientCardsAck();
+    const cards = controller();
+    cards.wantsFocusAck.mockReturnValue(true);
+    makeInput({
+      map: (x, y) => ({ x, y, item: 7 }),
+      clientCardsAck: acks, clientCards: cards,
+      send: message => {
+        const id = `input:${sent.push(message)}`;
+        return message.ack && !succeeds ? null : id;
+      }
+    });
+    stage.dispatchEvent(touch("pointerdown", { clientX: 100, clientY: 100 }));
+    stage.dispatchEvent(touch("pointerup", { clientX: 102, clientY: 101 }));
+    expect(sent).toEqual([
+      { kind: "hover", coordX: 102, coordY: 101, ack: true },
+      { kind: "click", button: "left", coordX: 102, coordY: 101 }
+    ]);
+    const edge = succeeds ? cards.sent : cards.unsent;
+    expect(edge.mock.calls).toEqual(succeeds ? [["input:1", "focus"]] : [["focus"]]);
+    expect(edge.mock.invocationCallOrder[0]).toBeLessThan(cards.up.mock.invocationCallOrder[0]!);
+    if (succeeds) {
+      acks.receive({ type: "input-result", requestId: "input:1", success: true, frame: 42 });
+      expect(acks.debug.acks()).toEqual([expect.objectContaining({ requestId: "input:1", kind: "hover", frame: 42 })]);
+    }
   });
 
   it("marks exactly one outgoing hover when requested", () => {
