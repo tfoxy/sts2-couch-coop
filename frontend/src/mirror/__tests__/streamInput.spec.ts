@@ -15,13 +15,17 @@ import { createRenderStreamClient, type RenderStreamClient, type RenderStreamCli
 import { POINTER_TARGET_SOURCE, type PointerTargetSourceHolder } from "@render-stream-test/pointer-targets";
 import { createRenderStreamWorkerClient } from "@scenewire/render-stream-client/worker";
 import type { RenderStreamWorkerSetup, SplitExtension } from "@scenewire/render-stream-client/worker-entry";
-import type { ClientCardsController } from "@/stream-ext/clientCards";
+import { createClientCardsExtension, type ClientCardsController } from "@/stream-ext/clientCards";
+import { createDragReturnExtension } from "@/stream-ext/dragReturn";
 import { createConfirmTapExtension, type ConfirmTapControl, type ConfirmTapController, type ConfirmTapPublication } from "@/stream-ext/confirmTap";
-import type { HeldCardControl, HeldCardController } from "@/stream-ext/heldCard";
+import { createHeldCardExtension, type HeldCardControl, type HeldCardController } from "@/stream-ext/heldCard";
 import type { ExtensionFrame, ItemMeta, ItemQuery, OverrideTable } from "@scenewire/render-stream-client";
 import { createPointerTargetModule, type PointerTargetModule } from "@/stream-ext/pointerTargets";
 import { RECEIVER_SETTINGS_ID, setup, type ReceiverInit } from "@/stream-ext/receiverSetup";
-import { RS_GROUP_CARD_REWARD_CARD, RS_GROUP_HAND_HOLDER, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
+import {
+  RS_GROUP_CARD_REWARD_CARD, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT,
+  RS_GROUP_SHOP_ITEM, RS_GROUP_TARGETING_ARROW
+} from "@/stream-ext/groups";
 import { MULTIPLAYER_PLAYER_STATE_SCENE_FILE } from "@/mirror/renderer/interactionPolicy";
 
 vi.mock("@render-stream-test/client", { spy: true });
@@ -697,6 +701,299 @@ describe("createStreamInput — client card acknowledgements", () => {
       { kind: "hover", coordX: 30, coordY: 50 }
     ]);
     expect(cards.sent).not.toHaveBeenCalled();
+  });
+});
+
+describe.each([
+  { prediction: true, lift: true }, { prediction: true, lift: false },
+  { prediction: false, lift: true }, { prediction: false, lift: false }
+])("short card drag with prediction $prediction and lift $lift", ({ prediction, lift }) => {
+  const W = 100;
+  const rows = new Map<number, ItemMeta>([
+    [1, { id: 1, node: true, groups: [RS_GROUP_HAND_ROOT], meta: {} }],
+    [2, { id: 2, node: true, groups: [RS_GROUP_HAND_CONTAINER], meta: {} }],
+    [3, { id: 3, node: true, groups: [RS_GROUP_HAND_HOLDER], meta: {} }],
+    [4, { id: 4, node: true, groups: [], meta: {}, path: "." }],
+    [5, { id: 5, node: true, groups: [RS_GROUP_TARGETING_ARROW], meta: {} }],
+    [6, { id: 6, node: true, groups: [RS_GROUP_HAND_HOLDER], meta: {} }],
+    [7, { id: 7, node: true, groups: [], meta: {}, path: "." }]
+  ]);
+
+  function fixture(options: { skip?: "press" | "release"; map?: StubMap; unfocus?: boolean } = {}) {
+    const acks = createClientCardsAck();
+    const cards = prediction ? createClientCardsExtension({ frameOfSeq: acks.frameOfSeq, raiseHeldCard: () => lift }) : null;
+    const off = cards === null ? createDragReturnExtension() : null;
+    const held = cards === null && lift ? createHeldCardExtension() : null;
+    const extensions = cards ? [cards.extension] : [off!.extension, ...(held ? [held.extension] : [])];
+    const parents: Record<number, number> = { 2: 1, 3: 2, 4: 3, 6: 2, 7: 6 };
+    const identity = [1, 0, 0, 1, 0, 0] as const;
+    let arrow = false;
+    let gone = false;
+    const exists = (id: number) => rows.has(id) && !(gone && (id === 3 || id === 4));
+    const parent = (id: number) => exists(id) ? parents[id] ?? null : null;
+    const query: ItemQuery = {
+      meta: id => exists(id) ? rows.get(id)! : null,
+      parent,
+      children: id => Uint32Array.from([...rows.keys()].filter(child => parent(child) === id)),
+      transform: id => exists(id) ? identity : null,
+      displayedTransform: id => exists(id) ? identity : null,
+      rect: () => null,
+      controlRect: () => null,
+      subtreeRect: () => null,
+      visible: id => exists(id) && (id !== 5 || arrow),
+      hitTest: () => 4
+    };
+    const overrides = {
+      effective: () => identity, get: () => null, set: vi.fn(), clear: vi.fn(), setGlobal: vi.fn(), translate: vi.fn()
+    } as unknown as OverrideTable;
+    for (const extension of extensions) extension.onItemMeta?.({ form: "full", items: [...rows.values()] });
+    disposeReader = () => extensions.forEach(e => e.dispose?.());
+    function draw(frame: number, pose: "hand" | "held" | "arrow" | "gone" = "held", seq: number | null = frame) {
+      arrow = pose === "arrow";
+      gone = pose === "gone";
+      parents[3] = pose === "hand" ? 2 : 1;
+      if (seq !== null) acks.observer.onTransaction({ seq, frame, arrivalMs: frame });
+      for (const extension of extensions) extension.beforeDraw?.({ seq, now: frame, query, overrides, requestRedraw() {} });
+    }
+    draw(W - 4, "hand");
+    const map: StubMap = options.map ?? ((x, y) => ({ x: x + 10, y: y + 20, item: y > 800 ? 4 : null }));
+    const client = stubClient(map);
+    const send = (message: MirrorInputMessage) => {
+      if (message.button === "left" && message.pressed !== undefined &&
+          options.skip === (message.pressed ? "press" : "release")) return null;
+      return `input:${sent.push(message)}`;
+    };
+    capture = createStreamInput({
+      stage, getClient: () => client, send, frameOfSeq: acks.frameOfSeq,
+      ...(cards ? { clientCards: cards.controller, clientCardsAck: acks } : {}),
+      raiseHeldCard: () => lift,
+      unfocusOnRelease: () => options.unfocus ?? true,
+      reader: {
+        heldCard: held?.controller,
+        dragReturn: cards?.dragReturn ?? off!.source,
+        resolveTarget: (x, y) => {
+          const holder = map(x, y)?.item === 7 ? 6 : 3;
+          return { key: holder, identity: { item: holder, instanceId: holder === 6 ? "124" : "123" }, local: { x: 3, y: 4 } };
+        }
+      }
+    });
+    const emit = (type: string, y: number, pointerId = 1) =>
+      stage.dispatchEvent(touch(type, { clientX: 100, clientY: y, pointerId }));
+    const down = () => emit("pointerdown", 960);
+    const move = (y = 920) => { emit("pointermove", y); flushFrames(); };
+    const up = (y = 914) => emit("pointerup", y);
+    const drag = () => { down(); move(); up(); };
+    const reply = (success = true, requestId = `input:${sent.findIndex(
+      m => m.button === "left" && m.pressed === false
+    ) + 1}`) => {
+      const result = { type: "input-result", success, requestId, frame: W } as const;
+      acks.receive(result);
+      cards?.controller.inputResult(result);
+      capture.inputResult(result);
+    };
+    return { down, move, up, drag, reply, draw, emit, cards, parents };
+  }
+
+  const right = () => sent.filter(message => message.button === "right");
+  function expectReturn(): void {
+    const release = sent.findIndex(m => m.button === "left" && m.pressed === false);
+    expect(release).toBeGreaterThan(-1);
+    expect(sent[release]).toMatchObject({ ack: true, targetInstance: "123" });
+    const { coordX, coordY } = sent[release]!;
+    const at = { kind: "click", button: "right", coordX, coordY, ...(prediction ? { ack: true } : {}) };
+    expect(right()).toEqual([{ ...at, pressed: true }, { ...at, pressed: false }]);
+    expect(sent.indexOf(right()[0]!)).toBeGreaterThan(release);
+    expect(sent.at(-1)).toBe(right()[1]);
+  }
+
+  it.each([true, false])("returns the card exactly once after two held frames with unfocusOnRelease %s", async unfocus => {
+    const f = fixture({ unfocus });
+    f.drag();
+    f.reply();
+    f.draw(W + 1);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+    f.draw(W + 2);
+    await Promise.resolve();
+    expectReturn();
+    for (let n = 3; n < 12; n++) f.draw(W + n);
+    await Promise.resolve();
+    expectReturn();
+  });
+
+  it("watches the pressed holder when the hand reflows before drag-start", async () => {
+    let downHit = 4;
+    const f = fixture({ map: (x, y) => ({ x: x + 10, y: y + 20, item: y === 960 ? downHit : 4 }) });
+    f.down();
+    downHit = 7;
+    f.draw(W - 3, "hand");
+    f.move();
+    expect(sent.find(m => m.button === "left" && m.pressed === true)).toMatchObject({ targetInstance: "124" });
+    f.up();
+    f.reply();
+
+    f.parents[6] = 1;
+    f.draw(W + 1, "hand");
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+    f.draw(W + 2, "hand");
+    await Promise.resolve();
+    expectReturn();
+  });
+
+  it.each(["hand", "arrow"] as const)("handles %s evidence at the release frame before settling", async pose => {
+    const f = fixture();
+    f.drag();
+    f.reply();
+    f.draw(W, pose);
+    f.draw(W + 1);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+    f.draw(W + 2);
+    await Promise.resolve();
+    if (pose === "hand") expectReturn();
+    else expect(right()).toEqual([]);
+  });
+
+  it.each(["hand", "arrow", "gone"] as const)("drops the check when a held frame is followed by %s", async pose => {
+    const f = fixture();
+    f.drag();
+    f.reply();
+    f.draw(W + 1);
+    await Promise.resolve();
+    f.draw(W + 2, pose);
+    f.draw(W + 3, pose);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+  });
+
+  it.each(["hand", "arrow"] as const)("reads past two buffered held frames to a later %s", async pose => {
+    const f = fixture();
+    f.drag();
+    f.draw(W + 1);
+    f.draw(W + 2);
+    f.draw(W + 3, pose);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+    f.reply();
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+  });
+
+  it("uses buffered held frames when the release reply arrives late", async () => {
+    const f = fixture();
+    f.drag();
+    f.draw(W + 1);
+    f.draw(W + 2);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+    f.reply();
+    await Promise.resolve();
+    expectReturn();
+  });
+
+  it("uses only distinct applied frames after the release has settled", async () => {
+    const f = fixture();
+    f.drag();
+    f.reply();
+    f.draw(W - 2);
+    f.draw(W - 1);
+    f.draw(W);
+    f.draw(W + 1, "held", W + 100);
+    f.draw(W + 1, "held", W + 101);
+    f.draw(W + 2, "held", null);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+    f.draw(W + 2, "held", W + 102);
+    await Promise.resolve();
+    expectReturn();
+  });
+
+  it("lets the next finger use the stage normally", async () => {
+    const f = fixture();
+    f.drag();
+    f.reply();
+    f.draw(W + 1);
+    f.emit("pointerdown", 350, 2);
+    f.draw(W + 2);
+    f.emit("pointerup", 350, 2);
+    f.draw(W + 3);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+    expect(sent).toContainEqual(expect.objectContaining({ kind: "click", button: "left", coordY: 370 }));
+  });
+
+  it.each(["press", "release", undefined] as const)("requires a sent press and a successful release (unsent %s)", async skip => {
+    const f = fixture({ skip });
+    f.drag();
+    f.reply(skip !== undefined);
+    f.draw(W + 1);
+    f.draw(W + 2);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+    if (skip === "press") {
+      expect(sent.find(m => m.button === "left" && m.pressed === false)?.ack).toBe(prediction ? true : undefined);
+    }
+  });
+
+  it("drops the pending release across a stream reset", async () => {
+    const f = fixture();
+    f.drag();
+    f.draw(W + 1);
+    capture.resetCardInput();
+    f.reply();
+    f.draw(W + 2);
+    f.draw(W + 3);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+  });
+
+  it.each(["tap", "peek", "cancel", "scroll", "extra finger", "mouse"] as const)("never returns a card for %s", async gesture => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      if (gesture === "mouse") {
+        for (const [type, clientY] of [["pointerdown", 960], ["pointermove", 920], ["pointerup", 914]] as const) {
+          stage.dispatchEvent(pointerEvent(type, { clientX: 100, clientY }));
+          flushFrames();
+        }
+      } else {
+        f.down();
+        if (gesture === "peek") vi.advanceTimersByTime(PEEK_MS);
+        if (gesture === "cancel" || gesture === "extra finger") f.move();
+        if (gesture === "scroll" || gesture === "extra finger") {
+          f.emit("pointerdown", 950, 2);
+          f.emit("pointermove", 919, 2);
+          f.emit("pointerup", 919, 2);
+        }
+        if (gesture === "cancel") f.emit("pointercancel", 914);
+        else f.up(gesture === "tap" || gesture === "peek" ? 960 : 914);
+      }
+      f.reply();
+      f.draw(W + 1);
+      f.draw(W + 2);
+      await Promise.resolve();
+      expect(right()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["scale", "off picture"] as const)("uses the sent drag even when prediction misses the %s move", async reason => {
+    const f = fixture({
+      map: (x, y) => reason === "off picture" && y === 920 ? null :
+        ({ x: x + 10, y: y + 20, item: 4, drawn: { x, y: y / 10 } })
+    });
+    const sentEdge = f.cards && vi.spyOn(f.cards.controller, "sent");
+    f.drag();
+    if (sentEdge) {
+      expect(sentEdge.mock.calls.map(([, kind]) => kind)).toEqual(["press", "release"]);
+    }
+    f.reply();
+    f.draw(W + 1);
+    f.draw(W + 2);
+    await Promise.resolve();
+    expectReturn();
   });
 });
 

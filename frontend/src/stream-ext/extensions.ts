@@ -63,5 +63,5 @@ export function buildStreamExtensions(options: StreamExtensionsOptions): StreamE
     raisedHand,
     replaceHeldCard: cards?.extension
   });
-  return { ...built, clientCards: cards?.controller ?? null };
+  return { ...built, clientCards: cards?.controller ?? null, dragReturn: cards?.dragReturn ?? built.dragReturn };
 }

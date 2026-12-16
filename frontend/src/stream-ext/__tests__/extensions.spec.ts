@@ -3,8 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { invertAffine, mulAffine, type Affine2D, type ExtensionFrame, type ExtensionSession, type ItemMeta, type ItemQuery, type OverrideTable, type OverrideValues } from "@scenewire/render-stream-client";
 import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
+import { createClientCardsAck } from "@/mirror/clientCardsAck";
 import { createMirrorSettings } from "@/mirror/mirrorSettings";
+import type { MirrorInputMessage } from "@/mirror/mirrorClient";
 import { HELD_CARD_DRAG_LIFT_PX } from "@/mirror/raise/constants";
+import { createStreamInput } from "@/mirror/streamInput";
+import { createDirectStreamInputReader } from "@/mirror/streamInputReader";
 import { buildStreamExtensions } from "@/stream-ext/extensions";
 import { RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
 import { settingGated } from "@/stream-ext/settingGated";
@@ -18,9 +22,12 @@ const baseRows: ItemMeta[] = [
   { id: 6, groups: [], path: ".", scene: "res://scenes/combat/draw_pile.tscn" }
 ].map((row) => ({ node: true, meta: {}, ...row }));
 
-function fixture(frameOfSeq?: (seq: number) => number | undefined, rows = baseRows, extraParents: Record<number, number> = {}) {
+function fixture(
+  frameOfSeq?: (seq: number) => number | undefined, rows = baseRows, extraParents: Record<number, number> = {}, lift = false
+) {
   const settings = createMirrorSettings(undefined, "", { storage: null });
-  settings.raiseHandCards = settings.raiseHeldCard = settings.uiScaling = settings.confirmTap = false;
+  settings.raiseHandCards = settings.uiScaling = settings.confirmTap = false;
+  settings.raiseHeldCard = lift;
   const built = buildStreamExtensions({ settings, presentationWidth: 1920, interactive: true, frameOfSeq });
   const parents: Record<number, number> = { 2: 1, 3: 2, 4: 3, ...extraParents };
   const parent = (id: number) => parents[id] ?? null;
@@ -155,7 +162,7 @@ describe("stream extension live settings", () => {
     const f = fixture();
     try {
       expect(f.built.extensions.map((extension) => extension.id)).toEqual([
-        "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.hoverTips",
+        "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.dragReturn", "couchcoop.hoverTips",
         "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets"
       ]);
       expect(f.built.heldCard).not.toBeNull();
@@ -412,5 +419,62 @@ describe("stream extension live settings", () => {
     f.requestRedraw.mockClear();
     f.settings[key] = !f.settings[key];
     expect(f.requestRedraw).not.toHaveBeenCalled();
+  });
+});
+
+describe.each([
+  { prediction: true, lift: true }, { prediction: true, lift: false },
+  { prediction: false, lift: true }, { prediction: false, lift: false }
+])("built stream extensions with prediction $prediction and lift $lift", ({ prediction, lift }) => {
+  it("return a short drag using the applied host pictures", async () => {
+    const acks = createClientCardsAck();
+    const f = fixture(prediction ? acks.frameOfSeq : undefined, baseRows, {}, lift);
+    f.query.displayedTransform = id => f.query.transform(id);
+    const stage = document.createElement("canvas");
+    document.body.appendChild(stage);
+    const sent: MirrorInputMessage[] = [];
+    const input = createStreamInput({
+      stage, reader: createDirectStreamInputReader(f.built, null),
+      getClient: () => ({
+        clientToGame: (x, y) => ({ point: { x, y }, drawn: { x, y }, item: 4 })
+      }),
+      send: message => `input:${sent.push(message)}`,
+      frameOfSeq: acks.frameOfSeq,
+      ...(f.built.clientCards ? { clientCards: f.built.clientCards, clientCardsAck: acks } : {}),
+      raiseHeldCard: () => f.settings.raiseHeldCard,
+      unfocusOnRelease: () => false,
+      moveFlush: "event"
+    });
+    try {
+      const draw = (seq: number) => {
+        acks.observer.onTransaction({ seq, frame: 40 + seq, arrivalMs: seq });
+        for (const extension of f.built.extensions) extension.beforeDraw?.({ ...f.frame, seq, now: seq * 20 });
+      };
+      draw(1);
+      expect(f.built.clientCards !== null).toBe(prediction);
+      for (const [type, y] of [["pointerdown", 960], ["pointermove", 930], ["pointerup", 920]] as const) {
+        const event = new MouseEvent(type, { clientX: 100, clientY: y });
+        Object.defineProperties(event, { pointerType: { value: "touch" }, pointerId: { value: 1 } });
+        stage.dispatchEvent(event);
+      }
+      const release = sent.findIndex(message => message.button === "left" && message.pressed === false);
+      expect(sent[release]).toMatchObject({ ack: true });
+      const reply = { type: "input-result", requestId: `input:${release + 1}`, success: true, frame: 41 } as const;
+      acks.receive(reply);
+      f.built.clientCards?.inputResult(reply);
+      input.inputResult(reply);
+
+      f.parents[3] = 1;
+      draw(2);
+      draw(3);
+      await Promise.resolve();
+      expect(sent.slice(release + 1)).toEqual([true, false].map(pressed => ({
+        kind: "click", button: "right", pressed, coordX: 100, coordY: 920, ...(prediction ? { ack: true } : {})
+      })));
+    } finally {
+      input.dispose();
+      stage.remove();
+      f.dispose();
+    }
   });
 });

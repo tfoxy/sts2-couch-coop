@@ -3,6 +3,7 @@ import type { RenderStreamWorkerSetup, SplitExtension } from "@scenewire/render-
 import { createLatProbeExtension } from "@/stream-ext/latProbeExtension";
 import { createConfirmTapExtension, type ConfirmTapController, type StreamConfirmState } from "@/stream-ext/confirmTap";
 import { createHeldCardExtension, type HeldCardController } from "@/stream-ext/heldCard";
+import { createDragReturnExtension, type DragReturnSource } from "@/stream-ext/dragReturn";
 import { climbToTarget, createPointerTargetModule, type PointerTargetModule } from "@/stream-ext/pointerTargets";
 import { createHandPresenceExtension, createRaisedHandExtension } from "@/stream-ext/raisedHand";
 import { createHoverTipsModule } from "@/stream-ext/hoverTips";
@@ -48,6 +49,7 @@ export interface StreamExtensions {
   readonly confirmTap: ConfirmTapController | null;
   /** The pointer-target module (interactive pages only). */
   readonly pointerTargets: PointerTargetModule | null;
+  readonly dragReturn: DragReturnSource | null;
 }
 
 /** Interactive pages install live gates; receive-only pages install their initial selection. */
@@ -74,6 +76,8 @@ export function buildReceiverExtensions(options: ReceiverExtensionsOptions): Str
     extensions.push(settingGated(held.extension, options.gate(enabled("raiseHeldCard")), () => held.controller.setHeld(null, 0, "drag")));
     heldCard = held.controller;
   }
+  const dragReturn = options.interactive && !options.replaceHeldCard ? createDragReturnExtension() : null;
+  if (dragReturn) extensions.push(dragReturn.extension);
   if (options.clientFlipbooks) {
     extensions.push(settingGated(createIntentBobExtension(),
       options.gate(() => options.settings.streamClientDecor && options.settings.streamIntentsFrozen)));
@@ -105,7 +109,7 @@ export function buildReceiverExtensions(options: ReceiverExtensionsOptions): Str
     extensions.push(pointerTargets.extension);
     if (options.onHandPresent || options.publishHandPresence) extensions.push(createHandPresenceExtension(options.onHandPresent));
   }
-  return { extensions, heldCard, confirmTap, pointerTargets };
+  return { extensions, heldCard, confirmTap, pointerTargets, dragReturn: dragReturn?.source ?? null };
 }
 
 export const RECEIVER_SETTINGS_ID = "couchcoop.settings";

@@ -46,7 +46,7 @@ import { effectiveRaiseHandCards } from "@/mirror/handRaiseUi";
 import MirrorConfirmButton from "@/mirror/MirrorConfirmButton.vue";
 import { confirmButtonReady, primeConfirmSprites } from "@/mirror/confirmTap";
 import type { MirrorClient, MirrorInputMessage } from "@/mirror/mirrorClient";
-import { clientCardsAck } from "@/mirror/clientCardsAck";
+import { clientCardsAck, createClientCardsAck } from "@/mirror/clientCardsAck";
 import { composePacingObservers } from "@/mirror/composePacingObservers";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
 import { streamChromeGeometry } from "@/mirror/streamChrome";
@@ -160,6 +160,7 @@ let streamInputEpoch = 0;
 // A recreated pointer channel drives the mounted client's input controllers.
 let inputReader: StreamInputReader | null = null;
 let clientCards: ClientCardsController | null = null;
+const inputAcks = clientCardsAck ?? createClientCardsAck();
 // The keyboard and gamepad, created and disposed with the client like `streamInput` (unmount, the hidden dispose, an
 // extension remount), and recreated on a new access generation. `keyPadEpoch` retires a replaced pair's sends: its
 // releases on dispose belong to the old generation, which the host has already let go of.
@@ -316,15 +317,15 @@ function onStatus(status: RenderStreamStatus): void {
           }
           emit("first-frame");
         }
-      } else if (workerClient) {
-        streamProbe?.reset();
+      } else {
+        streamInput?.resetCardInput();
+        if (workerClient) streamProbe?.reset();
       }
       break;
     case "reconnecting":
-      if (clientCardsAck) {
-        streamInput?.cancelClientCards();
-        clientCardsAck.resetFrames();
-      }
+      streamInput?.resetCardInput();
+      inputAcks.resetPending();
+      inputAcks.resetFrames();
       phase.value = "reconnecting";
       break;
     case "failed":
@@ -486,9 +487,16 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
   });
   confirmState.value = built?.confirmTap?.state ?? null;
   streamProbe = pageLatProbe?.stream(createWorker ? () => workerClient : undefined);
-  const pacingObserver = clientCardsAck
-    ? composePacingObservers(streamProbe?.observer, clientCardsAck.observer)
-    : streamProbe?.observer;
+  const inputObserver: RenderStreamClientOptions["pacingObserver"] = interactive || clientCardsAck ? {
+    onTransaction(info) {
+      if (epoch !== clientEpoch || stopped) return;
+      inputAcks.observer.onTransaction(info);
+      streamInput?.streamTransaction();
+    }
+  } : undefined;
+  const pacingObserver = streamProbe && inputObserver
+    ? composePacingObservers(streamProbe.observer, inputObserver)
+    : streamProbe?.observer ?? inputObserver;
   try {
     const options: RenderStreamClientOptions = {
       canvas,
@@ -584,6 +592,7 @@ function attachStreamInput(): void {
     stage: canvas,
     latProbe: streamProbe,
     clientCardsAck,
+    frameOfSeq: inputAcks.frameOfSeq,
     ...(clientCards ? { clientCards } : {}),
     getClient: () => client,
     send: (message) => epoch === streamInputEpoch ? send(message) : null,
@@ -714,7 +723,8 @@ function disposeClient(): void {
   const current = client;
   client = null;
   streamProbe = undefined;
-  clientCardsAck?.resetFrames();
+  inputAcks.resetPending();
+  inputAcks.resetFrames();
   if (current) {
     emit("frame-reset");
     canvasGeneration.value += 1;
@@ -758,16 +768,14 @@ function remountIfStale(): void {
 }
 
 watch(extensionsKey, remountIfStale);
-if (clientCardsAck) {
-  const acks = clientCardsAck;
-  watch(() => props.onInputResult, (subscribe, _, onCleanup) => {
-    acks.resetPending();
-    if (subscribe) onCleanup(subscribe((reply) => {
-      acks.receive(reply);
-      clientCards?.inputResult(reply);
-    }));
-  }, { immediate: true, flush: "sync" });
-}
+watch(() => props.sendInput || clientCardsAck ? props.onInputResult : undefined, (subscribe, _, onCleanup) => {
+  inputAcks.resetPending();
+  if (subscribe) onCleanup(subscribe((reply) => {
+    inputAcks.receive(reply);
+    clientCards?.inputResult(reply);
+    streamInput?.inputResult(reply);
+  }));
+}, { immediate: true, flush: "sync" });
 watch(() => mirrorSettings.streamPacing, (preset) => {
   client?.setPacing?.(preset);
   syncPacingStats();

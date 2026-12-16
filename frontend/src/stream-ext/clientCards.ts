@@ -16,11 +16,13 @@ import {
   type Blend, type CardPose, type Handover
 } from "@/stream-ext/clientCards/pose";
 import {
+  createDragReturnEvidence, handHolderPosition, handHolderUnderHit, HOST_SETTLE_FRAMES, type DragReturnSource, type HolderPosition
+} from "@/stream-ext/dragReturn";
+import {
   RS_GROUP_CREATURE_RETICLE, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
 } from "@/stream-ext/groups";
 import type { GateSource } from "@/stream-ext/settingGated";
 
-const HOST_SETTLE_FRAMES = 1;
 export const RESUME_MS = 60;
 
 const DRAG_THRESHOLD_PX = 8;
@@ -58,7 +60,6 @@ interface ClientCardsOptions {
 
 type Exit = "idle" | "confirmed" | "refused" | "blocked";
 type Phase = "focused" | "dragging" | "overPlay" | "targeting" | "released" | "hostHeld" | "hostTargeting" | Exit;
-type HolderPosition = "hand" | "root" | "gone" | "other";
 
 interface Ack extends DragWatermark {
   id?: string;
@@ -155,6 +156,7 @@ function reached(ack: Ack | undefined, frame: number | undefined): boolean {
 export function createClientCardsExtension(opts: ClientCardsOptions): {
   extension: RenderStreamExtension;
   controller: ClientCardsController;
+  dragReturn: DragReturnSource;
 } {
   const settleFrames = opts.hostSettleFrames ?? HOST_SETTLE_FRAMES;
   const groups = new Map(GROUPS.map(group => [group, new Set<number>()]));
@@ -184,6 +186,11 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     if (!enabled && active) active.heldLift = null;
     session?.requestRedraw();
   });
+  const dragReturn = createDragReturnEvidence(
+    (item) => lastDraw && handHolderUnderHit(item, lastDraw.query, holders),
+    (holder, query) => handHolderPosition(holder, query, containers, roots),
+    (query) => arrowVisible(query, geometryFor(query))
+  );
 
   function geometryFor(query: ItemQuery): DragGeometry | null {
     // The query can advance as soon as a transaction is accepted, even before it draws.
@@ -245,6 +252,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   }
 
   function reset(): void {
+    dragReturn.reset();
     for (const gesture of cards.values()) drop(gesture);
     if (lastDraw) reflow.reset(lastDraw.overrides);
     requests.clear();
@@ -298,14 +306,6 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       gesture.resume = null;
       if (gesture.pose.base) startHandover(gesture, drawNow);
     }
-  }
-
-  function holderPosition(gesture: Gesture, query: ItemQuery): HolderPosition {
-    const parent = query.parent(gesture.holder);
-    if (parent !== null && containers.has(parent)) return "hand";
-    if (parent !== null && roots.has(parent)) return "root";
-    if (parent === null && query.meta(gesture.holder) === null && query.transform(gesture.holder) === null) return "gone";
-    return "other";
   }
 
   function observe(gesture: Gesture, evidence: Evidence, now: number): void {
@@ -660,6 +660,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       if (!liftEnabled && active) active.heldLift = null;
       const arrow = cards.size > 0 && (applied || active?.heldLift?.dirty === true) &&
         arrowVisible(frame.query, geometryFor(frame.query));
+      dragReturn.beforeDraw(frame);
       for (const gesture of cards.values()) {
         const base = hostPose(gesture.pose.id, frame.query, frame.overrides);
         if (base === null || changedRoot(gesture.pose, frame)) {
@@ -671,7 +672,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         // Queries can see one newer accepted transaction. At the applied watermark we use
         // that picture as evidence, so an outcome can start its blend one draw early.
         if (applied) {
-          const picture = { frame: highestAppliedFrame, holder: holderPosition(gesture, frame.query), arrow };
+          const picture = { frame: highestAppliedFrame, holder: handHolderPosition(gesture.holder, frame.query, containers, roots), arrow };
           for (const kind of PICTURE_EDGES) {
             const pictures = gesture.edges[kind]?.pictures;
             if (!pictures) continue;
@@ -695,5 +696,5 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     }
   };
 
-  return { extension, controller };
+  return { extension, controller, dragReturn: dragReturn.source };
 }

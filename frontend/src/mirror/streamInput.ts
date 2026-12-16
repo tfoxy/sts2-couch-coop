@@ -63,7 +63,9 @@ import { latInput, LatPointerSamples, type LatStreamProbe } from "@/mirror/latPr
 import type { ClientCardsAck, ClientCardsAckKind } from "@/mirror/clientCardsAck";
 import type { MirrorClient, MirrorInputMessage } from "@/mirror/mirrorClient";
 import type { StreamInputReader } from "@/mirror/streamInputReader";
+import type { BrowserInputResultEnvelope } from "@/protocol/browserEnvelope";
 import type { ClientCardsController, ClientCardsEdge } from "@/stream-ext/clientCards";
+import { createDragReturnCheck } from "@/stream-ext/dragReturn";
 import { lastPressModality, onPressModalityChange } from "@/inputModality";
 import { createRewardFocusCoordinator } from "@/mirror/rewardFocusCoordinator";
 import { nowMs } from "@/mirror/pureHelpers";
@@ -91,6 +93,7 @@ export interface StreamInputOptions {
   latProbe?: LatStreamProbe;
   clientCardsAck?: Pick<ClientCardsAck, "sent" | "wantsHoverAck">;
   clientCards?: ClientCardsController;
+  frameOfSeq?: ClientCardsAck["frameOfSeq"];
   /** TAP TO FOCUS (read live, so a settings flip takes effect mid-session): two-step play on touch. */
   tapToFocus?: () => boolean;
   /** Geometry and gesture state from the mounted receiver. */
@@ -137,8 +140,10 @@ export function endOfEventScheduler(clock: () => number): {
 
 export interface StreamInput {
   dispose(): void;
-  /** Drop an in-progress client-cards gesture when the stream session is lost. */
-  cancelClientCards(): void;
+  /** Drop card gestures and release evidence when the stream session is lost. */
+  resetCardInput(): void;
+  inputResult(reply: BrowserInputResultEnvelope): void;
+  streamTransaction(): void;
   /** CONFIRM TAP: commit the focused widget (a left click at the focus coordinate). No-op with no button up. */
   commitConfirm(event?: PointerEvent): void;
 }
@@ -186,6 +191,7 @@ type Listener = (event: { type: string }) => void;
 interface TouchState {
   /** The hand card under the finger at touch-down (for the lift and the peek), or null. */
   readonly handCard: number | null;
+  returnHolder: number | null;
   /** The game Y the finger landed at (where a peek that ends off the picture clears the lift). */
   readonly downY: number;
   /** The long-press peek has focused + lifted the card (its release is then never a tap). */
@@ -196,7 +202,7 @@ interface TouchState {
 
 export function createStreamInput(options: StreamInputOptions): StreamInput {
   const { stage, getClient, send: upstream, tapToFocus, latProbe, clientCardsAck, clientCards } = options;
-  const { heldCard, confirmTap, touchPolicy, resolveTarget } = options.reader ?? {};
+  const { heldCard, confirmTap, touchPolicy, resolveTarget, dragReturn: returnSource } = options.reader ?? {};
   const held = heldCard ?? clientCards;
   const clock = options.now ?? nowMs;
   const samples = latProbe && new LatPointerSamples();
@@ -216,7 +222,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
     if (message.button === "left" && message.pressed !== undefined) samples.leftButtonHeld = message.pressed;
     return upstream(message);
   } : upstream;
-  const send: (message: MirrorInputMessage, kind?: ClientCardsAckKind, edge?: ClientCardsEdge, sampleMs?: number) => void =
+  const send: (message: MirrorInputMessage, kind?: ClientCardsAckKind, edge?: ClientCardsEdge, sampleMs?: number) => string | null =
     clientCardsAck ? (message, kind, edge, sampleMs) => {
       if (kind === undefined) return sendWithProbe(message);
       const sentMs = sampleMs ?? clock();
@@ -226,6 +232,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         if (edge !== undefined) clientCards?.sent(requestId, edge);
         clientCardsAck.sent(requestId, kind, sentMs);
       } else if (edge !== undefined) clientCards?.unsent(edge);
+      return requestId;
     } : sendWithProbe;
   const raiseHeldCard = options.raiseHeldCard ?? (() => true);
   const unfocusOnRelease = options.unfocusOnRelease ?? (() => true);
@@ -246,7 +253,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   let touch: TouchState | null = null;
   let disposed = false;
   let cardTouch: { pointerId: number; pressed: boolean; dragAcked: boolean } | null = null;
-  let startingCardDrag = false;
+  let startingDrag: number | null = null;
   let cardHover: { clientX: number; clientY: number; edge: "drag" | "crossing"; time: number; ready: boolean } | null = null;
   let focusHover = false;
 
@@ -390,10 +397,14 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         // Any real press on the picture dismisses a confirm button an earlier tap raised.
         dismissConfirm();
         if (name !== null) {
-          const cardPress = startingCardDrag && button === MouseButton.LEFT ? cardTouch : null;
+          const touchDrag = startingDrag !== null && button === MouseButton.LEFT;
+          const cardPress = touchDrag && startingDrag === cardTouch?.pointerId ? cardTouch : null;
           if (cardPress) cardPress.pressed = true;
-          send({ kind: "click", button: name, pressed: true, ...coord(record.position), ...target }, "press",
+          const requestId = send({ kind: "click", button: name, pressed: true, ...coord(record.position), ...target }, "press",
             cardPress ? "press" : undefined);
+          if (requestId !== null && touchDrag && touchesDown.size === 1 && touch?.returnHolder != null) {
+            dragReturn?.start(touch.returnHolder);
+          }
         }
         return;
       }
@@ -406,10 +417,14 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         return;
       }
       const cardRelease = button === MouseButton.LEFT && cardTouch?.pressed === true;
+      const returnRelease = button === MouseButton.LEFT && dragReturn?.pressed() === true;
       // The capture observes drag-end after sending the release. Give the controller its lift first.
       if (cardRelease) endClientCards(record.canceled ? null : record.position);
-      send({ kind: "click", button: name, pressed: false, ...coord(record.position), ...target }, "release",
+      const checkReturn = returnRelease && !record.canceled && touchesDown.size === 0;
+      const requestId = send({ kind: "click", button: name, pressed: false, ...coord(record.position), ...target,
+        ...(checkReturn ? { ack: true } : {}) }, "release",
         cardRelease && !record.canceled ? "release" : undefined);
+      if (returnRelease) dragReturn.released(record.position, checkReturn ? requestId : null);
     }
   };
 
@@ -477,7 +492,10 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
 
   function noteDelivered(event: PointerEventLike): void {
     if (event.pointerType === "touch") {
-      if (event.type === "pointerdown") touchesDown.add(event.pointerId);
+      if (event.type === "pointerdown") {
+        dragReturn?.cancel();
+        touchesDown.add(event.pointerId);
+      }
       else if (event.type !== "pointermove") touchesDown.delete(event.pointerId);
       return;
     }
@@ -665,7 +683,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         const target = item === null ? null : touchPolicy?.touchTargetFor(item) ?? null;
         // Latch before GSW's down-hover, so that hover cannot ready its own first tap.
         const ready = target === focusedItem || target === programmaticFocusedItem;
-        touch = { handCard, downY: at[1], peeking: false, focusedTargetAtDown: ready ? target : null };
+        touch = { handCard, returnHolder: null, downY: at[1], peeking: false, focusedTargetAtDown: ready ? target : null };
         rewardFocusCoordinator.noteTouchTarget(target === null ? null : String(target));
         return "send";
       }
@@ -693,9 +711,16 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       }
       case "drag-start":
         // A peek that travels is a drag from here on: its release is the drag's, never a peek release.
-        if (touch !== null) touch.peeking = false;
+        if (touch !== null) {
+          touch.peeking = false;
+          if (returnSource) {
+            // Resolve on the same picture and client point as the press stamp.
+            const item = itemAt(gesture.clientX, gesture.clientY);
+            touch.returnHolder = item === null ? null : returnSource.holderFor(item);
+          }
+        }
         dismissConfirm();
-        startingCardDrag = cardTouch !== null && cardTouch.pointerId === gesture.pointerId;
+        startingDrag = gesture.pointerId;
         return "send";
       case "drag-move": {
         if (cardHover?.clientX === gesture.clientX && cardHover.clientY === gesture.clientY) cardHover.ready = true;
@@ -718,7 +743,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   function onGesture(gesture: PointerGesture, decision: PointerGestureDecision): void {
     switch (gesture.kind) {
       case "drag-start":
-        startingCardDrag = false;
+        startingDrag = null;
         return;
       case "tap":
         focusHover = false;
@@ -793,6 +818,11 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
     },
     ...(options.moveFlush === "event" ? endOfEventScheduler(clock) : {}),
     now: clock
+  });
+  const dragReturn = returnSource && options.frameOfSeq && createDragReturnCheck(returnSource, options.frameOfSeq, (at) => {
+    if (disposed || touchesDown.size !== 0) return;
+    // An untargeted edge pair uses the raw release point after the seat has cleared the left press's binding.
+    capture.click(MouseButton.RIGHT, at);
   });
 
   const rewardFocusCoordinator = createRewardFocusCoordinator({
@@ -874,6 +904,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       // GSW releases whatever is held (at the last point, `canceled`) before it lets go of the listeners: the seat
       // outlives this channel and would otherwise keep the button down.
       capture.dispose();
+      dragReturn?.cancel();
       endClientCards(null);
       disposed = true;
       stage.removeEventListener("contextmenu", onContextMenu);
@@ -882,7 +913,12 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       clearArmed();
       clearOverlayState();
     },
-    cancelClientCards() { endClientCards(null); },
+    resetCardInput() {
+      endClientCards(null);
+      dragReturn?.cancel();
+    },
+    inputResult(reply) { dragReturn?.inputResult(reply); },
+    streamTransaction() { dragReturn?.mapped(); },
     commitConfirm
   };
 }

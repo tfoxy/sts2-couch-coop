@@ -6,6 +6,7 @@ import type { WorkerRenderStreamClient } from "@scenewire/render-stream-client/w
 import type { RewardFocusSnapshot } from "@/mirror/renderer/contracts";
 import type { ConfirmTapControl, ConfirmTapController, ConfirmTapHit, ConfirmTapPublication, StreamConfirmState } from "@/stream-ext/confirmTap";
 import type { HeldCardControl, HeldCardController } from "@/stream-ext/heldCard";
+import { DRAG_RETURN_ID, type DragReturnPicture, type DragReturnSource } from "@/stream-ext/dragReturn";
 import { POINTER_TARGETS_ID, type PointerTargetHit, type PointerTargetModule } from "@/stream-ext/pointerTargets";
 
 const CONFIRM_TAP_ID = "couchcoop.confirmTap";
@@ -18,12 +19,14 @@ export interface StreamInputReader {
   readonly confirmTap?: Pick<ConfirmTapController, "classify" | "show" | "hide" | "commit" | "state">;
   readonly touchPolicy?: TouchPolicy;
   readonly resolveTarget?: RenderStreamPointerTargetResolver;
+  readonly dragReturn?: DragReturnSource;
 }
 
 type DirectModules = {
   readonly heldCard?: HeldCardController | null;
   readonly confirmTap?: ConfirmTapController | null;
   readonly pointerTargets?: TouchPolicy & Pick<PointerTargetModule, "climb"> | null;
+  readonly dragReturn?: DragReturnSource | null;
 };
 
 export function createDirectStreamInputReader(modules: DirectModules, client: RenderStreamClient | null): StreamInputReader {
@@ -39,7 +42,8 @@ export function createDirectStreamInputReader(modules: DirectModules, client: Re
     heldCard: modules.heldCard ?? undefined,
     confirmTap: modules.confirmTap ?? undefined,
     touchPolicy: modules.pointerTargets ?? undefined,
-    resolveTarget: modules.pointerTargets ? resolve ?? (() => null) : undefined
+    resolveTarget: modules.pointerTargets ? resolve ?? (() => null) : undefined,
+    dragReturn: modules.dragReturn ?? undefined
   };
 }
 
@@ -74,6 +78,21 @@ export function createClientStreamInputReader(client: WorkerRenderStreamClient):
   });
 
   return {
+    dragReturn: {
+      holderFor: (item) => client.hitAnnotation<number>(DRAG_RETURN_ID, item),
+      watch(holder, observe) {
+        const stop = client.onPublished((id) => {
+          if (id !== DRAG_RETURN_ID) return;
+          const picture = client.published<DragReturnPicture | null>(id);
+          if (picture !== undefined) observe(picture);
+        });
+        client.control(DRAG_RETURN_ID, holder);
+        return () => {
+          stop();
+          client.control(DRAG_RETURN_ID, null);
+        };
+      }
+    },
     heldCard: {
       handCardFor: (item) => client.hitAnnotation<number>(HELD_CARD_ID, item),
       setHeld(item, gameY, mode) {

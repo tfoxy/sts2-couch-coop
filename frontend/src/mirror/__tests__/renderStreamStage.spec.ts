@@ -25,11 +25,12 @@ import { __resetConfirmTapForTest, __setConfirmSpritesForTest, confirmButtonRead
 import type { MirrorClient, MirrorInputMessage } from "@/mirror/mirrorClient";
 import { createClientCardsAck, type ClientCardsAck } from "@/mirror/clientCardsAck";
 import { createLatProbe } from "@/mirror/latProbe";
-import { mirrorSettings } from "@/mirror/mirrorSettings";
+import { createMirrorSettings, mirrorSettings } from "@/mirror/mirrorSettings";
 import { __resetHandRaiseUiForTest, handRaiseUi } from "@/mirror/handRaiseUi";
 import { __resetStageFitForTest, activateDisplayLayout, setLayoutScale } from "@/mirror/stageFit";
 import { clearStoredMirrorSettings } from "@/mirror/mirrorSettings";
 import * as clientCardsModule from "@/stream-ext/clientCards";
+import { DRAG_RETURN_ID } from "@/stream-ext/dragReturn";
 import { HAND_PRESENCE_ID } from "@/stream-ext/raisedHand";
 import { RS_GROUP_CARD_REWARD_CARD, RS_GROUP_HAND_ROOT, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_COVER, RS_GROUP_HAND_HOLDER, RS_GROUP_HOVER_TIP, RS_GROUP_SHOP_ITEM } from "@/stream-ext/groups";
 import { pinMainThreadReceiver } from "@/test-utils/streamReceiver";
@@ -609,13 +610,48 @@ describe("RenderStreamStage", () => {
     expect(up).not.toHaveBeenCalled();
   });
 
-  it("does not create a client-cards controller or subscribe to replies with the flag off", () => {
+  it("routes the release reply to the drag return check with client cards off", async () => {
     const createCards = vi.spyOn(clientCardsModule, "createClientCardsExtension");
-    const onInputResult = vi.fn();
-    mountStage({ sendInput: vi.fn(), onInputResult });
+    const onInputResult = vi.fn<MirrorClient["onInputResult"]>(() => () => {});
+    const sent: MirrorInputMessage[] = [];
+    mountDrawnStage({ sendInput: (message: MirrorInputMessage) => `input:${sent.push(message)}`, onInputResult });
     expect(createCards).not.toHaveBeenCalled();
-    expect(onInputResult).not.toHaveBeenCalled();
-    expect(clients[0].options.extensions?.map((extension) => extension.id)).toContain("couchcoop.heldCard");
+    expect(onInputResult).toHaveBeenCalledTimes(1);
+    const stream = clients[0];
+    const extensions = stream.options.extensions!;
+    expect(extensions.map(extension => extension.id)).toContain("couchcoop.heldCard");
+    const check = extensions.find(extension => extension.id === "couchcoop.dragReturn")!;
+    check.onItemMeta?.({ form: "full", items: [
+      { id: 1, node: true, groups: [RS_GROUP_HAND_ROOT], meta: {} },
+      { id: 2, node: true, groups: [RS_GROUP_HAND_CONTAINER], meta: {} },
+      { id: 3, node: true, groups: [RS_GROUP_HAND_HOLDER], meta: {} }
+    ] });
+    let holderParent = 2;
+    const query = { parent: (id: number) => id === 4 ? 3 : id === 3 ? holderParent : null } as ItemQuery;
+    function draw(seq: number) {
+      stream.options.pacingObserver?.onTransaction?.({ seq, frame: 40 + seq, arrivalMs: 100 });
+      check.beforeDraw?.({ seq, query, now: 100, overrides: null as never, requestRedraw() {} });
+    }
+    draw(1);
+    stream.clientToGame = vi.fn((x, y) => ({ point: { x, y }, item: 4, drawn: { x, y } }));
+    for (const [type, y] of [["pointerdown", 960], ["pointermove", 930], ["pointerup", 920]] as const) {
+      const event = new MouseEvent(type, { clientX: 100, clientY: y });
+      Object.defineProperty(event, "pointerType", { value: "touch" });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      wrapper!.get("canvas").element.dispatchEvent(event);
+    }
+    const release = sent.findIndex(m => m.button === "left" && m.pressed === false);
+    expect(sent[release]).toMatchObject({ ack: true });
+    expect(sent.find(m => m.button === "left" && m.pressed === true)).not.toHaveProperty("ack");
+    onInputResult.mock.calls[0]![0]({ type: "input-result", requestId: `input:${release + 1}`, success: true, frame: 41 });
+    holderParent = 1;
+    draw(2);
+    draw(3);
+    await Promise.resolve();
+    expect(sent.filter(m => m.button === "right")).toEqual([
+      { kind: "click", button: "right", pressed: true, coordX: 100, coordY: 920 },
+      { kind: "click", button: "right", pressed: false, coordX: 100, coordY: 920 }
+    ]);
   });
 
   it("installs window.__renderStreamStats while mounted and removes it on unmount", async () => {
@@ -790,6 +826,119 @@ describe("RenderStreamStage", () => {
       expect(structuredClone(options.init)).toEqual(options.init);
       expect(stage().attributes("data-receiver-thread")).toBe("main");
       expect(stats()).toMatchObject({ receiverThread: "main", fallbackReason: "no-offscreen" });
+    });
+
+    it("returns a short drag when the worker's applied picture arrives before its frame mapping", async () => {
+      let worker: TestWorker;
+      class TestWorker {
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        postMessage = vi.fn<(message: { k: string; v?: number; ext?: string; msg?: unknown }) => void>();
+        terminate = vi.fn();
+        constructor() { worker = this; }
+        deliver(data: unknown) { this.onmessage?.(new MessageEvent("message", { data: structuredClone(data) })); }
+      }
+      const prototype = HTMLCanvasElement.prototype;
+      const transfer = Object.getOwnPropertyDescriptor(prototype, "transferControlToOffscreen");
+      Object.defineProperty(prototype, "transferControlToOffscreen", {
+        value: () => ({ width: 1920, height: 1080 }), configurable: true
+      });
+      vi.stubGlobal("OffscreenCanvas", class {});
+      vi.stubGlobal("Worker", TestWorker);
+      const split = vi.spyOn(workerReceiver, "createRenderStreamWorkerClient");
+      const onInputResult = vi.fn<MirrorClient["onInputResult"]>(() => () => {});
+      const sent: MirrorInputMessage[] = [];
+      try {
+        const url = "?clientCards=0&receiverWorker=1&lowLatencyCanvas=0";
+        const settings = createMirrorSettings(undefined, url, { storage: null });
+        mirrorSettings.streamReceiverWorker = settings.streamReceiverWorker;
+        mirrorSettings.streamLowLatencyCanvas = settings.streamLowLatencyCanvas;
+        mirrorSettings.raiseHeldCard = false;
+        mountStage({
+          createClient: undefined, onInputResult,
+          sendInput: (message: MirrorInputMessage) => `input:${sent.push(message)}`
+        });
+        await flushPromises();
+        const [options] = split.mock.calls[0]!;
+        expect(options.receiverThread).toBe("worker");
+        const client = split.mock.results[0]!.value;
+        const receiver = options.setup(options.init);
+        const check = receiver.extensions.find(e => e.id === DRAG_RETURN_ID)!;
+        expect(receiver.extensions.map(e => e.id)).not.toContain("couch.clientCards");
+        const init = worker!.postMessage.mock.calls[0]![0];
+        expect(init).toMatchObject({ k: "init", observe: { pacing: true, hits: true, slots: false } });
+        worker!.deliver({ k: "ready", v: init.v, timeOrigin: performance.timeOrigin });
+        const canvas = wrapper!.get("canvas").element as HTMLCanvasElement;
+        vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1920, 1080));
+        Object.defineProperties(canvas, { clientWidth: { value: 1920 }, clientHeight: { value: 1080 } });
+        const rows: ItemMeta[] = [
+          { id: 1, node: true, groups: [RS_GROUP_HAND_ROOT], meta: {} },
+          { id: 2, node: true, groups: [RS_GROUP_HAND_CONTAINER], meta: {} },
+          { id: 3, node: true, groups: [RS_GROUP_HAND_HOLDER], meta: {} }
+        ];
+        check.onItemMeta?.({ form: "full", items: rows });
+        let holderParent = 2;
+        const query = { parent: (id: number) => id === 4 ? 3 : id === 3 ? holderParent : null } as ItemQuery;
+        const identity = [1, 0, 0, 1, 0, 0] as const;
+        const frame = (seq: number) => ({
+          k: "frame", conn: 1, seq, tMs: 100, sessionId: "s",
+          presentation: [1920, 1080], backing: [1920, 1080]
+        });
+        const present = (seq: number, mapped: boolean) => {
+          check.beforeDraw?.({ seq, query, now: 100, overrides: null as never, requestRedraw() {} });
+          const picture = check.publish?.({ seq, query, now: 100, effective: () => identity });
+          worker!.deliver({
+            ...frame(seq), published: { [DRAG_RETURN_ID]: picture },
+            ...(mapped ? { arrivals: [{ seq, frame: 41 + seq, arrivalMs: 100 }] } : {})
+          });
+        };
+        // A tree pick snapshot with one item and an identity coordinate mapping.
+        const pick = {
+          order: "tree", ratio: [1, 1],
+          u32: Uint32Array.of(0, 0, 0, 0, 0, 1, 4, 0),
+          f32: Float32Array.of(...identity, 0, 900, 200, 180)
+        };
+        const holder = check.annotateHit?.(4, query, { seq: 1, query, now: 100, effective: () => identity });
+        expect(holder).toBe(3);
+        worker!.deliver({ ...frame(1), pick, annotations: { [DRAG_RETURN_ID]: [[4, holder]] } });
+        worker!.deliver({ k: "status", status: { kind: "streaming", firstFrame: true }, stats: client.stats() });
+        await nextTick();
+        expect(stage().attributes("data-receiver-thread")).toBe("worker");
+        expect(stats()).toMatchObject({ receiverThread: "worker", fallbackReason: null });
+        expect(client.clientToGame(100, 960)).toMatchObject({ item: 4 });
+        for (const [type, y] of [["pointerdown", 960], ["pointermove", 930], ["pointerup", 920]] as const) {
+          const event = new MouseEvent(type, { clientX: 100, clientY: y });
+          Object.defineProperties(event, { pointerType: { value: "touch" }, pointerId: { value: 1 } });
+          canvas.dispatchEvent(event);
+        }
+        const control = worker!.postMessage.mock.calls.map(([message]) => message)
+          .find(message => message.k === "control" && message.ext === DRAG_RETURN_ID);
+        expect(control?.msg).toBe(3);
+        check.onControl?.(control?.msg);
+        const release = sent.findIndex(message => message.button === "left" && message.pressed === false);
+        expect(sent[release]).toMatchObject({ ack: true });
+        onInputResult.mock.calls[0]![0]({ type: "input-result", requestId: `input:${release + 1}`, success: true, frame: 42 });
+
+        holderParent = 1;
+        present(2, true);
+        present(3, false);
+        expect(client.published(DRAG_RETURN_ID)).toEqual({ seq: 3, holder: "root", arrow: false });
+        await Promise.resolve();
+        expect(sent.filter(message => message.button === "right")).toEqual([]);
+        worker!.deliver({ ...frame(3), arrivals: [{ seq: 3, frame: 44, arrivalMs: 100 }] });
+        await Promise.resolve();
+        expect(sent.filter(message => message.button === "right")).toEqual([
+          { kind: "click", button: "right", pressed: true, coordX: 100, coordY: 920 },
+          { kind: "click", button: "right", pressed: false, coordX: 100, coordY: 920 }
+        ]);
+        expect(worker!.postMessage).toHaveBeenCalledWith({ k: "control", ext: DRAG_RETURN_ID, msg: null });
+      } finally {
+        wrapper?.unmount();
+        wrapper = null;
+        worker!?.deliver({ k: "disposed" });
+        if (transfer) Object.defineProperty(prototype, "transferControlToOffscreen", transfer);
+        else Reflect.deleteProperty(prototype, "transferControlToOffscreen");
+        vi.unstubAllGlobals();
+      }
     });
 
     it.each([true, false])("gates preload in the receiver worker's init message (negotiated=%s)", async (negotiated) => {
@@ -1268,7 +1417,7 @@ describe("RenderStreamStage", () => {
       const original = clients[0];
       const canvas = original.options.canvas;
       expect(ids(original)).toEqual([
-        "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets", "couchcoop.handRaiseChrome"
+        "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.dragReturn", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets", "couchcoop.handRaiseChrome"
       ]);
       for (const key of ["raiseHandCards", "uiScaling", "raiseHeldCard", "confirmTap", "streamStaticBg"] as const) {
         for (const enabled of [true, false, true]) {
