@@ -16,7 +16,7 @@ vi.mock("@/mirror/latProbe", () => ({ pageLatProbe: { localReaction: vi.fn() } }
 
 const ROOT = 1, HAND = 2, CONTAINER = 3, PLAY = 4, OTHER_ROOT = 5;
 const OTHER_CONTAINER = 6, NON_CARD = 7;
-const HOLDER = 10, CARD = 11, HITBOX = 12, ART = 13;
+const HOLDER = 10, CARD = 11, HITBOX = 12, ART = 13, HAND_INDEX = 14;
 const ARROW = 20, RETICLE_A = 21, RETICLE_B = 22, RETICLE_C = 23;
 const LEFT_HOLDER = 30, LEFT_CARD = 31, RIGHT_HOLDER = 40, RIGHT_CARD = 41;
 const IDENTITY: Affine2D = [1, 0, 0, 1, 0, 0];
@@ -116,6 +116,7 @@ function fixture(
   card.rect = { x: 0, y: 0, w: WIDTH, h: 180 };
   item(HITBOX, HOLDER, [], "Hitbox");
   item(ART, CARD);
+  item(HAND_INDEX, HOLDER, [], "HandIndex", at(100, 830, 0.72));
   const neighborParent = neighbors ? CONTAINER : OTHER_CONTAINER;
   item(LEFT_HOLDER, neighborParent, [RS_GROUP_HAND_HOLDER], null, at(20, 950, 0.72));
   item(LEFT_CARD, LEFT_HOLDER, [], ".", at(20, 950, 0.72));
@@ -176,9 +177,13 @@ function fixture(
     for (let now = lastDrawMs + 30; now < at; now += 30) draw(null, now);
     draw(null, at);
   }
+  function poseEntry(id = CARD) {
+    const holder = id === LEFT_CARD ? LEFT_HOLDER : id === RIGHT_CARD ? RIGHT_HOLDER : HOLDER;
+    return overrides.get(query.parent(id) === holder ? holder : id);
+  }
   function drawUntilReleased(id = CARD) {
-    for (let present = 0; present < 40 && overrides.get(id); present++) draw(null, lastDrawMs + 16.7);
-    expect(overrides.get(id)).toBeNull();
+    for (let present = 0; present < 40 && poseEntry(id); present++) draw(null, lastDrawMs + 16.7);
+    expect(poseEntry(id)).toBeNull();
   }
   function shown(id = CARD): Affine2D {
     return mulAffine(overrides.effective(id), query.displayedTransform!(id)!);
@@ -209,7 +214,7 @@ function fixture(
   draw(1, 0, 1);
   return {
     extension, controller, query, overrides, requestRedraw, redraw, items, holder, card, arrow, holderTweens,
-    draw, drawThrough, drawUntilReleased, shown, remove, press, drag, release, reset
+    draw, drawThrough, drawUntilReleased, poseEntry, shown, remove, press, drag, release, reset
   };
 }
 
@@ -367,7 +372,7 @@ describe("client cards held lift", () => {
     f.controller.setHeld(null, 0, "drag");
     f.draw(null, 11);
     expectPose(f.shown(), f.card.pose);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
   });
 
   it("clears the lift during an active drag", () => {
@@ -460,7 +465,7 @@ describe("client card state and handover", () => {
       checkDraw(i + 2, 20 + i * 32);
       checkDraw(null, 36 + i * 32);
     }
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expectPose(f.shown(), at(100, 741));
   });
 
@@ -510,7 +515,7 @@ describe("client card state and handover", () => {
     f.holder.pose = f.card.pose = at(100, 741);
     checkDraw(5, 110);
     checkDraw(null, 126);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expectPose(f.shown(), f.card.pose);
   });
 
@@ -523,7 +528,7 @@ describe("client card state and handover", () => {
       const shownY = f.shown()[5];
       expect(shownY).toBeLessThanOrEqual(previousY);
       previousY = shownY;
-      if (y > 741) expect(f.overrides.get(CARD)?.raise).toBe(true);
+      if (y > 741) expect(f.poseEntry()?.raise).toBe(true);
     }
     f.drawUntilReleased();
     expect(f.shown()[5]).toBeLessThanOrEqual(previousY);
@@ -560,15 +565,20 @@ describe("client card state and handover", () => {
       f.controller.down(PLAY, 200, 1000, 0);
       f.draw(null, 0);
       expect(f.overrides.size).toBe(0);
+      const labelInCard = mulAffine(invertAffine(f.shown()), f.shown(HAND_INDEX));
+      const labelBeforeFocus = f.shown(HAND_INDEX);
       f.press(hit);
-      expect(f.overrides.get(CARD)?.raise).toBe(true);
+      expect(f.shown(HAND_INDEX)).not.toEqual(labelBeforeFocus);
+      expectPose(f.shown(HAND_INDEX), mulAffine(f.shown(), labelInCard));
+      expect(f.overrides.get(CARD)).toBeNull();
+      expect(f.poseEntry()?.raise).toBe(true);
       f.controller.down(LEFT_CARD, 100, 1000, 1);
       expect(f.controller.move(205, 1000, 2)).toEqual({ ack: false });
       f.controller.up(205, 1000, 3);
       f.draw(null, 3);
       f.drawUntilReleased();
       expect(f.overrides.size).toBe(0);
-      expect([...f.overrides.writes]).toEqual([CARD]);
+      expect([...f.overrides.writes]).toEqual([HOLDER, HITBOX]);
     }
   });
 
@@ -584,6 +594,9 @@ describe("client card state and handover", () => {
     f.card.pose = at(350, 680);
     f.remove(HOLDER);
     f.draw(3, 40, 12);
+    expect(f.overrides.get(HOLDER)).toBeNull();
+    expect(f.overrides.get(HITBOX)).toBeNull();
+    expect(f.overrides.get(CARD)?.raise).toBe(true);
     f.draw(null, 500);
     expectPose(f.shown(), last);
     expect(f.redraw).not.toHaveBeenCalled();
@@ -654,7 +667,7 @@ describe("client card state and handover", () => {
       previous = shown;
     }
     expectPose(previous, f.card.pose);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     f.holder.pose = f.card.pose = at(380, 740);
     f.draw(4, 260, 4);
     expectPose(f.shown(), f.card.pose);
@@ -803,7 +816,7 @@ describe("client card state and handover", () => {
       f.draw(null, now);
       expect(f.shown()[5]).toBeLessThan(850);
     }
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     f.controller.down(LEFT_CARD, 20, 1000, 410);
     f.controller.sent("another-press", "press");
     expect(f.controller.move(40, 1000, 420)).toEqual({ ack: true });
@@ -861,7 +874,7 @@ describe("client card state and handover", () => {
         f.draw(null, now);
         if (outcome === "gone") expect(f.shown()[5]).toBeLessThan(850);
       }
-      expect(f.overrides.get(CARD)).toBeNull();
+      expect(f.poseEntry()).toBeNull();
       if (outcome === "gone") {
         expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(60);
         expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
@@ -870,8 +883,8 @@ describe("client card state and handover", () => {
         expect(f.controller.move(40, 1000, 420)).toEqual({ ack: true });
       } else {
         expectPose(f.shown(), f.card.pose);
-        expect(f.overrides.get(LEFT_CARD)).toBeNull();
-        expect(f.overrides.get(RIGHT_CARD)).toBeNull();
+        expect(f.poseEntry(LEFT_CARD)).toBeNull();
+        expect(f.poseEntry(RIGHT_CARD)).toBeNull();
       }
     });
   });
@@ -929,13 +942,13 @@ describe("client card state and handover", () => {
       expectPose(f.shown(), pinned);
       f.drawThrough(600);
       expectPose(f.shown(), f.card.pose);
-      expect(f.overrides.get(CARD)).toBeNull();
+      expect(f.poseEntry()).toBeNull();
       if (outcome === "gone") {
         expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(60);
         expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
       } else {
-        expect(f.overrides.get(LEFT_CARD)).toBeNull();
-        expect(f.overrides.get(RIGHT_CARD)).toBeNull();
+        expect(f.poseEntry(LEFT_CARD)).toBeNull();
+        expect(f.poseEntry(RIGHT_CARD)).toBeNull();
       }
     });
   });
@@ -985,7 +998,7 @@ describe("client card state and handover", () => {
     f.controller.up(400, 1000, 252);
     f.draw(null, 260);
     f.press();
-    expect(f.overrides.get(CARD)?.raise).toBe(true);
+    expect(f.poseEntry()?.raise).toBe(true);
   });
 
   it("hands off to the host while aiming and holds until the host resolves a targeting release", () => {
@@ -1001,7 +1014,7 @@ describe("client card state and handover", () => {
     f.controller.sent("aim", "crossing");
     f.controller.inputResult({ requestId: "aim", success: true, frame: 4 });
     f.draw(4, 153, 5);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
 
     f.release();
     f.controller.inputResult({ requestId: "release", success: true, frame: 5 });
@@ -1018,7 +1031,7 @@ describe("client card state and handover", () => {
     f.draw(null, 196.7);
     expect(f.shown()[4]).toBeLessThan(230);
     f.drawUntilReleased();
-    expect(f.overrides.writes.has(HOLDER)).toBe(false);
+    expect(f.overrides.writes.has(CARD)).toBe(false);
     expect(f.overrides.writes.has(ARROW)).toBe(false);
   });
 
@@ -1042,27 +1055,27 @@ describe("client card state and handover", () => {
   it.each(["before", "after"])("keeps a card below the arrow that appears %s its release on empty space", timing => {
     const f = fixture();
     f.drag();
-    expect(f.overrides.get(CARD)?.raise).toBe(true);
+    expect(f.poseEntry()?.raise).toBe(true);
     const writes = vi.spyOn(f.overrides, "set");
     if (timing === "after") f.release();
     f.arrow.visible = true;
     f.card.pose = at(230, 900);
     f.draw(3, 20, 3);
-    expect(f.overrides.get(CARD)?.raise).toBe(false);
+    expect(f.poseEntry()?.raise).toBe(false);
     if (timing === "before") f.release();
     f.draw(null, 21);
-    expect(f.overrides.get(CARD)?.raise).toBe(false);
+    expect(f.poseEntry()?.raise).toBe(false);
 
     f.arrow.visible = false;
     f.controller.inputResult({ requestId: "release", success: true, frame: 3 });
     f.draw(4, 30, 4);
-    expect(f.overrides.get(CARD)?.raise).toBe(false);
+    expect(f.poseEntry()?.raise).toBe(false);
 
     f.holder.parent = CONTAINER;
     f.card.pose = at(100, 950, 0.72);
     f.draw(5, 40, 5);
     f.drawUntilReleased();
-    expect(writes.mock.calls.filter(([id]) => id === CARD).every(([, values]) => values.raise === false)).toBe(true);
+    expect(writes.mock.calls.filter(([id]) => id === HOLDER).every(([, values]) => values.raise === false)).toBe(true);
   });
 
   it("pins an aimed release whose arrow disappears before its release watermark", () => {
@@ -1153,18 +1166,18 @@ describe("client card state and handover", () => {
     f.card.pose = [a, b, c, d, x + initialGap + 100, y];
     f.draw(null, 246.7);
     expect(cornerStep(rect, previous, f.shown())).toBeCloseTo(30, 8);
-    expect(f.overrides.get(CARD)).not.toBeNull();
+    expect(f.poseEntry()).not.toBeNull();
     expect(f.redraw).toHaveBeenCalled();
 
     previous = f.shown();
-    for (let present = 1; present <= 17 && f.overrides.get(CARD); present++) {
+    for (let present = 1; present <= 17 && f.poseEntry(); present++) {
       f.card.pose = [a, b, c, d, x + initialGap + 100 + present * 60, y];
       f.draw(null, 246.7 + present * 16.7);
       const shown = f.shown();
       expect(cornerStep(rect, previous, shown)).toBeLessThanOrEqual(90 + 1e-8);
       previous = shown;
     }
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expectPose(f.shown(), f.card.pose);
   });
 
@@ -1172,7 +1185,7 @@ describe("client card state and handover", () => {
     const f = fixture();
     f.controller.down(HITBOX, 200, 1000, 0);
     f.draw(null, 0);
-    expect(f.overrides.get(CARD)?.raise).toBe(true);
+    expect(f.poseEntry()?.raise).toBe(true);
     f.controller.unsent("press");
     expect(f.controller.move(310, 1000, 10)).toEqual({ ack: false });
     f.draw(null, 10);
@@ -1196,7 +1209,7 @@ describe("client card state and handover", () => {
     expect(f.controller.move(250, 1000, 60)).toEqual({ ack: false });
     f.draw(null, 180);
     expectPose(f.shown(), at(250, 1000));
-    expect(f.overrides.get(CARD)?.raise).toBe(true);
+    expect(f.poseEntry()?.raise).toBe(true);
   });
 
   it.each(["released", "hostTargeting"])("keeps a %s card owned by its pending release on a new touch", phase => {
@@ -1227,12 +1240,12 @@ describe("client card state and handover", () => {
     f.draw(3, 30, 3);
     f.controller.up(40, 1000, 32);
     f.controller.sent("second-release", "release");
-    expect(f.overrides.get(CARD)?.raise).toBe(true);
-    expect(f.overrides.get(LEFT_CARD)?.raise).toBe(true);
+    expect(f.poseEntry()?.raise).toBe(true);
+    expect(f.poseEntry(LEFT_CARD)?.raise).toBe(true);
     f.controller.inputResult({ requestId: "second-release", success: false });
     f.draw(null, 40);
     f.drawUntilReleased(LEFT_CARD);
-    expect(f.overrides.get(CARD)?.raise).toBe(true);
+    expect(f.poseEntry()?.raise).toBe(true);
   });
 
   it.each(["card", "both", "root", "null pose"])("drops ownership immediately on %s removal or loss", mode => {
@@ -1241,12 +1254,15 @@ describe("client card state and handover", () => {
     f.release();
     if (mode === "card") f.remove(CARD);
     if (mode === "both") f.remove(HOLDER, CARD);
-    if (mode === "card" || mode === "both") expect(f.overrides.get(CARD)).toBeNull();
+    if (mode === "card" || mode === "both") {
+      expect(f.overrides.get(HOLDER)).toBeNull();
+      expect(f.overrides.get(HITBOX)).toBeNull();
+    }
     if (mode === "root") f.card.parent = OTHER_ROOT;
     if (mode === "null pose") f.card.pose = null;
     f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
     f.draw(3, 30, 3);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expect(f.redraw).not.toHaveBeenCalled();
   });
 
@@ -1286,10 +1302,10 @@ describe("client card state and handover", () => {
       previous = shown;
       if (clearedAt !== undefined) {
         expectPose(shown, f.card.pose);
-        expect(f.overrides.get(CARD)).toBeNull();
+        expect(f.poseEntry()).toBeNull();
         break;
       }
-      if (f.overrides.get(CARD) === null) {
+      if (f.poseEntry() === null) {
         expectPose(shown, f.card.pose);
         clearedAt = present;
       }
@@ -1304,7 +1320,7 @@ describe("client card state and handover", () => {
     f.card.pose = [a, b, c, d, x + 20, y];
     f.draw(null, 30);
     f.draw(null, 46.7);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expectPose(f.shown(), f.card.pose);
   });
 
@@ -1326,7 +1342,7 @@ describe("client card state and handover", () => {
       expect(cornerStep(rect, previous, shown)).toBeLessThanOrEqual(30 + 1e-8);
       previous = shown;
     }
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expectPose(f.shown(), f.card.pose);
   });
 
@@ -1346,18 +1362,18 @@ describe("client card state and handover", () => {
     f.draw(null, 30);
     let previous = f.shown();
     expectPose(previous, f.last);
-    for (let present = 1; present <= 8 && f.overrides.get(CARD); present++) {
+    for (let present = 1; present <= 8 && f.poseEntry(); present++) {
       f.draw(null, 30 + present * 16.7);
       const shown = f.shown();
       const step = cornerStep(CARD_FRAME, previous, shown);
       expect(step).toBeLessThanOrEqual(30 + 1e-8);
       if (present === 1) {
         expect(step).toBeCloseTo(30, 8);
-        expect(f.overrides.get(CARD)).not.toBeNull();
+        expect(f.poseEntry()).not.toBeNull();
       }
       previous = shown;
     }
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expectPose(f.shown(), host);
   });
 
@@ -1373,7 +1389,7 @@ describe("client card state and handover", () => {
     f.card.pose = at(x + 450, y);
     f.draw(null, 46.7);
     expect(cornerStep(CARD_FRAME, previous, f.shown())).toBeLessThanOrEqual(30 + 1e-8);
-    expect(f.overrides.get(CARD)).not.toBeNull();
+    expect(f.poseEntry()).not.toBeNull();
   });
 });
 
@@ -1665,15 +1681,21 @@ describe("client card targeting prediction", () => {
     f.arrow.visible = true;
     f.draw(4, 210, 4);
     expect(cornerStep({ x: 0, y: 0, w: WIDTH, h: 180 }, previous, f.shown())).toBeLessThanOrEqual(4);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expect(f.redraw).not.toHaveBeenCalled();
   });
 
   it("keeps the card offset inside the scaled and centred holder", () => {
     const f = heldCard();
     f.card.pose = at(1782 + 12, 1000 - 162);
+    const label = f.items.get(HAND_INDEX)!;
+    label.pose = mulAffine(f.holder.pose!, at(5, -235));
+    const labelInCard = mulAffine(invertAffine(f.card.pose), label.pose);
     f.cross();
     f.draw(null, 1800);
+    expect(f.overrides.get(HOLDER)?.raise).toBe(true);
+    expect(f.overrides.get(CARD)).toBeNull();
+    expectPose(f.shown(HAND_INDEX), mulAffine(f.shown(), labelInCard));
     expect(Math.abs(f.shown()[4] - (1201 + 12 * 0.75))).toBeLessThan(0.01);
     expect(Math.abs(f.shown()[5] - (921.75 - 162 * 0.75))).toBeLessThan(0.01);
   });
@@ -1744,16 +1766,16 @@ describe("client card targeting prediction", () => {
     f.hostPose(at(1710, 960, 0.94));
     f.draw(5, 185, 6);
     expect(f.shown()[4]).toBeLessThan(beforeArrow[4] - 100);
-    expect(f.overrides.get(CARD)).not.toBeNull();
+    expect(f.poseEntry()).not.toBeNull();
     f.hostPose(at(1450, 940, 0.87));
     f.draw(6, 280, 7);
     expect(f.shown()[4]).toBeLessThan(1320);
     f.hostPose(TARGET);
     f.draw(7, 800, 8);
     expectPose(f.shown(), TARGET);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     f.draw(null, 816);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
   });
 
   it.each(["reply", "pictures"])("hands over after two settled held pictures without an arrow (%s first)", first => {
@@ -1782,7 +1804,7 @@ describe("client card targeting prediction", () => {
     f.drawUntilReleased();
     f.draw(null, 1100);
     expectPose(f.shown(), at(1782, 1000));
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expect(f.redraw).not.toHaveBeenCalled();
   });
 
@@ -1824,11 +1846,11 @@ describe("client card targeting prediction", () => {
     f.hostPose(TARGET);
     f.draw(7, 1200, 8);
     expectPose(f.shown(), TARGET);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expect(f.redraw).not.toHaveBeenCalled();
     f.draw(null, 1216);
     expectPose(f.shown(), TARGET);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expect(f.redraw).not.toHaveBeenCalled();
   });
 
@@ -1874,14 +1896,14 @@ describe("client card targeting prediction", () => {
       if (now > 153.8) f.draw(null, now);
       expect(f.shown()[4]).toBeLessThan(last);
       expect(f.redraw).toHaveBeenCalledOnce();
-      expect(f.overrides.get(CARD)).not.toBeNull();
+      expect(f.poseEntry()).not.toBeNull();
       last = f.shown()[4];
     }
 
     f.hostPose(TARGET);
     f.draw(5, 800, 5);
     expectPose(f.shown(), TARGET);
-    expect(f.overrides.get(CARD)).toBeNull();
+    expect(f.poseEntry()).toBeNull();
     expect(f.redraw).not.toHaveBeenCalled();
   });
 
@@ -2087,26 +2109,26 @@ describe("client card geometry", () => {
     expectPose(f.shown(LEFT_CARD), leftReturned);
   });
 
-  it("predicts the focus lift through the displayed parent chain and retained holder override", () => {
+  it("predicts the focus lift through the displayed parent chain and retained ancestor override", () => {
     const f = fixture();
     const parent: Affine2D = [0, 1.5, -1.5, 0, 360, 80];
     const cardLocal = at(10, 15);
     f.items.get(CONTAINER)!.pose = parent;
     f.holder.pose = mulAffine(parent, at(100, 900, 0.72));
     f.card.pose = mulAffine(f.holder.pose, cardLocal);
-    f.overrides.set(HOLDER, { transform: at(0, -25) });
+    f.overrides.set(CONTAINER, { transform: at(0, -25) });
 
     f.press();
     const focus: Affine2D = [0, 1.5, -1.5, 0, 651, 220];
     expectPose(f.shown(), focus);
-    expect(f.overrides.get(CARD)?.raise).toBe(true);
+    expect(f.poseEntry()?.raise).toBe(true);
     f.holder.pose = mulAffine(parent, at(110, -209));
     f.card.pose = mulAffine(f.holder.pose, cardLocal);
     f.draw(null, 20);
     expectPose(f.shown(), focus);
     f.draw(2, 30, 2);
     expectPose(f.shown(), focus);
-    f.overrides.set(HOLDER, { transform: at(0, -35) });
+    f.overrides.set(CONTAINER, { transform: at(0, -35) });
     f.drawUntilReleased();
     expect(f.shown()[5]).toBeCloseTo(225);
   });
@@ -2122,7 +2144,7 @@ describe("client card geometry", () => {
     expect(f.controller.move(200, 1000, 21)).toEqual({ ack: false });
     f.draw(null, 21);
     expectPose(f.shown(), at(200, 1000));
-    expect(f.overrides.get(CARD)?.raise).toBe(true);
+    expect(f.poseEntry()?.raise).toBe(true);
 
     expect(f.controller.move(236, 976, 30)).toEqual({ ack: false });
     f.draw(null, 30);
@@ -2133,7 +2155,7 @@ describe("client card geometry", () => {
     f.controller.sent("release", "release");
     f.draw(null, 33);
     expectPose(f.shown(), dragged);
-    expect(f.overrides.get(CARD)?.raise).toBe(true);
+    expect(f.poseEntry()?.raise).toBe(true);
     f.controller.inputResult({ requestId: "release", success: false });
     f.draw(null, 35);
     f.drawUntilReleased();
@@ -2153,7 +2175,7 @@ describe("client card geometry", () => {
     f.drawThrough(70);
     expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(40);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(190);
-    expect(f.overrides.get(LEFT_CARD)?.raise).toBe(false);
+    expect(f.poseEntry(LEFT_CARD)?.raise).toBe(false);
 
     f.items.get(LEFT_CARD)!.pose = at(65, 950, 0.72);
     f.items.get(RIGHT_CARD)!.pose = at(210, 950, 0.72);
@@ -2166,10 +2188,10 @@ describe("client card geometry", () => {
 
     f.draw(4, 150, 4);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
-    expect(f.overrides.get(LEFT_CARD)).toBeNull();
+    expect(f.poseEntry(LEFT_CARD)).toBeNull();
     f.drawUntilReleased(RIGHT_CARD);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(210);
-    expect([...f.overrides.writes].sort()).toEqual([CARD, LEFT_CARD, RIGHT_CARD].sort());
+    expect([...f.overrides.writes].sort()).toEqual([HOLDER, HITBOX, LEFT_HOLDER, RIGHT_HOLDER].sort());
   });
 
   it("uses earlier applied reflow evidence when the drag reply arrives late", () => {

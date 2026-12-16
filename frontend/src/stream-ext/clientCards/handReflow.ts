@@ -1,8 +1,8 @@
 import type { Affine2D, ExtensionFrame, OverrideTable } from "@scenewire/render-stream-client";
 
 import {
-  advanceBlend, changedRoot, clearPose, drawHandover, hostPose, interpolate, itemRoot, samePose,
-  startBlend, translatePose, writePose, type Blend, type CardPose, type Handover
+  advanceBlend, changedRoot, clearPose, drawHandover, hostCardPose, hostPose, interpolate, itemRoot, samePose,
+  startBlend, translatePose, writePose, type Blend, type CardPose, type Handover, type HolderOwnership
 } from "./pose";
 
 const SHIFT_MS = 120;
@@ -39,7 +39,7 @@ function reachesShift(from: Affine2D, to: Affine2D, current: Affine2D): boolean 
   return Math.sign(dx) * (current[4] - from[4]) >= Math.abs(dx);
 }
 
-export function createHandReflow(raisedHand?: RaisedHandPickup) {
+export function createHandReflow(raisedHand?: RaisedHandPickup, ownership?: HolderOwnership) {
   const neighbors = new Map<number, Neighbor>();
   const pickups = new Map<DragWatermark, Pickup>();
 
@@ -88,7 +88,7 @@ export function createHandReflow(raisedHand?: RaisedHandPickup) {
       if (card === undefined || ownedCards.has(card) || !query.visible(card)) continue;
       const existing = neighbors.get(card);
       const previous = unraised ? undefined : existing?.pose.last;
-      const from = previous ?? hostPose(card, query, overrides);
+      const from = previous ?? hostCardPose(card, slot.id, frame, ownership);
       if (!from) continue;
       const closer = slots[index + Math.sign(gap - index)].pose;
       // The focused holder can sit above its slot, so read spacing along the hand.
@@ -96,7 +96,9 @@ export function createHandReflow(raisedHand?: RaisedHandPickup) {
       if (shift === 0) continue;
       const to = translatePose(from, shift, 0);
       neighbors.set(card, {
-        pose: existing?.pose ?? { id: card, root: itemRoot(card, query), last: from, lift: 0, base: null, raised: false },
+        pose: existing?.pose ?? {
+          id: card, holder: slot.id, root: itemRoot(card, query), last: from, lift: 0, base: null, raised: false, ownership
+        },
         drag, shift: startBlend(from), to, handover: null, returning: false
       });
     }
@@ -158,7 +160,7 @@ export function createHandReflow(raisedHand?: RaisedHandPickup) {
         }
       }
       for (const [id, neighbor] of neighbors) {
-        const base = hostPose(id, query, overrides);
+        const base = hostCardPose(id, neighbor.pose.holder, frame, ownership);
         if (base === null || changedRoot(neighbor.pose, frame)) {
           if (seq !== null) remove(id, overrides);
           continue;

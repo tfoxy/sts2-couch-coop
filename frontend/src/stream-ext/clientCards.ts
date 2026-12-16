@@ -12,8 +12,8 @@ import type { BrowserInputResultEnvelope } from "@/protocol/browserEnvelope";
 import { cardInHolder, hostAtFocusHeight, hostFocused, predictFocus } from "@/stream-ext/clientCards/focus";
 import { createHandReflow, type DragWatermark, type RaisedHandPickup } from "@/stream-ext/clientCards/handReflow";
 import {
-  advanceBlend, changedRoot, clearPose, drawHandover, hostPose, interpolate, itemRoot, startBlend, translatePose, writePose,
-  type Blend, type CardPose, type Handover
+  advanceBlend, changedRoot, clearPose, drawHandover, hostCardPose, interpolate, itemRoot, startBlend, translatePose,
+  writePose, type Blend, type CardPose, type Handover, type HolderOwnership
 } from "@/stream-ext/clientCards/pose";
 import { approachTarget, targetingHolderPose } from "@/stream-ext/clientCards/targetPose";
 import {
@@ -56,7 +56,7 @@ interface ClientCardsOptions {
   frameOfSeq(seq: number): number | undefined;
   hostSettleFrames?: number;
   handTargets?: HandTargets;
-  holderLift?(holder: number): number | undefined;
+  ownership?: HolderOwnership;
   raisedHand?: RaisedHandPickup;
   raiseHeldCard?: GateSource["get"];
   subscribeRaiseHeldCard?: GateSource["subscribe"];
@@ -202,14 +202,14 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   const cards = new Map<number, Gesture>();
   const requests = new Map<string, { gesture: Gesture; kind: ClientCardsEdge; ack: Ack }>();
   let session: ExtensionSession | null = null;
-  const { raisedHand } = opts;
+  const { raisedHand, ownership } = opts;
   const reflow = createHandReflow(raisedHand && {
     enabled: raisedHand.enabled,
     setLocalDragging(dragging) {
       raisedHand.setLocalDragging(dragging);
       session?.requestRedraw();
     }
-  });
+  }, ownership);
   let lastDraw: ExtensionFrame | null = null;
   let drawNow = -Infinity;
   let highestAppliedFrame: number | undefined;
@@ -602,7 +602,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     },
     down(hitItem, gx, gy, t) {
       if (active || !lastDraw || hitItem === null) return;
-      const { query, overrides } = lastDraw;
+      const { query } = lastDraw;
       let hit = cardUnderHit(hitItem, query, holders);
       if (!hit) {
         // The game's full-screen input item can cover the held card.
@@ -620,7 +620,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         if (Object.entries(returning.edges).some(([kind, ack]) =>
           kind !== "focus" && ack.id !== undefined && requests.has(ack.id))) return;
       }
-      const base = hostPose(hit.card, query, overrides);
+      const base = hostCardPose(hit.card, hit.holder, lastDraw, ownership);
       if (base === null) return;
       if (returning) forgetEdge(returning, "focus");
       const point = { x: gx, y: gy };
@@ -629,12 +629,15 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       const dragPose = heldDrag ? null : cardInHolder(hit.card, hit.holder, query);
       let focus = returning?.phase === "focused" ? returning.focus : null;
       if (!focus && dragPose) {
-        const predicted = predictFocus(hit.holder, dragPose, lastDraw, opts.holderLift?.(hit.holder));
+        const predicted = predictFocus(hit.holder, dragPose, lastDraw);
         if (predicted) focus = { pose: predicted };
       }
       const grabOrigin = prior?.last ?? base;
       active = {
-        pose: prior ?? { id: hit.card, root: itemRoot(hit.card, query), last: base, lift: 0, base: null, raised: false },
+        pose: prior ?? {
+          id: hit.card, holder: hit.holder, root: itemRoot(hit.card, query),
+          last: base, lift: 0, base: null, raised: false, ownership
+        },
         holder: hit.holder, phase: "focused", aimed: false, arrowSeen: false, down: point, finger: point,
         focus, dragPose, dragPosePainted: false,
         grabOffset: heldDrag ? { x: grabOrigin[4] - gx, y: grabOrigin[5] - gy } : null,
@@ -834,8 +837,9 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         arrowVisible(frame.query, geometryFor(frame.query));
       dragReturn.beforeDraw(frame);
       for (const gesture of cards.values()) {
-        const base = hostPose(gesture.pose.id, frame.query, frame.overrides);
-        if (base === null || changedRoot(gesture.pose, frame)) {
+        const { pose, holder } = gesture;
+        const base = hostCardPose(pose.id, holder, frame, ownership);
+        if (base === null || changedRoot(pose, frame)) {
           if (applied) drop(gesture);
           continue;
         }
@@ -860,8 +864,13 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
           gesture.targetReportChanged = false;
           predictTarget(gesture, frame.query, gesture.pose.last, drawNow);
         }
+        const detachedPin = pose.entry?.id === holder && frame.query.parent(pose.id) !== holder ? pose.last : null;
         settleFocus(gesture, frame, base);
         draw(gesture, frame, base, liftFor(gesture, liftEnabled, arrow, applied));
+        // A play can remove the holder while the gesture is retaining its last pose.
+        if (detachedPin && pose.entry?.id === holder) {
+          writePose(pose, frame, base, detachedPin, pose.raised, pose.lift);
+        }
       }
       reflow.beforeDraw(frame, highestAppliedFrame, drawNow, holders, cards);
       for (const { gesture, kind, ack } of requests.values()) {

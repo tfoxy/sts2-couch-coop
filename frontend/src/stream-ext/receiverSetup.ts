@@ -40,6 +40,7 @@ interface ReceiverExtensionsOptions {
   /** A replacement for held-card lift that draws after raised hand and before view scaling. */
   readonly replaceHeldCard?: SplitExtension;
   readonly raisedHand?: ReturnType<typeof createRaisedHandExtension>;
+  readonly claimedHolders?: ReadonlySet<number>;
 }
 
 /** The extension list plus the input-side controllers of the modules the input channel drives. */
@@ -63,10 +64,24 @@ export function buildReceiverExtensions(options: ReceiverExtensionsOptions): Str
     options.interactive === true || options.settings[key];
   const viewScale = install("uiScaling") ? createViewScaleExtension({ designWidth: options.designWidth }) : null;
   const hoverTips = viewScale ? createHoverTipsModule({ designWidth: options.designWidth }) : null;
-  if (install("raiseHandCards")) {
-    extensions.push(settingGated(options.raisedHand ?? createRaisedHandExtension(), options.gate(enabled("raiseHandCards"))));
+  const raise = install("raiseHandCards") ? settingGated(
+    options.raisedHand ?? createRaisedHandExtension(), options.gate(enabled("raiseHandCards")), undefined,
+    id => options.claimedHolders?.has(id) === true
+  ) : null;
+  const cards = options.replaceHeldCard;
+  if (raise && cards && options.claimedHolders) {
+    extensions.push({ ...raise, beforeDraw: undefined }, {
+      ...cards,
+      beforeDraw(frame) {
+        // Both modules take turns writing the holder. The receiver sees a single writer.
+        raise.beforeDraw?.(frame);
+        cards.beforeDraw?.(frame);
+      }
+    });
+  } else {
+    if (raise) extensions.push(raise);
+    if (cards) extensions.push(cards);
   }
-  if (options.replaceHeldCard) extensions.push(options.replaceHeldCard);
   if (viewScale) {
     extensions.push(settingGated(viewScale, options.gate(enabled("uiScaling"))));
     extensions.push(settingGated(createClipAxisExtension(), options.gate(enabled("uiScaling"))));

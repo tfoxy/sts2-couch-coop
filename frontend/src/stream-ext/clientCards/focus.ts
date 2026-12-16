@@ -1,7 +1,6 @@
 import { invertAffine, mulAffine, type Affine2D, type ExtensionFrame, type ItemQuery } from "@scenewire/render-stream-client";
 
 import { HAND_RAISE_RAMP_END_Y } from "@/mirror/raise/constants";
-import { samePose } from "@/stream-ext/clientCards/pose";
 
 const FOCUS_HEIGHT_EPSILON_PX = 1;
 
@@ -32,7 +31,7 @@ export function hostAtFocusHeight(host: Affine2D, focus: Affine2D): boolean {
   return gap <= FOCUS_HEIGHT_EPSILON_PX;
 }
 
-export function predictFocus(holder: number, relativeCard: Affine2D, frame: ExtensionFrame, holderLift?: number): Affine2D | null {
+export function predictFocus(holder: number, relativeCard: Affine2D, frame: ExtensionFrame): Affine2D | null {
   const { query, overrides } = frame;
   const parent = query.parent(holder);
   if (parent === null) return null;
@@ -45,7 +44,5 @@ export function predictFocus(holder: number, relativeCard: Affine2D, frame: Exte
   // Every slot in the fan shares the same upright focus height.
   const focused: Affine2D = [1, 0, 0, 1, local[4], HAND_RAISE_RAMP_END_Y];
   // Raise Hand's own holder translation reaches zero at the focus height.
-  const own = holderLift === undefined ? undefined : overrides.get(holder)?.transform;
-  const lifted = holderLift !== undefined && own && samePose(own, [1, 0, 0, 1, 0, holderLift]);
-  return mulAffine(overrides.effective(lifted ? parent : holder), mulAffine(inside, mulAffine(focused, relativeCard)));
+  return mulAffine(overrides.effective(parent), mulAffine(inside, mulAffine(focused, relativeCard)));
 }

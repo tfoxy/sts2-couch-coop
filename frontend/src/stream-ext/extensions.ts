@@ -44,11 +44,18 @@ export interface StreamExtensions extends ReceiverExtensions {
 export function buildStreamExtensions(options: StreamExtensionsOptions): StreamExtensions {
   const raiseHeldCard = vueGate(() => options.settings.raiseHeldCard);
   const raiseHandCards = options.raiseHandCards ?? (() => options.settings.raiseHandCards);
-  const raisedHand = options.frameOfSeq ? createRaisedHandExtension() : undefined;
+  const claimed = new Set<number>();
+  const raisedHand = options.frameOfSeq ? createRaisedHandExtension(claimed) : undefined;
   const cardOptions = options.frameOfSeq && {
     frameOfSeq: options.frameOfSeq,
     handTargets: options.handTargets,
-    holderLift: raisedHand?.holderLift,
+    ownership: raisedHand && {
+      claimed,
+      lift: (id: number) => raiseHandCards() ? raisedHand.holderLift(id) : undefined,
+      restore(id: number) {
+        if (raiseHandCards()) raisedHand.restoreHolder(id);
+      }
+    },
     raisedHand: raisedHand && {
       enabled: raiseHandCards,
       setLocalDragging: raisedHand.setLocalDragging
@@ -65,6 +72,7 @@ export function buildStreamExtensions(options: StreamExtensionsOptions): StreamE
     installTextScaleDebug,
     raiseHandCards,
     raisedHand,
+    claimedHolders: raisedHand && claimed,
     replaceHeldCard: cards?.extension
   });
   return { ...built, clientCards: cards?.controller ?? null, dragReturn: cards?.dragReturn ?? built.dragReturn };

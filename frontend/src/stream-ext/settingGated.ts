@@ -10,7 +10,8 @@ export interface GateSource {
 export function settingGated(
   extension: SplitExtension,
   gate: GateSource,
-  deactivate?: () => void
+  deactivate?: () => void,
+  keepsOverride?: (id: number) => boolean
 ): SplitExtension {
   const written = new Set<number>();
   const cached = new Set<number>();
@@ -71,7 +72,9 @@ export function settingGated(
       if (needsClear) {
         for (const id of cached) if (frame.overrides.get(id)) frame.overrides.cache(id, false);
         cached.clear();
-        for (const id of written) frame.overrides.clear(id);
+        for (const id of written) {
+          if (!keepsOverride?.(id)) frame.overrides.clear(id);
+        }
         written.clear();
         needsClear = false;
       }

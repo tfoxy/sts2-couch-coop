@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { invertAffine, mulAffine, type Affine2D, type ExtensionFrame, type ExtensionSession, type ItemMeta, type ItemQuery, type OverrideTable, type OverrideValues } from "@scenewire/render-stream-client";
+import { invertAffine, mulAffine, type Affine2D, type ExtensionFrame, type ExtensionSession, type ItemMeta, type ItemQuery, type OverrideTable, type OverrideValues, type Point } from "@scenewire/render-stream-client";
+import { ExtensionHost } from "@render-stream-test/extensions";
 import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
 import { createClientCardsAck } from "@/mirror/clientCardsAck";
 import { createMirrorSettings } from "@/mirror/mirrorSettings";
 import type { MirrorInputMessage } from "@/mirror/mirrorClient";
-import { HELD_CARD_DRAG_LIFT_PX } from "@/mirror/raise/constants";
+import { HAND_RAISE_PX, HELD_CARD_DRAG_LIFT_PX } from "@/mirror/raise/constants";
 import { createStreamInput } from "@/mirror/streamInput";
 import { createDirectStreamInputReader } from "@/mirror/streamInputReader";
 import { buildStreamExtensions } from "@/stream-ext/extensions";
@@ -67,43 +68,87 @@ function fixture(
   return { settings, built, parents, query, overrides, values, requestRedraw, session, frame, dispose };
 }
 
+const HAND_HOLDER = 3, HAND_CARD = 4;
+const FAN_HOLDERS = [HAND_HOLDER, 7, 9, 11, 13];
+const hitboxOf = (holder: number) => holder + 100;
+const indexOf = (holder: number) => holder + 200;
+
+function pointAt([a, b, c, d, x, y]: Affine2D, point: Point): Point {
+  return { x: a * point.x + c * point.y + x, y: b * point.x + d * point.y + y };
+}
+
 function raisedFanFixture(clientCards: boolean) {
-  const neighbours = [7, 9, 11, 13];
+  const neighbours = FAN_HOLDERS.slice(1);
   const rows = [...baseRows];
   const parents: Record<number, number> = {};
   const positions = new Map<number, Affine2D>();
   const tweens = new Map<number, Affine2D>();
-  const identity: Affine2D = [1, 0, 0, 1, 0, 0];
   const container: Affine2D = [1, 0, 0, 1, 0, 1080];
-  positions.set(3, [0.8, 0, 0, 0.8, 1000, 1090]);
+  positions.set(HAND_HOLDER, [0.8, 0, 0, 0.8, 1000, 1090]);
   neighbours.forEach((id, i) => {
     rows.push({ ...baseRows[2], id }, { ...baseRows[3], id: id + 1 });
     parents[id] = 2;
     parents[id + 1] = id;
     positions.set(id, [0.8, 0, 0, 0.8, 800 + 100 * i + (i >= 2 ? 100 : 0), 1090]);
   });
+  for (const id of FAN_HOLDERS) {
+    rows.push({ ...baseRows[3], id: hitboxOf(id), path: "Holder/Hitbox", mouseFilter: "stop" },
+      { ...baseRows[3], id: indexOf(id), path: "HandIndex" });
+    parents[hitboxOf(id)] = parents[indexOf(id)] = id;
+  }
   const f = fixture(clientCards ? seq => seq : undefined, rows, parents);
   f.settings.raiseHandCards = true;
-  const transform = (id: number) => positions.get(id) ?? positions.get(f.parents[id]) ?? container;
+  const childPose = (id: number, holder: Affine2D) => id === hitboxOf(f.parents[id])
+    ? mulAffine(holder, [1, 0, 0, 1, 0, -20]) : id === indexOf(f.parents[id])
+      ? mulAffine(holder, [1, 0, 0, 1, 5, -85]) : holder;
+  const transform = (id: number) => positions.get(id) ?? childPose(id, positions.get(f.parents[id]) ?? container);
   f.query.transform = vi.fn(transform);
-  f.query.displayedTransform = id => tweens.get(f.parents[id]) ?? transform(id);
-  vi.mocked(f.overrides.get).mockImplementation(id => {
-    const value = f.values.get(id);
-    if (!value) return null;
-    return { transform: identity, modulate: [1, 1, 1, 1], visible: true, frozen: false, raise: false, clipOutset: [0, 0, 0, 0], ...value };
+  f.query.displayedTransform = id => {
+    const parentTween = tweens.get(f.parents[id]);
+    return tweens.get(id) ?? (parentTween ? childPose(id, parentTween) : transform(id));
+  };
+
+  // Use the receiver's real override table and round through its wire format for input geometry.
+  const host = new ExtensionHost([]);
+  const packedHost = new ExtensionHost([]);
+  const core = {
+    queryItem: (id: number) => [f.query.parent(id) ?? -1],
+    itemMetaJson: () => "", setLogRemoved: vi.fn(), takeRemoved: () => new Uint32Array(),
+    refreshOverrides: () => 0, querySubtreeRect: () => [], queryControlRect: () => [],
+    queryChildren: () => new Uint32Array(), hitTest: () => null,
+    setHitFilters: vi.fn(), setPickOrder: vi.fn(),
+    itemVisible: () => false, queryItems: vi.fn(), itemsVisible: vi.fn(), queryEpoch: () => 0
+  };
+  packedHost.bind({ ...core, setOverrides: vi.fn() });
+  host.bind({
+    ...core,
+    setOverrides(ids, values) {
+      packedHost.overrides.clearAll();
+      ids.forEach((id, i) => {
+        const [a, b, c, d, x, y] = values.subarray(i * 16, i * 16 + 6);
+        packedHost.overrides.set(id, { transform: [a, b, c, d, x, y] });
+      });
+    }
   });
-  f.overrides.effective = id => {
-    const own = f.values.get(id)?.transform ?? identity;
-    const parent = f.query.parent(id);
-    return parent === null ? own : mulAffine(own, f.overrides.effective(parent));
+  const { overrides } = host;
+  const draw = (seq: number | null, now: number) => {
+    f.built.extensions.forEach(e => e.beforeDraw?.({ ...f.frame, overrides, seq, now }));
+    host.beforeDraw(seq, now);
   };
-  f.overrides.setGlobal = (id, pose) => {
-    const base = mulAffine(f.overrides.effective(f.parents[id]), f.query.displayedTransform!(id)!);
-    f.values.set(id, { ...f.values.get(id), transform: mulAffine(pose, invertAffine(base)) });
+  const shown = (id: number) => mulAffine(overrides.effective(id), f.query.displayedTransform!(id)!);
+  const mapPoint = (point: Point) => {
+    // The fixture has one pickable Control per holder. Pick at the displayed rect then
+    // map the same sample through the picked item's effective override, as the receiver does.
+    for (const holder of FAN_HOLDERS) {
+      const hitbox = hitboxOf(holder);
+      const effective = packedHost.overrides.effective(hitbox);
+      const local = pointAt(invertAffine(mulAffine(effective, f.query.displayedTransform!(hitbox)!)), point);
+      if (Math.abs(local.x) <= 45 && Math.abs(local.y) <= 60) return { hitbox, game: pointAt(invertAffine(effective), point) };
+    }
+    return { hitbox: null, game: point };
   };
-  const draw = (seq: number | null, now: number) => f.built.extensions.forEach(e => e.beforeDraw?.({ ...f.frame, seq, now }));
-  const shown = (id: number) => mulAffine(f.overrides.effective(id), f.query.displayedTransform!(id)!);
-  return { ...f, draw, shown, neighbours, tweens };
+  const dispose = () => { f.dispose(); host.dispose(); packedHost.dispose(); };
+  return { ...f, overrides, draw, shown, neighbours, positions, tweens, mapPoint, dispose };
 }
 
 describe("stream extension live settings", () => {
@@ -202,39 +247,137 @@ describe("stream extension live settings", () => {
   });
 
   it("predicts the host focus pose for an edge card when Raise Hand is on", () => {
-    const neighbours = [7, 8, 9, 10];
-    const rows = [...baseRows, ...neighbours.map(id => ({ ...baseRows[2], id }))];
-    const f = fixture(seq => seq, rows, { 7: 2, 8: 2, 9: 2, 10: 2 });
-    const hand = f.built.extensions.filter(e => e.id === "couchcoop.raisedHand" || e.id === "couch.clientCards");
-    const identity: Affine2D = [1, 0, 0, 1, 0, 0];
-    const container: Affine2D = [1, 0, 0, 1, 0, 1080];
-    let edge: Affine2D = [0.79, -0.12, 0.12, 0.79, 775.65, 1090];
-    f.query.transform = (id) => id === 3 || id === 4 ? edge : container;
-    f.query.displayedTransform = f.query.transform;
-    f.overrides.get = (id) => {
-      const transform = f.values.get(id)?.transform;
-      return transform ? { transform, modulate: [1, 1, 1, 1], visible: true, frozen: false, raise: false, clipOutset: [0, 0, 0, 0] } : null;
-    };
-    f.overrides.effective = (id) => {
-      const own = f.values.get(id)?.transform ?? identity;
-      const parent = f.query.parent(id);
-      return parent === null ? own : mulAffine(own, f.overrides.effective(parent));
-    };
-
+    const f = raisedFanFixture(true);
+    const edge: Affine2D = [0.79, -0.12, 0.12, 0.79, 775.65, 1090];
+    f.positions.set(HAND_HOLDER, edge);
     try {
-      const draw = (seq: number | null, now: number) => hand.forEach(e => e.beforeDraw!({ ...f.frame, seq, now }));
-      f.values.set(2, { transform: [1, 0, 0, 1, 18, 0] });
-      f.settings.raiseHandCards = true;
-      draw(1, 0);
-      expect(f.values.get(3)?.transform?.[5]).toBe(-119);
-      f.built.clientCards!.down(4, edge[4], 1000, 1);
-      draw(null, 1);
-      const predicted = vi.mocked(f.overrides.setGlobal).mock.lastCall![1];
+      f.overrides.translate(2, 18, 0);
+      f.draw(1, 0);
+      expect(f.overrides.get(HAND_HOLDER)?.transform[5]).toBe(-HAND_RAISE_PX);
+      f.built.clientCards!.down(hitboxOf(HAND_HOLDER), edge[4], 1000, 1);
+      f.draw(null, 1);
+      const predicted = f.shown(HAND_CARD);
       expect(predicted[5] - predicted[3] * 162.5).toBeCloseTo(708.5);
+      expect(f.overrides.get(HAND_HOLDER)?.raise).toBe(true);
+      expect(f.overrides.get(HAND_CARD)).toBeNull();
 
-      edge = [1, 0, 0, 1, 775.65, 871];
-      draw(2, 16);
-      mulAffine(f.overrides.effective(3), edge).forEach((value, i) => expect(predicted[i]).toBeCloseTo(value, 8));
+      f.positions.set(HAND_HOLDER, [1, 0, 0, 1, 775.65, 871]);
+      f.draw(2, 16);
+      f.shown(HAND_CARD).forEach((value, i) => expect(predicted[i]).toBeCloseTo(value, 8));
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it.each([true, false])("keeps Hitbox picks and game points through focus, drag and reflow with Raise Hand=%s", raised => {
+    const f = raisedFanFixture(true);
+    const baseline = raisedFanFixture(false);
+    const card = f.built.clientCards!;
+    const edge: Affine2D = [0.79, -0.12, 0.12, 0.79, 1000, 1090];
+    const ancestor: Affine2D = [1.08, 0.03, -0.06, 1.08, 31, -80];
+    for (const seat of [f, baseline]) {
+      seat.settings.raiseHandCards = raised;
+      seat.positions.set(HAND_HOLDER, edge);
+      seat.overrides.set(2, { transform: ancestor });
+      seat.draw(1, 0);
+    }
+
+    const compareInput = () => {
+      for (const holder of FAN_HOLDERS) {
+        for (const local of [{ x: 0, y: 0 }, { x: 40, y: 50 }, { x: -50, y: 0 }]) {
+          const point = pointAt(baseline.shown(hitboxOf(holder)), local);
+          const expected = baseline.mapPoint(point);
+          const actual = f.mapPoint(point);
+          expect(expected.hitbox).toBe(local.x === -50 ? null : hitboxOf(holder));
+          expect(actual.hitbox).toBe(expected.hitbox);
+          expect(Math.hypot(actual.game.x - expected.game.x, actual.game.y - expected.game.y)).toBeLessThan(0.01);
+        }
+      }
+    };
+    const touch = pointAt(baseline.shown(hitboxOf(HAND_HOLDER)), { x: 0, y: 0 });
+    try {
+      compareInput();
+      card.down(f.mapPoint(touch).hitbox, touch.x, touch.y, 1);
+      card.sent("focus", "focus");
+      f.draw(null, 1);
+      expect(f.overrides.get(HAND_HOLDER)?.raise).toBe(true);
+      expect(f.overrides.get(HAND_CARD)).toBeNull();
+      compareInput();
+
+      card.sent("press", "press");
+      expect(card.move(touch.x + 20, touch.y, 10)).toEqual({ ack: true });
+      card.sent("drag", "drag");
+      compareInput();
+      // A local pickup already lowers the raised fan in the previous client-card path.
+      baseline.settings.raiseHandCards = false;
+      baseline.draw(null, 10);
+      f.draw(null, 10);
+      compareInput();
+      const neighbour = f.neighbours[0];
+      const labelBeforeShift = f.shown(indexOf(neighbour));
+      for (const [now, dx] of [[30, 25], [60, 40], [90, 60]]) {
+        card.move(touch.x + dx, touch.y - 10, now);
+        f.draw(null, now);
+        compareInput();
+        expect(f.overrides.get(HAND_HOLDER)?.raise).toBe(true);
+        expect(f.overrides.get(HAND_CARD)).toBeNull();
+        expect(f.overrides.get(neighbour)).not.toBeNull();
+        expect(f.overrides.get(neighbour + 1)).toBeNull();
+      }
+      expect(f.shown(indexOf(neighbour))[4]).toBeGreaterThan(labelBeforeShift[4]);
+    } finally {
+      f.dispose();
+      baseline.dispose();
+    }
+  });
+
+  it("toggles Raise Hand during focus and handover without clearing the claimed holder", () => {
+    const f = raisedFanFixture(true);
+    const cards = f.built.clientCards!;
+    const hitbox = hitboxOf(HAND_HOLDER);
+    const clear = vi.spyOn(f.overrides, "clear");
+    try {
+      f.draw(1, 0);
+      cards.down(hitbox, 1000, 980, 1);
+      cards.sent("focus", "focus");
+      f.draw(null, 1);
+      const focused = f.shown(HAND_CARD);
+      function toggle(raised: boolean, now: number) {
+        clear.mockClear();
+        const cardBefore = f.shown(HAND_CARD);
+        f.settings.raiseHandCards = raised;
+        f.draw(null, now);
+        expect(clear).not.toHaveBeenCalledWith(HAND_HOLDER);
+        expect(f.overrides.get(HAND_HOLDER)?.raise).toBe(true);
+        expect(f.overrides.get(HAND_CARD)).toBeNull();
+        f.shown(HAND_CARD).forEach((n, i) => expect(n).toBeCloseTo(cardBefore[i], 8));
+        const point = { x: 1000, y: 1074 - (raised ? HAND_RAISE_PX : 0) };
+        const mapped = f.mapPoint(point);
+        expect(mapped.hitbox).toBe(hitbox);
+        expect(Math.abs(mapped.game.x - 1000)).toBeLessThan(0.01);
+        expect(Math.abs(mapped.game.y - 1074)).toBeLessThan(0.01);
+      }
+      toggle(false, 1);
+      toggle(true, 1);
+      cards.cancel();
+      f.draw(null, 10);
+      f.draw(null, 26);
+      expect(f.shown(HAND_CARD)[5]).toBeGreaterThan(focused[5]);
+      toggle(false, 26);
+      toggle(true, 26);
+
+      let now = 42;
+      for (; now < 300 && f.overrides.get(hitbox); now += 16) {
+        const lastY = f.shown(HAND_CARD)[5];
+        f.draw(null, now);
+        expect(Math.abs(f.shown(HAND_CARD)[5] - lastY)).toBeLessThanOrEqual(30.01);
+      }
+      expect(f.overrides.get(hitbox)).toBeNull();
+      expect(f.overrides.get(HAND_HOLDER)?.transform).toEqual([1, 0, 0, 1, 0, -HAND_RAISE_PX]);
+      expect(f.shown(HAND_CARD)[5]).toBe(1090 - HAND_RAISE_PX);
+      f.settings.raiseHandCards = false;
+      f.draw(null, now);
+      expect(f.overrides.get(HAND_HOLDER)).toBeNull();
     } finally {
       f.dispose();
     }
@@ -271,7 +414,7 @@ describe("stream extension live settings", () => {
       f.neighbours.forEach((id, i) => f.tweens.set(id, [0.8, 0, 0, 0.8, 840 + 100 * i, hostHeights[i]]));
       f.draw(2, 60);
       expect(heights()).toEqual(hostHeights);
-      expect(cardIds.every(id => !f.values.has(id))).toBe(true);
+      expect(f.neighbours.every(id => f.overrides.get(id) === null)).toBe(true);
 
       f.parents[3] = 2;
       f.draw(3, 75);
@@ -299,7 +442,8 @@ describe("stream extension live settings", () => {
       }
       for (let now = 34; now <= 146; now += 16) f.draw(null, now);
       expect(f.neighbours.map(id => f.shown(id + 1)[5])).toEqual([971, 971, 971, 971]);
-      expect(f.neighbours.every(id => !f.values.has(id + 1))).toBe(true);
+      expect(f.neighbours.every(id => f.overrides.get(id)?.transform[5] === -HAND_RAISE_PX)).toBe(true);
+      expect(f.neighbours.every(id => f.overrides.get(hitboxOf(id)) === null)).toBe(true);
     } finally {
       f.dispose();
     }
@@ -324,14 +468,15 @@ describe("stream extension live settings", () => {
       cards.sent("drag", "drag");
       f.draw(null, 4);
       expect(heights()).toEqual([1090, 1090, 1090, 1090]);
-      expect(cardIds.every(id => f.values.has(id))).toBe(true);
+      expect(f.neighbours.every(id => f.overrides.get(id) !== null)).toBe(true);
+      expect(cardIds.every(id => f.overrides.get(id) === null)).toBe(true);
 
       f.parents[3] = 1;
       const hostHeights = [1114, 1104, 1105, 1113];
       f.neighbours.forEach((id, i) => f.tweens.set(id, [0.8, 0, 0, 0.8, 840 + 100 * i, hostHeights[i]]));
       f.draw(2, 20);
       expect(heights()).toEqual(hostHeights);
-      expect(cardIds.every(id => !f.values.has(id))).toBe(true);
+      expect(f.neighbours.every(id => f.overrides.get(id) === null)).toBe(true);
 
       f.requestRedraw.mockClear();
       cards.inputResult({ requestId: "focus", success: true, frame: 3 });
@@ -348,7 +493,7 @@ describe("stream extension live settings", () => {
     f.query.displayedTransform = vi.fn(f.query.transform);
     try {
       const draw = () => extension.beforeDraw!({ ...f.frame, seq: null });
-      const lastPose = () => vi.mocked(f.overrides.setGlobal).mock.lastCall?.[1];
+      const lastPose = () => mulAffine(f.values.get(HAND_HOLDER)!.transform!, f.query.displayedTransform!(HAND_CARD)!);
       f.settings.raiseHeldCard = true;
       draw();
       cards.down(4, 100, 1000, 0);

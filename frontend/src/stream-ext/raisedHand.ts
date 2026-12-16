@@ -22,7 +22,7 @@
 // transactions, so there is no client-side ease to animate. Writing the values an item already has is already a no-op
 // in the core; recomputing per frame is the cost the "dirty only" spec forbids.
 
-import type { ItemMeta, ItemMetaBatch, ItemQuery, RenderStreamExtension } from "@scenewire/render-stream-client";
+import type { ExtensionFrame, ItemMeta, ItemMetaBatch, ItemQuery, RenderStreamExtension } from "@scenewire/render-stream-client";
 import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
 import {
@@ -198,8 +198,9 @@ function readFacts(q: ItemQuery, id: number): PoseFacts {
  * The raised-hand extension. Enabled is the viewer's `mirrorSettings.raiseHandCards`; when false the module is not
  * created at all, so a viewer who never turned it on sends an empty extension list and a byte-identical hello.
  */
-export function createRaisedHandExtension(): RenderStreamExtension & {
+export function createRaisedHandExtension(claimed?: ReadonlySet<number>): RenderStreamExtension & {
   holderLift(id: number): number | undefined;
+  restoreHolder(id: number): void;
   setLocalDragging(dragging: boolean): void;
 } {
   // ids by group, from the last full/delta item_meta table (static identity).
@@ -213,7 +214,9 @@ export function createRaisedHandExtension(): RenderStreamExtension & {
   const powers = new Set<number>();
 
   // The ids this module has an override on right now (so a holder the plan stopped moving is cleared).
-  const written = new Map<number, number>();
+  const written = new Set<number>();
+  const desired = new Map<number, number>();
+  let overrides: ExtensionFrame["overrides"] | undefined;
   let dirty = true;
   let lastSeq: number | null = null;
   let localDragging = false;
@@ -248,13 +251,27 @@ export function createRaisedHandExtension(): RenderStreamExtension & {
 
   return {
     id: "couchcoop.raisedHand",
-    holderLift: (id) => holders.has(id) ? written.get(id) : undefined,
+    holderLift: (id) => holders.has(id) ? desired.get(id) : undefined,
+    restoreHolder(id) {
+      const target = holders.has(id) ? desired.get(id) : undefined;
+      if (target === undefined || claimed?.has(id) || !overrides) return;
+      overrides.translate(id, 0, target);
+      written.add(id);
+    },
     setLocalDragging(dragging) {
       if (localDragging === dragging) return;
       localDragging = dragging;
       dirty = true;
     },
     wants: { fields: ["scene", "path"], groups: [...RAISE_GROUPS] },
+    onSession() {
+      written.clear();
+      desired.clear();
+      overrides = undefined;
+      dirty = true;
+      lastSeq = null;
+      localDragging = false;
+    },
     onItemMeta: (b) => {
       if (b.form === "full") {
         holders.clear();
@@ -274,6 +291,7 @@ export function createRaisedHandExtension(): RenderStreamExtension & {
       dirty = true;
     },
     beforeDraw: (f) => {
+      overrides = f.overrides;
       // A redraw (seq null) with neither dirty state nor a new transaction is a no-op.
       const newTx = f.seq !== null && f.seq !== lastSeq;
       if (f.seq !== null) lastSeq = f.seq;
@@ -347,16 +365,18 @@ export function createRaisedHandExtension(): RenderStreamExtension & {
       }
 
       const plan = computeRaisePlan({ holders: holderPoses, targeting, choicePrompt, dragging, creatureGroups });
-      const desired = new Map<number, number>();
+      desired.clear();
       for (const o of plan.offsets) desired.set(o.id, o.dy);
 
       for (const [id, target] of desired) {
+        if (claimed?.has(id)) continue;
         f.overrides.translate(id, 0, target);
-        written.set(id, target);
+        written.add(id);
       }
       // A holder / HUD group the plan no longer moves is cleared, so a stale lift never outlives its gate.
-      for (const id of written.keys()) {
-        if (!desired.has(id)) {
+      for (const id of written) {
+        if (claimed?.has(id)) written.delete(id);
+        else if (!desired.has(id)) {
           written.delete(id);
           f.overrides.clear(id);
         }
@@ -372,6 +392,8 @@ export function createRaisedHandExtension(): RenderStreamExtension & {
       reticles.clear();
       powers.clear();
       written.clear();
+      desired.clear();
+      overrides = undefined;
       localDragging = false;
       dirty = false;
     }

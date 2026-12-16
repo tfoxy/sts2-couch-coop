@@ -2,6 +2,8 @@ import {
   invertAffine, mulAffine, type Affine2D, type ExtensionFrame, type ItemQuery, type OverrideTable, type Point, type Rect
 } from "@scenewire/render-stream-client";
 
+import { pathLeaf } from "@/stream-ext/pointerTargets";
+
 const MAX_HANDOVER_STEP_PX = 30;
 const FALLBACK_CARD_RECT: Rect = { x: 0, y: 0, w: 240, h: 336 };
 
@@ -10,12 +12,21 @@ const MAX_BLEND_STEP_MS = 33;
 
 export interface CardPose {
   id: number;
+  holder: number;
   root: number;
   last: Affine2D;
   /** Cosmetic offset applied to the last pose, outside the gesture's geometry. */
   lift: number;
   base: Affine2D | null;
   raised: boolean;
+  entry?: { id: number; hitbox?: number; holderLift: number };
+  ownership?: HolderOwnership;
+}
+
+export interface HolderOwnership {
+  claimed: Set<number>;
+  lift(id: number): number | undefined;
+  restore(id: number): void;
 }
 
 export interface Blend {
@@ -46,6 +57,19 @@ export function hostPose(id: number, query: ItemQuery, overrides: OverrideTable)
   return displayed !== null && parent !== null ? mulAffine(overrides.effective(parent), displayed) : displayed;
 }
 
+export function hostCardPose(
+  id: number, holder: number, { query, overrides }: ExtensionFrame, ownership?: HolderOwnership
+): Affine2D | null {
+  if (query.parent(id) !== holder) return hostPose(id, query, overrides);
+  const displayed = query.displayedTransform?.(id) ?? null;
+  if (displayed === null) return null;
+  // Start above the holder's entry so prediction never feeds back into the host baseline.
+  const ancestor = query.parent(holder);
+  const base = ancestor === null ? displayed : mulAffine(overrides.effective(ancestor), displayed);
+  const lift = ownership?.lift(holder) ?? 0;
+  return lift === 0 ? base : translatePose(base, 0, lift);
+}
+
 export function samePose(a: Affine2D, b: Affine2D): boolean {
   return a.every((value, i) => value === b[i]);
 }
@@ -53,23 +77,59 @@ export function samePose(a: Affine2D, b: Affine2D): boolean {
 export function writePose(
   pose: CardPose, frame: ExtensionFrame, base: Affine2D, next: Affine2D, raise: boolean, lift = 0
 ): boolean {
-  const { id } = pose;
-  if (pose.base && pose.raised === raise && pose.lift === lift &&
-      samePose(base, pose.base) && samePose(next, pose.last)) return false;
-  if (pose.raised !== raise) {
-    frame.overrides.set(id, { raise });
-    pose.raised = raise;
+  const { query, overrides } = frame;
+  const { holder, ownership } = pose;
+  const attached = query.parent(pose.id) === holder;
+  const id = attached ? holder : pose.id;
+  const holderLift = attached ? ownership?.lift(holder) ?? 0 : 0;
+  let hitbox: number | undefined;
+  if (attached) {
+    for (const child of query.children(holder)) {
+      if (pathLeaf(query.meta(child)?.path) === "Hitbox") {
+        hitbox = child;
+        break;
+      }
+    }
   }
-  frame.overrides.setGlobal(id, lift === 0 ? next : translatePose(next, 0, -lift));
+  const previous = pose.entry;
+  if (pose.base && previous?.id === id && previous.hitbox === hitbox && previous.holderLift === holderLift &&
+      pose.raised === raise && pose.lift === lift &&
+      samePose(base, pose.base) && samePose(next, pose.last)) return false;
+
+  if (previous && previous.id !== id) clearEntry(pose, overrides);
+  else if (previous?.hitbox !== undefined && previous.hitbox !== hitbox) overrides.clear(previous.hitbox);
+  if (attached) ownership?.claimed.add(holder);
+
+  const drawn = lift === 0 ? next : translatePose(next, 0, -lift);
+  // The card and holder share the same effective delta. Remove the host card pose,
+  // then compose the lift from that baseline into the holder's single entry.
+  const transform = mulAffine(mulAffine(drawn, invertAffine(base)), [1, 0, 0, 1, 0, holderLift]);
+  overrides.set(id, { transform, raise });
+  if (hitbox !== undefined) {
+    // Keep the input control on its host geometry, including Raise Hand and ancestors.
+    overrides.set(hitbox, { transform: translatePose(invertAffine(transform), 0, holderLift) });
+  }
+  pose.entry = { id, hitbox, holderLift };
+  pose.raised = raise;
   pose.base = base;
   pose.last = next;
   pose.lift = lift;
   return true;
 }
 
+function clearEntry({ entry, holder, ownership }: CardPose, overrides: OverrideTable): void {
+  if (!entry) return;
+  if (entry.hitbox !== undefined) overrides.clear(entry.hitbox);
+  overrides.clear(entry.id);
+  if (entry.id === holder) {
+    ownership?.claimed.delete(holder);
+    ownership?.restore(holder);
+  }
+}
+
 export function clearPose(pose: CardPose, overrides: OverrideTable): void {
-  if (pose.base === null) return;
-  overrides.clear(pose.id);
+  clearEntry(pose, overrides);
+  pose.entry = undefined;
   pose.base = null;
   pose.raised = false;
   pose.lift = 0;
