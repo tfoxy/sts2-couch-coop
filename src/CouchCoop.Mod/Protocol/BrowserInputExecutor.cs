@@ -27,15 +27,18 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
     // This connection's pointer-target placement and press binding. Built on the first pointer message.
     private PointerTargetPlacement? _placement;
     private readonly Func<IPointerTargetFinder> _finder = () => new GodotPointerTargetFinder();
+    private readonly Func<Godot.Rect2?>? _viewportBounds = GetViewportBounds;
     private readonly Func<BrowserInputRequestEnvelope, bool> _hostOnly = request => HostOnlyInputGuard.Refuses(
         request.Kind, request.CoordX, request.CoordY, request.ElementId, request.Key, request.Input);
 
     internal BrowserInputExecutor(ISemanticActionSource actions, Func<IPointerTargetFinder> finder,
-        Func<BrowserInputRequestEnvelope, bool>? hostOnly = null, Func<long>? frameSource = null) : this(actions)
+        Func<BrowserInputRequestEnvelope, bool>? hostOnly = null, Func<long>? frameSource = null,
+        Func<Godot.Rect2?>? viewportBounds = null) : this(actions)
     {
         _finder = finder;
         _hostOnly = hostOnly ?? _hostOnly;
         _frameSource = frameSource ?? _frameSource;
+        _viewportBounds = viewportBounds;
     }
 
     public BrowserActionResultEnvelope? Execute(BrowserInputRequestEnvelope request)
@@ -133,9 +136,10 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
             return request; // the old coordinate path: nothing named, nothing ever bound
         }
 
-        _placement ??= new PointerTargetPlacement(_finder());
+        _placement ??= new PointerTargetPlacement(_finder(), viewportBounds: _viewportBounds);
         var pressed = request.Kind == BrowserInputKinds.Click ? request.Pressed : null;
-        var placed = _placement.Place(new Godot.Vector2((float)x, (float)y), target, pressed, request.Button);
+        var placed = _placement.Place(new Godot.Vector2((float)x, (float)y), target, pressed, request.Button,
+            isHover: request.Kind == BrowserInputKinds.Hover, requestPoint: (x, y));
         if (target is not null)
         {
             TargetLog.Write("pointer-target", $"[pointer-target] {_placement.Stats}");
@@ -145,6 +149,10 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
             ? request
             : request with { CoordX = placed.X, CoordY = placed.Y };
     }
+
+    private static Godot.Rect2? GetViewportBounds()
+        => Godot.Engine.GetMainLoop() is Godot.SceneTree { Root: { } root } && Godot.GodotObject.IsInstanceValid(root)
+            ? root.GetVisibleRect() : null;
 
     // Element id is authoritative — when present, leave the coordinate null so spirectl resolves the live rect.
     // An empty-space/cursor message instead carries a design-space coordinate (== game pixels: gamescope -W/-H).

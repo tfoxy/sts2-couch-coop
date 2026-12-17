@@ -53,6 +53,7 @@ internal interface IPointerTargetFinder
 /// to scene/path. Without an id, several live instances make a path ambiguous: the one the coordinate lands on wins, else the target is
 /// missing. Never a guess.</item>
 /// <item>a missing, freed or hidden node falls back to the coordinate.</item>
+/// <item>an unbound hover outside the viewport moves to its edge if the new point still lands on the target.</item>
 /// <item>a press binds its node and the offset it was moved by until every button is up: every hover, wheel tick and
 /// release in between moves by that offset, whatever it names itself, so a drag stays on its node and relative
 /// motion is preserved.</item>
@@ -60,7 +61,8 @@ internal interface IPointerTargetFinder
 /// A message without target fields and with nothing bound is untouched (the old coordinate path). One instance per
 /// connection; called on the game thread only.
 /// </summary>
-internal sealed class PointerTargetPlacement(IPointerTargetFinder finder, Action<string>? log = null)
+internal sealed class PointerTargetPlacement(
+    IPointerTargetFinder finder, Action<string>? log = null, Func<Rect2?>? viewportBounds = null)
 {
     /// <summary>How far (px) a non-Control CanvasItem's <c>transform * local</c> may sit from the point and land.</summary>
     internal const float Tolerance = 1f;
@@ -79,9 +81,11 @@ internal sealed class PointerTargetPlacement(IPointerTargetFinder finder, Action
     /// <summary>
     /// The coordinate a pointer message goes to. <paramref name="pressed"/>: true a press, false a release, null a
     /// hover or a full click (a press and release at one point, a wheel tick). <paramref name="button"/> names the
-    /// button of a press/release (ignored otherwise).
+    /// button of a press/release (ignored otherwise). <paramref name="isHover"/> enables viewport clamping.
+    /// <paramref name="requestPoint"/> retains the request's coordinate before conversion to Vector2.
     /// </summary>
-    public Vector2 Place(Vector2 point, PointerTargetRef? target, bool? pressed, string? button)
+    public Vector2 Place(Vector2 point, PointerTargetRef? target, bool? pressed, string? button,
+        bool isHover = false, (double X, double Y)? requestPoint = null)
     {
         var key = button ?? "left";
         if (pressed == true && _held.Contains(key))
@@ -105,7 +109,9 @@ internal sealed class PointerTargetPlacement(IPointerTargetFinder finder, Action
             return placed;
         }
 
-        var (position, node) = target is { } t ? PlaceOnTarget(point, t) : (point, null);
+        var (position, node) = target is { } t
+            ? PlaceOnTarget(point, t, clampHover: isHover && pressed is null, requestPoint)
+            : (point, null);
         if (pressed == true)
         {
             _held.Add(key);
@@ -126,9 +132,11 @@ internal sealed class PointerTargetPlacement(IPointerTargetFinder finder, Action
         _binding = null;
     }
 
-    private (Vector2 Position, IPointerTargetNode? Node) PlaceOnTarget(Vector2 point, PointerTargetRef target)
+    private (Vector2 Position, IPointerTargetNode? Node) PlaceOnTarget(
+        Vector2 point, PointerTargetRef target, bool clampHover, (double X, double Y)? requestPoint)
     {
         (Outcome outcome, Vector2 position, IPointerTargetNode? node) result;
+        var cachedLanding = false;
         if (target.Instance is { } instance)
         {
             var resolved = ulong.TryParse(instance, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
@@ -143,11 +151,23 @@ internal sealed class PointerTargetPlacement(IPointerTargetFinder finder, Action
         }
         else
         {
-            // A cached path answer is sufficient only for an event that already lands.
+            // A cached path answer is sufficient only when the point stays where it was sent.
             result = Decide(point, target, _finder.Find(target.Scene!, target.Path!, fresh: false));
-            if (result.outcome != Outcome.Landed)
+            cachedLanding = result.outcome == Outcome.Landed;
+            if (!cachedLanding)
             {
                 result = Decide(point, target, _finder.Find(target.Scene!, target.Path!, fresh: true));
+            }
+        }
+
+        Vector2? clamped = null;
+        if (clampHover && result.node is not null && viewportBounds?.Invoke() is { } bounds)
+        {
+            clamped = ClampHover(result.position, result.node, bounds);
+            if (clamped is not null && cachedLanding)
+            {
+                result = Decide(point, target, _finder.Find(target.Scene!, target.Path!, fresh: true));
+                clamped = result.node is { } fresh ? ClampHover(result.position, fresh, bounds) : null;
             }
         }
 
@@ -160,7 +180,27 @@ internal sealed class PointerTargetPlacement(IPointerTargetFinder finder, Action
             default: Stats.Missing++; break;
         }
 
-        return (position, node);
+        if (clamped is not null) Stats.Clamped++;
+
+        return (clamped ?? position, node);
+
+        Vector2? ClampHover(Vector2 position, IPointerTargetNode node, Rect2 bounds)
+        {
+            // BuildPointer rounds the original doubles when placement returns the same point.
+            var (x, y) = position == point && requestPoint is { } original ? original : (position.X, position.Y);
+            var pixelX = Math.Round(x);
+            var pixelY = Math.Round(y);
+            var min = bounds.Position.Ceil();
+            var max = (bounds.End - Vector2.One).Floor();
+            if (min.X > max.X || min.Y > max.Y
+                || (pixelX >= min.X && pixelX <= max.X && pixelY >= min.Y && pixelY <= max.Y))
+            {
+                return null;
+            }
+
+            var candidate = position.Clamp(min, max);
+            return Lands(node, candidate, target.Local) ? candidate : null;
+        }
     }
 
     private enum Outcome { Landed, Moved, Missing, Ambiguous }
@@ -248,7 +288,8 @@ internal sealed class PointerTargetStats
     public long Missing;
     public long Ambiguous;
     public long Bound;
+    public long Clamped;
 
     public override string ToString()
-        => $"landed={Landed} moved={Moved} missing={Missing} ambiguous={Ambiguous} bound={Bound}";
+        => $"landed={Landed} moved={Moved} missing={Missing} ambiguous={Ambiguous} bound={Bound} clamped={Clamped}";
 }

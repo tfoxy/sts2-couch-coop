@@ -11,6 +11,7 @@ internal static class PointerTargetPlacementTests
     public const string Verb = "pointer-targets";
 
     private const string Scene = "res://scenes/event.tscn";
+    private static readonly Rect2 Viewport = new(0, 0, 1920, 1080);
 
     public static void Run()
     {
@@ -18,6 +19,12 @@ internal static class PointerTargetPlacementTests
         ALandedCoordinateGoesAsSent();
         AButtonMovedBeforeArrivalIsPlacedOnIt();
         ARaisedCardsMappedCoordinateLands();
+        AHoverBelowTheViewportClampsToTheSameTarget();
+        AHoverClampsAgainstAnOffsetViewport();
+        AHoverKeepsItsPointWhenTheClampMissesTheTarget();
+        AHoverInsideTheViewportGoesAsSent();
+        AHoverRoundingPastTheViewportClamps();
+        AHoverWithoutViewportBoundsGoesAsSent();
         ANode2DLandsWithinTolerance();
         AmbiguousInstancesPickTheLandedOneOrNone();
         AFreedOrHiddenTargetFallsBackToTheCoordinate();
@@ -26,10 +33,13 @@ internal static class PointerTargetPlacementTests
         InputTargetInstanceRoundTrips();
         IdentityFollowsTheCapturesInstanceRoot();
         APressBindsUntilEveryButtonIsUp();
+        AnOffViewportPressAndBoundHoverKeepTheirOffset();
         AStalePressStartsOver();
         AFullClickDoesNotBind();
         AFreshLookupGuardsEveryMove();
+        AFreshLookupGuardsAHoverClamp();
         TheExecutorPlacesHoverAndClickAndLeavesTheRestAlone();
+        TheExecutorClampsHoverButKeepsFullClicksAndWheelTicks();
         Console.WriteLine("pointer targets: ok");
     }
 
@@ -71,6 +81,78 @@ internal static class PointerTargetPlacementTests
         var placement = new PointerTargetPlacement(new Finder { ["Holder"] = [holder] });
         var at = placement.Place(point, Target("Holder", local.X, local.Y), null, null);
         Assert(at == point, "a coordinate inside the rotated, scaled Control lands");
+    }
+
+    private static void AHoverBelowTheViewportClampsToTheSameTarget()
+    {
+        var card = FakeNode.Control(origin: new(900, 950), size: new(250, 300));
+        var placement = new PointerTargetPlacement(new Finder { ["Card"] = [card] }, viewportBounds: () => Viewport);
+        var target = Target("Card", 50, 150);
+        Assert(placement.Place(new(950, 1100), target, null, null, isHover: true) == new Vector2(950, 1079),
+            "a landed hover below the viewport moves one pixel inside");
+        Assert(placement.Place(new(600, 1000), target, null, null, isHover: true) == new Vector2(950, 1079),
+            "a hover retargeted below the viewport moves one pixel inside");
+        Assert(placement.Stats.Clamped == 2 && placement.Stats.Landed == 1 && placement.Stats.Moved == 1,
+            "count clamping alongside the original placement outcome");
+    }
+
+    private static void AHoverClampsAgainstAnOffsetViewport()
+    {
+        var card = FakeNode.Control(origin: Vector2.Zero, size: new(200, 200));
+        var placement = new PointerTargetPlacement(new Finder { ["Card"] = [card] },
+            viewportBounds: () => new Rect2(10, 20, 100, 100));
+        Assert(placement.Place(new(115, 15), Target("Card", 115, 15), null, null, isHover: true) == new Vector2(109, 20),
+            "clamp against the right and top edges of an offset viewport");
+        Assert(placement.Place(new(5, 80), Target("Card", 5, 80), null, null, isHover: true) == new Vector2(10, 80),
+            "clamp against the left edge of an offset viewport");
+    }
+
+    private static void AHoverKeepsItsPointWhenTheClampMissesTheTarget()
+    {
+        var card = FakeNode.Control(origin: new(900, 1085), size: new(250, 300));
+        var other = FakeNode.Control(origin: new(900, 950), size: new(250, 140));
+        var placement = new PointerTargetPlacement(new Finder { ["Card"] = [card, other] },
+            viewportBounds: () => Viewport);
+        Assert(placement.Place(new(950, 1100), Target("Card", 50, 15), null, null, isHover: true) == new Vector2(950, 1100),
+            "keep the point when the clamped point lands on a different instance");
+        Assert(placement.Stats.Clamped == 0, "a rejected clamp does not count");
+    }
+
+    private static void AHoverInsideTheViewportGoesAsSent()
+    {
+        var card = FakeNode.Control(origin: new(900, 950), size: new(250, 300));
+        var finder = new Finder { ["Card"] = [card] };
+        var placement = new PointerTargetPlacement(finder, viewportBounds: () => Viewport);
+        var point = new Vector2(950, 1079.4f);
+        Assert(placement.Place(point, Target("Card", 50, 129.4f), null, null, isHover: true) == point,
+            "a hover that rounds inside the viewport goes as sent");
+        Assert(placement.Stats.Clamped == 0 && finder.FreshCalls == 0,
+            "an inside hover needs neither clamping nor a fresh lookup");
+    }
+
+    private static void AHoverRoundingPastTheViewportClamps()
+    {
+        var card = FakeNode.Control(origin: new(900, 950), size: new(250, 300));
+        var placement = new PointerTargetPlacement(new Finder { ["Card"] = [card] }, viewportBounds: () => Viewport);
+        var target = Target("Card", 50, 129.5f);
+        Assert(placement.Place(new(950, 1079.5f), target, null, null, isHover: true) == new Vector2(950, 1079),
+            "a hover that rounds below the last row clamps");
+        Assert(placement.Stats.Clamped == 1, "count the clamp after rounding");
+        Assert(placement.Place(new(600, 1000), target, null, null, isHover: true) == new Vector2(950, 1079),
+            "a retargeted hover that rounds below the last row clamps too");
+
+        card.Origin = new(1800, 950);
+        Assert(placement.Place(new(1919.5f, 1000), Target("Card", 119.5f, 50), null, null, isHover: true)
+               == new Vector2(1919, 1000), "a hover that rounds past the last column clamps");
+    }
+
+    private static void AHoverWithoutViewportBoundsGoesAsSent()
+    {
+        var card = FakeNode.Control(origin: new(900, 950), size: new(250, 300));
+        var placement = new PointerTargetPlacement(new Finder { ["Card"] = [card] }, viewportBounds: () => null);
+        Assert(placement.Place(new(950, 1100), Target("Card", 50, 150), null, null, isHover: true) == new Vector2(950, 1100),
+            "a hover with no viewport bounds goes as sent");
+        Assert(placement.Stats.Clamped == 0, "an unavailable viewport does not count as clamped");
     }
 
     private static void ANode2DLandsWithinTolerance()
@@ -209,6 +291,22 @@ internal static class PointerTargetPlacementTests
         placement.Place(new(20, 20), null, false, "left");
     }
 
+    private static void AnOffViewportPressAndBoundHoverKeepTheirOffset()
+    {
+        var card = FakeNode.Control(origin: new(900, 950), size: new(250, 300));
+        var placement = new PointerTargetPlacement(new Finder { ["Card"] = [card] }, viewportBounds: () => Viewport);
+        var target = Target("Card", 50, 150);
+        Assert(placement.Place(new(840, 1130), target, true, "left") == new Vector2(950, 1100),
+            "the off-viewport press keeps its normal placement");
+        Assert(placement.Place(new(850, 1140), target, null, null, isHover: true) == new Vector2(960, 1110),
+            "a bound hover keeps the press offset even off the viewport");
+        Assert(placement.Place(new(850, 1140), target, false, "left") == new Vector2(960, 1110),
+            "the release also keeps the press offset");
+        Assert(placement.Stats.Bound == 2 && placement.Stats.Clamped == 0, "bound messages count without clamping");
+        Assert(placement.Place(new(960, 1110), target, null, null, isHover: true) == new Vector2(960, 1079),
+            "an off-viewport hover can clamp after the release");
+    }
+
     private static void AStalePressStartsOver()
     {
         var handle = FakeNode.Control(origin: new(700, 300), size: new(40, 40));
@@ -244,6 +342,21 @@ internal static class PointerTargetPlacementTests
         Assert(finder.FreshCalls == 1, "a landing needs no fresh lookup");
     }
 
+    private static void AFreshLookupGuardsAHoverClamp()
+    {
+        var card = FakeNode.Control(origin: new(900, 1050), size: new(250, 100));
+        var appeared = FakeNode.Control(origin: new(900, 1085), size: new(250, 100));
+        var finder = new Finder { ["Card"] = [card] };
+        finder.FreshAnswers["Card"] = [card, appeared];
+        var placement = new PointerTargetPlacement(finder, viewportBounds: () => Viewport);
+
+        var point = new Vector2(950, 1100);
+        Assert(placement.Place(point, Target("Card", 50, 50), null, null, isHover: true) == point,
+            "a fresh ambiguity preserves the original point");
+        Assert(finder.FreshCalls == 1 && placement.Stats.Ambiguous == 1 && placement.Stats.Clamped == 0,
+            "clamping a cached landing requires one fresh lookup");
+    }
+
     private static void TheExecutorPlacesHoverAndClickAndLeavesTheRestAlone()
     {
         var button = FakeNode.Control(origin: new(700, 300), size: new(200, 80));
@@ -264,6 +377,33 @@ internal static class PointerTargetPlacementTests
         // A malformed target (no local) is no target.
         executor.Execute(Hover(450, 320) with { TargetScene = Scene, TargetPath = "Button" });
         Assert(probe.Last is { MouseX: 450 }, "half a target is ignored");
+    }
+
+    private static void TheExecutorClampsHoverButKeepsFullClicksAndWheelTicks()
+    {
+        var card = FakeNode.Control(origin: new(900, 950), size: new(250, 300));
+        var probe = new Probe();
+        var bounds = Viewport;
+        var executor = new BrowserInputExecutor(probe, () => new Finder { ["Card"] = [card] }, viewportBounds: () => bounds);
+        var hover = Hover(950, 1100) with { TargetScene = Scene, TargetPath = "Card", LocalX = 50, LocalY = 150 };
+        var click = hover with { Kind = BrowserInputKinds.Click };
+
+        executor.Execute(click);
+        Assert(probe.Last is { Kind: SemanticActionKind.MouseClick, MouseX: 950, MouseY: 1100,
+            MouseButton: RawMouseButtonKind.Left, MousePressed: null }, "a buttonless full click goes as sent");
+        executor.Execute(click with { Button = "wheel-up" });
+        Assert(probe.Last is { Kind: SemanticActionKind.MouseClick, MouseX: 950, MouseY: 1100,
+            MouseButton: RawMouseButtonKind.WheelUp, MousePressed: null }, "a wheel tick goes as sent");
+        executor.Execute(hover);
+        Assert(probe.Last is { Kind: SemanticActionKind.HoverElement, MouseX: 950, MouseY: 1079 },
+            "an off-viewport hover clamps before the executor injects it");
+        executor.Execute(hover with { CoordY = 1079.5, LocalY = 129.5 });
+        Assert(probe.Last is { Kind: SemanticActionKind.HoverElement, MouseX: 950, MouseY: 1079 },
+            "a hover that would round outside injects the last row");
+        bounds = new Rect2(0, 0, 1920, 1079);
+        executor.Execute(hover with { CoordY = 1078.50001, LocalY = 128.5 });
+        Assert(probe.Last is { Kind: SemanticActionKind.HoverElement, MouseX: 950, MouseY: 1078 },
+            "the clamp uses the double that the executor will round");
     }
 
     private static PointerTargetRef Target(string path, float x, float y) => new(Scene, path, new Vector2(x, y));
