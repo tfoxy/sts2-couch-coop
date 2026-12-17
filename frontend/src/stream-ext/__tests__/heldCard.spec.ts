@@ -104,6 +104,26 @@ describe("heldCard — identity + override", () => {
     expect(extension.wants?.metaKeys).toBeUndefined();
   });
 
+  it.each([
+    ["stays lifted after a flick returns to 880", 1020, [853, 520, 880], true],
+    ["drops right at the line", 1020, [1010, 520, 920], false],
+    ["stays down at 940", 1020, [1010, 520, 940], false],
+    ["uses the clamped line for a high grab", 853, [730, 520, 790], true],
+    ["remembers a crossing before the first draw", 1020, [853, 940], false, false]
+  ] as const)("%s using the press from the input control", (_name, pressGameY, samples, lifted, drawEachMove: boolean = true) => {
+    const { extension } = createHeldCardExtension();
+    const { metadata, held } = handPictures();
+    const overrides = new FakeOverrides();
+    extension.onItemMeta!(metadata);
+    extension.beforeDraw!(frame(1, overrides, held));
+
+    for (const [i, gameY] of samples.entries()) {
+      extension.onControl!(structuredClone({ op: "setHeld", item: 12, gameY, mode: "drag", pressGameY }));
+      if (drawEachMove || i === samples.length - 1) extension.beforeDraw!(frame(null, overrides, held));
+    }
+    expect(overrides.written.get(11)).toEqual(lifted ? [0, -HELD_CARD_DRAG_LIFT_PX] : undefined);
+  });
+
   it("climbs from a card's child to the hand holder's card", () => {
     const { extension, controller } = createHeldCardExtension();
     const query = fakeQuery({
@@ -164,7 +184,7 @@ describe("heldCard — identity + override", () => {
     extension.onItemMeta!(batch([meta(10, [RS_GROUP_HAND_HOLDER]), meta(30, [RS_GROUP_TARGETING_ARROW])]));
     extension.beforeDraw!(frame(1, overrides, query));
 
-    controller.setHeld(12, 1000, "drag"); // picked up at the bottom: lifted straight off the pickup
+    controller.setHeld(12, 1000, "drag", 1000); // picked up at the bottom: lifted straight off the pickup
     extension.beforeDraw!(frame(2, overrides, query));
     expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_DRAG_LIFT_PX]);
 
@@ -182,7 +202,7 @@ describe("heldCard — identity + override", () => {
     extension.onItemMeta!(metadata);
     extension.beforeDraw!(frame(1, overrides, inHand));
 
-    controller.setHeld(12, 1000, "drag");
+    controller.setHeld(12, 1000, "drag", 1000);
     extension.beforeDraw!(frame(null, overrides, inHand));
     expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_DRAG_LIFT_PX]);
     extension.beforeDraw!(frame(2, overrides, inHand));
@@ -190,13 +210,13 @@ describe("heldCard — identity + override", () => {
     extension.beforeDraw!(frame(3, overrides, held));
     expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_DRAG_LIFT_PX]);
 
-    controller.setHeld(12, 500, "drag");
+    controller.setHeld(12, 500, "drag", 1000);
     extension.beforeDraw!(frame(null, overrides, inHand));
     expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_DRAG_LIFT_PX]);
     extension.beforeDraw!(frame(4, overrides, inHand));
     expect(overrides.written.has(11)).toBe(false);
 
-    controller.setHeld(12, 400, "drag");
+    controller.setHeld(12, 400, "drag", 1000);
     extension.beforeDraw!(frame(null, overrides, inHand));
     expect(overrides.written.has(11)).toBe(false);
     extension.beforeDraw!(frame(5, overrides, held));
@@ -204,7 +224,7 @@ describe("heldCard — identity + override", () => {
 
     controller.setHeld(null, 0, "drag");
     extension.beforeDraw!(frame(6, overrides, inHand));
-    controller.setHeld(12, 1000, "drag");
+    controller.setHeld(12, 1000, "drag", 1000);
     extension.beforeDraw!(frame(7, overrides, held));
     expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_DRAG_LIFT_PX]);
     extension.dispose!();
@@ -255,7 +275,7 @@ describe("heldCard — identity + override", () => {
     extension.beforeDraw!({ seq: null, now: 0, overrides, query, requestRedraw: () => {} });
     expect(overrides.written.get(11)).toEqual([0, -HELD_CARD_PEEK_LIFT_PX]);
 
-    controller.setHeld(12, 900, "drag"); // the finger moved
+    controller.setHeld(12, 900, "drag", 1000); // the finger moved
     expect(redraws).toBe(2);
     controller.setHeld(null, 0, "drag");
     expect(redraws).toBe(3);

@@ -192,7 +192,7 @@ interface TouchState {
   /** The hand card under the finger at touch-down (for the lift and the peek), or null. */
   readonly handCard: number | null;
   returnHolder: number | null;
-  /** The game Y the finger landed at (where a peek that ends off the picture clears the lift). */
+  /** The mapped touch-down Y that the capture will also use for the drag press. */
   readonly downY: number;
   /** The long-press peek has focused + lifted the card (its release is then never a tap). */
   peeking: boolean;
@@ -302,7 +302,8 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
     if (game === null) return;
     const { x, y } = game.drawn;
     const time = clock();
-    if (!clientCards.move(x, y, time).ack) return;
+    // The capture sends the drawn point after pickup, without undoing the card's cosmetic transform.
+    if (!clientCards.move(x, y, time, y).ack) return;
     const edge = cardTouch.dragAcked ? "crossing" : "drag";
     cardTouch.dragAcked = true;
     cardHover = { clientX, clientY, edge, time, ready: false };
@@ -677,7 +678,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         const item = game?.item ?? null;
         if (clientCards && game) {
           cardTouch = { pointerId: gesture.pointerId, pressed: false, dragAcked: false };
-          clientCards.down(item, game.drawn.x, game.drawn.y, clock());
+          clientCards.down(item, game.drawn.x, game.drawn.y, clock(), at[1]);
         }
         const handCard = item === null ? null : held?.handCardFor(item) ?? null;
         const target = item === null ? null : touchPolicy?.touchTargetFor(item) ?? null;
@@ -731,7 +732,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
           const activeCard = heldCard === undefined && cardTouch?.pointerId === gesture.pointerId
             ? clientCards?.activeCard() ?? null : null;
           const card = state.handCard ?? activeCard;
-          if (card !== null) held?.setHeld(card, at[1], "drag");
+          if (card !== null) held?.setHeld(card, at[1], "drag", state.downY);
         }
         return "send";
       }

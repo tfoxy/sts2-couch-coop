@@ -278,18 +278,26 @@ describe("client cards held lift", () => {
   });
 
   it.each([
-    ["holds the lift in the exit dead band", [899, 939], HELD_CARD_DRAG_LIFT_PX],
-    ["drops the lift on return to the hand", [899, 939, 940], 0],
-    ["stays down on the hand side of the entry line", [899, 940, 900], 0],
-    ["lifts again on re-entry", [899, 940, 899], HELD_CARD_DRAG_LIFT_PX]
-  ] as const)("%s", (_name, samples, lift) => {
-    const raised = liftedDrag();
-    const plain = liftedDrag(false);
+    ["stays lifted after a flick returns to 880", 1020, 1020, [853, 520, 880], HELD_CARD_DRAG_LIFT_PX],
+    ["drops right at the line", 1020, 1020, [1010, 520, 920], 0],
+    ["stays down at 940", 1020, 1020, [1010, 520, 940], 0],
+    ["lifts again on re-entry", 1020, 1020, [853, 520, 940, 880], HELD_CARD_DRAG_LIFT_PX],
+    ["uses the mapped press for the lift", 1020, 970, [1010, 520, 900], 0],
+    ["uses the clamped line for a high grab", 853, 853, [730, 520, 790], HELD_CARD_DRAG_LIFT_PX],
+    ["remembers a crossing before the first draw", 1020, 1020, [853, 940], 0, false]
+  ] as const)("%s", (_name, drawnPressY, pressY, samples, lift, drawEachMove: boolean = true) => {
+    const raised = fixture(undefined, false, () => true);
+    const plain = fixture();
+    for (const f of [raised, plain]) {
+      f.controller.down(HITBOX, 200, drawnPressY, 0, pressY);
+      f.controller.sent("press", "press");
+    }
     for (const [i, y] of samples.entries()) {
       for (const f of [raised, plain]) {
-        f.controller.move(220, y, 20 + i);
+        const edge = i === 0 ? "drag" : "crossing";
+        if (f.controller.move(220, y, 20 + i).ack) f.controller.sent(`move-${i}`, edge);
         f.controller.setHeld(CARD, y, "drag");
-        f.draw(null, 20 + i);
+        if (drawEachMove || i === samples.length - 1) f.draw(null, 20 + i);
       }
     }
     const [a, b, c, d, x, y] = plain.shown();
@@ -1570,14 +1578,15 @@ describe("client card boundary holds", () => {
     expectPose(f.shown(), at(240, y));
   });
 
-  it("uses the play-zone line with hysteresis on exit", () => {
+  it("uses the mapped press and current points for both crossings", () => {
     const f = fixture();
-    f.drag();
-    expect(f.controller.move(220, 905, 20)).toEqual({ ack: false });
-    expect(f.controller.move(220, 899, 21)).toEqual({ ack: true });
-    expect(f.controller.move(220, 910, 22)).toEqual({ ack: false });
-    expect(f.controller.move(220, 939, 23)).toEqual({ ack: false });
-    expect(f.controller.move(220, 941, 24)).toEqual({ ack: true });
+    f.controller.down(HITBOX, 200, 1020, 0, 990);
+    f.controller.sent("press", "press");
+    expect(f.controller.move(220, 940, 10, 945)).toEqual({ ack: true });
+    f.controller.sent("drag", "drag");
+    expect(f.controller.move(220, 880, 20, 890)).toEqual({ ack: false });
+    expect(f.controller.move(220, 880, 21, 889)).toEqual({ ack: true });
+    expect(f.controller.move(220, 880, 22, 890)).toEqual({ ack: true });
   });
 });
 
@@ -1633,6 +1642,7 @@ describe("client card targeting prediction", () => {
   it("starts at the play-line crossing, drops the lift, and reaches 63% at 134 ms", () => {
     const f = heldCard({ lift: true });
     expectPose(f.shown(), at(1797, 1000 - HELD_CARD_DRAG_LIFT_PX));
+    expect(f.controller.move(1797, 899, 55, 900)).toEqual({ ack: false });
     f.cross();
     expectPose(f.shown(), at(1797, 1000));
     f.draw(null, CROSSING_MS + 134);
@@ -1700,21 +1710,21 @@ describe("client card targeting prediction", () => {
     expect(Math.abs(f.shown()[5] - (921.75 - 162 * 0.75))).toBeLessThan(0.01);
   });
 
-  it("resumes following after a downward exit through the hysteresis band", () => {
+  it("resumes following immediately at the play line", () => {
     const f = heldCard({ lift: true });
     f.cross();
-    expect(f.controller.move(600, 939, 125)).toEqual({ ack: false });
-    f.controller.setHeld(NON_CARD, 939, "drag");
+    expect(f.controller.move(600, 899, 125)).toEqual({ ack: false });
+    f.controller.setHeld(NON_CARD, 899, "drag");
     f.draw(null, 125);
     const last = f.shown();
     expect(last[4]).toBeGreaterThan(1500);
-    expect(f.controller.move(600, 941, 125)).toEqual({ ack: true });
+    expect(f.controller.move(600, 900, 125)).toEqual({ ack: true });
     f.controller.sent("leave", "crossing");
-    f.controller.setHeld(NON_CARD, 941, "drag");
+    f.controller.setHeld(NON_CARD, 900, "drag");
     f.draw(null, 125);
     expectPose(f.shown(), last);
     f.drawThrough(125 + RESUME_MS);
-    expectPose(f.shown(), at(600, 941));
+    expectPose(f.shown(), at(600, 900));
   });
 
   it("starts from the drawn pose when a false report turns true above the line", () => {

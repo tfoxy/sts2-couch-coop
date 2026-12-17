@@ -95,8 +95,8 @@ export function createClientStreamInputReader(client: WorkerRenderStreamClient):
     },
     heldCard: {
       handCardFor: (item) => client.hitAnnotation<number>(HELD_CARD_ID, item),
-      setHeld(item, gameY, mode) {
-        client.control(HELD_CARD_ID, { op: "setHeld", item, gameY, mode } satisfies HeldCardControl);
+      setHeld(item, gameY, mode, pressGameY) {
+        client.control(HELD_CARD_ID, { op: "setHeld", item, gameY, mode, pressGameY } satisfies HeldCardControl);
       }
     },
     confirmTap: {

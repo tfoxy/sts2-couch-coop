@@ -21,10 +21,9 @@
  */
 export const HELD_CARD_DRAG_LIFT_PX = 300;
 export const HELD_CARD_PEEK_LIFT_PX = 120;
-// Hysteresis on the play-zone lift line (design px): once lifted, a dragged card keeps its lift until the finger
-// is clearly BELOW the line; once dropped, it re-lifts only on a clean crossing back above. Without the dead-band
-// the single-threshold compare flips the whole drag lift at frame rate while the finger sits at the line itself —
-// which any residual jitter in the sent Y turns into a card flickering in and out of existence.
+// Legacy mirror hysteresis on the play-zone lift line (design px): once lifted, a dragged card keeps its lift
+// until the finger is clearly BELOW the line. Once dropped, it re-lifts on a clean crossing back above.
+// The dead band keeps small movements along the line from making the lift flicker.
 export const HELD_LIFT_HYSTERESIS_PX = 40;
 
 // READABLE-HAND MODE (mirrorSettings.raiseHandCards) — the same cosmetic translate mechanism as the held-card lift

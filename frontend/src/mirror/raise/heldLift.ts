@@ -1,4 +1,4 @@
-// THE HELD-CARD LIFT (and the tooltip that rides it) — one policy, for both stage backends.
+// THE HELD-CARD LIFT (and the tooltip that rides it) — shared by the mirror and stream renderers.
 //
 // A cosmetic touch-only lift of the card this client's finger is holding: a client-side translate composed with
 // the node's own pose, never sent to the game, so the targeting-arrow tip and the drop target stay exactly at the
@@ -54,14 +54,12 @@ export function heldLiftPx(held: boolean, mode: HeldMode, lifted: boolean): numb
  *
  * PEEK lifts UNCONDITIONALLY (a focused card pops up on its own, so the still finger no longer sits over it).
  * TARGETING always drops a drag, so the arrow tip reads at the finger.
- * DRAG lifts only while the card is being PLAYED — the finger is above the play-zone line (see
- * `playZoneThreshold`): lifted straight off the pickup, latched once it crosses up into the zone, then tracking
- * the line so dragging back to the hand DROPS it (the card settles back to rest) and a card that isn't being
- * played is never lifted. The lift compare itself is HYSTERETIC (see `HELD_LIFT_HYSTERESIS_PX`): while
- * lifted, the drop line sits a dead-band lower, so a finger riding the line can't strobe the lift. The entry latch
- * stays on the raw threshold.
+ * DRAG lifts straight off the pickup. After the first entry into the play zone, the lift follows the line from
+ * `playZoneThreshold` and drops on the way back to the hand. The legacy mirror keeps a dead band below the line
+ * while lifted to avoid flicker.
+ * The stream uses the game line in both directions. The entry latch always uses the raw threshold.
  */
-export function decideHeldLift(input: HeldLiftInput): HeldLiftState {
+export function decideHeldLift(input: HeldLiftInput, exitHysteresisPx = HELD_LIFT_HYSTERESIS_PX): HeldLiftState {
   if (input.mode === "peek") {
     return { lifted: true, enteredPlayZone: input.enteredPlayZone };
   }
@@ -70,6 +68,6 @@ export function decideHeldLift(input: HeldLiftInput): HeldLiftState {
   }
   const threshold = playZoneThreshold(MIRROR_DESIGN_HEIGHT, input.dragStartY);
   const enteredPlayZone = input.enteredPlayZone || input.fingerY < threshold;
-  const above = input.fingerY < threshold + (input.lifted ? HELD_LIFT_HYSTERESIS_PX : 0);
+  const above = input.fingerY < threshold + (input.lifted ? exitHysteresisPx : 0);
   return { lifted: !enteredPlayZone || above, enteredPlayZone };
 }

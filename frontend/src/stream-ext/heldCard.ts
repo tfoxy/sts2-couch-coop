@@ -27,8 +27,10 @@ import type {
   ItemQuery
 } from "@scenewire/render-stream-client";
 import type { SplitExtension } from "@scenewire/render-stream-client/worker-entry";
+import { playZoneThreshold } from "@spirectl/presentation/render/play-zone";
 
 import { decideHeldLift, heldLiftPx, type HeldMode } from "@/mirror/raise/heldLift";
+import { MIRROR_DESIGN_HEIGHT } from "@/mirror/sceneIdentity";
 import { handHolderPosition } from "@/stream-ext/dragReturn";
 import {
   HELD_CARD_GROUPS, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
@@ -46,8 +48,8 @@ export interface HeldCardResolve {
 export interface HeldCardController {
   /** The hand card under this drawn item (a card's child), or null when it is not a hand card. */
   handCardFor(hitItem: number): number | null;
-  /** Set or clear the finger-held card. `hitItem` is the topmost drawn item at the finger. */
-  setHeld(hitItem: number | null, gameY: number, mode: HeldMode): void;
+  /** Set or clear the finger-held card. Drag samples carry the mapped Y of the original press. */
+  setHeld(hitItem: number | null, gameY: number, mode: HeldMode, pressGameY?: number): void;
   dispose(): void;
 }
 
@@ -56,6 +58,7 @@ export interface HeldCardControl {
   readonly item: number | null;
   readonly gameY: number;
   readonly mode: HeldMode;
+  readonly pressGameY?: number;
 }
 
 /** How deep the identity climb reads (a card's child → card → holder is three steps). */
@@ -74,7 +77,6 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
   let heldMode: HeldMode = "drag";
   let heldFingerY = 0;
   let dragStartY: number | null = null;
-  let heldLifted = false;
   let heldEnteredPlayZone = false;
   let hostDrag: "pending" | "pickedUp" | "returned" = "pending";
   let dirty = true;
@@ -124,12 +126,11 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
     handCardFor(hitItem) {
       return query === null ? null : resolveHeld(hitItem, query)?.card ?? null;
     },
-    setHeld(hitItem, gameY, mode) {
+    setHeld(hitItem, gameY, mode, pressGameY) {
       const resolved = hitItem === null || query === null ? null : resolveHeld(hitItem, query);
       if (resolved === null) {
         if (heldCard !== null) {
           heldCard = null;
-          heldLifted = false;
           heldEnteredPlayZone = false;
           dragStartY = null;
           dirty = true;
@@ -139,13 +140,13 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
       }
       if (heldCard === null || resolved.card !== heldCard.card || resolved.holder !== heldCard.holder) {
         heldCard = resolved;
-        dragStartY = gameY;
-        heldLifted = false;
         heldEnteredPlayZone = false;
         hostDrag = "pending";
       }
       heldMode = mode;
       heldFingerY = gameY;
+      dragStartY = pressGameY ?? null;
+      if (mode === "drag") heldEnteredPlayZone ||= gameY < playZoneThreshold(MIRROR_DESIGN_HEIGHT, dragStartY);
       dirty = true;
       session?.requestRedraw();
     },
@@ -158,7 +159,6 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
       query = null;
       session = null;
       heldCard = null;
-      heldLifted = false;
       heldEnteredPlayZone = false;
       dragStartY = null;
       dirty = false;
@@ -174,7 +174,7 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
     annotateHit: (item, q) => resolveHeld(item, q)?.card ?? null,
     onControl(message) {
       const control = message as HeldCardControl | null;
-      if (control?.op === "setHeld") controller.setHeld(control.item, control.gameY, control.mode);
+      if (control?.op === "setHeld") controller.setHeld(control.item, control.gameY, control.mode, control.pressGameY);
     },
     onItemMeta: (b) => {
       if (b.form === "full") {
@@ -191,7 +191,6 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
       for (const id of ids) {
         if (id === heldCard?.card) {
           heldCard = null;
-          heldLifted = false;
           heldEnteredPlayZone = false;
           dragStartY = null;
           break;
@@ -232,13 +231,11 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
         targeting,
         fingerY: heldFingerY,
         dragStartY,
-        lifted: heldLifted,
+        lifted: false,
         enteredPlayZone: heldEnteredPlayZone
-      });
-      heldLifted = decided.lifted;
-      heldEnteredPlayZone = decided.enteredPlayZone;
+      }, 0);
       const card = heldCard.card;
-      const dy = -heldLiftPx(true, heldMode, heldLifted);
+      const dy = -heldLiftPx(true, heldMode, decided.lifted);
 
       if (dy !== 0) {
         f.overrides.translate(card, 0, dy);

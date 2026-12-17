@@ -5,8 +5,7 @@ import {
 import { playZoneThreshold } from "@spirectl/presentation/render";
 
 import { pageLatProbe } from "@/mirror/latProbe";
-import { HELD_LIFT_HYSTERESIS_PX } from "@/mirror/raise/constants";
-import { decideHeldLift, heldLiftPx, type HeldLiftState, type HeldMode } from "@/mirror/raise/heldLift";
+import { decideHeldLift, heldLiftPx, type HeldMode } from "@/mirror/raise/heldLift";
 import { MIRROR_DESIGN_HEIGHT, MIRROR_DESIGN_WIDTH } from "@/mirror/sceneIdentity";
 import type { BrowserInputResultEnvelope } from "@/protocol/browserEnvelope";
 import { cardInHolder, hostAtFocusHeight, hostFocused, predictFocus } from "@/stream-ext/clientCards/focus";
@@ -37,14 +36,14 @@ const GROUPS = [
 
 export type ClientCardsEdge = "focus" | "press" | "drag" | "crossing" | "release";
 
-/** Uses presentation-space pointer samples. The input caller reports whether each edge was sent. */
+/** Uses drawn coordinates for motion and game Y for the play line. The caller reports which edges were sent. */
 export interface ClientCardsController {
   handCardFor(hitItem: number): number | null;
   activeCard(): number | null;
   wantsFocusAck(): boolean;
   setHeld(hitItem: number | null, gameY: number, mode: HeldMode): void;
-  down(hitItem: number | null, gx: number, gy: number, t: number): void;
-  move(gx: number, gy: number, t: number): { ack: boolean };
+  down(hitItem: number | null, gx: number, gy: number, t: number, pressGameY?: number): void;
+  move(gx: number, gy: number, t: number, gameY?: number): { ack: boolean };
   up(gx: number, gy: number, t: number): void;
   cancel(): void;
   sent(requestId: string, kind: ClientCardsEdge): void;
@@ -83,10 +82,9 @@ interface DragGeometry {
   reticles?: Rect[];
 }
 
-interface HeldLift extends HeldLiftState {
+interface HeldLift {
   mode: HeldMode;
-  fingerY: number;
-  dragStartY: number;
+  lifted: boolean;
   dirty: boolean;
 }
 
@@ -128,7 +126,10 @@ interface Gesture {
   aimed: boolean;
   arrowSeen: boolean;
   down: Point;
+  pressGameY: number;
+  enteredPlayZone: boolean;
   finger: Point;
+  fingerGameY: number;
   focus: FocusPrediction | null;
   grabOffset: Point | null;
   dragPose: Affine2D | null;
@@ -485,7 +486,10 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     const held = gesture.heldLift;
     if (!held) return 0;
     if (held.dirty || applied) {
-      Object.assign(held, decideHeldLift({ ...held, targeting }));
+      held.lifted = decideHeldLift({
+        ...held, targeting, fingerY: gesture.fingerGameY,
+        dragStartY: gesture.pressGameY, enteredPlayZone: gesture.enteredPlayZone
+      }, 0).lifted;
       held.dirty = false;
     }
     const applies = held.mode === "peek" ? gesture.phase === "focused" : isFollowing(gesture);
@@ -584,7 +588,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     wantsFocusAck() {
       return active?.phase === "focused" && active.focus !== null;
     },
-    setHeld(hitItem, gameY, mode) {
+    setHeld(hitItem, _gameY, mode) {
       if (!active) return;
       if (hitItem === null) {
         if (!active.heldLift) return;
@@ -592,15 +596,14 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       } else {
         if (!opts.raiseHeldCard?.()) return;
         const held = active.heldLift ??= {
-          mode, fingerY: gameY, dragStartY: gameY, lifted: false, enteredPlayZone: false, dirty: true
+          mode, lifted: false, dirty: true
         };
         held.mode = mode;
-        held.fingerY = gameY;
         held.dirty = true;
       }
       session?.requestRedraw();
     },
-    down(hitItem, gx, gy, t) {
+    down(hitItem, gx, gy, t, pressGameY = gy) {
       if (active || !lastDraw || hitItem === null) return;
       const { query } = lastDraw;
       let hit = cardUnderHit(hitItem, query, holders);
@@ -639,6 +642,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
           last: base, lift: 0, base: null, raised: false, ownership
         },
         holder: hit.holder, phase: "focused", aimed: false, arrowSeen: false, down: point, finger: point,
+        pressGameY, enteredPlayZone: false, fingerGameY: pressGameY,
         focus, dragPose, dragPosePainted: false,
         grabOffset: heldDrag ? { x: grabOrigin[4] - gx, y: grabOrigin[5] - gy } : null,
         edges: { press: {}, ...(focus && { focus: {} }) }, heldDrag, boundaryHold: null, handover: null, heldLift: null,
@@ -653,13 +657,14 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       }
       session?.requestRedraw();
     },
-    move(gx, gy, t) {
+    move(gx, gy, t, gameY = gy) {
       const gesture = active;
       if (!gesture || !lastDraw || gesture.phase === "blocked") return { ack: false };
       const { query } = lastDraw;
       const point = { x: gx, y: gy };
       const previous = gesture.finger;
       gesture.finger = point;
+      gesture.fingerGameY = gameY;
       const starting = gesture.phase === "focused";
       if (starting) {
         // The touch capture sends the press after its own slop. An earlier hover cannot start the host drag.
@@ -687,12 +692,14 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       }
       const geometry = geometryFor(query);
       let playCrossing = false;
-      if (isFollowing(gesture) && !arrowVisible(query, geometry)) {
-        const overPlay = gesture.phase === "overPlay";
-        const threshold = playZoneThreshold(MIRROR_DESIGN_HEIGHT, gesture.down.y);
-        const inside = gy < threshold + (overPlay ? HELD_LIFT_HYSTERESIS_PX : 0);
-        playCrossing = overPlay !== inside;
-        gesture.phase = inside ? "overPlay" : "dragging";
+      if (isFollowing(gesture)) {
+        const inside = gameY < playZoneThreshold(MIRROR_DESIGN_HEIGHT, gesture.pressGameY);
+        gesture.enteredPlayZone ||= inside;
+        if (gesture.heldLift) gesture.heldLift.dirty = true;
+        if (!arrowVisible(query, geometry)) {
+          playCrossing = (gesture.phase === "overPlay") !== inside;
+          gesture.phase = inside ? "overPlay" : "dragging";
+        }
       }
       const crossing = playCrossing || crossedReticle(reticleRects(query, geometry), previous, point);
       if (crossing) {

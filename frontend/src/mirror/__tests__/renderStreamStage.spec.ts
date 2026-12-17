@@ -590,7 +590,7 @@ describe("RenderStreamStage", () => {
     };
     touch("pointerdown", 10);
     touch("pointermove", 25);
-    expect(down).toHaveBeenCalledExactlyOnceWith(7, 10, 40, expect.any(Number));
+    expect(down).toHaveBeenCalledExactlyOnceWith(7, 10, 40, expect.any(Number), 80);
     expect(sendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: "click", pressed: true, ack: true }));
     expect(sent).toHaveBeenCalledExactlyOnceWith("input:2", "press");
     expect(onInputResult).toHaveBeenCalledTimes(1);
