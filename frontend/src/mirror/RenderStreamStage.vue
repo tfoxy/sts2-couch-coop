@@ -603,6 +603,7 @@ function attachStreamInput(): void {
     tapToFocus: () => mirrorSettings.tapToFocus,
     reader: inputReader ?? undefined,
     raiseHeldCard: () => mirrorSettings.raiseHeldCard,
+    raiseHandCards: () => effectiveRaiseHandCards.value,
     unfocusOnRelease: () => mirrorSettings.unfocusOnRelease,
     confirmTapEnabled: () => mirrorSettings.confirmTap,
     confirmButtonReady,

@@ -139,14 +139,15 @@ function flushFrames(): void {
 
 function pointerEvent(
   type: string,
-  init: { clientX: number; clientY: number; button?: number; pointerId?: number; pointerType?: string }
+  init: { clientX: number; clientY: number; button?: number; buttons?: number; pointerId?: number; pointerType?: string }
 ): Event {
   const event = new MouseEvent(type, {
     bubbles: true,
     cancelable: true,
     clientX: init.clientX,
     clientY: init.clientY,
-    button: init.button ?? 0
+    button: init.button ?? 0,
+    buttons: init.buttons ?? 0
   }) as Event;
   Object.defineProperty(event, "pointerType", { value: init.pointerType ?? "mouse" });
   Object.defineProperty(event, "pointerId", { value: init.pointerId ?? 1 });
@@ -182,6 +183,7 @@ function makeInput(options: {
   clock?: () => number;
   heldCard?: HeldCardController;
   raiseHeldCard?: () => boolean;
+  raiseHandCards?: () => boolean;
   unfocusOnRelease?: () => boolean;
   confirmTap?: ConfirmTapController;
   confirmTapEnabled?: () => boolean;
@@ -215,6 +217,7 @@ function makeInput(options: {
     reader: { ...reader, resolveTarget: options.resolveTarget },
     now: options.clock,
     raiseHeldCard: options.raiseHeldCard,
+    raiseHandCards: options.raiseHandCards,
     unfocusOnRelease: options.unfocusOnRelease,
     confirmTapEnabled: options.confirmTapEnabled,
     confirmButtonReady: options.confirmButtonReady,
@@ -353,8 +356,8 @@ it("restores the confirm button when a shop item is hidden and shown again befor
 
 describe.each(["direct", "client"] as const)("%s reader", (mode) => {
   beforeEach(() => { receiver = mode; });
-describe("createStreamInput — client card acknowledgements", () => {
-  const controller = () => ({
+function clientCardsController() {
+  return {
     handCardFor: vi.fn<ClientCardsController["handCardFor"]>(() => null),
     activeCard: vi.fn<ClientCardsController["activeCard"]>(() => null),
     wantsFocusAck: vi.fn(() => false),
@@ -366,7 +369,11 @@ describe("createStreamInput — client card acknowledgements", () => {
     sent: vi.fn<ClientCardsController["sent"]>(),
     unsent: vi.fn<ClientCardsController["unsent"]>(),
     inputResult: vi.fn<ClientCardsController["inputResult"]>()
-  });
+  };
+}
+
+describe("createStreamInput — client card acknowledgements", () => {
+  const controller = clientCardsController;
 
   it.each([false, true])("uses the final touch point for tap slop with a hand card: %s", (handCard) => {
     const cards = controller();
@@ -705,6 +712,253 @@ describe("createStreamInput — client card acknowledgements", () => {
   });
 });
 
+describe("createStreamInput — Raise Hand drag coordinates", () => {
+  const lift = 119;
+  const x = 500;
+  const hit = 7;
+  const hover = (y: number) => ({ kind: "hover", coordX: x, coordY: y });
+  const left = (y: number, pressed: boolean) => ({ kind: "click", button: "left", pressed, coordX: x, coordY: y });
+  const target = (y: number, raise = lift) => ({ targetInstance: "123", localX: 50, localY: y - (860 - raise) });
+
+  function fixture({ raise = lift, prediction = false, pointerType = "mouse",
+    map = (x, y) => y < 0 || y > 1080 ? null : { x, y: y + raise, item: hit }
+  }: { raise?: number; prediction?: boolean; pointerType?: string; map?: StubMap } = {}) {
+    const held = heldController((item) => item === hit);
+    const cards = clientCardsController();
+    cards.handCardFor.mockReturnValue(hit);
+    makeInput({
+      map,
+      heldCard: prediction ? undefined : held.controller,
+      resolveTarget: (x, y) => map(x, y)?.item === hit ? { key: hit, identity: { item: hit, instanceId: "123" },
+        local: { x: 50, y: y - (860 - raise) } } : null,
+      ...(prediction ? { clientCards: cards } : {})
+    });
+    const finger = (type: string, y: number) => stage.dispatchEvent(touch(type, { clientX: x, clientY: y }));
+    const mouse = (type: string, y: number, buttons = 0, button = 0) => stage.dispatchEvent(pointerEvent(type, {
+      clientX: x, clientY: y, button, buttons, pointerType
+    }));
+    return { finger, mouse };
+  }
+
+  it.each([
+    { grab: 930, peek: false }, { grab: 930, peek: true }, { grab: 800, peek: false }
+  ])("focuses at the mapped point and presses at the drawn point for grab $grab, peek $peek", ({ grab, peek }) => {
+    vi.useFakeTimers();
+    try {
+      const { finger } = fixture();
+      finger("pointerdown", grab);
+      if (peek) vi.advanceTimersByTime(PEEK_MS);
+      finger("pointermove", grab - 20);
+      const focus = { ...hover(grab + lift), ...target(grab) };
+      expect(sent).toEqual([
+        ...(peek ? [focus] : []), focus,
+        { ...left(grab, true), ...target(grab) }
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { pointer: "touch", prediction: false }, { pointer: "touch", prediction: true },
+    { pointer: "mouse", prediction: false }, { pointer: "mouse", prediction: true }
+  ])("sends drawn moves and release for $pointer with prediction $prediction", ({ pointer, prediction }) => {
+    const { finger, mouse } = fixture({ prediction });
+    if (pointer === "touch") {
+      finger("pointerdown", 930);
+      finger("pointermove", 910);
+    } else {
+      mouse("pointermove", 940); // Still buffered when the mouse press arrives.
+      mouse("pointerdown", 930, 1);
+      mouse("pointermove", 910, 1);
+    }
+    flushFrames();
+    if (pointer === "touch") finger("pointerup", 900);
+    else mouse("pointerup", 900);
+    expect(sent).toEqual([
+      ...(pointer === "mouse" ? [{ ...hover(1059), ...target(940) }] : []),
+      { ...hover(1049), ...target(930) },
+      { ...left(930, true), ...target(930) },
+      { ...hover(910), ...target(910) },
+      { ...left(900, false), ...target(900) }
+    ]);
+  });
+
+  it.each([
+    { pointerType: "mouse", buffered: false }, { pointerType: "pen", buffered: false },
+    { pointerType: "mouse", buffered: true }, { pointerType: "pen", buffered: true }
+  ])("focuses a raised top-strip grab for $pointerType with buffered off-card hover $buffered", ({ pointerType, buffered }) => {
+    const { mouse } = fixture({ pointerType, map: (x, y) => y === 690 ? { x, y, item: null } : { x, y: y + lift, item: hit } });
+    if (buffered) mouse("pointermove", 690);
+    mouse("pointerdown", 800, 1);
+    expect(sent).toEqual([
+      ...(buffered ? [hover(690)] : []),
+      { ...hover(919), ...target(800) },
+      { ...left(800, true), ...target(800) }
+    ]);
+  });
+
+  it.each(["off-picture", "cancel", "matches old press"])("keeps the drawn touch position when the first move is %s", (path) => {
+    const { finger } = fixture();
+    finger("pointerdown", 930);
+    const move = path === "matches old press" ? 1049 : -10;
+    finger("pointermove", move);
+    flushFrames();
+    finger(path === "cancel" ? "pointercancel" : "pointerup", -10);
+    expect(sent).toEqual([
+      { ...hover(1049), ...target(930) },
+      { ...left(930, true), ...target(930) },
+      ...(move < 0 ? [] : [{ ...hover(move), ...target(move) }]),
+      { ...left(move < 0 ? 930 : move, false), ...(path === "cancel" ? {} : target(move < 0 ? 930 : move)) }
+    ]);
+  });
+
+  it.each(["pointercancel", "pointerup"])("releases at the drawn mouse press on %s before a mapped move", (end) => {
+    const { mouse } = fixture();
+    mouse("pointerdown", 930, 1);
+    mouse(end, -10);
+    expect(sent).toEqual([
+      { ...hover(1049), ...target(930) }, { ...left(930, true), ...target(930) }, left(930, false)
+    ]);
+  });
+
+  it.each([
+    { pointer: "touch", prediction: false }, { pointer: "touch", prediction: true },
+    { pointer: "mouse", prediction: false }, { pointer: "mouse", prediction: true }
+  ])("keeps a focused-card grab on the drawn point over raised neighbours for $pointer, prediction $prediction",
+    ({ pointer, prediction }) => {
+      // The grabbed card is the focused one (no lift); the neighbour above it is still drawn 119 px higher.
+      const neighbour = 8;
+      const map: StubMap = (x, y) => y >= 920 ? { x, y, item: hit } : { x, y: y + lift, item: neighbour };
+      const held = heldController((item) => item === hit);
+      const cards = clientCardsController();
+      cards.handCardFor.mockReturnValue(hit);
+      makeInput({
+        map,
+        raiseHandCards: () => true,
+        heldCard: prediction ? undefined : held.controller,
+        resolveTarget: (x, y) => map(x, y)?.item === hit
+          ? { key: hit, identity: { item: hit, instanceId: "123" }, local: { x: 50, y: y - 860 } } : null,
+        ...(prediction ? { clientCards: cards } : {})
+      });
+      const press = { targetInstance: "123", localX: 50, localY: 70 };
+      if (pointer === "touch") {
+        stage.dispatchEvent(touch("pointerdown", { clientX: x, clientY: 930 }));
+        stage.dispatchEvent(touch("pointermove", { clientX: x, clientY: 900 }));
+        flushFrames();
+        stage.dispatchEvent(touch("pointerup", { clientX: x, clientY: 890 }));
+      } else {
+        const mouse = (type: string, y: number, buttons: number) =>
+          stage.dispatchEvent(pointerEvent(type, { clientX: x, clientY: y, button: 0, buttons, pointerType: "mouse" }));
+        mouse("pointerdown", 930, 1);
+        mouse("pointermove", 900, 1);
+        flushFrames();
+        mouse("pointerup", 890, 0);
+      }
+      const edges = sent.filter((m) => m.kind === "click" || (m.kind === "hover" && m.coordY !== 930));
+      expect(edges).toEqual([
+        { ...left(930, true), ...press },
+        hover(900),
+        left(890, false)
+      ]);
+    });
+
+  it("uses the drawn point when left joins a held mouse button", () => {
+    const { mouse } = fixture();
+    mouse("pointerdown", 940, 2, 2);
+    mouse("pointermove", 930, 3);
+    mouse("pointerup", 900, 2);
+    expect(sent).toEqual([
+      { ...left(1059, true), button: "right", ...target(940) },
+      { ...hover(1049), ...target(930) },
+      { ...hover(1049), ...target(930) },
+      { ...left(930, true), ...target(930) },
+      { ...left(900, false), ...target(900) }
+    ]);
+  });
+
+  it.each([930, 800])("focuses a raised card when left joins Back without motion at %s", (grab) => {
+    const { mouse } = fixture();
+    mouse("pointerdown", grab, 8, 3);
+    mouse("pointermove", grab, 9);
+    expect(sent).toEqual([
+      { ...hover(grab + lift), ...target(grab) },
+      { ...left(grab, true), ...target(grab) }
+    ]);
+  });
+
+  it("keeps the drawn mouse cancel point when a second pointer's press is rejected", () => {
+    const other = 8;
+    const itemAt = (y: number) => y < 860 ? other : hit;
+    makeInput({
+      map: (x, y) => ({ x, y: y + lift, item: itemAt(y) }),
+      heldCard: heldController(item => item === hit || item === other).controller,
+      resolveTarget: (_x, y) => {
+        const item = itemAt(y);
+        return { key: item, identity: { item, instanceId: item === hit ? "123" : "124" },
+          local: { x: 50, y: y - (860 - lift) } };
+      }
+    });
+    stage.dispatchEvent(pointerEvent("pointerdown", { clientX: x, clientY: 930, buttons: 1 }));
+    stage.dispatchEvent(pointerEvent("pointerdown", { clientX: x, clientY: 800, buttons: 1, pointerType: "pen", pointerId: 2 }));
+    stage.dispatchEvent(pointerEvent("pointercancel", { clientX: x, clientY: 930 }));
+    expect(sent).toEqual([
+      { ...hover(1049), ...target(930) }, { ...left(930, true), ...target(930) }, left(930, false)
+    ]);
+  });
+
+  it("keeps every coordinate for an unraised hand", () => {
+    const { finger, mouse } = fixture({ raise: 0 });
+    finger("pointerdown", 960);
+    finger("pointermove", 940);
+    finger("pointerup", 930);
+    mouse("pointermove", 950);
+    flushFrames();
+    mouse("pointerdown", 950, 1);
+    mouse("pointermove", 980, 1);
+    mouse("pointerup", 990);
+    expect(sent).toEqual([
+      { ...hover(960), ...target(960, 0) }, { ...left(960, true), ...target(960, 0) },
+      { ...hover(940), ...target(940, 0) }, { ...left(930, false), ...target(930, 0) },
+      { ...hover(950), ...target(950, 0) }, { ...left(950, true), ...target(950, 0) },
+      { ...hover(980), ...target(980, 0) }, { ...left(990, false), ...target(990, 0) }
+    ]);
+  });
+
+  it.each(["mouse", "touch"])("keeps unraised %s coordinates through float32 rounding", (pointer) => {
+    const { finger, mouse } = fixture({ raise: 0, map: (x, y) => {
+      const drawn = { x, y: y - 988 + 988.5049833887043 };
+      return { x, y: Math.fround(drawn.y), item: hit, drawn };
+    } });
+    if (pointer === "mouse") {
+      mouse("pointermove", 988);
+      mouse("pointerdown", 988, 1);
+      mouse("pointerup", 988);
+    } else {
+      finger("pointerdown", 988);
+      finger("pointermove", 968);
+      finger("pointerup", 988);
+    }
+    expect(sent.map(({ kind, pressed, coordY }) => ({ kind, pressed, coordY }))).toEqual([
+      { kind: "hover", pressed: undefined, coordY: 988.51 },
+      { kind: "click", pressed: true, coordY: 988.51 },
+      ...(pointer === "touch" ? [{ kind: "hover", pressed: undefined, coordY: 968.51 }] : []),
+      { kind: "click", pressed: false, coordY: 988.51 }
+    ]);
+  });
+
+  it("keeps unraised touch coordinates over another mapped item without client cards", () => {
+    const { finger } = fixture({ raise: 0, map: (x, y) => y >= 900 ? { x, y, item: hit } : { x, y: y + 50, item: 8 } });
+    finger("pointerdown", 960);
+    finger("pointermove", 800);
+    finger("pointerup", 780);
+    expect(sent).toEqual([
+      { ...hover(960), ...target(960, 0) }, { ...left(960, true), ...target(960, 0) },
+      hover(850), left(830, false)
+    ]);
+  });
+});
+
 describe.each([
   { prediction: true, lift: true }, { prediction: true, lift: false },
   { prediction: false, lift: true }, { prediction: false, lift: false }
@@ -800,7 +1054,7 @@ describe.each([
   }
 
   if (prediction && lift) {
-    it.each([0, 100])("sends the same mapped press and drawn drag with a hand drop of %s px", handDrop => {
+    it.each([0, 100])("sends the same drawn press and drag with a hand drop of %s px", handDrop => {
       const f = fixture({ handDrop, map: (x, y) => ({ x: x - 50, y: y - 25, item: 4 }) });
       const sentEdge = vi.spyOn(f.cards!.controller, "sent");
       f.down();
@@ -810,7 +1064,7 @@ describe.each([
       f.up(820);
       expect(sent).toEqual([
         { kind: "hover", coordX: 50, coordY: 935, targetInstance: "123", localX: 3, localY: 4 },
-        { kind: "click", button: "left", pressed: true, coordX: 50, coordY: 935, targetInstance: "123", localX: 3, localY: 4, ack: true },
+        { kind: "click", button: "left", pressed: true, coordX: 100, coordY: 960, targetInstance: "123", localX: 3, localY: 4, ack: true },
         { kind: "hover", coordX: 100, coordY: 930, targetInstance: "123", localX: 3, localY: 4, ack: true },
         { kind: "hover", coordX: 100, coordY: 830, targetInstance: "123", localX: 3, localY: 4, ack: true },
         { kind: "click", button: "left", pressed: false, coordX: 100, coordY: 820, targetInstance: "123", localX: 3, localY: 4, ack: true }
@@ -868,11 +1122,43 @@ describe.each([
       f.up(920);
       expect(sent.slice(beforeSecondDrag)).toEqual([
         { kind: "hover", coordX: 50, coordY: 935, targetInstance: "123", localX: 3, localY: 4 },
-        { kind: "click", button: "left", pressed: true, coordX: 50, coordY: 935, targetInstance: "123", localX: 3, localY: 4, ack: true },
+        { kind: "click", button: "left", pressed: true, coordX: 100, coordY: 960, targetInstance: "123", localX: 3, localY: 4, ack: true },
         { kind: "hover", coordX: 100, coordY: 930, targetInstance: "123", localX: 3, localY: 4, ack: true },
         { kind: "click", button: "left", pressed: false, coordX: 100, coordY: 920, targetInstance: "123", localX: 3, localY: 4, ack: true }
       ]);
     });
+  }
+
+  if (!lift) {
+    it("sends the drawn press and release even with held-card lift off", () => {
+      const f = fixture({ map: (x, y) => ({ x, y: y + 119, item: 4 }) });
+      f.drag();
+      expect(sent.slice(0, 3).map(({ coordY }) => coordY)).toEqual([1079, 960, 920]);
+      expect(sent.at(-1)).toMatchObject({ button: "left", pressed: false, coordY: 914 });
+    });
+  }
+
+  if (lift) {
+    it.each([{ grab: 990, below: 930, above: 850 }, { grab: 800, below: 775, above: 730 }])(
+      "uses the drawn press at $grab for the play line and held-card lift", ({ grab, below, above }) => {
+        const f = fixture({ map: (x, y) => ({ x, y: y === grab ? y + 119 : y, item: 4 }) });
+        f.emit("pointerdown", grab);
+        f.move(below);
+        f.draw(W - 4, "hand", null);
+        f.move(above);
+        f.draw(W - 4, "hand", null);
+        const liftCalls = vi.mocked(f.overrides.translate).mock.calls.length;
+        f.move(below);
+        f.draw(W - 4, "hand", null);
+        if (prediction) {
+          expect(sent.filter((m) => m.kind === "hover" && m.ack).map((m) => m.coordY)).toEqual([below, above, below]);
+        } else {
+          expect(liftCalls).toBe(2);
+          expect(f.overrides.translate).toHaveBeenCalledTimes(liftCalls);
+          expect(f.overrides.clear).toHaveBeenCalledWith(4);
+        }
+      }
+    );
   }
 
   const right = () => sent.filter(message => message.button === "right");
@@ -1603,20 +1889,20 @@ describe("createStreamInput — held-card lift (raiseHeldCard / unfocusOnRelease
     }
   });
 
-  it("passes the mapped press and move to the lift, then clears on release", () => {
+  it("passes the drawn press and move to the lift, then clears on release", () => {
     const held = heldController((item) => item === 7);
     makeInput({ map: (x, y) => ({ x, y: y + 25, item: 7, drawn: { x, y } }), heldCard: held.controller });
     stage.dispatchEvent(touch("pointerdown", { clientX: 100, clientY: 900 }));
     stage.dispatchEvent(touch("pointermove", { clientX: 200, clientY: 300 })); // past the slop → drag
     flushFrames();
-    expect(held.setHeld).toHaveBeenCalledWith(7, 325, "drag", 925);
+    expect(held.setHeld).toHaveBeenCalledWith(7, 300, "drag", 900);
     stage.dispatchEvent(touch("pointerup", { clientX: 200, clientY: 300 }));
     expect(held.setHeld).toHaveBeenLastCalledWith(null, 0, "drag");
     expect(sent).toEqual([
       { kind: "hover", coordX: 100, coordY: 925 },
-      { kind: "click", button: "left", pressed: true, coordX: 100, coordY: 925 },
-      { kind: "hover", coordX: 200, coordY: 325 },
-      { kind: "click", button: "left", pressed: false, coordX: 200, coordY: 325 }
+      { kind: "click", button: "left", pressed: true, coordX: 100, coordY: 900 },
+      { kind: "hover", coordX: 200, coordY: 300 },
+      { kind: "click", button: "left", pressed: false, coordX: 200, coordY: 300 }
     ]);
   });
 
