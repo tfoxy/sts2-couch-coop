@@ -104,6 +104,29 @@ describe("heldCard — identity + override", () => {
     expect(extension.wants?.metaKeys).toBeUndefined();
   });
 
+  it.each(["peek", "drag"] as const)("draws the host's card during a disabled %s", mode => {
+    const { extension, controller } = createHeldCardExtension();
+    const { metadata, inHand } = handPictures();
+    const overrides = new FakeOverrides();
+    let drop = 100;
+    inHand.transform = id => [1, 0, 0, 1, 0, id === 8 ? drop : 0];
+    extension.onItemMeta!(metadata);
+    extension.beforeDraw!(frame(1, overrides, inHand));
+    expect(controller.handCardFor(12)).toBe(11);
+    for (const y of [1000, 800, 850]) {
+      controller.setHeld(12, y, mode, 1000);
+      extension.beforeDraw!(frame(null, overrides, inHand));
+      expect(overrides.written.size).toBe(0);
+    }
+
+    drop = 0;
+    extension.beforeDraw!(frame(2, overrides, inHand));
+    expect(overrides.written.get(11)).toEqual([0, -(mode === "peek" ? HELD_CARD_PEEK_LIFT_PX : HELD_CARD_DRAG_LIFT_PX)]);
+    drop = 100;
+    extension.beforeDraw!(frame(3, overrides, inHand));
+    expect(overrides.written.size).toBe(0);
+  });
+
   it.each([
     ["stays lifted after a flick returns to 880", 1020, [853, 520, 880], true],
     ["drops right at the line", 1020, [1010, 520, 920], false],

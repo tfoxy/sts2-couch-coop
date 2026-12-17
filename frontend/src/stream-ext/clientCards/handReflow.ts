@@ -160,6 +160,10 @@ export function createHandReflow(raisedHand?: RaisedHandPickup, ownership?: Hold
       if (neighbors.size === 0) return;
       const handovers = new Map<Handover, { cards: { pose: CardPose; base: Affine2D }[]; missing: boolean }>();
       for (const [id, { pose, cohort, shift, to }] of neighbors) {
+        if (cohort.returning && !pose.entry) {
+          remove(id, overrides);
+          continue;
+        }
         const base = hostCardPose(id, pose.holder, frame, ownership);
         if (seq !== null && (base === null || changedRoot(pose, frame))) {
           remove(id, overrides);

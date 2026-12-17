@@ -9,6 +9,7 @@ import { decideHeldLift, heldLiftPx, type HeldMode } from "@/mirror/raise/heldLi
 import { MIRROR_DESIGN_HEIGHT, MIRROR_DESIGN_WIDTH } from "@/mirror/sceneIdentity";
 import type { BrowserInputResultEnvelope } from "@/protocol/browserEnvelope";
 import { cardInHolder, hostAtFocusHeight, hostFocused, predictFocus } from "@/stream-ext/clientCards/focus";
+import { handIsDisabled, handRootFor } from "@/stream-ext/clientCards/handAvailability";
 import { createHandReflow, type DragWatermark, type RaisedHandPickup } from "@/stream-ext/clientCards/handReflow";
 import {
   advanceBlend, changedRoot, clearPose, drawHandover, hostCardPose, interpolate, itemRoot, startBlend, translatePose,
@@ -62,7 +63,8 @@ interface ClientCardsOptions {
 }
 
 type Exit = "idle" | "confirmed" | "refused" | "blocked";
-type Phase = "focused" | "dragging" | "overPlay" | "targeting" | "released" | "hostHeld" | "hostTargeting" | Exit;
+type PickupPhase = "dragging" | "overPlay" | "targeting";
+type Phase = "focused" | PickupPhase | "released" | "hostHeld" | "hostTargeting" | Exit;
 
 interface Ack extends DragWatermark {
   id?: string;
@@ -122,7 +124,10 @@ interface TargetPrediction extends TargetGeometry {
 interface Gesture {
   pose: CardPose;
   holder: number;
+  handRoot: number | null;
   phase: Phase;
+  // The same input edges are sent even when the browser only draws focus.
+  focusOnly: { inputPhase: "focused" | PickupPhase | "blocked" } | null;
   aimed: boolean;
   arrowSeen: boolean;
   down: Point;
@@ -166,8 +171,12 @@ function cardUnderHit(hit: number, query: ItemQuery, holders: ReadonlySet<number
   return null;
 }
 
-function isFollowing(gesture: Gesture): boolean {
-  return gesture.phase === "dragging" || gesture.phase === "overPlay";
+function isFollowing(phase: Phase): boolean {
+  return phase === "dragging" || phase === "overPlay";
+}
+
+function pendingFocus(gesture: Gesture): FocusPrediction | null {
+  return gesture.phase === "focused" || (gesture.phase === "released" && gesture.focusOnly) ? gesture.focus : null;
 }
 
 function crossedReticle(rects: Iterable<Rect>, from: Point, to: Point): boolean {
@@ -318,7 +327,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     cachedGeometry = null;
   }
 
-  function finish(gesture: Gesture, phase: Exit): void {
+  function returnToHost(gesture: Gesture, phase: Exit): void {
     gesture.phase = phase;
     gesture.returnPending = true;
     delete gesture.targetPrediction;
@@ -326,7 +335,34 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     gesture.boundaryHold = null;
     gesture.resume = null;
     if (phase !== "confirmed" && gesture.edges.drag) reflow.returnToHand(gesture.edges.drag);
+  }
+
+  function finish(gesture: Gesture, phase: Exit): void {
+    if (phase === "blocked" && gesture.focusOnly) gesture.focusOnly.inputPhase = "blocked";
+    returnToHost(gesture, phase);
     forgetRequests(gesture);
+  }
+
+  function limitToFocus(gesture: Gesture, query: ItemQuery): void {
+    if (!handIsDisabled(gesture.handRoot, query)) {
+      if (gesture.focusOnly?.inputPhase === "focused") gesture.focusOnly = null;
+      return;
+    }
+    if (gesture.focusOnly) return;
+    if (gesture.heldDrag) {
+      reflow.returnToHand(gesture.heldDrag);
+      gesture.heldDrag = undefined;
+    }
+    const { phase } = gesture;
+    if (phase === "focused") {
+      gesture.focusOnly = { inputPhase: phase };
+    } else if (phase === "dragging" || phase === "overPlay" || phase === "targeting") {
+      gesture.focusOnly = { inputPhase: phase };
+      gesture.focus = null;
+      returnToHost(gesture, "blocked");
+    } else if (phase === "released" || phase === "hostHeld" || phase === "hostTargeting") {
+      finish(gesture, "refused");
+    }
   }
 
   function failEdge(gesture: Gesture, kind: ClientCardsEdge, ack: Ack): void {
@@ -339,8 +375,16 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
   }
 
   function settleFocus(gesture: Gesture, frame: ExtensionFrame, base: Affine2D): void {
-    const { focus } = gesture;
-    if (gesture.phase !== "focused" || !focus) return;
+    const focus = pendingFocus(gesture);
+    if (!focus) return;
+    if (gesture.focusOnly && gesture.handRoot !== null && frame.query.parent(gesture.holder) === gesture.handRoot) {
+      // If the host picks up during the enable ease, let its pose follow the finger.
+      gesture.focus = null;
+      gesture.resume = null;
+      forgetEdge(gesture, "focus");
+      clearPose(gesture.pose, frame.overrides);
+      return;
+    }
     const hover = gesture.edges.focus;
     if (frame.seq !== null) focus.hostFocused = hostFocused(gesture.holder, frame.query);
     if (!hover?.failed) {
@@ -355,7 +399,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     }
 
     gesture.focus = null;
-    if (active !== gesture) finish(gesture, "idle");
+    if (active !== gesture && gesture.phase === "focused") finish(gesture, "idle");
     else {
       forgetEdge(gesture, "focus");
       gesture.resume = null;
@@ -402,8 +446,9 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
 
   function observe(gesture: Gesture, evidence: Evidence, now: number): void {
     const aiming = evidence.holder === "root" && evidence.arrow;
+    const { focusOnly } = gesture;
     const releaseSettled = reached(gesture.edges.release, evidence.frame);
-    if (aiming && (isFollowing(gesture) || gesture.phase === "released")) gesture.aimed = true;
+    if (aiming && (isFollowing(gesture.phase) || gesture.phase === "released")) gesture.aimed = true;
     // A re-grab can still carry the prior release's evidence. Refusal at the line uses the current drag.
     if (gesture.targetPrediction && evidence.holder === "hand" && reached(gesture.edges.drag, evidence.frame)) {
       if (gesture.heldDrag) reflow.returnToHand(gesture.heldDrag);
@@ -430,10 +475,23 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       forgetRequests(gesture);
       return;
     }
-    if (isFollowing(gesture) || gesture.phase === "targeting") {
+    if (focusOnly && (gesture.phase === "focused" || gesture.phase === "blocked")) {
+      if (isFollowing(focusOnly.inputPhase) || focusOnly.inputPhase === "targeting") {
+        if (evidence.holder === "hand" && reached(gesture.edges.drag, evidence.frame)) {
+          focusOnly.inputPhase = "blocked";
+          if (gesture.focus) gesture.focus.accepted = true;
+          forgetRequests(gesture);
+        } else if (aiming) {
+          gesture.aimed = true;
+          focusOnly.inputPhase = "targeting";
+        }
+      }
+      return;
+    }
+    if (isFollowing(gesture.phase) || gesture.phase === "targeting") {
       if (evidence.holder === "hand" && reached(gesture.edges.drag, evidence.frame)) {
         finish(gesture, "blocked");
-      } else if (isFollowing(gesture) && aiming) {
+      } else if (isFollowing(gesture.phase) && aiming) {
         gesture.phase = "targeting";
         if (!gesture.targetPrediction) startHandover(gesture, now);
       }
@@ -471,7 +529,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
             delete gesture.targetPrediction;
             gesture.aimed = false;
           }
-          startHandover(gesture, now);
+          if (!focusOnly) startHandover(gesture, now);
         }
       }
     }
@@ -492,7 +550,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       }, 0).lifted;
       held.dirty = false;
     }
-    const applies = held.mode === "peek" ? gesture.phase === "focused" : isFollowing(gesture);
+    const applies = held.mode === "peek" ? gesture.phase === "focused" : isFollowing(gesture.phase);
     return gesture.targetPrediction ? 0 : heldLiftPx(applies, held.mode, held.lifted);
   }
 
@@ -505,7 +563,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       forgetEdge(gesture, "crossing");
     }
     if (gesture.returnPending) {
-      startHandover(gesture, drawNow);
+      if (!gesture.focusOnly || pose.entry) startHandover(gesture, drawNow);
       gesture.returnPending = false;
     }
     if (gesture.handover) {
@@ -515,6 +573,13 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     if (gesture.phase === "idle" || gesture.phase === "confirmed" || gesture.phase === "refused" || gesture.phase === "blocked") {
       if (gesture.heldDrag) pose.last = base;
       else if (active !== gesture) drop(gesture);
+      return;
+    }
+    const focus = pendingFocus(gesture);
+    if (gesture.focusOnly && gesture.phase !== "focused" && !focus) {
+      // A pickup during the enable ease still has release evidence. Use the host pose while it settles.
+      clearPose(pose, frame.overrides);
+      pose.last = base;
       return;
     }
     if (gesture.phase === "focused" && gesture.focus === null) {
@@ -554,9 +619,9 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         pose.last = base;
         return;
       }
-      const dragPose = isFollowing(gesture) && !gesture.boundaryHold ? gesture.dragPose : null;
+      const dragPose = isFollowing(gesture.phase) && !gesture.boundaryHold ? gesture.dragPose : null;
       const pin = gesture.releasePin ?? gesture.boundaryHold?.pose;
-      next = (gesture.phase === "focused" ? gesture.focus?.pose : pin) ?? pose.last;
+      next = focus?.pose ?? pin ?? pose.last;
       if (dragPose) next = translatePose(dragPose, gesture.finger.x, gesture.finger.y);
       if (gesture.resume && (dragPose || gesture.phase === "focused")) {
         const progress = advanceBlend(gesture.resume, drawNow, RESUME_MS);
@@ -586,7 +651,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       return active?.pose.id ?? null;
     },
     wantsFocusAck() {
-      return active?.phase === "focused" && active.focus !== null;
+      return active !== null && (active.focusOnly?.inputPhase ?? active.phase) === "focused" && active.focus !== null;
     },
     setHeld(hitItem, _gameY, mode) {
       if (!active) return;
@@ -625,14 +690,18 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       }
       const base = hostCardPose(hit.card, hit.holder, lastDraw, ownership);
       if (base === null) return;
+      const handRoot = handRootFor(hit.holder, query, roots) ?? returning?.handRoot ?? null;
+      const disabled = handIsDisabled(handRoot, query);
       if (returning) forgetEdge(returning, "focus");
       const point = { x: gx, y: gy };
       const prior = returning?.pose ?? reflow.take(hit.card);
       const heldDrag = returning?.heldDrag ?? (returning?.phase === "hostHeld" ? returning.edges.drag : undefined);
+      if (heldDrag && disabled) reflow.returnToHand(heldDrag);
       const dragPose = heldDrag ? null : cardInHolder(hit.card, hit.holder, query);
       let focus = returning?.phase === "focused" ? returning.focus : null;
       if (!focus && dragPose) {
-        const predicted = predictFocus(hit.holder, dragPose, lastDraw);
+        const handDrop = disabled && handRoot !== null ? query.displayedTransform?.(handRoot)?.[5] ?? 0 : 0;
+        const predicted = predictFocus(hit.holder, dragPose, lastDraw, handDrop);
         if (predicted) focus = { pose: predicted };
       }
       const grabOrigin = prior?.last ?? base;
@@ -641,11 +710,13 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
           id: hit.card, holder: hit.holder, root: itemRoot(hit.card, query),
           last: base, lift: 0, base: null, raised: false, ownership
         },
-        holder: hit.holder, phase: "focused", aimed: false, arrowSeen: false, down: point, finger: point,
+        holder: hit.holder, handRoot, phase: "focused", focusOnly: disabled ? { inputPhase: "focused" } : null,
+        aimed: false, arrowSeen: false, down: point, finger: point,
         pressGameY, enteredPlayZone: false, fingerGameY: pressGameY,
         focus, dragPose, dragPosePainted: false,
         grabOffset: heldDrag ? { x: grabOrigin[4] - gx, y: grabOrigin[5] - gy } : null,
-        edges: { press: {}, ...(focus && { focus: {} }) }, heldDrag, boundaryHold: null, handover: null, heldLift: null,
+        edges: { press: {}, ...(focus && { focus: {} }) }, heldDrag,
+        boundaryHold: null, handover: null, heldLift: null,
         resume: returning && focus ? startBlend(returning.pose.last, Math.max(drawNow, t)) : null,
         returnPending: prior !== undefined && focus === null
       };
@@ -659,55 +730,65 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
     },
     move(gx, gy, t, gameY = gy) {
       const gesture = active;
-      if (!gesture || !lastDraw || gesture.phase === "blocked") return { ack: false };
+      if (!gesture || !lastDraw) return { ack: false };
+      const { focusOnly } = gesture;
+      const inputPhase = focusOnly?.inputPhase ?? gesture.phase;
+      if (inputPhase === "blocked") return { ack: false };
       const { query } = lastDraw;
       const point = { x: gx, y: gy };
       const previous = gesture.finger;
       gesture.finger = point;
       gesture.fingerGameY = gameY;
-      const starting = gesture.phase === "focused";
+      const starting = inputPhase === "focused";
       if (starting) {
         // The touch capture sends the press after its own slop. An earlier hover cannot start the host drag.
         if (gesture.edges.press?.id === undefined || (!gesture.dragPose && !gesture.grabOffset)) return { ack: false };
         if (Math.hypot(gx - gesture.down.x, gy - gesture.down.y) < DRAG_THRESHOLD_PX) return { ack: false };
-        gesture.phase = "dragging";
-        gesture.handover = null;
-        gesture.returnPending = false;
-        gesture.resume = null;
-        forgetEdge(gesture, "focus");
-        if (gesture.grabOffset) {
-          const [a, b, c, d] = gesture.pose.last;
-          gesture.dragPose = [a, b, c, d, gesture.grabOffset.x, gesture.grabOffset.y];
-        }
         const drag: Ack = {};
         gesture.edges.drag = drag;
-        const container = query.parent(gesture.holder);
-        if (container !== null && containers.has(container)) {
-          // Let the fan shift own cards whose tap focus is still pending.
-          for (const other of cards.values()) {
-            if (other !== gesture && other.phase === "focused" && query.parent(other.holder) === container) drop(other);
+        if (focusOnly) {
+          focusOnly.inputPhase = "dragging";
+        } else {
+          gesture.phase = "dragging";
+          gesture.handover = null;
+          gesture.returnPending = false;
+          gesture.resume = null;
+          forgetEdge(gesture, "focus");
+          if (gesture.grabOffset) {
+            const [a, b, c, d] = gesture.pose.last;
+            gesture.dragPose = [a, b, c, d, gesture.grabOffset.x, gesture.grabOffset.y];
           }
-          reflow.start(lastDraw, container, gesture.holder, holders, drag, cards);
+          const container = query.parent(gesture.holder);
+          if (container !== null && containers.has(container)) {
+            // Let the fan shift own cards whose tap focus is still pending.
+            for (const other of cards.values()) {
+              if (other !== gesture && other.phase === "focused" && query.parent(other.holder) === container) drop(other);
+            }
+            reflow.start(lastDraw, container, gesture.holder, holders, drag, cards);
+          }
         }
       }
       const geometry = geometryFor(query);
       let playCrossing = false;
-      if (isFollowing(gesture)) {
+      if (starting || isFollowing(inputPhase)) {
         const inside = gameY < playZoneThreshold(MIRROR_DESIGN_HEIGHT, gesture.pressGameY);
         gesture.enteredPlayZone ||= inside;
         if (gesture.heldLift) gesture.heldLift.dirty = true;
         if (!arrowVisible(query, geometry)) {
-          playCrossing = (gesture.phase === "overPlay") !== inside;
-          gesture.phase = inside ? "overPlay" : "dragging";
+          playCrossing = (inputPhase === "overPlay") !== inside;
+          const next = inside ? "overPlay" : "dragging";
+          if (focusOnly) focusOnly.inputPhase = next;
+          else gesture.phase = next;
         }
       }
       const crossing = playCrossing || crossedReticle(reticleRects(query, geometry), previous, point);
       if (crossing) {
         forgetEdge(gesture, "crossing");
         const ack = starting ? gesture.edges.drag! : {};
+        if (!starting) gesture.edges.crossing = ack;
+        if (focusOnly) return { ack: true };
         const pose = !gesture.dragPosePainted && !gesture.grabOffset && gesture.dragPose
           ? translatePose(gesture.dragPose, point.x, point.y) : gesture.boundaryHold?.pose;
-        if (!starting) gesture.edges.crossing = ack;
         if (opts.handTargets && playCrossing && gesture.phase === "overPlay") {
           gesture.playLine = { ack };
           predictTarget(gesture, query, pose ?? gesture.pose.last, Math.max(drawNow, t));
@@ -721,23 +802,24 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
           gesture.resume = null;
         }
       }
-      if (isFollowing(gesture)) session?.requestRedraw();
+      if (isFollowing(gesture.phase)) session?.requestRedraw();
       return { ack: starting || crossing };
     },
     up() {
       const gesture = active;
       if (!gesture) return;
       active = null;
-      if (gesture.phase === "blocked" || gesture.phase === "focused") {
+      const inputPhase = gesture.focusOnly?.inputPhase ?? gesture.phase;
+      if (inputPhase === "blocked" || inputPhase === "focused") {
         const hover = gesture.edges.focus;
         if (gesture.phase === "focused" && (hover?.id === undefined || hover.failed)) finish(gesture, "idle");
       } else {
-        if (!gesture.heldDrag && !gesture.dragPosePainted && gesture.dragPose) {
+        if (!gesture.focusOnly && !gesture.heldDrag && !gesture.dragPosePainted && gesture.dragPose) {
           // A release can arrive before the first draw at the finger.
           gesture.releasePin = gesture.boundaryHold?.pose ?? translatePose(gesture.dragPose, gesture.finger.x, gesture.finger.y);
         }
         gesture.phase = "released";
-        gesture.handover = null;
+        if (!gesture.focusOnly) gesture.handover = null;
         gesture.resume = null;
         gesture.boundaryHold = null;
         forgetPlayLine(gesture);
@@ -783,7 +865,8 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       if (success === true && (kind !== "focus" || frame !== undefined)) {
         if (frame !== undefined) {
           ack.afterFrame = frame + settleFrames;
-          const classifies = kind === "drag" && (isFollowing(gesture) || gesture.phase === "targeting") ||
+          const inputPhase = gesture.focusOnly?.inputPhase ?? gesture.phase;
+          const classifies = kind === "drag" && (isFollowing(inputPhase) || inputPhase === "targeting") ||
             kind === "release" && gesture.phase === "released";
           const predictsDrag = kind === "drag" && gesture.targetPrediction !== undefined;
           const playLine = ack === gesture.playLine?.ack;
@@ -840,7 +923,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
       if (hostFrame !== undefined) highestAppliedFrame = Math.max(highestAppliedFrame ?? hostFrame, hostFrame);
       const liftEnabled = opts.raiseHeldCard?.() === true;
       if (!liftEnabled && active) active.heldLift = null;
-      const arrow = cards.size > 0 && (applied || active?.heldLift?.dirty === true) &&
+      const arrow = cards.size > 0 && (applied || !active?.focusOnly && active?.heldLift?.dirty === true) &&
         arrowVisible(frame.query, geometryFor(frame.query));
       dragReturn.beforeDraw(frame);
       for (const gesture of cards.values()) {
@@ -850,6 +933,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
           if (applied) drop(gesture);
           continue;
         }
+        limitToFocus(gesture, frame.query);
         // Keep the card in host draw order through release and return once aiming appears.
         gesture.arrowSeen ||= arrow;
         // Queries can see one newer accepted transaction. At the applied watermark we use
@@ -873,7 +957,7 @@ export function createClientCardsExtension(opts: ClientCardsOptions): {
         }
         const detachedPin = pose.entry?.id === holder && frame.query.parent(pose.id) !== holder ? pose.last : null;
         settleFocus(gesture, frame, base);
-        draw(gesture, frame, base, liftFor(gesture, liftEnabled, arrow, applied));
+        draw(gesture, frame, base, liftFor(gesture, liftEnabled && !gesture.focusOnly, arrow, applied));
         // A play can remove the holder while the gesture is retaining its last pose.
         if (detachedPin && pose.entry?.id === holder) {
           writePose(pose, frame, base, detachedPin, pose.raised, pose.lift);

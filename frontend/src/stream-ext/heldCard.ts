@@ -31,6 +31,7 @@ import { playZoneThreshold } from "@spirectl/presentation/render/play-zone";
 
 import { decideHeldLift, heldLiftPx, type HeldMode } from "@/mirror/raise/heldLift";
 import { MIRROR_DESIGN_HEIGHT } from "@/mirror/sceneIdentity";
+import { handIsDisabled, handRootFor } from "@/stream-ext/clientCards/handAvailability";
 import { handHolderPosition } from "@/stream-ext/dragReturn";
 import {
   HELD_CARD_GROUPS, RS_GROUP_HAND_CONTAINER, RS_GROUP_HAND_HOLDER, RS_GROUP_HAND_ROOT, RS_GROUP_TARGETING_ARROW
@@ -212,7 +213,8 @@ export function createHeldCardExtension(): { extension: SplitExtension; controll
         else if (position === "hand" && hostDrag === "pickedUp") hostDrag = "returned";
       }
 
-      if (heldCard === null || (heldMode === "drag" && hostDrag === "returned")) {
+      if (heldCard === null || handIsDisabled(handRootFor(heldCard.holder, f.query, handRoots), f.query) ||
+          (heldMode === "drag" && hostDrag === "returned")) {
         for (const id of written) f.overrides.clear(id);
         written.clear();
         return;

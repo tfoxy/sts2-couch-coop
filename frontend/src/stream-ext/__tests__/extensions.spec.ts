@@ -35,7 +35,7 @@ function fixture(
   const query: ItemQuery = {
     parent: vi.fn(parent),
     children: vi.fn((id) => Uint32Array.from(rows.filter((row) => parent(row.id) === id).map((row) => row.id))),
-    transform: vi.fn((id) => [1, 0, 0, 1, 0, id === 3 ? 941 : 1000] as Affine2D),
+    transform: vi.fn((id) => [1, 0, 0, 1, 0, id === 1 ? 0 : id === 3 ? 941 : 1000] as Affine2D),
     rect: vi.fn(() => ({ x: 80, y: 900, w: 80, h: 80 })),
     controlRect: vi.fn(() => null),
     subtreeRect: vi.fn(() => ({ x: 80, y: 900, w: 80, h: 80 })),
@@ -84,6 +84,8 @@ function raisedFanFixture(clientCards: boolean) {
   const positions = new Map<number, Affine2D>();
   const tweens = new Map<number, Affine2D>();
   const container: Affine2D = [1, 0, 0, 1, 0, 1080];
+  positions.set(1, [1, 0, 0, 1, 0, 0]);
+  positions.set(2, container);
   positions.set(HAND_HOLDER, [0.8, 0, 0, 0.8, 1000, 1090]);
   neighbours.forEach((id, i) => {
     rows.push({ ...baseRows[2], id }, { ...baseRows[3], id: id + 1 });

@@ -720,7 +720,7 @@ describe.each([
     [7, { id: 7, node: true, groups: [], meta: {}, path: "." }]
   ]);
 
-  function fixture(options: { skip?: "press" | "release"; map?: StubMap; unfocus?: boolean } = {}) {
+  function fixture(options: { skip?: "press" | "release"; map?: StubMap; unfocus?: boolean; handDrop?: number } = {}) {
     const acks = createClientCardsAck();
     const cards = prediction ? createClientCardsExtension({ frameOfSeq: acks.frameOfSeq, raiseHeldCard: () => lift }) : null;
     const off = cards === null ? createDragReturnExtension() : null;
@@ -728,16 +728,19 @@ describe.each([
     const extensions = cards ? [cards.extension] : [off!.extension, ...(held ? [held.extension] : [])];
     const parents: Record<number, number> = { 2: 1, 3: 2, 4: 3, 6: 2, 7: 6 };
     const identity = [1, 0, 0, 1, 0, 0] as const;
+    let handDrop = options.handDrop ?? 0;
     let arrow = false;
     let gone = false;
     const exists = (id: number) => rows.has(id) && !(gone && (id === 3 || id === 4));
     const parent = (id: number) => exists(id) ? parents[id] ?? null : null;
+    const transform: ItemQuery["transform"] = id => !exists(id) ? null
+      : id === 1 ? [1, 0, 0, 1, 0, handDrop] : identity;
     const query: ItemQuery = {
       meta: id => exists(id) ? rows.get(id)! : null,
       parent,
       children: id => Uint32Array.from([...rows.keys()].filter(child => parent(child) === id)),
-      transform: id => exists(id) ? identity : null,
-      displayedTransform: id => exists(id) ? identity : null,
+      transform,
+      displayedTransform: transform,
       rect: () => null,
       controlRect: () => null,
       subtreeRect: () => null,
@@ -792,7 +795,84 @@ describe.each([
       cards?.controller.inputResult(result);
       capture.inputResult(result);
     };
-    return { down, move, up, drag, reply, draw, emit, cards, parents };
+    const setHandDrop = (drop: number) => { handDrop = drop; };
+    return { down, move, up, drag, reply, draw, emit, cards, parents, overrides, setHandDrop };
+  }
+
+  if (prediction && lift) {
+    it.each([0, 100])("sends the same mapped press and drawn drag with a hand drop of %s px", handDrop => {
+      const f = fixture({ handDrop, map: (x, y) => ({ x: x - 50, y: y - 25, item: 4 }) });
+      const sentEdge = vi.spyOn(f.cards!.controller, "sent");
+      f.down();
+      f.move(930);
+      f.draw(W - 4, "hand", null);
+      f.move(830);
+      f.up(820);
+      expect(sent).toEqual([
+        { kind: "hover", coordX: 50, coordY: 935, targetInstance: "123", localX: 3, localY: 4 },
+        { kind: "click", button: "left", pressed: true, coordX: 50, coordY: 935, targetInstance: "123", localX: 3, localY: 4, ack: true },
+        { kind: "hover", coordX: 100, coordY: 930, targetInstance: "123", localX: 3, localY: 4, ack: true },
+        { kind: "hover", coordX: 100, coordY: 830, targetInstance: "123", localX: 3, localY: 4, ack: true },
+        { kind: "click", button: "left", pressed: false, coordX: 100, coordY: 820, targetInstance: "123", localX: 3, localY: 4, ack: true }
+      ]);
+      expect(sentEdge.mock.calls.map(([, kind]) => kind)).toEqual(["press", "drag", "crossing", "release"]);
+      expect(vi.mocked(f.overrides.set).mock.calls.some(([id]) => id === 3)).toBe(handDrop === 0);
+    });
+
+    it.each([0, 40])("sends the same non-card re-grab after a host pickup with a hand drop of %s px", handDrop => {
+      let hit = 4;
+      const f = fixture({ handDrop, map: (x, y) => ({ x: x - 50, y: y - 25, item: hit }) });
+      f.down();
+      f.move(930);
+      f.draw(W - 3);
+      f.setHandDrop(0);
+      f.draw(W - 2);
+      f.reply(true, "input:2");
+      f.reply(true, "input:3");
+      f.up(920);
+      f.reply();
+      f.draw(W + 1);
+
+      const beforeRegrab = sent.length;
+      hit = 999;
+      f.down();
+      f.move(930);
+      f.up(920);
+      expect(sent.slice(beforeRegrab)).toEqual([
+        { kind: "hover", coordX: 50, coordY: 935, targetInstance: "123", localX: 3, localY: 4 },
+        { kind: "click", button: "left", pressed: true, coordX: 50, coordY: 935, targetInstance: "123", localX: 3, localY: 4, ack: true },
+        { kind: "hover", coordX: 100, coordY: 930, targetInstance: "123", localX: 3, localY: 4, ack: true },
+        { kind: "click", button: "left", pressed: false, coordX: 100, coordY: 920, targetInstance: "123", localX: 3, localY: 4, ack: true }
+      ]);
+    });
+
+    it.each([0, 100])("sends the same second drag after refusal with a hand drop of %s px and an outstanding crossing reply", handDrop => {
+      const f = fixture({ map: (x, y) => ({ x: x - 50, y: y - 25, item: 4 }) });
+      f.down();
+      f.move(930);
+      f.draw(W - 4, "hand", null);
+      f.move(800);
+      expect(sent.at(-1)).toMatchObject({ kind: "hover", coordY: 800, ack: true });
+      f.draw(W - 3, "hand");
+      f.setHandDrop(handDrop);
+      f.draw(W, "hand");
+      f.reply(true, "input:2");
+      f.reply(true, "input:3");
+      f.draw(W + 1, "hand");
+      f.up(820);
+      f.draw(W + 1, "hand", null);
+
+      const beforeSecondDrag = sent.length;
+      f.down();
+      f.move(930);
+      f.up(920);
+      expect(sent.slice(beforeSecondDrag)).toEqual([
+        { kind: "hover", coordX: 50, coordY: 935, targetInstance: "123", localX: 3, localY: 4 },
+        { kind: "click", button: "left", pressed: true, coordX: 50, coordY: 935, targetInstance: "123", localX: 3, localY: 4, ack: true },
+        { kind: "hover", coordX: 100, coordY: 930, targetInstance: "123", localX: 3, localY: 4, ack: true },
+        { kind: "click", button: "left", pressed: false, coordX: 100, coordY: 920, targetInstance: "123", localX: 3, localY: 4, ack: true }
+      ]);
+    });
   }
 
   const right = () => sent.filter(message => message.button === "right");
