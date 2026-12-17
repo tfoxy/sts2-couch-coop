@@ -151,6 +151,29 @@ function raisedFanFixture(clientCards: boolean) {
   return { ...f, overrides, draw, shown, neighbours, positions, tweens, mapPoint, dispose };
 }
 
+function expectRaisedFanHandover(f: ReturnType<typeof raisedFanFixture>, now: number, previous: Affine2D[]): number {
+  const cards = f.neighbours.map(id => id + 1);
+  const poses = () => cards.map(f.shown);
+  const retained = () => f.neighbours.filter(id => f.overrides.get(id) !== null);
+  f.draw(2, now);
+  expect(poses()).toEqual(previous);
+  expect(retained()).toEqual(f.neighbours);
+  for (let i = 0; i < 30 && retained().length; i++) {
+    const before = poses();
+    f.draw(null, now += 16);
+    const after = poses();
+    if (i === 0) expect(after.every((pose, j) => pose[5] > before[j][5])).toBe(true);
+    after.forEach((pose, j) => {
+      expect(Math.hypot(pose[4] - before[j][4], pose[5] - before[j][5])).toBeLessThanOrEqual(8.000001);
+    });
+    if (retained().length) expect(retained()).toEqual(f.neighbours);
+  }
+  expect(retained()).toEqual([]);
+  expect(f.neighbours.every(id => f.overrides.get(hitboxOf(id)) === null)).toBe(true);
+  expect(poses()).toEqual(cards.map(id => f.query.displayedTransform!(id)));
+  return now;
+}
+
 describe("stream extension live settings", () => {
   it("reacts synchronously to a plain settings control and clears only its own overrides on draw", () => {
     const f = fixture();
@@ -408,17 +431,80 @@ describe("stream extension live settings", () => {
       expect(heights()).toEqual(enabled ? [1090, 1090, 1090, 1090] : raised);
       expect(cardIds.map(id => f.shown(id)[4])).toEqual(enabled ? [812.5, 912.5, 1087.5, 1187.5] : [800, 900, 1100, 1200]);
 
+      const previous = cardIds.map(f.shown);
       f.parents[3] = 1;
       // The neighbours reach different points in their host tween on the pickup frame.
       const hostHeights = [1114, 1104, 1105, 1113];
       f.neighbours.forEach((id, i) => f.tweens.set(id, [0.8, 0, 0, 0.8, 840 + 100 * i, hostHeights[i]]));
-      f.draw(2, 60);
-      expect(heights()).toEqual(hostHeights);
-      expect(f.neighbours.every(id => f.overrides.get(id) === null)).toBe(true);
+      let now = 60;
+      if (enabled) now = expectRaisedFanHandover(f, now, previous);
+      else {
+        f.draw(2, now);
+        expect(heights()).toEqual(hostHeights);
+        expect(f.neighbours.every(id => f.overrides.get(id) === null)).toBe(true);
+      }
 
       f.parents[3] = 2;
-      f.draw(3, 75);
+      f.draw(3, now + 15);
       expect(heights().every((y, i) => y < hostHeights[i])).toBe(true);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it("restores the lift immediately when the picked holder returns during the fan handover", () => {
+    const f = raisedFanFixture(true);
+    const cards = f.built.clientCards!;
+    const cardIds = f.neighbours.map(id => id + 1);
+    const retained = () => f.neighbours.filter(id => f.overrides.get(hitboxOf(id)) !== null);
+    const raisedHost = cardIds.map((_, i): Affine2D => [0.8, 0, 0, 0.8, 840 + 100 * i, 1110 - HAND_RAISE_PX]);
+    const expectStep = (previous: Affine2D[], liftDelta: number) => {
+      cardIds.forEach((id, i) => {
+        const [a, b, c, d, x, y] = f.shown(id);
+        const [prevA, prevB, prevC, prevD, prevX, prevY] = previous[i];
+        expect([a, b, c, d]).toEqual([prevA, prevB, prevC, prevD]);
+        // With the basis unchanged, every corner moves by this translation.
+        expect(Math.hypot(x - prevX, y - prevY - liftDelta)).toBeLessThanOrEqual(8.000001);
+      });
+    };
+    try {
+      f.draw(1, 0);
+      cards.down(4, 1000, 980, 1);
+      cards.sent("press", "press");
+      cards.move(1000, 960, 16);
+      cards.sent("drag", "drag");
+      f.draw(null, 16);
+      cards.up(1000, 960, 40);
+      cards.sent("release", "release");
+      f.draw(null, 46);
+
+      f.parents[HAND_HOLDER] = 1;
+      f.neighbours.forEach((id, i) => f.tweens.set(id, [0.8, 0, 0, 0.8, 840 + 100 * i, 1110]));
+      f.draw(2, 60);
+      f.draw(null, 93);
+      f.draw(null, 126);
+      const beforeReturn = cardIds.map(f.shown);
+      expect(retained()).toEqual(f.neighbours);
+      beforeReturn.forEach((pose, i) => {
+        expect(Math.hypot(pose[4] - raisedHost[i][4], pose[5] - HAND_RAISE_PX - raisedHost[i][5])).toBeGreaterThan(8);
+      });
+
+      f.parents[HAND_HOLDER] = 2;
+      f.draw(3, 159);
+      expectStep(beforeReturn, -HAND_RAISE_PX);
+      expect(retained()).toEqual(f.neighbours);
+      for (let now = 192; now <= 819 && retained().length; now += 33) {
+        const previous = cardIds.map(f.shown);
+        f.draw(null, now);
+        expectStep(previous, 0);
+        if (retained().length) expect(retained()).toEqual(f.neighbours);
+      }
+      expect(retained()).toEqual([]);
+      expect(cardIds.map(f.shown)).toEqual(raisedHost);
+      for (const id of f.neighbours) {
+        expect(f.overrides.get(id)?.transform).toEqual([1, 0, 0, 1, 0, -HAND_RAISE_PX]);
+        expect(f.overrides.get(hitboxOf(id))).toBeNull();
+      }
     } finally {
       f.dispose();
     }
@@ -440,7 +526,9 @@ describe("stream extension live settings", () => {
         cards.inputResult({ requestId: "drag", success: true, frame: 1 });
         f.draw(2, 18);
       }
-      for (let now = 34; now <= 146; now += 16) f.draw(null, now);
+      for (let now = 34; now <= 498 && f.neighbours.some(id => f.overrides.get(hitboxOf(id))); now += 16) {
+        f.draw(null, now);
+      }
       expect(f.neighbours.map(id => f.shown(id + 1)[5])).toEqual([971, 971, 971, 971]);
       expect(f.neighbours.every(id => f.overrides.get(id)?.transform[5] === -HAND_RAISE_PX)).toBe(true);
       expect(f.neighbours.every(id => f.overrides.get(hitboxOf(id)) === null)).toBe(true);
@@ -471,12 +559,11 @@ describe("stream extension live settings", () => {
       expect(f.neighbours.every(id => f.overrides.get(id) !== null)).toBe(true);
       expect(cardIds.every(id => f.overrides.get(id) === null)).toBe(true);
 
+      const previous = cardIds.map(f.shown);
       f.parents[3] = 1;
       const hostHeights = [1114, 1104, 1105, 1113];
       f.neighbours.forEach((id, i) => f.tweens.set(id, [0.8, 0, 0, 0.8, 840 + 100 * i, hostHeights[i]]));
-      f.draw(2, 20);
-      expect(heights()).toEqual(hostHeights);
-      expect(f.neighbours.every(id => f.overrides.get(id) === null)).toBe(true);
+      expectRaisedFanHandover(f, 20, previous);
 
       f.requestRedraw.mockClear();
       cards.inputResult({ requestId: "focus", success: true, frame: 3 });

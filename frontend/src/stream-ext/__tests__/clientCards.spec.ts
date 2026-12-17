@@ -838,7 +838,7 @@ describe("client card state and handover", () => {
       f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
       f.holder.pose = f.card.pose = at(130, 730);
       function drawHost(seq: number) {
-        // Keep both neighbours moving short of their predicted shifts.
+        // Keep the host fan moving while the first release is pending.
         f.items.get(LEFT_CARD)!.pose = at(20 + seq, 950, 0.72);
         f.items.get(RIGHT_CARD)!.pose = at(220 + seq, 950, 0.72);
         f.draw(seq, seq * 30, seq);
@@ -884,8 +884,10 @@ describe("client card state and handover", () => {
       }
       expect(f.poseEntry()).toBeNull();
       if (outcome === "gone") {
-        expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(60);
-        expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
+        expect(f.poseEntry(LEFT_CARD)).toBeNull();
+        expect(f.poseEntry(RIGHT_CARD)).toBeNull();
+        expectPose(f.shown(LEFT_CARD), f.items.get(LEFT_CARD)!.pose!);
+        expectPose(f.shown(RIGHT_CARD), f.items.get(RIGHT_CARD)!.pose!);
         f.controller.down(LEFT_CARD, 20, 1000, 410);
         f.controller.sent("another-press", "press");
         expect(f.controller.move(40, 1000, 420)).toEqual({ ack: true });
@@ -903,7 +905,7 @@ describe("client card state and handover", () => {
       f.controller.inputResult({ requestId: "release", success: true, frame: 2 });
       f.holder.pose = f.card.pose = at(130, 740);
       function drawHost(seq: number, now: number) {
-        // Keep both neighbours moving short of their predicted shifts.
+        // Keep the host fan moving while the first release is pending.
         f.items.get(LEFT_CARD)!.pose = at(20 + seq, 950, 0.72);
         f.items.get(RIGHT_CARD)!.pose = at(220 + seq, 950, 0.72);
         f.draw(seq, now, seq);
@@ -952,8 +954,10 @@ describe("client card state and handover", () => {
       expectPose(f.shown(), f.card.pose);
       expect(f.poseEntry()).toBeNull();
       if (outcome === "gone") {
-        expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(60);
-        expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
+        expect(f.poseEntry(LEFT_CARD)).toBeNull();
+        expect(f.poseEntry(RIGHT_CARD)).toBeNull();
+        expectPose(f.shown(LEFT_CARD), f.items.get(LEFT_CARD)!.pose!);
+        expectPose(f.shown(RIGHT_CARD), f.items.get(RIGHT_CARD)!.pose!);
       } else {
         expect(f.poseEntry(LEFT_CARD)).toBeNull();
         expect(f.poseEntry(RIGHT_CARD)).toBeNull();
@@ -2179,9 +2183,9 @@ describe("client card geometry", () => {
     expectPose(f.shown(), at(580, 980));
   });
 
-  it("moves neighbours toward the gap until their host pose reaches it or stabilizes after the watermark", () => {
+  it("moves neighbours toward the gap until the drag watermark is applied", () => {
     const f = fixture(undefined, true);
-    f.drag();
+    f.drag(false);
     f.drawThrough(70);
     expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(40);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(190);
@@ -2189,17 +2193,18 @@ describe("client card geometry", () => {
 
     f.items.get(LEFT_CARD)!.pose = at(65, 950, 0.72);
     f.items.get(RIGHT_CARD)!.pose = at(210, 950, 0.72);
+    f.controller.inputResult({ requestId: "drag", success: true, frame: 3 });
     f.draw(3, 80, 3);
-    expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(40);
+    expect(f.shown(LEFT_CARD)[4]).toBeGreaterThan(40);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(185);
-    f.drawThrough(140);
-    expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(65);
-    expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
+    const left = f.shown(LEFT_CARD), right = f.shown(RIGHT_CARD);
 
-    f.draw(4, 150, 4);
-    expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(160);
-    expect(f.poseEntry(LEFT_CARD)).toBeNull();
+    f.draw(4, 90, 4);
+    expectPose(f.shown(LEFT_CARD), left);
+    expectPose(f.shown(RIGHT_CARD), right);
     f.drawUntilReleased(RIGHT_CARD);
+    expect(f.poseEntry(LEFT_CARD)).toBeNull();
+    expect(f.shown(LEFT_CARD)[4]).toBeCloseTo(65);
     expect(f.shown(RIGHT_CARD)[4]).toBeCloseTo(210);
     expect([...f.overrides.writes].sort()).toEqual([HOLDER, HITBOX, LEFT_HOLDER, RIGHT_HOLDER].sort());
   });
@@ -2233,9 +2238,11 @@ describe("client card geometry", () => {
 
   it.each(["blocked drag", "refused release"])("returns neighbours from their last drawn positions after a %s", outcome => {
     const f = fixture(undefined, true);
-    f.drag();
+    f.drag(false);
     f.drawThrough(70);
     const left = f.shown(LEFT_CARD);
+    expect(left[4]).toBeGreaterThan(20);
+    f.controller.inputResult({ requestId: "drag", success: true, frame: 2 });
     if (outcome === "refused release") {
       f.release();
       f.controller.inputResult({ requestId: "release", success: true, frame: 2 });

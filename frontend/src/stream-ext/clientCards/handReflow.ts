@@ -1,7 +1,7 @@
 import type { Affine2D, ExtensionFrame, OverrideTable } from "@scenewire/render-stream-client";
 
 import {
-  advanceBlend, changedRoot, clearPose, drawHandover, hostCardPose, hostPose, interpolate, itemRoot, samePose,
+  advanceBlend, changedRoot, clearPose, drawReflowHandover, hostCardPose, hostPose, interpolate, itemRoot,
   startBlend, translatePose, writePose, type Blend, type CardPose, type Handover, type HolderOwnership
 } from "./pose";
 
@@ -20,23 +20,21 @@ export interface RaisedHandPickup {
 interface Pickup {
   container: number;
   holder: number;
+  cohort: Cohort;
   started: boolean;
+}
+
+interface Cohort {
+  drag: DragWatermark;
+  handover: Handover | null;
+  returning: boolean;
 }
 
 interface Neighbor {
   pose: CardPose;
-  drag: DragWatermark;
+  cohort: Cohort;
   shift: Blend;
   to: Affine2D;
-  handover: Handover | null;
-  returning: boolean;
-  sample?: { seq: number; frame: number | undefined; displayed: Affine2D };
-  eligibleAfterFrame?: number;
-}
-
-function reachesShift(from: Affine2D, to: Affine2D, current: Affine2D): boolean {
-  const dx = to[4] - from[4];
-  return Math.sign(dx) * (current[4] - from[4]) >= Math.abs(dx);
 }
 
 export function createHandReflow(raisedHand?: RaisedHandPickup, ownership?: HolderOwnership) {
@@ -56,10 +54,11 @@ export function createHandReflow(raisedHand?: RaisedHandPickup, ownership?: Hold
 
   function returnToHand(drag: DragWatermark): void {
     endPickup(drag);
-    for (const neighbor of neighbors.values()) {
-      if (neighbor.drag !== drag) continue;
-      neighbor.returning = true;
-      neighbor.handover = null;
+    for (const { cohort } of neighbors.values()) {
+      if (cohort.drag !== drag) continue;
+      cohort.returning = true;
+      cohort.handover = null;
+      break;
     }
   }
 
@@ -68,7 +67,7 @@ export function createHandReflow(raisedHand?: RaisedHandPickup, ownership?: Hold
     container: number,
     holder: number,
     holders: ReadonlySet<number>,
-    drag: DragWatermark,
+    cohort: Cohort,
     ownedCards: ReadonlyMap<number, unknown>,
     unraised = false
   ): void {
@@ -99,7 +98,7 @@ export function createHandReflow(raisedHand?: RaisedHandPickup, ownership?: Hold
         pose: existing?.pose ?? {
           id: card, holder: slot.id, root: itemRoot(card, query), last: from, lift: 0, base: null, raised: false, ownership
         },
-        drag, shift: startBlend(from), to, handover: null, returning: false
+        cohort, shift: startBlend(from), to
       });
     }
   }
@@ -113,12 +112,13 @@ export function createHandReflow(raisedHand?: RaisedHandPickup, ownership?: Hold
       drag: DragWatermark,
       ownedCards: ReadonlyMap<number, unknown>
     ): void {
+      const cohort: Cohort = { drag, handover: null, returning: false };
       if (raisedHand?.enabled()) {
         // Raised Hand clears its lift earlier in the draw, so every shift starts from an unraised slot.
         if (pickups.size === 0) raisedHand.setLocalDragging(true);
-        pickups.set(drag, { container, holder, started: false });
+        pickups.set(drag, { container, holder, cohort, started: false });
       } else {
-        startShift(frame, container, holder, holders, drag, ownedCards);
+        startShift(frame, container, holder, holders, cohort, ownedCards);
       }
     },
     take(id: number): CardPose | undefined {
@@ -134,62 +134,62 @@ export function createHandReflow(raisedHand?: RaisedHandPickup, ownership?: Hold
     needsAck(drag: DragWatermark): boolean {
       if (drag.afterFrame !== undefined || drag.failed) return false;
       if (pickups.has(drag)) return true;
-      for (const neighbor of neighbors.values()) {
-        if (neighbor.drag === drag && !neighbor.returning) return true;
+      for (const { cohort } of neighbors.values()) {
+        if (cohort.drag === drag && !cohort.returning && !cohort.handover) return true;
       }
       return false;
     },
     returnToHand,
     beforeDraw(
-      frame: ExtensionFrame, hostFrame: number | undefined, now: number,
+      frame: ExtensionFrame, appliedFrame: number | undefined, now: number,
       holders: ReadonlySet<number>, ownedCards: ReadonlyMap<number, unknown>
     ): void {
       const { query, overrides, seq } = frame;
       for (const [drag, pickup] of pickups) {
         if (seq !== null && query.parent(pickup.holder) !== pickup.container) {
-          // The host now owns the fan's tween. Release every neighbour on this draw.
-          for (const [id, neighbor] of neighbors) {
-            if (neighbor.drag === drag) remove(id, overrides);
-          }
+          // The host now owns the fan's tween. Start handing over the whole fan on this draw.
+          pickup.cohort.handover = { lastDrawAt: now };
           endPickup(drag);
         } else if (drag.failed) {
           returnToHand(drag);
         } else if (!pickup.started) {
-          startShift(frame, pickup.container, pickup.holder, holders, drag, ownedCards, true);
+          startShift(frame, pickup.container, pickup.holder, holders, pickup.cohort, ownedCards, true);
           pickup.started = true;
         }
       }
-      for (const [id, neighbor] of neighbors) {
-        const base = hostCardPose(id, neighbor.pose.holder, frame, ownership);
-        if (base === null || changedRoot(neighbor.pose, frame)) {
-          if (seq !== null) remove(id, overrides);
+      if (neighbors.size === 0) return;
+      const handovers = new Map<Handover, { cards: { pose: CardPose; base: Affine2D }[]; missing: boolean }>();
+      for (const [id, { pose, cohort, shift, to }] of neighbors) {
+        const base = hostCardPose(id, pose.holder, frame, ownership);
+        if (seq !== null && (base === null || changedRoot(pose, frame))) {
+          remove(id, overrides);
           continue;
         }
-        if (!neighbor.handover && !pickups.has(neighbor.drag)) {
-          const previous = neighbor.sample;
-          if (seq !== null && seq !== previous?.seq) {
-            const displayed = query.displayedTransform?.(id) ?? null;
-            if (displayed) {
-              // A neighbour can hand over only on an applied sequence after the watermark.
-              const stable = previous && samePose(previous.displayed, displayed);
-              if (previous?.frame !== undefined && (stable || reachesShift(neighbor.shift.from, neighbor.to, base))) {
-                neighbor.eligibleAfterFrame = previous.frame;
-              }
-              neighbor.sample = { seq, frame: hostFrame, displayed };
-            }
-          }
-          const watermark = neighbor.drag.afterFrame;
-          if (neighbor.returning || neighbor.drag.failed ||
-              (watermark !== undefined && neighbor.eligibleAfterFrame !== undefined && neighbor.eligibleAfterFrame >= watermark)) {
-            neighbor.handover = { lastDrawAt: now };
-          }
+        const { drag } = cohort;
+        // A late reply can identify a watermark the receiver already drew.
+        if (!cohort.handover && !pickups.has(drag) && (cohort.returning || drag.failed ||
+            (drag.afterFrame !== undefined && appliedFrame !== undefined && appliedFrame >= drag.afterFrame))) {
+          cohort.handover = { lastDrawAt: now };
         }
-        if (neighbor.handover) {
-          if (!drawHandover(neighbor.pose, frame, base, neighbor.handover, now)) neighbors.delete(id);
-        } else {
-          const progress = advanceBlend(neighbor.shift, now, SHIFT_MS);
-          writePose(neighbor.pose, frame, base, interpolate(neighbor.shift.from, neighbor.to, progress), false);
+        if (cohort.handover) {
+          let group = handovers.get(cohort.handover);
+          if (!group) {
+            group = { cards: [], missing: false };
+            handovers.set(cohort.handover, group);
+          }
+          if (base === null) group.missing = true;
+          else group.cards.push({ pose, base });
+        } else if (base !== null) {
+          const progress = advanceBlend(shift, now, SHIFT_MS);
+          writePose(pose, frame, base, interpolate(shift.from, to, progress), false);
           if (progress < 1) frame.requestRedraw();
+        }
+      }
+      for (const [handover, { cards, missing }] of handovers) {
+        // A local redraw can lack a pose before its removal is applied.
+        if (missing) continue;
+        if (!drawReflowHandover(cards, frame, handover, now)) {
+          for (const { pose } of cards) neighbors.delete(pose.id);
         }
       }
     }

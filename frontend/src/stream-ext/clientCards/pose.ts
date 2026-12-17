@@ -5,6 +5,9 @@ import {
 import { pathLeaf } from "@/stream-ext/pointerTargets";
 
 const MAX_HANDOVER_STEP_PX = 30;
+const REFLOW_HANDOVER_MS = 100;
+const MAX_REFLOW_EXTRA_PX = 8;
+const MAX_REFLOW_ANGLE = Math.PI / 180;
 const FALLBACK_CARD_RECT: Rect = { x: 0, y: 0, w: 240, h: 336 };
 
 // Discard elapsed time beyond one blend step on each draw.
@@ -203,6 +206,56 @@ function cornerDistance(from: Affine2D, to: Affine2D, corners: Point[]): number 
     distance = Math.max(distance, Math.hypot(a * x + c * y + tx, b * x + d * y + ty));
   }
   return distance;
+}
+
+function reflowAngleLimit([a, b]: Affine2D, [c, d]: Affine2D): number {
+  const gap = Math.abs(Math.atan2(a * d - b * c, a * c + b * d));
+  if (gap <= MAX_REFLOW_ANGLE) return 1;
+  // Find where the interpolated x-axis crosses the angular limit, even if its scale changes.
+  const from = Math.hypot(a, b) * Math.sin(MAX_REFLOW_ANGLE);
+  const to = Math.hypot(c, d) * Math.sin(gap - MAX_REFLOW_ANGLE);
+  return from / (from + to);
+}
+
+export function drawReflowHandover(
+  cards: readonly { pose: CardPose; base: Affine2D }[], frame: ExtensionFrame, handover: Handover, now: number
+): boolean {
+  const steps = cards.map(({ pose, base }) => {
+    const attached = frame.query.parent(pose.id) === pose.holder;
+    const holderLift = attached ? pose.ownership?.lift(pose.holder) ?? 0 : 0;
+    const liftDelta = holderLift - (pose.entry?.holderLift ?? 0);
+    // Apply Raise Hand immediately, outside the streamed motion budget.
+    const from = liftDelta === 0 ? pose.last : translatePose(pose.last, 0, liftDelta);
+    const previousBase = pose.base && liftDelta !== 0 ? translatePose(pose.base, 0, liftDelta) : pose.base;
+    return { pose, base, from, previousBase };
+  });
+  const elapsed = now - handover.lastDrawAt;
+  let progress = 0;
+  if (elapsed > 0) {
+    handover.lastDrawAt = now;
+    let limit = 1;
+    for (const { pose, base, from, previousBase } of steps) {
+      const { corners } = cardCorners(pose.id, frame.query);
+      const hostStep = previousBase ? cornerDistance(previousBase, base, corners) : 0;
+      const cap = hostStep + MAX_REFLOW_EXTRA_PX;
+      const gap = cornerDistance(from, base, corners);
+      if (gap > cap) limit = Math.min(limit, cap / gap);
+      limit = Math.min(limit, reflowAngleLimit(from, base));
+    }
+    if (limit === 1) {
+      for (const { pose, base } of cards) {
+        clearPose(pose, frame.overrides);
+        pose.last = base;
+      }
+      return false;
+    }
+    progress = Math.min(limit, Math.min(elapsed, MAX_BLEND_STEP_MS) / REFLOW_HANDOVER_MS);
+  }
+  for (const { pose, base, from } of steps) {
+    writePose(pose, frame, base, interpolate(from, base, progress), false);
+  }
+  frame.requestRedraw();
+  return true;
 }
 
 // The worst corner step, including the draw that clears the override, defaults to a 30 px cap.
