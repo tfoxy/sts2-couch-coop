@@ -79,8 +79,8 @@ describe("stream lite defaults", () => {
     browserDevice(device);
     const storage = memoryStorage();
     const settings = createMirrorSettings(undefined, "", { storage });
-    const mode = lite ? "static" : "dynamic";
-    expect(settings).toMatchObject({ streamShaderMode: mode, streamParticleMode: mode, streamStaticBg: lite,
+    // Only the background is lite by default; shaders and particles stay live on every device.
+    expect(settings).toMatchObject({ streamShaderMode: "dynamic", streamParticleMode: "dynamic", streamStaticBg: lite,
       streamStaticBgMode: "client", streamCompressedTextures: lite });
     expect(storage.raw()).toEqual({});
   });
@@ -94,11 +94,14 @@ describe("stream lite defaults", () => {
     expect(createMirrorSettings(undefined, "", { storage })).toMatchObject(saved);
   });
 
-  it("keeps explicit dynamic and off choices on a phone and sends static particles by default", () => {
+  it("keeps explicit choices on a phone and sends static particles only when the viewer chose them", () => {
     browserDevice({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", coarse: false, fine: false });
     const defaults = createMirrorSettings(undefined, "", { storage: null });
     defaults.runtimeRenderer = "stream";
-    expect(serverSettingsPayload(defaults)).toHaveProperty("streamStaticParticles", true);
+    expect(serverSettingsPayload(defaults).streamStaticParticles).toBeFalsy();
+    const chosen = createMirrorSettings(undefined, "", { storage: memoryStorage({ streamParticleMode: "static" }) });
+    chosen.runtimeRenderer = "stream";
+    expect(serverSettingsPayload(chosen)).toHaveProperty("streamStaticParticles", true);
 
     const settings = createMirrorSettings(undefined, "", { storage: memoryStorage({
       streamShaderMode: "dynamic", streamParticleMode: "dynamic", streamStaticBg: false, streamStaticBgMode: "host"
@@ -120,7 +123,7 @@ describe("stream lite defaults", () => {
     const storage = memoryStorage({ streamPacing: "fidelity" });
     const settings = createMirrorSettings(undefined, "?pacing=balanced&quality=minimum&shaders=off&particles=off&staticBg=off", { storage });
     expect(settings).toMatchObject({ streamPacing: "balanced", quality: "minimum", shaderMode: "off",
-      particleMode: "off", staticBgEnabled: false, streamShaderMode: "static", streamParticleMode: "static", streamStaticBg: true });
+      particleMode: "off", staticBgEnabled: false, streamShaderMode: "dynamic", streamParticleMode: "dynamic", streamStaticBg: true });
     expect(storage.raw()).toEqual({ streamPacing: "fidelity" });
   });
 });

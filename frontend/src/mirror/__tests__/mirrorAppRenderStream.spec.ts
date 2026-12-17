@@ -480,25 +480,15 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     expect(mirrorSettings.streamDecorFrozen).toBe(false);
   });
 
-  it("requests stills once from the seat on touch and adopts its reply without persisting the default", async () => {
+  it("sends no stills request by default on touch and shows the seat's report", async () => {
     touchPrimary();
     streamAvailable();
     mirrorSettings.renderer = "stream";
     const seat = await joinSeat({ streamFreezeSpines: false });
-    expect(seat.ofType("settings").filter((message) => "streamFreezeSpines" in message))
-      .toEqual([expect.objectContaining({ streamFreezeSpines: true, streamFreezeSpinesDefault: true })]);
-    expect(MockWebSocket.instances[0].ofType("settings").every((message) => !("streamFreezeSpines" in message))).toBe(true);
-    const refresh = seat.ofType("session-refresh");
-    expect(refresh).toEqual([{ type: "session-refresh", requestId: expect.any(String) }]);
-    expect(seat.sent.indexOf(refresh[0])).toBeGreaterThan(seat.sent.findIndex((message) => message.streamFreezeSpines === true));
-    expect(mirrorSettings.streamFreezeSpines).toBe(false);
-
-    seat.sent.length = 0;
-    seat.emit(sessionMessage({ requestId: refresh[0].requestId, streamFreezeSpines: true }));
-    await settle();
-    expect(mirrorSettings.streamFreezeSpines).toBe(true);
-    expect(seat.ofType("settings")).toEqual([]);
+    expect(seat.ofType("settings").every((message) => !("streamFreezeSpines" in message))).toBe(true);
+    expect(seat.ofType("settings").every((message) => !("streamFreezeSpinesDefault" in message))).toBe(true);
     expect(seat.ofType("session-refresh")).toEqual([]);
+    expect(mirrorSettings.streamFreezeSpines).toBe(false);
     expect(localStorage.getItem(MIRROR_SETTINGS_STORAGE_KEY)).toBeNull();
   });
 
@@ -1344,7 +1334,7 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     expect(renderStreamAvailability.value.reason).toBe("host-view");
   });
 
-  it("shows a headed game's ignored touch default without saving it and sends a later opt-in", async () => {
+  it("shows a headed game's stills report without a default request and sends a later opt-in", async () => {
     touchPrimary();
     canStream();
     mirrorSettings.renderer = "stream";
@@ -1366,13 +1356,11 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     host.emit(sessionMessage({ ...streaming, streamFreezeSpines: false }));
     host.emit({ type: "host-access", hostAccess: allowed });
     await settle();
-    expect(host.ofType("settings").filter((message) => "streamFreezeSpines" in message))
-      .toEqual([expect.objectContaining({ streamFreezeSpines: true, streamFreezeSpinesDefault: true })]);
-    const refresh = host.ofType("session-refresh");
-    expect(refresh).toEqual([{ type: "session-refresh", requestId: expect.any(String) }]);
+    expect(host.ofType("settings").every((message) => !("streamFreezeSpines" in message))).toBe(true);
+    expect(host.ofType("session-refresh")).toEqual([]);
     host.sent.length = 0;
 
-    host.emit(sessionMessage({ ...streaming, requestId: refresh[0].requestId, streamFreezeSpines: false }));
+    host.emit(sessionMessage({ ...streaming, streamFreezeSpines: false }));
     mirrorSettings.panelOpen = true;
     await settle();
     const checkbox = app.get<HTMLInputElement>('[data-testid="mirror-freeze-spines"]');

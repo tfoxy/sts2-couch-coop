@@ -996,10 +996,13 @@ export function createMirrorSettings(
     streamStillsPreference: saved.streamStillsPreference,
     streamPacing: STORED_VALIDATORS.streamPacing(params.get("pacing")) ?? saved.streamPacing ?? "fidelity",
     streamPacingFallback: false,
-    streamShaderMode: saved.streamShaderMode ?? (streamLite ? "static" : "dynamic"),
-    streamParticleMode: saved.streamParticleMode ?? (streamLite ? "static" : "dynamic"),
+    // Shaders, particles and spines stay live everywhere: they cost little and a frozen one loses fidelity.
+    streamShaderMode: saved.streamShaderMode ?? "dynamic",
+    streamParticleMode: saved.streamParticleMode ?? "dynamic",
     // On for phones and tablets (graphics and heap memory), off for desktop browsers, which take block textures.
     streamCompressedTextures: saved.streamCompressedTextures ?? streamLite,
+    // The background is the one lite row phones and tablets default to: it is the GPU-heavy layer, and the weakest
+    // part of a phone is its GPU. The client freezes it from textures (`streamStaticBgMode` "client").
     streamStaticBg: saved.streamStaticBg ?? streamLite,
     streamStaticBgMode: saved.streamStaticBgMode ?? "client",
     streamClientDecor: saved.streamClientDecor ?? true,

@@ -49,7 +49,6 @@ import {
   staticBgWireValue,
   SERVER_SETTING_KEYS
 } from "@/mirror/mirrorSettings";
-import { isBrowserTouchDevice } from "@/mirror/touchDevice";
 import {
   findAutoRejoinSeat,
   nextReconnectDelayMs,
@@ -489,7 +488,6 @@ const settingsPushed = new WeakSet<MirrorClient>();
 // `session`). Per CONNECTION, because the host socket and a redirected headless socket are different games with
 // different answers — see seedServerSettingsFromSession.
 const hostPerfSeeded = new WeakSet<MirrorClient>();
-const streamStillsDefault = isBrowserTouchDevice() ? true : undefined;
 const streamStillsSeeded = new WeakSet<MirrorClient>();
 const streamStillsRequests = new WeakMap<MirrorClient, { value: boolean; refreshId?: string }>();
 let streamStillsSequence = 0;
@@ -566,7 +564,7 @@ function pushServerSettings(c: MirrorClient): boolean {
   if (!payload.streamStaticParticles && streamStaticParticlesDeclared.has(c)) payload.streamStaticParticles = false;
   const encoded = JSON.stringify(payload);
   const stillsPreference = mirrorSettings.streamStillsPreference;
-  const stills = stillsPreference ?? streamStillsDefault;
+  const stills = stillsPreference;
   const requestStills = mirrorSettings.runtimeRenderer === "stream" && stills !== undefined &&
     streamStillsRequests.get(c)?.value !== stills;
   if (!requestStills && lastSettingsSent.get(c) === encoded) return true;
@@ -579,8 +577,7 @@ function pushServerSettings(c: MirrorClient): boolean {
     streamStillsRequests.set(c, { value: stills, refreshId });
     c.sendSettings({
       ...payload,
-      streamFreezeSpines: stills,
-      streamFreezeSpinesDefault: stillsPreference === undefined ? true : undefined
+      streamFreezeSpines: stills
     });
     c.requestSession(refreshId);
   } else c.sendSettings(payload);
