@@ -2,6 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionFrame, ItemQuery, Rect } from "@scenewire/render-stream-client";
 import type { createLatProbe } from "@/mirror/latProbe";
 import type { LatProbeRects } from "@/stream-ext/latProbeExtension";
+// Warm-up: `setup()` re-imports these per test after `vi.resetModules()`, because the probe reads
+// `?latProbe=` at module load. Importing them once here moves the one-time transform of their
+// large import graph (~2 s alone, several times that under a parallel suite) into file
+// collection, so it no longer lands inside the first test's timeout. Re-imports reuse it.
+import "@/mirror/latProbe";
+import "@/mirror/mirrorClient";
+import "@/mirror/streamInput";
 
 type Probe = NonNullable<ReturnType<typeof createLatProbe>>;
 type ProbeWindow = Window & {
@@ -151,7 +158,7 @@ describe("page latency probe", () => {
     expect(probeWindow.__couchLatProbe).toBeUndefined();
     expect(client.requestClockSamples).toBeUndefined();
     expect(mark).not.toHaveBeenCalled();
-  }, 20_000);
+  });
 
   it("joins a sent pointer input to the first present with a changed item rect", async () => {
     const mark = vi.fn();
