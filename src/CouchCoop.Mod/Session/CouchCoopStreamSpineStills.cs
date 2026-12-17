@@ -31,9 +31,6 @@ public static class CouchCoopStreamSpineStills
     internal static void ConfigureInstance(bool isHeadlessClient, bool isHeadlessDisplay)
         => IsHeadedInstance = !isHeadlessClient && !isHeadlessDisplay;
 
-    public static bool ShouldIgnoreRequest(bool isHeadedInstance, bool streamFreezeSpines, bool? deviceDefault)
-        => isHeadedInstance && streamFreezeSpines && deviceDefault == true;
-
     internal static bool IsActive => _active;
     internal static bool ShouldFreeze(bool armed, bool streamFreezeSpines) => armed && streamFreezeSpines;
 

@@ -84,7 +84,7 @@ public sealed record PingMessage(double T0, bool? MainThread = null)
 }
 
 // `{type:"settings", requestId?, refreshRate?, freezeParticles?, freezeSpines?, freezeDecor?, tweenReplay?,
-// staticBg?, trailDrive?, streamFreezeSpines?, streamFreezeSpinesDefault?, streamStaticBgReady?}` — a server-side settings change.
+// staticBg?, trailDrive?, streamFreezeSpines?, streamStaticBgReady?}` — a server-side settings change.
 // Every field optional; the host treats an absent field as unchanged. Mirrors MirrorSettingsPayload + the host's
 // BrowserSettingsRequestEnvelope.
 public sealed record SettingsMessage(
@@ -111,8 +111,6 @@ public sealed record SettingsMessage(
     bool? StreamStaticParticles = null,
     bool? StreamClientDecor = null,
     bool? StreamClientTweens = null,
-    // True marks a device default. Omitted or false marks an explicit preference.
-    bool? StreamFreezeSpinesDefault = null,
     bool? StreamClientFlipbooks = null)
 {
     public string Type => "settings";

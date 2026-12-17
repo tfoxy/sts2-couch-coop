@@ -184,15 +184,10 @@ internal static class HostPerformanceEnvelopeTests
         {
             CouchCoopStreamSpineStills.ConfigureInstance(isHeadlessClient, isHeadlessDisplay);
             CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(false);
-            var acceptsDefault = isHeadlessClient || isHeadlessDisplay;
             foreach (var (request, expected) in new[]
             {
-                ("""{"type":"settings","streamFreezeSpines":true,"streamFreezeSpinesDefault":true}""", acceptsDefault),
                 ("""{"type":"settings","streamFreezeSpines":true}""", true),
-                ("""{"type":"settings","streamFreezeSpines":true,"streamFreezeSpinesDefault":true}""", true),
                 ("""{"type":"settings","streamFreezeSpines":false}""", false),
-                ("""{"type":"settings","streamFreezeSpines":true,"streamFreezeSpinesDefault":false}""", true),
-                ("""{"type":"settings","streamFreezeSpines":false,"streamFreezeSpinesDefault":true}""", false),
             })
             {
                 var parsed = BrowserJson.Deserialize<BrowserSettingsRequestEnvelope>(request)!;

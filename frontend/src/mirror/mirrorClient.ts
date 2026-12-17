@@ -161,8 +161,6 @@ export interface MirrorSettingsPayload {
   freezeParticles?: boolean;
   freezeSpines?: boolean;
   streamFreezeSpines?: boolean;
-  // True when the stills request came from the device default.
-  streamFreezeSpinesDefault?: boolean;
   streamClientDecor?: boolean;
   streamClientTweens?: boolean;
   streamClientFlipbooks?: boolean;

@@ -510,15 +510,7 @@ public sealed partial class CouchCoopWebSocketConnection
 
         if (settings.StreamFreezeSpines is bool streamFreezeSpines)
         {
-            if (CouchCoopStreamSpineStills.ShouldIgnoreRequest(
-                CouchCoopStreamSpineStills.IsHeadedInstance, streamFreezeSpines, settings.StreamFreezeSpinesDefault))
-            {
-                CouchCoopLog.Info("[stream-spine] default stills request ignored: the game has a window");
-            }
-            else
-            {
-                CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(streamFreezeSpines);
-            }
+            CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(streamFreezeSpines);
         }
 
         if (settings.FreezeDecor is bool freezeDecor)

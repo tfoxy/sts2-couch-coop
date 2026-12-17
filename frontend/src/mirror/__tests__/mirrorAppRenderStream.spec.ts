@@ -486,7 +486,6 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     mirrorSettings.renderer = "stream";
     const seat = await joinSeat({ streamFreezeSpines: false });
     expect(seat.ofType("settings").every((message) => !("streamFreezeSpines" in message))).toBe(true);
-    expect(seat.ofType("settings").every((message) => !("streamFreezeSpinesDefault" in message))).toBe(true);
     expect(seat.ofType("session-refresh")).toEqual([]);
     expect(mirrorSettings.streamFreezeSpines).toBe(false);
     expect(localStorage.getItem(MIRROR_SETTINGS_STORAGE_KEY)).toBeNull();
@@ -501,7 +500,6 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     const seat = await joinSeat({ streamFreezeSpines: true });
     expect(seat.ofType("settings").filter((message) => "streamFreezeSpines" in message))
       .toEqual([expect.objectContaining({ streamFreezeSpines: false })]);
-    expect(seat.ofType("settings").every((message) => !("streamFreezeSpinesDefault" in message))).toBe(true);
   });
 
   it("requests stills on desktop when the viewer saved on", async () => {
@@ -512,7 +510,6 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     const seat = await joinSeat({ streamFreezeSpines: false });
     expect(seat.ofType("settings").filter((message) => "streamFreezeSpines" in message))
       .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
-    expect(seat.ofType("settings").every((message) => !("streamFreezeSpinesDefault" in message))).toBe(true);
   });
 
   it.each(["mirror", "arming", "armed", "disarming"])("shows the seat report while %s and sends a desktop request only after an edit", async (state) => {
@@ -522,7 +519,6 @@ describe("MirrorApp — the new renderer's stream branch", () => {
     expect(mirrorSettings.runtimeRenderer).toBe("stream");
     expect(mirrorSettings.streamFreezeSpines).toBe(true);
     expect(seat.ofType("settings").every((message) => !("streamFreezeSpines" in message))).toBe(true);
-    expect(seat.ofType("settings").every((message) => !("streamFreezeSpinesDefault" in message))).toBe(true);
     expect(seat.ofType("session-refresh")).toEqual([]);
 
     seat.sent.length = 0;
@@ -1377,7 +1373,6 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     await settle();
     expect(host.ofType("settings").filter((message) => "streamFreezeSpines" in message))
       .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
-    expect(host.ofType("settings").every((message) => !("streamFreezeSpinesDefault" in message))).toBe(true);
     const optInRefresh = host.ofType("session-refresh")[0];
     host.emit(sessionMessage({ ...streaming, hostAccess: { ...allowed, generation: 4 },
       requestId: optInRefresh.requestId, streamFreezeSpines: true }));

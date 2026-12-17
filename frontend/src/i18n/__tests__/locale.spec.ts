@@ -73,20 +73,20 @@ describe("catalogue integrity", () => {
 
   it("explains the default and the effect on the game screen in every raw stream spine stills help string", () => {
     const screenHelp = {
-      en: "This setting is off by default when the game you're watching is also shown on a TV or monitor. Turning it on freezes character animations on that screen too.",
-      "zh-Hans": "如果你正在观看的游戏也显示在电视或显示器上，此设置默认关闭。开启后，那个屏幕上的角色动画也会定格。",
-      de: "Wenn das Spiel auch auf einem Fernseher oder Monitor angezeigt wird, ist diese Einstellung standardmäßig aus. Wenn du sie einschaltest, werden die Charakteranimationen auch auf diesem Bildschirm eingefroren.",
-      "es-419": "Esta opción está desactivada de forma predeterminada si el juego que estás viendo también se muestra en un televisor o monitor. Si la activas, las animaciones de los personajes también se congelan en esa pantalla.",
-      "es-ES": "Esta opción está desactivada de forma predeterminada si el juego que estás viendo también se muestra en un televisor o monitor. Si la activas, las animaciones de los personajes también se congelan en esa pantalla.",
-      fr: "Ce réglage est désactivé par défaut si le jeu que vous regardez est aussi affiché sur un téléviseur ou un moniteur. Si vous l’activez, les animations des personnages se figent aussi sur cet écran.",
-      it: "Se il gioco che stai guardando è visualizzato anche su un televisore o un monitor, questa impostazione è disattivata per impostazione predefinita. Se la attivi, le animazioni dei personaggi si bloccano anche su quello schermo.",
-      ja: "視聴中のゲームがテレビやモニターにも表示されている場合、この設定はデフォルトでオフです。オンにすると、その画面でもキャラクターのアニメーションが静止します。",
-      ko: "보고 있는 게임이 TV나 모니터에도 표시되는 경우 이 설정은 기본적으로 꺼져 있습니다. 켜면 해당 화면에서도 캐릭터 애니메이션이 멈춥니다.",
-      pl: "To ustawienie jest domyślnie wyłączone, gdy oglądana gra jest też wyświetlana na telewizorze lub monitorze. Po włączeniu animacje postaci zatrzymają się również na tym ekranie.",
-      "pt-BR": "Esta opção vem desativada se o jogo que você está vendo também for exibido em uma TV ou monitor. Ao ativá-la, as animações dos personagens também ficam congeladas nessa tela.",
-      ru: "Эта настройка по умолчанию выключена, если игра, которую вы смотрите, также отображается на телевизоре или мониторе. Если её включить, анимации персонажей на этом экране тоже замрут.",
-      th: "การตั้งค่านี้ปิดไว้ตามค่าเริ่มต้นหากเกมที่คุณกำลังดูแสดงบนทีวีหรือจอภาพด้วย หากเปิดใช้งาน แอนิเมชันของตัวละครบนหน้าจอนั้นจะหยุดนิ่งด้วย",
-      tr: "İzlediğiniz oyun bir televizyonda veya monitörde de gösteriliyorsa bu ayar varsayılan olarak kapalıdır. Ayarı açarsanız karakter animasyonları o ekranda da donar."
+      en: "This setting is off by default. If the game you're watching is also shown on a TV or monitor, turning it on freezes character animations on that screen too.",
+      "zh-Hans": "此设置默认关闭。如果你正在观看的游戏也显示在电视或显示器上，开启后，那个屏幕上的角色动画也会定格。",
+      de: "Diese Einstellung ist standardmäßig aus. Wenn das Spiel auch auf einem Fernseher oder Monitor angezeigt wird, werden die Charakteranimationen beim Einschalten auch auf diesem Bildschirm eingefroren.",
+      "es-419": "Esta opción está desactivada de forma predeterminada. Si el juego que estás viendo también se muestra en un televisor o monitor, al activarla las animaciones de los personajes también se congelan en esa pantalla.",
+      "es-ES": "Esta opción está desactivada de forma predeterminada. Si el juego que estás viendo también se muestra en un televisor o monitor, al activarla las animaciones de los personajes también se congelan en esa pantalla.",
+      fr: "Ce réglage est désactivé par défaut. Si le jeu que vous regardez est aussi affiché sur un téléviseur ou un moniteur, l’activer fige aussi les animations des personnages sur cet écran.",
+      it: "Questa impostazione è disattivata per impostazione predefinita. Se il gioco che stai guardando è visualizzato anche su un televisore o un monitor, attivandola le animazioni dei personaggi si bloccano anche su quello schermo.",
+      ja: "この設定はデフォルトでオフです。視聴中のゲームがテレビやモニターにも表示されている場合、オンにすると、その画面でもキャラクターのアニメーションが静止します。",
+      ko: "이 설정은 기본적으로 꺼져 있습니다. 보고 있는 게임이 TV나 모니터에도 표시되는 경우, 켜면 해당 화면에서도 캐릭터 애니메이션이 멈춥니다.",
+      pl: "To ustawienie jest domyślnie wyłączone. Jeśli oglądana gra jest też wyświetlana na telewizorze lub monitorze, po włączeniu animacje postaci zatrzymają się również na tym ekranie.",
+      "pt-BR": "Esta opção vem desativada por padrão. Se o jogo que você está vendo também for exibido em uma TV ou monitor, ao ativá-la as animações dos personagens também ficam congeladas nessa tela.",
+      ru: "Эта настройка по умолчанию выключена. Если игра, которую вы смотрите, также отображается на телевизоре или мониторе, при включении анимации персонажей на этом экране тоже замрут.",
+      th: "การตั้งค่านี้ปิดไว้ตามค่าเริ่มต้น หากเกมที่คุณกำลังดูแสดงบนทีวีหรือจอภาพด้วย การเปิดใช้งานจะทำให้แอนิเมชันของตัวละครบนหน้าจอนั้นหยุดนิ่งด้วย",
+      tr: "Bu ayar varsayılan olarak kapalıdır. İzlediğiniz oyun bir televizyonda veya monitörde de gösteriliyorsa, ayarı açarsanız karakter animasyonları o ekranda da donar."
     } satisfies Record<keyof typeof messages, string>;
     for (const [locale, help] of Object.entries(screenHelp)) {
       const catalog = locale === "en" ? en : locale === "zh-Hans" ? messages["zh-Hans"] : rawCatalogs[`../catalogs/${locale}.json`];
