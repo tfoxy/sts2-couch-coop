@@ -59,13 +59,30 @@ internal static class HostPeerRoutingTests
 
     private static void CrossTransportChannelsNormalizeForEnet()
     {
-        foreach (var sourceChannel in new[] { -1, 0, 1, 17 })
+        // A channel ENet cannot carry (Steam's unused field, garbage) falls back to the transfer mode's channel.
+        foreach (var sourceChannel in new[] { -1, int.MinValue, DualHostRouting.EnetChannelCount, int.MaxValue })
         {
             Assert(DualHostRouting.EnetChannelFor(NetTransferMode.Reliable, sourceChannel) == 0,
-                $"reliable Steam channel {sourceChannel} maps to ENet's reliable channel");
+                $"reliable channel {sourceChannel} ENet cannot carry maps to ENet's reliable channel");
             Assert(DualHostRouting.EnetChannelFor(NetTransferMode.Unreliable, sourceChannel) == 1,
-                $"unreliable Steam channel {sourceChannel} maps to ENet's unreliable channel");
+                $"unreliable channel {sourceChannel} ENet cannot carry maps to ENet's unreliable channel");
         }
+
+        // A channel ENet can carry is kept, so a mod's own channel reaches a couch seat as on a stock ENet host.
+        foreach (var sourceChannel in new[] { 0, 1, 17, 48, 49, 50, DualHostRouting.EnetChannelCount - 1 })
+        {
+            Assert(DualHostRouting.EnetChannelFor(NetTransferMode.Reliable, sourceChannel) == sourceChannel,
+                $"reliable channel {sourceChannel} is kept for ENet");
+            Assert(DualHostRouting.EnetChannelFor(NetTransferMode.Unreliable, sourceChannel) == sourceChannel,
+                $"unreliable channel {sourceChannel} is kept for ENet");
+        }
+
+        // Steam's channel field is unused on connection messages: a Steam packet is reported on its mode's
+        // channel, so the game's relay of it to a couch seat uses the channel a stock sender would have used.
+        Assert(DualHostRouting.SteamReceiveChannelFor(NetTransferMode.Reliable) == 0,
+            "a reliable Steam packet is reported on the reliable channel");
+        Assert(DualHostRouting.SteamReceiveChannelFor(NetTransferMode.Unreliable) == 1,
+            "an unreliable Steam packet is reported on the unreliable channel");
     }
 
     private static void Assert(bool condition, string label)

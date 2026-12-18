@@ -19,10 +19,27 @@ internal enum DualHostSide
 internal static class DualHostRouting
 {
     /// <summary>
-    /// Steam's receive channel is not an ENet channel. The game assigns ENet channels by transfer mode, so
-    /// derive one at the transport boundary instead of forwarding the source transport's channel.
+    /// How many channels a stock ENet connection carries: the game opens both ends with the library's maximum,
+    /// which is why a mod's own channel (for example 48) works in a plain ENet lobby.
+    /// </summary>
+    internal const int EnetChannelCount = 255;
+
+    /// <summary>
+    /// The ENet channel a send to a couch seat goes out on. A caller's channel is kept whenever ENet can carry
+    /// it, so a mod that picks its own channel gets the same channel it would get on a stock ENet host. Only a
+    /// value ENet would refuse falls back to the channel the game assigns that transfer mode.
     /// </summary>
     internal static int EnetChannelFor(NetTransferMode mode, int sourceChannel)
+        => sourceChannel is >= 0 and < EnetChannelCount ? sourceChannel : mode.ToChannelId();
+
+    /// <summary>
+    /// The channel a packet received from a Steam peer is reported on. Steam leaves the channel field of a
+    /// connection message unused, so its value says nothing about the sender's intent; the game's own sends pick
+    /// their channel from the transfer mode, so that is the honest value. It matters because the game relays a
+    /// broadcast message to the other peers on the channel it arrived on, and for a couch seat that relay goes
+    /// out over ENet.
+    /// </summary>
+    internal static int SteamReceiveChannelFor(NetTransferMode mode)
         => mode.ToChannelId();
 
     /// <summary>
@@ -82,7 +99,7 @@ internal sealed class DualNetHost : SteamHost
     private bool _enetUpdateFailureLogged;
 
     internal DualNetHost(INetHostHandler handler)
-        : base(handler)
+        : base(new SteamSideHandler(handler ?? throw new ArgumentNullException(nameof(handler))))
     {
         _service = handler ?? throw new ArgumentNullException(nameof(handler));
         _enetHandler = new SideHandler(handler);
@@ -230,6 +247,25 @@ internal sealed class DualNetHost : SteamHost
             CouchCoopHostTransport.Log($"steam side failed to stop ({exception.GetType().Name}: {exception.Message}) — notifying the service directly.");
             _service.OnDisconnected(new NetErrorInfo(reason, selfInitiated: true));
         }
+    }
+
+    /// <summary>
+    /// The Steam side's handler. Forwards everything to the real service verbatim, except that a received packet
+    /// is reported on <see cref="DualHostRouting.SteamReceiveChannelFor"/> instead of Steam's unused channel
+    /// field, so a relay of it to a couch seat is sent on a channel ENet carries.
+    /// </summary>
+    private sealed class SteamSideHandler(INetHostHandler service) : INetHostHandler
+    {
+        private readonly INetHostHandler _service = service;
+
+        public void OnPeerConnected(ulong peerId) => _service.OnPeerConnected(peerId);
+
+        public void OnPeerDisconnected(ulong peerId, NetErrorInfo info) => _service.OnPeerDisconnected(peerId, info);
+
+        public void OnPacketReceived(ulong senderId, byte[] packetBytes, NetTransferMode mode, int channel)
+            => _service.OnPacketReceived(senderId, packetBytes, mode, DualHostRouting.SteamReceiveChannelFor(mode));
+
+        public void OnDisconnected(NetErrorInfo info) => _service.OnDisconnected(info);
     }
 
     /// <summary>
