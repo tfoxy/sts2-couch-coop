@@ -707,6 +707,11 @@ for pair in linux/lib:so windows/:dll macos/lib:dylib; do
     native_dev_checks=$((native_dev_checks + 1))
   done
 done
+bad="$(clone_payload capture-v2-sweep)"
+printf '\0prefixv2_sweep_p95_ns-suffix\0' >> "$bad/render-capture/linux/librender_stream_capture.so"
+expect_reject_saying capture-v2-sweep 'found forbidden capture marker v2_sweep_p95_ns' \
+  "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+native_dev_checks=$((native_dev_checks + 1))
 for kind in capture net; do
   label="missing-required-$kind-marker"
   bad="$(clone_payload "$label")"

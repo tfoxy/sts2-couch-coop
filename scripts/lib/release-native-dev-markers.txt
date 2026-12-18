@@ -33,6 +33,7 @@ capture forbidden live-tracks.json
 capture forbidden live-audio.json
 capture forbidden live-summary.json
 capture forbidden item-meta.json
+capture forbidden v2_sweep_p95_ns
 capture forbidden root.json
 capture forbidden reload.json
 capture forbidden warm.json

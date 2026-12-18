@@ -96,6 +96,13 @@ done
 for file in render_stream_capture.dll render_stream_net.dll grc_fmod.dll; do
   printf 'MZfixture\n' > "$payload/render-capture/windows/$file"
 done
+# The release gate requires the product markers in every capture and net library.
+for file in linux/librender_stream_capture.so windows/render_stream_capture.dll; do
+  printf '\0GRC_EVIDENCE_DIR\0live-token\0live-track-\0derived-calibration.json\0' >> "$payload/render-capture/$file"
+done
+for file in linux/librender_stream_net.so windows/render_stream_net.dll; do
+  printf '\0live-cert-sha256\0GRC_NET_FAULT\0' >> "$payload/render-capture/$file"
+done
 printf '[libraries]\nlinux.x86_64 = "librender_stream_capture.so"\n' > "$payload/render-capture/linux/render_stream_capture.gdextension"
 printf '[libraries]\nwindows.x86_64 = "render_stream_capture.dll"\n' > "$payload/render-capture/windows/render_stream_capture.gdextension"
 for file in llvm-mingw-LICENSE.txt mingw-w64-runtime-COPYING.txt rust-std-MIT.txt; do
