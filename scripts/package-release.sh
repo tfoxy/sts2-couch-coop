@@ -17,11 +17,12 @@ At a clean vMAJOR.MINOR.PATCH tag, builds ONE archive carrying every pinned STS2
   dist/couchcoop-vMAJOR.MINOR.PATCH.SHA256SUMS
 --snapshot permits a clean untagged commit and builds couchcoop-snapshot-<short-sha>.zip with
 version <manifest version>+snapshot.<short-sha>. It sources spirectl, godot-scenewire and
-godot-scene-web from the checkouts beside this repo at their current commits. Each must have
-a clean working tree. Tagged releases use the commits pinned in release-dependencies.json.
+godot-scene-web from local checkouts at their current commits. Each must have a clean working
+tree. Tagged releases use the commits pinned in release-dependencies.json.
 
 Environment:
   COUCHCOOP_MACOS_CAPTURE_DIR prebuilt macOS bundle (required for releases; optional for snapshots).
+  COUCHCOOP_SCENEWIRE_ROOT     select a clean Scenewire checkout for snapshots.
   COUCHCOOP_RELEASE_STS2_LANE   build only these lanes (space separated); default: every lane on
                                 disk. A payload built this way is a LOCAL build: it carries fewer
                                 lanes than a release and the gate is told so explicitly.
@@ -169,13 +170,13 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
   sibling_commit_godot_scene_web=""
   for name in "${sibling_repos[@]}"; do
     if [[ "$snapshot" == "1" ]]; then
-      # A snapshot is a local dev/QA artifact, not a published release, so each sibling comes
-      # straight from its own checkout beside this repo instead of the commit
-      # release-dependencies.json pins -- that pin only has to move when preparing a tag release.
-      # `git archive HEAD` needs no push and no network, unlike the clone below, and captures the
-      # sibling's tree the same way the block above already captures this repo's own.
+      # A snapshot stages each sibling's current commit into the build workspace.
       sibling_repo="$repo_root/../$name"
-      [[ -d "$sibling_repo/.git" ]] || { echo "no sibling checkout at $sibling_repo" >&2; exit 1; }
+      if [[ "$name" == godot-scenewire ]]; then
+        sibling_repo="$(couchcoop_scenewire_root "$repo_root")"
+      fi
+      [[ -e "$sibling_repo/.git" ]] || { echo "no sibling checkout at $sibling_repo" >&2; exit 1; }
+      sibling_repo="$(cd "$sibling_repo" && pwd -P)"
       [[ -z "$(git -C "$sibling_repo" status --porcelain)" ]] \
         || { echo "$name has uncommitted changes; commit before a snapshot build" >&2; exit 1; }
       commit="$(git -C "$sibling_repo" rev-parse HEAD)"

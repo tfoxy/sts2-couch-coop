@@ -14,7 +14,7 @@ unset COUCHCOOP_SKIP_RENDER_STREAM COUCHCOOP_RENDER_CAPTURE_CALIBRATION_SOURCE C
 export RIG_EXEC_HELD=fixture COUCHCOOP_SCENEWIRE_ROOT="$wire" COUCHCOOP_RENDER_CAPTURE_OUT="$out"
 export CMAKE="$scratch/bin/cmake" PATH="$scratch/bin:$PATH"
 mkdir -p "$scratch/bin" "$core" "$couch/scripts/lib" "$couch/eng/render-capture/linux" \
-  "$wire/packages/render-stream-client/scripts" "$wire/render-stream/"{capture,scripts,rs-net,third_party/basis_universal}
+  "$wire/packages/render-stream-client/scripts" "$wire/render-stream/"{capture,scripts/lib,rs-net,third_party/basis_universal}
 cp "$repo_root/scripts/"{build-render-capture.sh,build-render-stream.sh} "$couch/scripts/"
 cp "$repo_root/scripts/lib/"{renderer-source-roots.sh,render-capture-stamp.sh} "$couch/scripts/lib/"
 printf '{}\n' > "$couch/eng/render-capture/linux/fixture.json"
@@ -28,9 +28,15 @@ cat > "$CMAKE" <<'EOF'
 set -euo pipefail
 if [[ "$1" == --build ]]; then
   mode="$(cat "$2/cached-mode")"
-  printf '\177ELF\0GRC_EVIDENCE_DIR\0' > "$2/librender_stream_capture.so"
-  if [[ "$mode" == ON ]]; then printf 'perf-timeline.jsonl\0' >> "$2/librender_stream_capture.so"; fi
-  printf 'linux.x86_64 = "build/librender_stream_capture.so"\n' > "$2/render_stream_capture.gdextension"
+  if [[ -e "$2/windows-toolchain" ]]; then
+    mkdir -p "$2/bin"
+    printf 'MZ\0GRC_EVIDENCE_DIR\0' > "$2/bin/render_stream_capture.dll"
+    printf 'windows.x86_64 = "bin/render_stream_capture.dll"\n' > "$2/render_stream_capture.gdextension"
+  else
+    printf '\177ELF\0GRC_EVIDENCE_DIR\0' > "$2/librender_stream_capture.so"
+    if [[ "$mode" == ON ]]; then printf 'perf-timeline.jsonl\0' >> "$2/librender_stream_capture.so"; fi
+    printf 'linux.x86_64 = "build/librender_stream_capture.so"\n' > "$2/render_stream_capture.gdextension"
+  fi
 else
   [[ "$1" == -S && "$3" == -B ]]
   mkdir -p "$4"
@@ -38,6 +44,7 @@ else
   [[ -e "$4/cached-mode" ]] || printf 'ON\n' > "$4/cached-mode"
   for arg in "$@"; do
     case "$arg" in
+      -DCMAKE_TOOLCHAIN_FILE=*) touch "$4/windows-toolchain" ;;
       -DSCENEWIRE_DEV_PATHS=*)
         printf '%s\n' "$arg" >> "$COUCHCOOP_RENDER_CAPTURE_OUT/configures"
         printf '%s\n' "${arg#*=}" > "$4/cached-mode" ;;
@@ -48,21 +55,32 @@ EOF
 printf '#!/bin/sh\nexit 0\n' > "$scratch/bin/strip"
 printf '#!/bin/sh\nprintf "Linux x86_64\\n"\n' > "$scratch/bin/uname"
 chmod +x "$CMAKE" "$scratch/bin/strip" "$scratch/bin/uname"
+ln -s strip "$scratch/bin/llvm-strip"
+printf 'fixture license\n' > "$scratch/LICENSE.TXT"
+cat > "$wire/render-stream/scripts/lib/llvm-mingw.sh" <<'EOF'
+llvm_mingw_ensure() { LLVM_MINGW_ROOT="${CMAKE%/bin/cmake}"; }
+llvm_mingw_record() { printf '{}\n' > "$1"; }
+EOF
+printf 'pass\n' > "$wire/render-stream/scripts/w-imports.py"
 
 touch "$wire/render-stream/"{capture/CMakeLists.txt,rs-net/Cargo.toml,third_party/basis_universal/README}
-printf '/render-stream/capture/build/\n' > "$wire/.gitignore"
+printf '/render-stream/capture/build/\n/render-stream/capture/build-windows/\n' > "$wire/.gitignore"
 cat > "$wire/render-stream/scripts/build-rs-net.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 build="$COUCHCOOP_SCENEWIRE_ROOT/render-stream/capture/build"
-mkdir -p "$build"
-lib="$build/librender_stream_net.so"
-printf '\177ELF\0live-cert-sha256\0' > "$lib"
 case "$*" in
-  '--no-test --no-dev-paths') ;;
-  '--no-test') printf 'wt-audio.json\0' >> "$lib" ;;
+  '--no-test'|'--no-test --no-dev-paths')
+    lib=librender_stream_net.so; magic=$'\177ELF'; shift ;;
+  '--target windows'|'--target windows --no-dev-paths')
+    build+=-windows; lib=rs-net/render_stream_net.dll; magic=MZ; shift 2 ;;
   *) exit 1 ;;
 esac
+[[ $# -eq 0 ]] || build+=/no-dev-paths
+lib="$build/$lib"
+mkdir -p "$(dirname "$lib")"
+printf '%s\0live-cert-sha256\0' "$magic" > "$lib"
+if [[ $# -eq 0 ]]; then printf 'wt-audio.json\0' >> "$lib"; fi
 EOF
 git -C "$wire" init -q
 git -C "$wire" add -A
@@ -88,4 +106,15 @@ grep -aFq 'wt-audio.json' "$net"
 summary="$("$couch/scripts/build-render-stream.sh")"
 jq -e '.core == "skipped" and .capture == "skipped"' <<<"$summary" >/dev/null
 [[ "$(cat "$out/configures")" == "$expected_configures" ]]
-echo 'render capture dev paths: 3 cases passed (OFF build, default rebuild, default skip)'
+[[ "$(cat "$out/build-linux/cached-mode")" == ON ]]
+[[ "$(cat "$out/build-linux/no-dev-paths/cached-mode")" == OFF ]]
+
+windows_net="$out/windows/render_stream_net.dll"
+"$couch/scripts/build-render-capture.sh" --target windows
+cmp <(printf 'MZ\0live-cert-sha256\0wt-audio.json\0') "$windows_net"
+# Leave the ON DLL in place so an OFF build copying from the ON path stages the wrong bytes.
+"$couch/scripts/build-render-capture.sh" --target windows --no-dev-paths
+cmp <(printf 'MZ\0live-cert-sha256\0') "$windows_net"
+[[ "$(cat "$out/build-windows/cached-mode")" == ON ]]
+[[ "$(cat "$out/build-windows/no-dev-paths/cached-mode")" == OFF ]]
+echo 'render capture dev paths: 5 cases passed (Linux OFF build, default rebuild, default skip, and Windows ON/OFF staging)'

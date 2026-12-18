@@ -25,6 +25,8 @@ while [[ $# -gt 0 ]]; do
     *) echo 'usage: scripts/build-render-capture.sh [--target linux|windows|macos] [--from <macos bundle>] [--fmod-only] [--no-dev-paths]' >&2; exit 2 ;;
   esac
 done
+mode_suffix=""
+[[ "$dev_paths" == ON ]] || mode_suffix=/no-dev-paths
 if [[ "$target" != linux && "$target" != windows && "$target" != macos ]] || [[ -n "$from" && "$target" != macos ]]; then
   echo 'render capture: --from is only supported with --target macos' >&2; exit 2
 fi
@@ -82,9 +84,7 @@ if [[ "$target" == macos ]]; then
   if [[ -z "$from" ]]; then
     bash "$gsw_root/render-stream/scripts/build-capture.sh" --target macos ${dev_paths_arg:+"$dev_paths_arg"}
     bash "$net_build" --target macos ${dev_paths_arg:+"$dev_paths_arg"}
-    bundle_root="$capture_src/build/macos"
-    [[ "$dev_paths" == ON ]] || bundle_root+=/no-dev-paths
-    from="$bundle_root/bundle"
+    from="$capture_src/build/macos$mode_suffix/bundle"
   fi
   for name in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt; do
     [[ -s "$from/$name" ]] || { echo "render capture: missing macos bundle file: $from/$name" >&2; exit 1; }
@@ -126,7 +126,7 @@ cmake_bin="${CMAKE:-$(command -v cmake || true)}"
 [[ -x "$cmake_bin" ]] || { echo 'cmake is required to build the render-stream capture' >&2; exit 1; }
 # Stamp before building, so sources moving during the build are stale next time.
 stamp="$(render_capture_stamp "$gsw_root" "$repo_root" "$calibration_src" "$target" "$dev_paths" || true)"
-build_dir="$out_root/build-$target"
+build_dir="$out_root/build-$target$mode_suffix"
 mkdir -p "$out"
 rm -f "$out/source-stamp"
 if [[ "$target" == windows ]]; then
@@ -146,7 +146,7 @@ if [[ "$target" == windows ]]; then
     --expect-exports grc_library_init,grc_carrier_register,grc_audio_cue_get_v1,grc_audio_link_attach_v1,grc_audio_link_in \
     "$out/render_stream_capture.dll"
   bash "$net_build" --target windows ${dev_paths_arg:+"$dev_paths_arg"}
-  cp "$capture_src/build-windows/rs-net/render_stream_net.dll" "$out/render_stream_net.dll"
+  cp "$capture_src/build-windows$mode_suffix/rs-net/render_stream_net.dll" "$out/render_stream_net.dll"
   llvm_mingw_record "$out/toolchain.json"
   cp "$LLVM_MINGW_ROOT/LICENSE.TXT" "$out/llvm-mingw-LICENSE.txt"
   # Remove retired records before copying the current candidate set.
@@ -167,7 +167,7 @@ else
   render_capture_stage_linux_records "$repo_root" "$out" "$calibration_src"
   render_capture_stage_abi_tables "$gsw_root" "$out"
   bash "$net_build" --no-test ${dev_paths_arg:+"$dev_paths_arg"}
-  cp "$capture_src/build/librender_stream_net.so" "$out/librender_stream_net.so"
+  cp "$capture_src/build$mode_suffix/librender_stream_net.so" "$out/librender_stream_net.so"
 fi
 if [[ -n "$stamp" ]]; then
   printf '%s\n' "$stamp" > "$out/source-stamp"

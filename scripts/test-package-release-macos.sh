@@ -31,6 +31,30 @@ run_reject incomplete 'missing macOS capture file' bash "$scratch/couch/scripts/
 bash "$repo_root/scripts/test-build-render-capture-macos.sh" --fixture "$COUCHCOOP_MACOS_CAPTURE_DIR"
 run_reject complete 'requires a clean working tree' bash "$scratch/couch/scripts/package-release.sh"
 ! grep -q 'omits render-capture/macos/' "$scratch/complete.log"
+# Stage the snapshot sources from a linked worktree whose HEAD differs from the default sibling.
+awk '/^  for name in .*sibling_repos/ { selected = 1 }
+  selected { print }
+  selected && /^  done$/ { exit }
+' "$repo_root/scripts/package-release.sh" > "$scratch/snapshot-siblings.sh"
+git init -q "$scratch/godot-scenewire"
+git -C "$scratch/godot-scenewire" -c user.name=fixture -c user.email=fixture@example.invalid \
+  commit -qm default --allow-empty
+git -C "$scratch/godot-scenewire" worktree add -qb selected "$scratch/scenewire-worktree"
+git -C "$scratch/scenewire-worktree" -c user.name=fixture -c user.email=fixture@example.invalid \
+  commit -qm selected --allow-empty
+(
+  source "$repo_root/scripts/lib/renderer-source-roots.sh"
+  repo_root="$scratch/couch"
+  source_parent="$scratch/snapshot-sources"
+  mkdir -p "$source_parent"
+  export COUCHCOOP_SCENEWIRE_ROOT="$scratch/scenewire-worktree"
+  snapshot=1
+  sibling_repos=(godot-scenewire)
+  source "$scratch/snapshot-siblings.sh"
+  [[ "$sibling_commit_godot_scenewire" == "$(git -C "$COUCHCOOP_SCENEWIRE_ROOT" rev-parse HEAD)" ]] || {
+    echo 'snapshot sourced the wrong Scenewire commit' >&2; exit 1;
+  }
+)
 # Execute the packaging licence step with a recorder instead of Cargo or Python.
 awk '
   /^# The net module statically links its crates/ { selected = 1; next }
@@ -201,4 +225,4 @@ for name in spirectl godot-scenewire godot-scene-web; do
   cmp "$source_parent/$name/LICENSE" "$license_dir/$name-LICENSE"
   cmp "$source_parent/$name/NOTICE" "$license_dir/$name-NOTICE"
 done
-echo 'test-package-release-macos: 20 cases passed'
+echo 'test-package-release-macos: 21 cases passed'
