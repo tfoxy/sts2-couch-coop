@@ -175,7 +175,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
     printf '\0GRC_EVIDENCE_DIR\0live-token\0live-track-\0derived-calibration.json\0' >> "$root/render-capture/$file"
   done
   for file in linux/librender_stream_net.so windows/render_stream_net.dll macos/librender_stream_net.dylib; do
-    printf '\0live-cert-sha256\0GRC_NET_FAULT\0' >> "$root/render-capture/$file"
+    printf '\0live-cert-sha256\0' >> "$root/render-capture/$file"
   done
   rm "$root/render-capture/macos/build-info.txt"
   printf '[libraries]\nmacos.arm64 = "librender_stream_capture.dylib"\nmacos.x86_64 = "librender_stream_capture.dylib"\n' > "$root/render-capture/macos/render_stream_capture.gdextension"
