@@ -169,10 +169,7 @@ internal static class RenderStreamSelf
             StreamingSeatLaunch.ResolveConfigFromEnvironment,
             config =>
             {
-                var hostUserDir = HeadlessUserDirSeeder.ResolveHostUserDir()
-                    ?? throw new InvalidOperationException("the host user dir is unresolved");
-                var evidence = StreamingSeatLaunch.EvidenceDirectory(hostUserDir, 0);
-                Directory.CreateDirectory(evidence);
+                var evidence = StreamingSeatLaunch.PrepareEvidenceDirectory(HeadlessUserDirSeeder.ResolveHostUserDir(), 0);
                 ApplyHostEnvironment(StreamingSeatLaunch.HostEnvironment(config, evidence,
                     StreamingSeatLaunch.AllowedOrigins(HeadlessClientManager.HostPort,
                         Environment.GetEnvironmentVariable(StreamingSeatLaunch.ExtraOriginsEnvironmentVariable)),
@@ -193,9 +190,12 @@ internal static class RenderStreamSelf
 
     // Native capture and managed relay read different environment copies on Linux. Keep both in sync.
     internal static void ApplyHostEnvironment(IReadOnlyDictionary<string, string> environment,
-        IEnumerable<string> inheritedKeys, Action<string, string?> setNative, Action<string, string?> setManaged)
+        IEnumerable<string> inheritedKeys, Action<string, string?> setNative, Action<string, string?> setManaged,
+        bool? isWindows = null)
     {
-        foreach (var key in inheritedKeys.Where(key => key.StartsWith("GRC_", StringComparison.Ordinal)).ToArray())
+        var captureKeyComparison = (isWindows ?? OperatingSystem.IsWindows())
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var key in inheritedKeys.Where(key => key.StartsWith("GRC_", captureKeyComparison)).ToArray())
         {
             setNative(key, null);
             setManaged(key, null);

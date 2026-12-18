@@ -9,8 +9,8 @@ namespace CouchCoop.Mod.Session;
 /// </summary>
 /// <remarks>
 /// The operator's capture and calibration settings take precedence over a packaged capture. Every configured
-/// seat gets its own listener port and evidence directory. Inherited capture variables are cleared before the
-/// standby environment is applied, so the host cannot accidentally arm a seat or override its capture settings.
+/// seat gets its own listener port and, in development builds, evidence directory. Inherited capture variables are
+/// cleared before the standby environment is applied, so the host cannot accidentally arm a seat or override its capture settings.
 /// </remarks>
 internal static class StreamingSeatLaunch
 {
@@ -89,6 +89,23 @@ internal static class StreamingSeatLaunch
     internal static string EvidenceDirectory(string hostUserDir, int slot)
         => Path.Combine(hostUserDir, "couch-coop", "render-stream", $"slot-{slot.ToString(CultureInfo.InvariantCulture)}");
 
+    /// <summary>Prepare capture evidence in development builds; seat launches also clear the previous process's token and hash.</summary>
+    internal static string? PrepareEvidenceDirectory(string? hostUserDir, int slot)
+    {
+#if COUCHCOOP_DEV_PATHS
+        var evidence = EvidenceDirectory(hostUserDir ?? throw new InvalidOperationException("the host user dir is unresolved"), slot);
+        Directory.CreateDirectory(evidence);
+        if (slot != 0)
+        {
+            File.Delete(Path.Combine(evidence, TokenFileName));
+            File.Delete(Path.Combine(evidence, CertificateHashFileName));
+        }
+        return evidence;
+#else
+        return null;
+#endif
+    }
+
     internal static int HubPortForSlot(int slot) => HeadlessClientManager.SlotToPort(slot) + HubPortOffset;
 
     /// <summary>
@@ -112,7 +129,7 @@ internal static class StreamingSeatLaunch
     /// A LAN launch (<see cref="StreamingSeatLan"/>): the hub on every interface, and wss through this PEM pair when the
     /// host has a certificate for its LAN pages (both null without one).
     /// </summary>
-    internal sealed record LanLaunch(string? TlsCertificate = null, string? TlsKey = null);
+    internal sealed record LanLaunch(string? TlsCertificatePem = null, string? TlsKeyPem = null);
 
     /// <summary>
     /// The operator's <see cref="MaxPresentationWidthEnvironmentVariable"/>: unset or not an integer is the default
@@ -330,7 +347,7 @@ internal static class StreamingSeatLaunch
     /// hub listens on loopback only.
     /// </param>
     internal static IReadOnlyDictionary<string, string> Environment(
-        Config config, int hubPort, string evidenceDirectory, IReadOnlyList<string> allowedOrigins,
+        Config config, int hubPort, string? evidenceDirectory, IReadOnlyList<string> allowedOrigins,
         LanLaunch? lan = null, int hostBrowserPort = 0, bool streamAudio = false, TextureLaunch? textures = null)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -349,7 +366,9 @@ internal static class StreamingSeatLaunch
             ["GRC_STREAM_VERSION"] = StreamVersion.ToString(CultureInfo.InvariantCulture),
             ["GRC_RESOURCE_HINTS"] = config.Preload ? "integrator" : "off",
             ["GRC_LIVE_AUTH"] = "token",
-            ["GRC_EVIDENCE_DIR"] = evidenceDirectory,
+#if COUCHCOOP_DEV_PATHS
+            ["GRC_EVIDENCE_DIR"] = evidenceDirectory ?? throw new ArgumentNullException(nameof(evidenceDirectory)),
+#endif
             ["GRC_LIVE_ALLOWED_ORIGINS"] = string.Join(',', allowedOrigins),
             [Server.CouchCoopSeatStillSource.HostOriginEnvironmentVariable] = hostBrowserPort > 0
                 ? $"http://127.0.0.1:{hostBrowserPort.ToString(CultureInfo.InvariantCulture)}" : "",
@@ -429,10 +448,10 @@ internal static class StreamingSeatLaunch
             // godot-scene-web's opt-in LAN exposure (carrier-design.md D10): with token auth and a non-empty origin
             // list, both of which every streaming seat already has.
             environment["GRC_LIVE_EXPOSE"] = "lan";
-            if (lan.TlsCertificate is { } certificate && lan.TlsKey is { } key)
+            if (lan.TlsCertificatePem is { } certificate && lan.TlsKeyPem is { } key)
             {
-                environment["GRC_LIVE_TLS_CERT"] = certificate;
-                environment["GRC_LIVE_TLS_KEY"] = key;
+                environment["GRC_LIVE_TLS_CERT_PEM"] = certificate;
+                environment["GRC_LIVE_TLS_KEY_PEM"] = key;
                 // The host's plain-http LAN pages stream over plain ws, as their own socket to the host already is;
                 // without this the capture refuses LAN plaintext once it has a certificate (tls-required).
                 environment[Protocol.StreamingSeatDescriptor.LanPlaintextEnvironmentVariable] = "allow";
@@ -444,7 +463,7 @@ internal static class StreamingSeatLaunch
 
     /// <summary>The host's private capture keeps texture pixels available to the mirror's asset routes.</summary>
     internal static IReadOnlyDictionary<string, string> HostEnvironment(
-        Config config, string evidenceDirectory, IReadOnlyList<string> allowedOrigins, bool windowedHost = false)
+        Config config, string? evidenceDirectory, IReadOnlyList<string> allowedOrigins, bool windowedHost = false)
     {
         var environment = new Dictionary<string, string>(
             Environment(config with { NetModule = null }, HubPortForSlot(0), evidenceDirectory, allowedOrigins),

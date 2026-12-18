@@ -447,10 +447,10 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Load a standby capture on this launch: its private evidence directory (with any previous process's token and
-    /// certificate hash removed, so a stale one can never be handed out), and <see cref="StreamingSeatLaunch.Environment"/>. Drops
+    /// Load a standby capture on this launch: its private development evidence directory and
+    /// <see cref="StreamingSeatLaunch.Environment"/>. Drops
     /// the role instead — the seat then launches as a normal one, and the viewer sees "not streaming" — when the
-    /// hub's port is taken or the evidence directory cannot be prepared.
+    /// hub's port is taken or the development evidence directory cannot be prepared.
     /// </summary>
     internal void ApplyStreamingSeatLocked(int slot, ProcessStartInfo psi, string? hostUserDir)
     {
@@ -460,7 +460,9 @@ public sealed partial class HeadlessClientManager
         var config = _streamingConfig;
         if (config is null) refusal = "no capture is configured";
         else if (_captureLoadProbe.CaptureRefusal(config.Extension) is { } blocked) refusal = blocked;
+#if COUCHCOOP_DEV_PATHS
         else if (hostUserDir is null) refusal = "the host user dir is unresolved";
+#endif
         else if (SeatPortAvailability.TestBindRefusal(
                      hubPort, System.Net.IPAddress.Any) is { } bindError)
         {
@@ -470,14 +472,7 @@ public sealed partial class HeadlessClientManager
         {
             try
             {
-                evidence = StreamingSeatLaunch.EvidenceDirectory(hostUserDir, slot);
-                Directory.CreateDirectory(evidence);
-                File.Delete(Path.Combine(evidence, StreamingSeatLaunch.TokenFileName));
-                // And its WebTransport certificate hash: a stale one would pin a certificate this seat never serves.
-                File.Delete(Path.Combine(evidence, StreamingSeatLaunch.CertificateHashFileName));
-                if (Audio.Seat.GrcAudioCue.Requested(Environment.GetEnvironmentVariable(Audio.Seat.GrcAudioCue.EnvironmentVariable),
-                        Environment.GetEnvironmentVariable("COUCHCOOP_AUDIO")))
-                    File.Delete(Path.Combine(evidence, Audio.Seat.GrcAudioCue.TokenFileName));
+                evidence = StreamingSeatLaunch.PrepareEvidenceDirectory(hostUserDir, slot);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -485,7 +480,7 @@ public sealed partial class HeadlessClientManager
             }
         }
 
-        if (refusal is not null || evidence is null)
+        if (refusal is not null)
         {
             CouchCoopLog.Stderr($"streaming seat not launched slot={slot}: {refusal}; launching a normal seat");
             return;
@@ -503,7 +498,7 @@ public sealed partial class HeadlessClientManager
         StreamingSeatLaunch.LanLaunch? lan = null;
         var lanTls = "none";
         if (Environment.GetEnvironmentVariable(Protocol.StreamingSeatDescriptor.DirectEnvironmentVariable) == "1")
-            (lan, lanTls) = PrepareStreamingSeatLanLocked(evidence, hostPort, ref origins);
+            (lan, lanTls) = PrepareStreamingSeatLanLocked(hostPort, ref origins);
         var textures = new StreamingSeatLaunch.TextureLaunch(Server.CouchCoopCacheRoot.DefaultWritableTextureRoot,
             Environment.GetEnvironmentVariable(StreamingSeatLaunch.TextureDeliveryEnvironmentVariable),
             Environment.ProcessorCount, CountLiveSeatProcesses() + 1);
@@ -562,22 +557,12 @@ public sealed partial class HeadlessClientManager
     internal int HubPortForLaunch(int slot) => StreamingHubPortForSlot?.Invoke(slot) ?? StreamingSeatLaunch.HubPortForSlot(slot);
 
     /// <summary>
-    /// Stream the new renderer to the host's LAN pages (<see cref="StreamingSeatLan"/>): remove any pair a previous
-    /// launch left, add the host's LAN page origins and write its certificate's PEM pair into the seat's private
-    /// evidence directory. Returns the LAN launch and the certificate kind for the log; never the key.
+    /// Stream the new renderer to the host's LAN pages (<see cref="StreamingSeatLan"/>): add the host's LAN page
+    /// origins and supply its PEM pair for the launch environment. The log uses only the certificate kind.
     /// </summary>
     internal (StreamingSeatLaunch.LanLaunch Lan, string Tls) PrepareStreamingSeatLanLocked(
-        string evidence, int hostPort, ref IReadOnlyList<string> origins)
+        int hostPort, ref IReadOnlyList<string> origins)
     {
-        try
-        {
-            StreamingSeatLan.DeletePair(evidence);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            CouchCoopLog.Stderr($"render-stream lan: stale certificate not removed ({exception.GetType().Name})");
-        }
-
         var context = StreamingSeatLanContext?.Invoke() ?? StreamingSeatLan.Gather(CouchCoopLog.Stderr);
         var merged = new List<string>(origins);
         foreach (var origin in StreamingSeatLan.PageOrigins(context, hostPort))
@@ -587,16 +572,7 @@ public sealed partial class HeadlessClientManager
 
         origins = merged;
         if (context.Tls is not { } pair) return (new StreamingSeatLaunch.LanLaunch(), "none");
-        try
-        {
-            var (certificate, key) = StreamingSeatLan.WritePair(evidence, pair);
-            return (new StreamingSeatLaunch.LanLaunch(certificate, key), pair.Kind);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            CouchCoopLog.Stderr($"render-stream lan: certificate not written ({exception.GetType().Name}); serving without wss");
-            return (new StreamingSeatLaunch.LanLaunch(), "none");
-        }
+        return (new StreamingSeatLaunch.LanLaunch(pair.CertificatePem, pair.KeyPem), pair.Kind);
     }
 
     /// <summary>

@@ -225,8 +225,8 @@ internal static class GrcAudioHostTests
     private static TaskCompletionSource Detached = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static unsafe GrcAudioCueBinding Capture() => new(new GrcAudioCueBinding.Table
     {
-        AbiVersion = 1, Size = (uint)sizeof(GrcAudioCueBinding.Table), Active = &Active, NowUs = &Now,
-        Cue = &Cue, Groups = &Groups, KeyId = &KeyId
+        AbiVersion = 2, Size = (uint)sizeof(GrcAudioCueBinding.Table), Active = &Active, NowUs = &Now,
+        Cue = &Cue, Groups = &Groups, KeyId = &KeyId, Credential = &Credential
     }, &Attach, &CaptureInput);
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])] private static int Active() => 0;
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])] private static ulong Now() => 0;
@@ -234,6 +234,7 @@ internal static class GrcAudioHostTests
     private static unsafe int Cue(uint kind, byte* id, byte* key, nuint len, byte* group, nuint gl, ulong t, float pitch, float volume) => 1;
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])] private static unsafe int Groups(GrcAudioCueBinding.Gain* g, nuint n, int snapshot) => 1;
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])] private static unsafe int KeyId(byte* key, nuint n, byte* id) => 1;
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])] private static unsafe int Credential(byte* view, nuint length, byte* output, nuint capacity) => 0;
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe int Attach(GrcAudioCueBinding.Link* link)
     {

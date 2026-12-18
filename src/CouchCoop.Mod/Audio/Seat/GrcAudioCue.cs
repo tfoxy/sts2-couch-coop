@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using CouchCoop.MirrorProtocol.Audio;
 using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Session;
@@ -11,7 +13,6 @@ namespace CouchCoop.Mod.Audio.Seat;
 public static unsafe class GrcAudioCue
 {
     public const string EnvironmentVariable = "COUCHCOOP_STREAM_AUDIO";
-    internal const string TokenFileName = "live-track-audio-token";
     private static GrcAudioCueBinding? _binding;
     private static Credential? _credential;
     private static int _arm;
@@ -49,37 +50,23 @@ public static unsafe class GrcAudioCue
         return value is not null && value.View == viewToken ? value.Audio : null;
     }
 
-    internal static string? ReadCredential(string? evidence, string viewToken, Func<string, string> readFile)
-    {
-        if (string.IsNullOrWhiteSpace(evidence)) return null;
-        try
-        {
-            var token = readFile(Path.Combine(evidence, TokenFileName)).Trim();
-            return token.Length == 64 && token.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
-                && token != viewToken ? token : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
-    }
-
     internal static void Armed(string viewToken)
     {
         if (!Enabled) return;
-        Armed(viewToken, Environment.GetEnvironmentVariable("GRC_EVIDENCE_DIR"), File.ReadAllText,
-            GameNextFrame.Schedule, () =>
+        Armed(viewToken, GameNextFrame.Schedule, () =>
             {
                 var prefs = SaveManager.Instance?.SettingsSave;
                 return new(prefs?.VolumeMaster, prefs?.VolumeBgm, prefs?.VolumeSfx, prefs?.VolumeAmbience);
             });
     }
 
-    internal static void Armed(string viewToken, string? evidence, Func<string, string> readFile,
-        Action<Action, Action> defer, Func<SeatAudioVolumes> initialVolumes)
+    internal static void Armed(string viewToken, Action<Action, Action> defer, Func<SeatAudioVolumes> initialVolumes)
     {
         var binding = Volatile.Read(ref _binding);
         if (binding is null) return;
         var arm = Interlocked.Increment(ref _arm);
         binding.Reset();
-        var token = ReadCredential(evidence, viewToken, readFile);
+        var token = binding.CredentialFor(viewToken);
         Volatile.Write(ref _credential, token is null ? null : new(viewToken, token));
         // Defer the initial game read. A dropped snapshot gets one more post so this arm can become ready.
         void Snapshot()
@@ -123,6 +110,7 @@ internal sealed unsafe class GrcAudioCueBinding
         internal delegate* unmanaged[Cdecl]<uint, byte*, byte*, nuint, byte*, nuint, ulong, float, float, int> Cue;
         internal delegate* unmanaged[Cdecl]<Gain*, nuint, int, int> Groups;
         internal delegate* unmanaged[Cdecl]<byte*, nuint, byte*, int> KeyId;
+        internal delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, int> Credential;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -152,8 +140,8 @@ internal sealed unsafe class GrcAudioCueBinding
     internal GrcAudioCueBinding(Table table, delegate* unmanaged[Cdecl]<Link*, int> attach = null,
         delegate* unmanaged[Cdecl]<byte*, nuint, int> linkIn = null)
     {
-        if (table.AbiVersion != 1 || table.Size < sizeof(Table) || table.Active == null || table.NowUs == null
-            || table.Cue == null || table.Groups == null || table.KeyId == null)
+        if (table.AbiVersion != 2 || table.Size < sizeof(Table) || table.Active == null || table.NowUs == null
+            || table.Cue == null || table.Groups == null || table.KeyId == null || table.Credential == null)
             throw new ArgumentException("Incompatible capture audio cue ABI");
         _table = table;
         Attach = attach;
@@ -161,6 +149,30 @@ internal sealed unsafe class GrcAudioCueBinding
     }
 
     internal bool Active => Volatile.Read(ref _ready) && _table.Active() != 0;
+
+    internal string? CredentialFor(string viewToken)
+    {
+        // The capture stores at most 128 bytes of view token; the audio track uses a 64-byte hex token.
+        Span<byte> view = stackalloc byte[128];
+        Span<byte> audio = stackalloc byte[64];
+        if (Encoding.UTF8.GetByteCount(viewToken) > view.Length) return null;
+        try
+        {
+            var length = Encoding.UTF8.GetBytes(viewToken, view);
+            fixed (byte* v = view, a = audio)
+            {
+                if (_table.Credential(v, (nuint)length, a, (nuint)audio.Length) != audio.Length) return null;
+            }
+            foreach (var c in audio)
+                if (c is not (>= (byte)'0' and <= (byte)'9' or >= (byte)'a' and <= (byte)'f')) return null;
+            return audio.SequenceEqual(view[..length]) ? null : Encoding.UTF8.GetString(audio);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(audio);
+            CryptographicOperations.ZeroMemory(view);
+        }
+    }
 
     internal void Reset()
     {

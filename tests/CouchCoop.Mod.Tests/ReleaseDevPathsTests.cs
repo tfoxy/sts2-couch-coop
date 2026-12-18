@@ -68,6 +68,7 @@ internal static class ReleaseDevPathsTests
         Assert((typeof(CouchCoopBrowserServer).GetMethod("GeoclipRefusalHeaders", privateStatic) is not null) == expected,
             "The geoclip refusal-header builder is compiled only into the development build.");
         await GeoclipRouteTests.AssertRefusalHeaderAsync();
-        Console.WriteLine("release dev paths: 5 startup switches, 3 bench routes and the geoclip header passed");
+        RenderStreamPairingTests.EvidenceDirectoryFollowsBuild(expected);
+        Console.WriteLine("release dev paths: 5 startup switches, 3 bench routes, the geoclip header and 13 render-stream evidence assertions passed");
     }
 }

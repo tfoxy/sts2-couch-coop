@@ -92,7 +92,7 @@ internal static class StreamingSeatDescriptor
             // needs no certificate the device must trust, and is no less private than that page's own socket. An
             // https page cannot open plain ws (mixed content): it gets wss when the certificate names its host, else
             // WebTransport or nothing.
-            var certificate = environment("GRC_LIVE_TLS_CERT");
+            var certificate = environment("GRC_LIVE_TLS_CERT_PEM");
             var covers = !string.IsNullOrWhiteSpace(certificate) && certificateCovers?.Invoke(certificate, host) == true;
             var plain = string.IsNullOrWhiteSpace(certificate);
             var plainServed = plain || environment(LanPlaintextEnvironmentVariable)?.Trim() == "allow";
@@ -148,18 +148,17 @@ internal static class StreamingSeatDescriptor
             $"https://{host}:{listen.Port.ToString(CultureInfo.InvariantCulture)}/render-stream", [hash]);
     }
 
-    /// <summary>Whether the PEM certificate at <paramref name="path"/> names <paramref name="host"/> (read once).</summary>
-    internal static bool CertificateCovers(string path, string host)
+    /// <summary>Whether the leaf in <paramref name="certificatePem"/> names <paramref name="host"/> (parsed once).</summary>
+    internal static bool CertificateCovers(string certificatePem, string host)
     {
         var certificate = Volatile.Read(ref _consumerCertificate);
         if (certificate is null)
         {
             try
             {
-                certificate = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(path);
+                certificate = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(certificatePem);
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-                                                  or System.Security.Cryptography.CryptographicException or ArgumentException)
+            catch (Exception exception) when (exception is System.Security.Cryptography.CryptographicException or ArgumentException)
             {
                 return false;
             }

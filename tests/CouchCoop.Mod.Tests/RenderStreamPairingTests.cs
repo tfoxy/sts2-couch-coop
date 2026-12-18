@@ -49,7 +49,7 @@ internal static class RenderStreamPairingTests
         DescriptorJsonOmitsAbsentMembers();
         LanPageOriginsAreTheHostsOwnPages();
         LanLaunchListensOnEveryInterface();
-        LanPairIsWrittenOwnerOnly();
+        LanPairReachesLaunchWithoutFiles();
         LanReadsTheSecureOriginCertificate();
         await LanReadsTheDirectIpLeafAsync();
         LanDescriptorMatrix();
@@ -174,7 +174,9 @@ internal static class RenderStreamPairingTests
             ["GRC_RESOURCE_HINTS"] = "integrator",
             ["GRC_RESOURCE_HINT_PATHS"] = CouchCoopStreamPreload.BuildHintPaths(CouchCoopAtlasManifest.Pages),
             ["GRC_LIVE_AUTH"] = "token",
+#if COUCHCOOP_DEV_PATHS
             ["GRC_EVIDENCE_DIR"] = "/home/p/couch-coop/render-stream/slot-2",
+#endif
             ["GRC_LIVE_ALLOWED_ORIGINS"] = "http://127.0.0.1:13337,http://localhost:13337",
             ["GRC_LIVE_MAX_CONNECTIONS"] = "2",
             ["GRC_LIVE_CODING"] = "zstd-base",
@@ -239,7 +241,7 @@ internal static class RenderStreamPairingTests
                && env["GRC_LIVE_WT_LISTEN"] == "127.0.0.1:13366" && env["GRC_LIVE_WT_CERT"] == "self",
             "with the module: WebSocket and WebTransport on one port number, the module named, a self-signed certificate");
         Assert(env["GRC_LIVE_LISTEN"] == "127.0.0.1:13366" && !env.ContainsKey("GRC_LIVE_EXPOSE")
-               && !env.ContainsKey("GRC_LIVE_TLS_CERT"),
+               && !env.ContainsKey("GRC_LIVE_TLS_CERT_PEM"),
             "still loopback only, with no consumer certificate");
         var plain = StreamingSeatLaunch.Environment(without.Config!, StreamingSeatLaunch.HubPortForSlot(2), "/ev",
             StreamingSeatLaunch.AllowedOrigins(13337, null));
@@ -403,8 +405,12 @@ internal static class RenderStreamPairingTests
                 $"slot {slot} gets its own hub port");
             Assert(h.Environments.Count(other => other["GRC_LIVE_LISTEN"] == env["GRC_LIVE_LISTEN"]) == 1,
                 $"slot {slot}'s hub port is not shared with another seat");
+#if COUCHCOOP_DEV_PATHS
             Assert(env["GRC_EVIDENCE_DIR"] == StreamingSeatLaunch.EvidenceDirectory(h.UserDir, slot),
                 $"slot {slot} gets its own evidence directory");
+#else
+            Assert(!env.ContainsKey("GRC_EVIDENCE_DIR"), $"slot {slot} has no release evidence environment");
+#endif
             Assert(env["GRC_TEXTURE_CACHE_DIR"] == CouchCoopCacheRoot.TextureRootFor(CouchCoopCacheRoot.DefaultBaseRoot()!),
                 $"slot {slot} uses the host's shared texture cache");
             Assert(env["GRC_TEXTURE_ENCODE_WORKERS"] == (Environment.ProcessorCount > i + 2 ? "1" : "0"),
@@ -452,7 +458,79 @@ internal static class RenderStreamPairingTests
         File.WriteAllText(evidence, "blocked");
         await h.Manager.EnsureHeadlessAsync(Guid.NewGuid(), "Ann", default);
         await h.Manager.EnsureHeadlessAsync(Guid.NewGuid(), "Bob", default);
+#if COUCHCOOP_DEV_PATHS
         Assert(h.Launches is [(2, false), (3, true)], "an unavailable evidence directory skips only its seat's capture");
+#else
+        Assert(h.Launches is [(2, true), (3, true)], "release captures launch even with an unavailable evidence directory");
+#endif
+    }
+
+    internal static void EvidenceDirectoryFollowsBuild(bool expected)
+    {
+        using var h = new Harness(configured: true);
+        var config = new StreamingSeatLaunch.Config(Extension, Calibration);
+        var hostEvidence = StreamingSeatLaunch.EvidenceDirectory(h.UserDir, 0);
+        var seatEvidence = StreamingSeatLaunch.EvidenceDirectory(h.UserDir, 2);
+        var host = StreamingSeatLaunch.HostEnvironment(config,
+            StreamingSeatLaunch.PrepareEvidenceDirectory(h.UserDir, 0), []);
+        Assert(host.TryGetValue("GRC_EVIDENCE_DIR", out var hostPath) == expected && hostPath == (expected ? hostEvidence : null),
+            "host evidence environment follows the build");
+        Assert(Directory.Exists(hostEvidence) == expected, "host evidence directory follows the build");
+
+        // The inherited evidence setting must be replaced or cleared, in both the managed and native environments.
+        var native = new Dictionary<string, string?> { ["GRC_EVIDENCE_DIR"] = "/stale/host/evidence" };
+        var managed = new Dictionary<string, string?>(native);
+        RenderStreamSelf.ApplyHostEnvironment(host, native.Keys, (key, value) => native[key] = value,
+            (key, value) => managed[key] = value);
+        Assert(native["GRC_EVIDENCE_DIR"] == (expected ? hostEvidence : null)
+            && managed["GRC_EVIDENCE_DIR"] == native["GRC_EVIDENCE_DIR"], "host replaces or clears inherited evidence");
+
+        native = new Dictionary<string, string?> { ["grc_evidence_dir"] = "/stale/host/evidence" };
+        managed = new Dictionary<string, string?>(native);
+        RenderStreamSelf.ApplyHostEnvironment(host, native.Keys, (key, value) => native[key] = value,
+            (key, value) => managed[key] = value, isWindows: true);
+        Assert(native["grc_evidence_dir"] is null && managed["grc_evidence_dir"] is null,
+            "Windows host clears inherited mixed-case evidence in both environments");
+        Assert(native.TryGetValue("GRC_EVIDENCE_DIR", out var nativePath) == expected
+            && managed.TryGetValue("GRC_EVIDENCE_DIR", out var managedPath) == expected
+            && nativePath == (expected ? hostEvidence : null) && managedPath == nativePath,
+            "Windows host applies evidence only in development builds");
+
+        var direct = Environment.GetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable, "1");
+            h.Manager.StreamingSeatLanContext = () => new([], null, null, new("direct-ip", "test certificate", "test key"));
+            var seat = new ProcessStartInfo();
+            seat.Environment["GRC_EVIDENCE_DIR"] = "/stale/seat/evidence";
+            h.Manager.ApplyStreamingSeatLocked(2, seat, h.UserDir);
+            Assert(seat.Environment.ContainsKey(StreamingSeatRole.EnvironmentVariable), "a configured seat launches in either build");
+            Assert(seat.Environment.TryGetValue("GRC_EVIDENCE_DIR", out var seatPath) == expected && seatPath == (expected ? seatEvidence : null),
+                "seat evidence environment follows the build");
+            Assert(Directory.Exists(seatEvidence) == expected, "seat evidence directory follows the build");
+            Assert(Directory.Exists(Path.GetDirectoryName(seatEvidence)!) == expected, "release creates no render-stream directory");
+
+            var nullDirSeat = new ProcessStartInfo();
+            nullDirSeat.Environment.Remove(StreamingSeatRole.EnvironmentVariable);
+            h.Manager.ApplyStreamingSeatLocked(2, nullDirSeat, hostUserDir: null);
+            Assert(nullDirSeat.Environment.ContainsKey(StreamingSeatRole.EnvironmentVariable) == !expected,
+                "only release captures launch with an unresolved host user directory");
+
+            Directory.CreateDirectory(seatEvidence);
+            var staleToken = Path.Combine(seatEvidence, StreamingSeatLaunch.TokenFileName);
+            var staleHash = Path.Combine(seatEvidence, StreamingSeatLaunch.CertificateHashFileName);
+            File.WriteAllText(staleToken, "stale token");
+            File.WriteAllText(staleHash, "stale hash");
+            h.Manager.ApplyStreamingSeatLocked(2, new ProcessStartInfo(), h.UserDir);
+            Assert(File.Exists(staleToken) != expected && File.Exists(staleHash) != expected,
+                "only development launches remove stale evidence files");
+            Assert(seat.Environment["GRC_LIVE_TLS_CERT_PEM"] == "test certificate"
+                && seat.Environment["GRC_LIVE_TLS_KEY_PEM"] == "test key", "both builds pass the TLS pair in the environment");
+            Assert(Directory.EnumerateFiles(seatEvidence).All(path => path == staleToken || path == staleHash),
+                "neither build writes TLS material into an existing evidence directory");
+        }
+        finally { Environment.SetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable, direct); }
+        Console.WriteLine("render-stream dev paths: 13 assertions passed.");
     }
 
     private static async Task AReusedSeatKeepsItsRoleAsync()
@@ -610,58 +688,77 @@ internal static class RenderStreamPairingTests
     {
         var config = new StreamingSeatLaunch.Config(Extension, Calibration, NetModule: "/opt/capture/librender_stream_net.so");
         var origins = StreamingSeatLaunch.AllowedOrigins(13337, "https://192.168.1.77:13337");
-        var env = StreamingSeatLaunch.Environment(config, 13366, "/ev", origins, lan: new StreamingSeatLaunch.LanLaunch("/ev/c.pem", "/ev/k.pem"));
+        var env = StreamingSeatLaunch.Environment(config, 13366, "/ev", origins, lan: new StreamingSeatLaunch.LanLaunch("certificate PEM", "key PEM"));
         Assert(env["GRC_LIVE_EXPOSE"] == "lan" && env["GRC_LIVE_LISTEN"] == "0.0.0.0:13366" && env["GRC_LIVE_WT_LISTEN"] == "0.0.0.0:13366",
             "LAN: exposed, the hub on every interface for both carriers");
         Assert(env["GRC_LIVE_AUTH"] == "token" && env["GRC_LIVE_ALLOWED_ORIGINS"].Contains("https://192.168.1.77:13337", StringComparison.Ordinal),
             "with the token and the LAN origins godot-scene-web requires for lan");
-        Assert(env["GRC_LIVE_TLS_CERT"] == "/ev/c.pem" && env["GRC_LIVE_TLS_KEY"] == "/ev/k.pem" && env["GRC_LIVE_WT_CERT"] == "self",
+        Assert(env["GRC_LIVE_TLS_CERT_PEM"] == "certificate PEM" && env["GRC_LIVE_TLS_KEY_PEM"] == "key PEM" && env["GRC_LIVE_WT_CERT"] == "self",
             "wss through the host's pair; WebTransport keeps its pinned self-signed certificate");
         Assert(env[StreamingSeatDescriptor.LanPlaintextEnvironmentVariable] == "allow",
             "with a pair, plain ws is still served to the host's http LAN pages");
         var noTls = StreamingSeatLaunch.Environment(config, 13366, "/ev", origins, lan: new StreamingSeatLaunch.LanLaunch());
-        Assert(noTls["GRC_LIVE_EXPOSE"] == "lan" && !noTls.ContainsKey("GRC_LIVE_TLS_CERT") && !noTls.ContainsKey("GRC_LIVE_TLS_KEY")
+        Assert(noTls["GRC_LIVE_EXPOSE"] == "lan" && !noTls.ContainsKey("GRC_LIVE_TLS_CERT_PEM") && !noTls.ContainsKey("GRC_LIVE_TLS_KEY_PEM")
                && !noTls.ContainsKey(StreamingSeatDescriptor.LanPlaintextEnvironmentVariable),
             "no host certificate: LAN without wss (plain ws, F6, needs no option)");
         var off = StreamingSeatLaunch.Environment(config, 13366, "/ev", origins);
-        Assert(off["GRC_LIVE_LISTEN"] == "127.0.0.1:13366" && !off.ContainsKey("GRC_LIVE_EXPOSE") && !off.ContainsKey("GRC_LIVE_TLS_CERT"),
+        Assert(off["GRC_LIVE_LISTEN"] == "127.0.0.1:13366" && !off.ContainsKey("GRC_LIVE_EXPOSE") && !off.ContainsKey("GRC_LIVE_TLS_CERT_PEM"),
             "no LAN launch: loopback exactly as before");
     }
 
-    private static void LanPairIsWrittenOwnerOnly()
+    private static void LanPairReachesLaunchWithoutFiles()
     {
-        var dir = Directory.CreateTempSubdirectory("cc-lan-pair").FullName;
+        const string certificate = "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----\n"
+            + "-----BEGIN CERTIFICATE-----\nY\n-----END CERTIFICATE-----\n";
+        const string key = "-----BEGIN PRIVATE KEY-----\nSECRET-KEY\n-----END PRIVATE KEY-----\n";
+        using var lanHarness = new Harness(configured: true);
+        lanHarness.Manager.StreamingSeatLanContext = () => new StreamingSeatLan.Context([LanAddress], null, null,
+            new StreamingSeatLan.TlsPair("direct-ip", certificate, key));
+        IReadOnlyList<string> origins = ["http://127.0.0.1:13337"];
+        var (lan, kind) = lanHarness.Manager.PrepareStreamingSeatLanLocked(13337, ref origins);
+        Assert(lan.TlsCertificatePem == certificate && lan.TlsKeyPem == key && kind == "direct-ip",
+            "LAN preparation supplies the PEM chain and key, with the kind for the log");
+        Assert(origins.Contains("https://192.168.1.77:13337") && origins[0] == "http://127.0.0.1:13337",
+            $"the LAN origins appended after the loopback ones: {string.Join(' ', origins)}");
+
+        var direct = Environment.GetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable);
+        var previousError = Console.Error;
+        var previousOut = Console.Out;
+        using var output = new StringWriter();
         try
         {
-            File.WriteAllText(Path.Combine(dir, StreamingSeatLan.KeyFileName), "stale");
-            IReadOnlyList<string> origins;
-            using var lanHarness = new Harness(configured: true);
-            lanHarness.Manager.StreamingSeatLanContext = () => new StreamingSeatLan.Context([LanAddress], null, null,
-                new StreamingSeatLan.TlsPair("direct-ip", "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----\n", "SECRET-KEY"));
-            origins = ["http://127.0.0.1:13337"];
-            var (lan, kind) = lanHarness.Manager.PrepareStreamingSeatLanLocked(dir, 13337, ref origins);
-            var key = Path.Combine(dir, StreamingSeatLan.KeyFileName);
-            Assert(lan is { TlsCertificate: not null, TlsKey: not null } && kind == "direct-ip" && lan.TlsKey == key,
-                "a certificate: a LAN launch with the pair's paths and its kind (never the key) for the log, the stale key replaced");
-            Assert(origins.Contains("https://192.168.1.77:13337") && origins[0] == "http://127.0.0.1:13337",
-                $"the LAN origins appended after the loopback ones: {string.Join(' ', origins)}");
-            Assert(File.ReadAllText(key) == "SECRET-KEY", "the key is written as given");
-            if (!OperatingSystem.IsWindows())
-            {
-                Assert(File.GetUnixFileMode(key) == (UnixFileMode.UserRead | UnixFileMode.UserWrite),
-                    $"the key file is owner-only: {File.GetUnixFileMode(key)}");
-            }
+            Environment.SetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable, "1");
+            Console.SetError(output);
+            Console.SetOut(output);
+            var seat = new ProcessStartInfo();
+            seat.Environment["GRC_LIVE_TLS_CERT"] = "/stale/c.pem";
+            seat.Environment["GRC_LIVE_TLS_KEY"] = "/stale/k.pem";
+            lanHarness.Manager.ApplyStreamingSeatLocked(2, seat, lanHarness.UserDir);
+            Assert(seat.Environment["GRC_LIVE_TLS_CERT_PEM"] == certificate && seat.Environment["GRC_LIVE_TLS_KEY_PEM"] == key,
+                "the launch environment carries the entire pair as PEM text");
+            Assert(!seat.Environment.ContainsKey("GRC_LIVE_TLS_CERT") && !seat.Environment.ContainsKey("GRC_LIVE_TLS_KEY"),
+                "the launch never inherits or sets TLS paths");
+            var evidence = StreamingSeatLaunch.EvidenceDirectory(lanHarness.UserDir, 2);
+            Assert(!Directory.Exists(evidence) || !Directory.EnumerateFiles(evidence).Any(),
+                "the launch writes no TLS files");
 
             lanHarness.Manager.StreamingSeatLanContext = () => new StreamingSeatLan.Context([LanAddress], null, null, null);
-            origins = ["http://127.0.0.1:13337"];
-            var (bare, bareKind) = lanHarness.Manager.PrepareStreamingSeatLanLocked(dir, 13337, ref origins);
-            Assert(bare is { TlsCertificate: null } && bareKind == "none" && !File.Exists(key),
-                "no certificate this time: LAN without wss, and the previous pair is gone");
+            lanHarness.Manager.ApplyStreamingSeatLocked(2, seat, lanHarness.UserDir);
+            Assert(!seat.Environment.ContainsKey("GRC_LIVE_TLS_CERT_PEM") && !seat.Environment.ContainsKey("GRC_LIVE_TLS_KEY_PEM"),
+                "a launch without TLS removes the previous pair from the environment");
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            Console.SetError(previousError);
+            Console.SetOut(previousOut);
+            Environment.SetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable, direct);
         }
+
+        var log = output.ToString();
+        Assert(log.Contains("tls=direct-ip", StringComparison.Ordinal) && log.Contains("tls=none", StringComparison.Ordinal),
+            "both launch lines record the certificate kind");
+        Assert(!log.Contains("SECRET-KEY", StringComparison.Ordinal) && !log.Contains("BEGIN PRIVATE KEY", StringComparison.Ordinal),
+            "launch output, including any environment dump, never contains the key");
     }
 
     private static void LanReadsTheSecureOriginCertificate()
@@ -724,21 +821,28 @@ internal static class RenderStreamPairingTests
 
     private static void LanDescriptorMatrix()
     {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=lan", key, HashAlgorithmName.SHA256);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddIpAddress(LanAddress);
+        request.CertificateExtensions.Add(san.Build());
+        using var leaf = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var chain = leaf.ExportCertificatePem() + "\n" + leaf.ExportCertificatePem() + "\n";
+        Assert(!StreamingSeatDescriptor.CertificateCovers("invalid PEM", "192.168.1.77"), "invalid PEM names no host");
         var env = new Dictionary<string, string>(SeatEnvironment(auth: "token"))
         {
             ["GRC_LIVE_EXPOSE"] = "lan",
             ["GRC_LIVE_LISTEN"] = "0.0.0.0:13366",
             ["GRC_LIVE_WT_LISTEN"] = "0.0.0.0:13366",
             ["GRC_LIVE_CARRIERS"] = "ws,wt",
-            ["GRC_LIVE_TLS_CERT"] = "/ev/tls-cert.pem",
+            ["GRC_LIVE_TLS_CERT_PEM"] = chain,
             ["GRC_LIVE_ALLOWED_ORIGINS"] = "http://127.0.0.1:13337,http://localhost:13337,http://192.168.1.77:13337,"
                 + "https://192.168.1.77:13337,https://192-168-1-77.my.local-ip.co:13337",
         };
         // The pair is the Direct-IP leaf: it names the IP, not the secure-origin host name.
-        bool Covers(string path, string host) => path == "/ev/tls-cert.pem" && host == "192.168.1.77";
         BrowserRenderStreamDto? D(IDictionary<string, string> e, string origin, string certificateHash = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
             => StreamingSeatDescriptor.Build(Snapshot(hash: certificateHash, listen: e["GRC_LIVE_LISTEN"]), origin,
-                k => e.TryGetValue(k, out var v) ? v : null, Covers);
+                k => e.TryGetValue(k, out var v) ? v : null, StreamingSeatDescriptor.CertificateCovers);
 
         var loop = D(env, "http://127.0.0.1:13337");
         Assert(loop is { Url: "ws://127.0.0.1:13366/render-stream", ResourceBase: "http://127.0.0.1:13366" }
@@ -768,7 +872,7 @@ internal static class RenderStreamPairingTests
             "... and an https page keeps wss");
 
         var plain = new Dictionary<string, string>(env);
-        plain.Remove("GRC_LIVE_TLS_CERT");
+        plain.Remove("GRC_LIVE_TLS_CERT_PEM");
         var httpPlain = D(plain, "http://192.168.1.77:13337");
         Assert(httpPlain is { Url: "ws://192.168.1.77:13366/render-stream", ResourceBase: "http://192.168.1.77:13366", WebTransport: null },
             "no host certificate: a plain-http LAN page gets plain ws (F6)");
@@ -831,12 +935,15 @@ internal static class RenderStreamPairingTests
         Assert(at >= 0, "the connection attaches the descriptor in one place");
         var body = connection[at..connection.IndexOf("\n    }\n", at, StringComparison.Ordinal)];
         Assert(!body.Contains("Log", StringComparison.Ordinal), "attaching the descriptor logs nothing");
+        Assert(body.Contains("if (_isHeadlessClient && descriptor is not null\n            && Audio.Seat.GrcAudioCue.CredentialFor(", StringComparison.Ordinal),
+            "only a streaming seat obtains the audio credential for its descriptor");
 
         // The host's launch line names the hub and the evidence dir; the token does not exist yet on the host.
         var launcher = File.ReadAllText(Path.Combine(root, "src", "CouchCoop.Mod", "Session", "HeadlessClientManager.Launch.cs"));
         var apply = launcher.IndexOf("internal void ApplyStreamingSeatLocked(", StringComparison.Ordinal);
         var applyBody = launcher[apply..launcher.IndexOf("\n    }\n", apply, StringComparison.Ordinal)];
-        Assert(!applyBody.Contains("live-token\"", StringComparison.Ordinal) && !applyBody.Contains("ReadAllText", StringComparison.Ordinal),
+        Assert(!applyBody.Contains("live-token\"", StringComparison.Ordinal) && !applyBody.Contains("ReadAllText", StringComparison.Ordinal)
+            && !applyBody.Contains("GrcAudioCue.CredentialFor", StringComparison.Ordinal),
             "the host never reads the token");
     }
 
@@ -865,8 +972,12 @@ internal static class RenderStreamPairingTests
         Assert(!environment.ContainsKey("GRC_VIEWPORTS"), "host uses viewport surfaces by default");
         Assert(environment["GRC_MODE"] == "standby" && environment["GRC_CALIBRATION"] == Calibration,
             "host starts in standby with the configured calibration");
+#if COUCHCOOP_DEV_PATHS
         Assert(environment["GRC_EVIDENCE_DIR"] == evidence && evidence.EndsWith("slot-0", StringComparison.Ordinal),
             "host evidence is isolated from seats");
+#else
+        Assert(!environment.ContainsKey("GRC_EVIDENCE_DIR"), "release host has no evidence environment");
+#endif
         Assert(environment["GRC_LIVE_ALLOWED_ORIGINS"] == string.Join(',', origins)
             && origins.Contains("http://127.0.0.1:5190"), "host includes loopback and dev origins");
         var derived = StreamingSeatLaunch.HostEnvironment(config with { AbiTable = "/capture/abi" }, evidence, origins);

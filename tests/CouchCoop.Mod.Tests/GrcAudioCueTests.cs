@@ -17,6 +17,8 @@ internal static class GrcAudioCueTests
     private static readonly byte[] Key = new byte[512], Id = new byte[16];
     private static int _keyLength;
     private static readonly float[] Gains = new float[3];
+    private static string? _credentialView, _credentialAudio;
+    private static int _credentialReads;
 
     internal static async Task RunAsync()
     {
@@ -88,19 +90,41 @@ internal static class GrcAudioCueTests
     {
         var view = new string('a', 64);
         var audio = new string('b', 64);
-        var reads = 0;
-        string Read(string path)
+        var binding = CreateBinding();
+        var prior = GrcAudioCue.SwapForTest(binding);
+        try
         {
-            reads++;
-            Check(path == Path.Combine("/evidence", GrcAudioCue.TokenFileName), "read only the dedicated audio credential");
-            return audio + "\n";
+            void Arm(string token) => GrcAudioCue.Armed(token, (_, _) => { }, () => new());
+            _credentialView = view;
+            _credentialAudio = audio;
+            _credentialReads = 0;
+            Arm(view);
+            Check(GrcAudioCue.CredentialFor(view) == audio && _credentialReads == 1,
+                "one credential read from the native arm, even before the initial volumes are ready");
+            Arm(new string('c', 64));
+            Check(GrcAudioCue.CredentialFor(view) is null && GrcAudioCue.CredentialFor(new string('c', 64)) is null,
+                "a mismatched native arm clears the previous credential");
+            _credentialAudio = view;
+            Arm(view);
+            Check(GrcAudioCue.CredentialFor(view) is null, "never reuse the view token");
+            _credentialAudio = new string('z', 64);
+            Arm(view);
+            Check(GrcAudioCue.CredentialFor(view) is null, "malformed credential omitted");
+            _credentialAudio = "short";
+            Arm(view);
+            Check(GrcAudioCue.CredentialFor(view) is null, "short credential omitted");
+            _credentialAudio = new string('b', 65);
+            Arm(view);
+            Check(GrcAudioCue.CredentialFor(view) is null, "native buffer refusal fails closed");
+            _credentialAudio = null;
+            Arm(view);
+            Check(GrcAudioCue.CredentialFor(view) is null, "missing native credential fails closed");
+            _credentialView = "";
+            _credentialAudio = audio;
+            Arm("");
+            Check(GrcAudioCue.CredentialFor("") == audio, "an empty view token matches an arm served without one");
         }
-        Check(GrcAudioCue.ReadCredential("/evidence", view, Read) == audio && reads == 1,
-            "one on-demand credential read");
-        Check(GrcAudioCue.ReadCredential("/evidence", view, _ => view) is null, "never reuse the view token");
-        Check(GrcAudioCue.ReadCredential("/evidence", view, _ => "not-a-token") is null, "malformed credential omitted");
-        Check(GrcAudioCue.ReadCredential("/evidence", view, _ => throw new FileNotFoundException()) is null,
-            "missing evidence fails closed");
+        finally { GrcAudioCue.Disarmed(); GrcAudioCue.SwapForTest(prior); _credentialView = _credentialAudio = null; }
         var descriptor = new BrowserRenderStreamDto("/render-stream/seat/ws", "/render-stream/seat", view, 19);
         var off = BrowserJson.Serialize(descriptor);
         Check(!off.Contains("audio", StringComparison.Ordinal), "flag-off descriptor omits audio byte-for-byte");
@@ -111,8 +135,8 @@ internal static class GrcAudioCueTests
 
     private static unsafe GrcAudioCueBinding.Table FakeTable() => new()
     {
-        AbiVersion = 1, Size = (uint)sizeof(GrcAudioCueBinding.Table), Active = &Active, NowUs = &Now,
-        Cue = &Cue, Groups = &Groups, KeyId = &KeyId,
+        AbiVersion = 2, Size = (uint)sizeof(GrcAudioCueBinding.Table), Active = &Active, NowUs = &Now,
+        Cue = &Cue, Groups = &Groups, KeyId = &KeyId, Credential = &Credential,
     };
 
     private static unsafe void BindingAndCues()
@@ -121,8 +145,14 @@ internal static class GrcAudioCueTests
         var bad = table; bad.AbiVersion++;
         try { _ = new GrcAudioCueBinding(bad); throw new Exception("bad ABI accepted"); }
         catch (ArgumentException) { _checks++; }
+        bad = table; bad.AbiVersion--;
+        try { _ = new GrcAudioCueBinding(bad); throw new Exception("old ABI accepted"); }
+        catch (ArgumentException) { _checks++; }
         bad = table; bad.Size--;
         try { _ = new GrcAudioCueBinding(bad); throw new Exception("short table accepted"); }
+        catch (ArgumentException) { _checks++; }
+        bad = table; bad.Credential = null;
+        try { _ = new GrcAudioCueBinding(bad); throw new Exception("missing credential entry accepted"); }
         catch (ArgumentException) { _checks++; }
         var binding = new GrcAudioCueBinding(table);
         var prior = GrcAudioCue.SwapForTest(binding);
@@ -137,13 +167,15 @@ internal static class GrcAudioCueTests
             SeatAudioReporter.Volume(1, 2);
             Check(_snapshot == 0 && Gains[0] == .25f, "typed SFX delta updates groups");
             Action? initialize = null;
-            var reads = 0;
             var snapshots = 0;
             var view = new string('c', 64);
             var audio = new string('d', 64);
-            GrcAudioCue.Armed(view, "/evidence", _ => { reads++; return audio; }, (work, _) => initialize = work,
+            _credentialReads = 0;
+            _credentialView = view;
+            _credentialAudio = audio;
+            GrcAudioCue.Armed(view, (work, _) => initialize = work,
                 () => { snapshots++; return new(.5f, .25f, .75f, 1); });
-            Check(reads == 1 && snapshots == 0 && GrcAudioCue.CredentialFor(view) == audio
+            Check(_credentialReads == 1 && snapshots == 0 && GrcAudioCue.CredentialFor(view) == audio
                 && GrcAudioCue.CredentialFor(new string('e', 64)) is null,
                 "arm reads credential once and defers game volumes, fencing the view token");
             initialize!();
@@ -179,14 +211,14 @@ internal static class GrcAudioCueTests
                 SeatAudioReporter.Volume(.5f, 0);
             }
             Check(GC.GetAllocatedBytesForCurrentThread() == before, "active cue, loop and groups paths allocate zero bytes");
-            GrcAudioCue.Armed(view, "/evidence", _ => audio, (work, _) => initialize = work,
+            GrcAudioCue.Armed(view, (work, _) => initialize = work,
                 () => { snapshots++; return new(); });
             GrcAudioCue.Disarmed();
             initialize!();
             Check(snapshots == 1 && GrcAudioCue.CredentialFor(view) is null && !GrcAudioCue.Active,
                 "disarm clears credentials and fences a queued snapshot");
         }
-        finally { GrcAudioCue.Disarmed(); GrcAudioCue.SwapForTest(prior); _active = 0; }
+        finally { GrcAudioCue.Disarmed(); GrcAudioCue.SwapForTest(prior); _active = 0; _credentialView = _credentialAudio = null; }
     }
 
     private static unsafe GrcAudioCueBinding CreateBinding() => new(FakeTable());
@@ -195,7 +227,7 @@ internal static class GrcAudioCueTests
     {
         var pending = new Queue<(Action Work, Action OnDropped)>();
         var snapshots = 0;
-        void Arm(string view) => GrcAudioCue.Armed(view, null, _ => throw new InvalidOperationException("credential read"),
+        void Arm(string view) => GrcAudioCue.Armed(view,
             (work, drop) => pending.Enqueue((work, drop)), () =>
             {
                 snapshots++;
@@ -301,6 +333,15 @@ internal static class GrcAudioCueTests
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe int KeyId(byte* key, nuint len, byte* id) => 1;
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int Credential(byte* view, nuint length, byte* output, nuint capacity)
+    {
+        _credentialReads++;
+        if (_credentialAudio is not { } audio || _credentialView != Encoding.UTF8.GetString(new ReadOnlySpan<byte>(view, (int)length)))
+            return 0;
+        if ((nuint)Encoding.UTF8.GetByteCount(audio) > capacity) return -1;
+        return Encoding.UTF8.GetBytes(audio, new Span<byte>(output, (int)capacity));
+    }
 
     private static void Check(bool value, string label)
     {

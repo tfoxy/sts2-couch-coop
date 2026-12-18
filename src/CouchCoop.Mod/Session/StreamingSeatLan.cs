@@ -23,8 +23,8 @@ namespace CouchCoop.Mod.Session;
 /// hash, so it works from any secure-context page whatever its host name. wss needs a certificate the browser
 /// already trusts and that names the page's host: the host's Direct-IP HTTPS leaf (IP SANs; preferred, because the
 /// operator set it up and its devices trust its CA) or else the secure-origin certificate (the published wildcard for
-/// <c>&lt;dashed ip&gt;.&lt;domain&gt;</c>). Its PEM pair is written into the seat's private evidence directory (mode
-/// 0600 on Unix) as <c>GRC_LIVE_TLS_CERT</c>/<c>KEY</c>; the key is never logged. Plain ws is served to LAN peers
+/// <c>&lt;dashed ip&gt;.&lt;domain&gt;</c>). Its PEM pair is passed in the seat's launch environment as
+/// <c>GRC_LIVE_TLS_CERT_PEM</c>/<c>GRC_LIVE_TLS_KEY_PEM</c>; the key is never logged. Plain ws is served to LAN peers
 /// either way (with a pair through <c>GRC_LIVE_LAN_PLAINTEXT=allow</c>), so the host's plain-http LAN page streams
 /// over ws, as its own socket to the host already does, with no certificate the device must trust.
 /// </para>
@@ -36,10 +36,6 @@ namespace CouchCoop.Mod.Session;
 /// </remarks>
 internal static class StreamingSeatLan
 {
-    /// <summary>The PEM pair's file names in the seat's private evidence directory.</summary>
-    internal const string CertificateFileName = "tls-cert.pem";
-    internal const string KeyFileName = "tls-key.pem";
-
     /// <summary>Which certificate wss uses: <c>direct-ip</c>, <c>secure-origin</c>, or none.</summary>
     internal sealed record TlsPair(string Kind, string CertificatePem, string KeyPem);
 
@@ -210,36 +206,5 @@ internal static class StreamingSeatLan
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// Write the pair into the seat's private evidence directory, replacing any previous one; the key file is created
-    /// owner-only on Unix before a byte is written. Returns the two paths.
-    /// </summary>
-    internal static (string Certificate, string Key) WritePair(string evidenceDirectory, TlsPair pair)
-    {
-        ArgumentNullException.ThrowIfNull(pair);
-        var certificate = Path.Combine(evidenceDirectory, CertificateFileName);
-        var key = Path.Combine(evidenceDirectory, KeyFileName);
-        DeletePair(evidenceDirectory);
-        WritePrivate(certificate, pair.CertificatePem);
-        WritePrivate(key, pair.KeyPem);
-        return (certificate, key);
-    }
-
-    /// <summary>Remove a pair a previous launch left behind (no certificate this time).</summary>
-    internal static void DeletePair(string evidenceDirectory)
-    {
-        File.Delete(Path.Combine(evidenceDirectory, CertificateFileName));
-        File.Delete(Path.Combine(evidenceDirectory, KeyFileName));
-    }
-
-    private static void WritePrivate(string path, string text)
-    {
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        using var stream = new FileStream(path, options);
-        using var writer = new StreamWriter(stream);
-        writer.Write(text);
     }
 }
