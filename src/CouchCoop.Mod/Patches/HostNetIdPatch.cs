@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Reflection;
 using CouchCoop.Mod.Session;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Multiplayer;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Multiplayer.Transport;
 using MegaCrit.Sts2.Core.Multiplayer.Quality;
 using MegaCrit.Sts2.Core.Multiplayer.Transport.ENet;
 using MegaCrit.Sts2.Core.Multiplayer.Connection;
@@ -30,6 +32,9 @@ namespace CouchCoop.Mod.Patches;
 ///   <item><b>v0.111.0 and later only.</b> Coerce <c>senderId</c> in
 ///     <c>HandshakeManager.HandshakeMessageReceived</c> from the transport's placeholder <c>1</c> to that same
 ///     host id. See below — this is the layer without which a Steam-hosted beta seat cannot join at all.</item>
+///   <item>Coerce <c>senderId</c> in <c>NetClientGameService.OnPacketReceived</c>, the single entry point every
+///     inbound packet takes, from the transport's placeholder <c>1</c> to that same host id, ahead of every
+///     other prefix on it. See "Why layer 4 exists" below.</item>
 /// </list></para>
 ///
 /// <para><b>Why layer 3 exists.</b> The two ends of this identity have always disagreed and it never mattered:
@@ -48,6 +53,15 @@ namespace CouchCoop.Mod.Patches;
 /// <para>The alternative — dropping layer 1 so the getter reports the stock <c>1</c> — would also make the two
 /// ends agree, but it un-fixes the heartbeat throw layer 1 exists to cure and changes every other client-side
 /// identity comparison on the shipped stable lane. Layer 3 is additive and beta-only.</para>
+///
+/// <para><b>Why layer 4 exists.</b> Layers 2 and 3 fix the two GAME consumers that compare the raw transport
+/// label with <c>HostNetId</c>, one call site at a time. Other mods hook the same packet entry point and key their
+/// own per-peer state by its <c>senderId</c>: a mod that records "the host speaks my protocol" under the label it
+/// received (<c>1</c>) and then checks that record for <c>HostNetId</c> (the SteamID64) before it replies never
+/// replies, so the host decides the seat lacks that mod. That is how a seat with every mod installed shows up as
+/// one "missing" a mod's session handshake. Fixing the label where packets enter the client service, before any
+/// mod sees it, gives every consumer the same identity the outbound side already uses, whichever mod it is.
+/// Layers 2 and 3 stay: they are no-ops after this one, and still cover the case where it fails to bind.</para>
 ///
 /// <para>Headless-seat only, and only when the host reports a netId other than 1 (an ENet-hosted session already
 /// matches the stock value and takes the unpatched path). Layer 3 additionally refuses to touch anything unless
@@ -82,6 +96,9 @@ internal static class HostNetIdPatch
         // Layer 3. Bind the peer-version handshake on supported API lanes.
         (typeof(HandshakeManager), "HandshakeMessageReceived",
             [typeof(ulong), typeof(MegaCrit.Sts2.Core.Multiplayer.Serialization.PacketReader)]),
+        // Layer 4. The client service's packet entry point, which other mods hook too.
+        (typeof(NetClientGameService), "OnPacketReceived",
+            [typeof(ulong), typeof(byte[]), typeof(NetTransferMode), typeof(int)]),
     ];
 
     /// <summary>
@@ -98,7 +115,7 @@ internal static class HostNetIdPatch
     }
 
     /// <summary>
-    /// Layer 3's whole decision, as a pure function so it can be tested without Harmony or a game process: the
+    /// Layers 3 and 4 share one decision, as a pure function so it can be tested without Harmony or a game process: the
     /// inbound handshake's sender id, and the host netId this seat was launched with, in — the sender id the
     /// handshake should have been told about, out.
     ///
@@ -109,7 +126,7 @@ internal static class HostNetIdPatch
     /// <para>Arithmetic over two <c>ulong</c>s with no game types, so the decision stays testable on
     /// every supported lane.</para>
     /// </summary>
-    internal static ulong CoerceHandshakeSenderId(ulong senderId, ulong hostNetId)
+    internal static ulong CoerceTransportSenderId(ulong senderId, ulong hostNetId)
     {
         if (hostNetId <= TransportSenderPlaceholder) return senderId;
         return senderId == TransportSenderPlaceholder ? hostNetId : senderId;
@@ -136,6 +153,7 @@ internal static class HostNetIdPatch
             ApplyHostNetIdGetter(harmony);
             ApplyHeartbeatCoercion(harmony);
             ApplyHandshakeSenderCoercion(harmony);
+            ApplyPacketSenderCoercion(harmony);
         }
     }
 
@@ -200,6 +218,23 @@ internal static class HostNetIdPatch
         TryPatch(harmony, received, nameof(PrefixHandshakeMessageReceived), "HandshakeManager.HandshakeMessageReceived");
     }
 
+    // Layer 4.
+    private static void ApplyPacketSenderCoercion(Harmony harmony)
+    {
+        var received = AccessTools.Method(
+            typeof(NetClientGameService),
+            "OnPacketReceived",
+            [typeof(ulong), typeof(byte[]), typeof(NetTransferMode), typeof(int)]);
+        if (received is null)
+        {
+            CouchCoopLog.Stderr("HostNetIdPatch: NetClientGameService.OnPacketReceived not found — mods that reply to the host by the sender id they received will not reach a Steam host.");
+            return;
+        }
+
+        // First, so every other mod's prefix on this method already sees the corrected sender.
+        TryPatch(harmony, received, nameof(PrefixClientPacketReceived), "NetClientGameService.OnPacketReceived", Priority.First);
+    }
+
     // Harmony prefix on ENetClient.HostNetId's getter: report the host's real netId instead of the stock one.
     private static bool PrefixHostNetId(ref ulong __result)
     {
@@ -239,7 +274,7 @@ internal static class HostNetIdPatch
         {
             if (_handshakeHandlerField?.GetValue(__instance) is IHandshakeHandler { Type: NetGameType.Client })
             {
-                senderId = CoerceHandshakeSenderId(senderId, _hostNetId);
+                senderId = CoerceTransportSenderId(senderId, _hostNetId);
             }
         }
         catch
@@ -251,12 +286,31 @@ internal static class HostNetIdPatch
         return true;
     }
 
-    private static void TryPatch(Harmony harmony, MethodBase target, string prefix, string label)
+    // Harmony prefix on NetClientGameService.OnPacketReceived(ulong senderId, byte[], NetTransferMode, int).
+    // Only packets arriving over ENet carry the placeholder; anything else is left exactly as the transport sent it.
+    private static bool PrefixClientPacketReceived(NetClientGameService __instance, ref ulong senderId)
+    {
+        try
+        {
+            if (__instance.NetClient is ENetClient)
+            {
+                senderId = CoerceTransportSenderId(senderId, _hostNetId);
+            }
+        }
+        catch
+        {
+            // Fail safe: the un-coerced packet is what the stock game delivers.
+        }
+
+        return true;
+    }
+
+    private static void TryPatch(Harmony harmony, MethodBase target, string prefix, string label, int priority = -1)
     {
         try
         {
             var method = typeof(HostNetIdPatch).GetMethod(prefix, BindingFlags.NonPublic | BindingFlags.Static);
-            harmony.Patch(target, prefix: new HarmonyMethod(method));
+            harmony.Patch(target, prefix: new HarmonyMethod(method, priority));
         }
         catch (Exception ex)
         {

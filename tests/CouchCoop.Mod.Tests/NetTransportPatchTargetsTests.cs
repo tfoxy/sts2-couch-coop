@@ -185,19 +185,19 @@ internal static class NetTransportPatchTargetsTests
 
         Assert(HostNetIdPatch.TransportSenderPlaceholder == 1UL,
             "the transport's placeholder sender is 1 — the value layer 3 exists to disbelieve");
-        Assert(HostNetIdPatch.CoerceHandshakeSenderId(1UL, steamHost) == steamHost,
+        Assert(HostNetIdPatch.CoerceTransportSenderId(1UL, steamHost) == steamHost,
             "the transport's placeholder sender becomes the host id the seat was launched with");
-        Assert(HostNetIdPatch.CoerceHandshakeSenderId(steamHost, steamHost) == steamHost,
+        Assert(HostNetIdPatch.CoerceTransportSenderId(steamHost, steamHost) == steamHost,
             "a sender that already IS the host id survives unchanged");
-        Assert(HostNetIdPatch.CoerceHandshakeSenderId(1002UL, steamHost) == 1002UL,
+        Assert(HostNetIdPatch.CoerceTransportSenderId(1002UL, steamHost) == 1002UL,
             "a real peer netId passes through untouched — we only ever claim to know who '1' is");
-        Assert(HostNetIdPatch.CoerceHandshakeSenderId(0UL, steamHost) == 0UL,
+        Assert(HostNetIdPatch.CoerceTransportSenderId(0UL, steamHost) == 0UL,
             "0 is not the placeholder, so it is not ours to rewrite either");
-        Assert(HostNetIdPatch.CoerceHandshakeSenderId(1UL, 1UL) == 1UL,
+        Assert(HostNetIdPatch.CoerceTransportSenderId(1UL, 1UL) == 1UL,
             "an ENet-hosted session (host netId 1) is a no-op — sender and host already agree");
-        Assert(HostNetIdPatch.CoerceHandshakeSenderId(1UL, 0UL) == 1UL,
+        Assert(HostNetIdPatch.CoerceTransportSenderId(1UL, 0UL) == 1UL,
             "with no host id armed there is nothing to coerce TO; stock behavior, never a 0 sender");
-        Assert(HostNetIdPatch.CoerceHandshakeSenderId(steamHost, 1UL) == steamHost,
+        Assert(HostNetIdPatch.CoerceTransportSenderId(steamHost, 1UL) == steamHost,
             "a no-op host id never rewrites a real sender in the other direction");
     }
 
