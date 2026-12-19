@@ -128,6 +128,9 @@ func _start() -> void:
 	_entry.control.presentation_changed.connect(_presentation)
 	_entry.control.input_result.connect(func(text: String) -> void:
 		assert(_entry._last_input.text == "Input: " + text)
+		# Accepted input stays quiet over the HUD; a refusal is shown.
+		assert(_entry._last_input.visible == (text != "ok"))
+		assert(not _entry._status.visible)
 		_input_results.append(text)
 		print("[offline] input-result: " + text)
 		if _input_results.size() == 1:
@@ -142,13 +145,25 @@ func _start() -> void:
 
 
 func _finish() -> void:
-	if "--receiver-error" not in OS.get_cmdline_user_args():
+	var args := OS.get_cmdline_user_args()
+	if "--receiver-disconnect" in args:
+		var report := FileAccess.open(_entry._report_path, FileAccess.WRITE)
+		report.store_string(JSON.stringify({"status": "replay-failure", "failure": {"seq": 9,
+			"reason": "live-disconnected", "detail": "the connection closed"}}))
+		report.close()
+		_entry._view.finished.emit(3)
+		assert(_api.leave_reasons == ["Lost the connection to the host"])
+		assert(_api.log_lines.slice(-2) == ["Stream ended with an error (code 3): live-disconnected the connection closed",
+			"leaving: Lost the connection to the host"])
+		return
+	if "--receiver-error" not in args:
 		_entry._view.finished.emit(0)
+		assert(_api.leave_reasons == ["The host ended the stream"])
 		return
 	_entry._view.finished.emit(2)
-	var reason := "Stream ended with an error (code 2)"
-	assert(_api.leave_reasons == [reason])
-	assert(_api.log_lines.slice(-2) == [reason, "leaving: " + reason])
+	assert(_api.leave_reasons == ["The stream stopped unexpectedly"])
+	assert(_api.log_lines.slice(-2) == ["Stream ended with an error (code 2)",
+		"leaving: The stream stopped unexpectedly"])
 
 
 func _presentation(epoch: int, _ready: bool) -> void:

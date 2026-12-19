@@ -252,8 +252,8 @@ class ControlContract(unittest.TestCase):
             elif scenario == "flow":
                 self.assertIn("[offline] input-result: ok", text)
                 self.assertIn("[offline] input-result: access-denied", text)
-                if "--receiver-error" not in args:
-                    self.assertIn("[pack] leaving: Stream finished (code 0)", text)
+                if "--receiver-error" not in args and "--receiver-disconnect" not in args:
+                    self.assertIn("[pack] leaving: The host ended the stream", text)
                 self.assertEqual([m["type"] for m in messages],
                                  ["join", "renderer", "client-frame-presented", "settings"] + ["input"] * 4)
                 (Path(OUTPUT) / "inputs.json").write_text(json.dumps(raw_inputs, indent=2) + "\n")
@@ -297,7 +297,12 @@ class ControlContract(unittest.TestCase):
             self.assertNotRegex(script.read_text(), r"\bquit\s*\(", str(script))
         text = self.run_scenario("flow", args=["--receiver-error"], log_name="receiver-error")
         self.assertIn("[pack] Stream ended with an error (code 2)", text)
-        self.assertIn("[pack] leaving: Stream ended with an error (code 2)", text)
+        self.assertIn("[pack] leaving: The stream stopped unexpectedly", text)
+
+    def test_lost_connection_reason(self):
+        text = self.run_scenario("flow", args=["--receiver-disconnect"], log_name="receiver-disconnect")
+        self.assertIn("[pack] Stream ended with an error (code 3): live-disconnected", text)
+        self.assertIn("[pack] leaving: Lost the connection to the host", text)
 
     def test_receiver_config_argument_overrides(self):
         text = self.run_scenario("flow", args=["--rs-env=RS_RECEIVER_RECEIVED_MAX_BYTES=4096",
