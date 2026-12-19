@@ -1,4 +1,5 @@
 using CouchCoop.Mod.HostUi;
+using CouchCoop.Mod.Runtime;
 using Godot;
 
 internal static class CouchCoopGameHotkeysTests
@@ -7,14 +8,17 @@ internal static class CouchCoopGameHotkeysTests
     {
         LegacyBindings();
         OwnerBindings();
+        PlainBindings();
+        RicherShapeWins();
         MissingShapeLogsOnce();
+        MissingShapeReachesCompatSummary();
         ResolutionFailureIsOptional();
         InvocationFailureIsOptional();
         SingletonFailureIsOptional();
         MissingSingletonCanRecover();
         ResolutionIsCached();
         IncompleteShapesAreRefused();
-        Console.WriteLine("CouchCoopGameHotkeysTests: 9 cases passed");
+        Console.WriteLine("CouchCoopGameHotkeysTests: 12 cases passed");
     }
 
     public static void TargetsResolve()
@@ -45,6 +49,39 @@ internal static class CouchCoopGameHotkeysTests
         Expect(hotkeys.TryRemove("owned", null!, callback) && manager.Removed, "owner remove succeeds");
     }
 
+    // The stable game's shape: push and remove take only the action and the callback.
+    private static void PlainBindings()
+    {
+        var manager = PlainManager.Instance = new();
+        var hotkeys = new CouchCoopGameHotkeys(() => typeof(PlainManager), UnexpectedLog);
+        Action callback = () => { };
+        Expect(hotkeys.IsAvailable, "the two-argument shape resolves");
+        Expect(hotkeys.TryPush("plain", null!, callback, 42), "plain push succeeds and drops the sequence");
+        Expect(manager.Action == "plain" && manager.Callback == callback, "plain push forwards action and callback");
+        Expect(hotkeys.TryRemove("plain", null!, callback) && manager.Removed, "plain remove succeeds");
+    }
+
+    private static void RicherShapeWins()
+    {
+        var manager = BothManager.Instance = new();
+        var hotkeys = new CouchCoopGameHotkeys(() => typeof(BothManager), UnexpectedLog);
+        Expect(hotkeys.TryPush("both", null!, () => { }, 7) && manager.Priority == 7,
+            "the sequenced overload is preferred over the plain one");
+    }
+
+    private static void MissingShapeReachesCompatSummary()
+    {
+        var logs = new List<string>();
+        var compatibility = new CouchCoopFeatureCompatibility(logs.Add);
+        var hotkeys = new CouchCoopGameHotkeys(() => null,
+            reason => compatibility.DisableFeature("game-hotkeys", reason));
+        Expect(!hotkeys.IsAvailable, "no shape resolves");
+        Expect(logs.SequenceEqual(new[] { "feature-disabled name=game-hotkeys reason=no supported binding shape" }),
+            "the disabled line names the feature and the reason");
+        Expect(compatibility.Summary("0.111.1", "flat", false).EndsWith("disabled=[game-hotkeys]", StringComparison.Ordinal),
+            "the compat-summary lists the missing hotkeys");
+    }
+
     private static void MissingShapeLogsOnce()
     {
         var logs = new List<string>();
@@ -54,7 +91,7 @@ internal static class CouchCoopGameHotkeysTests
             Expect(!hotkeys.TryPush("test", null!, () => { }), "missing push is optional");
             Expect(!hotkeys.TryRemove("test", null!, () => { }), "missing remove is optional");
         }
-        Expect(logs.Count == 1 && logs[0].Contains("feature-disabled name=game-hotkeys"), "one actionable diagnostic");
+        Expect(logs.SequenceEqual(new[] { "no supported binding shape" }), "one actionable diagnostic");
     }
 
     private static void ResolutionFailureIsOptional()
@@ -150,6 +187,28 @@ internal static class CouchCoopGameHotkeysTests
             Removed = Action == action && Callback == callback;
             return Priority;
         }
+    }
+
+    public sealed class PlainManager
+    {
+        public static PlainManager Instance { get; set; } = new();
+        public string? Action { get; private set; }
+        public Action? Callback { get; private set; }
+        public bool Removed { get; private set; }
+
+        public void PushHotkeyPressedBinding(string action, Action callback) => (Action, Callback) = (action, callback);
+        public void RemoveHotkeyPressedBinding(string action, Action callback)
+            => Removed = Action == action && Callback == callback;
+    }
+
+    public sealed class BothManager
+    {
+        public static BothManager Instance { get; set; } = new();
+        public long Priority { get; private set; } = -100;
+
+        public void PushHotkeyPressedBinding(string action, Action callback) => Priority = -1;
+        public void PushHotkeyPressedBinding(string action, Action callback, long priority) => Priority = priority;
+        public void RemoveHotkeyPressedBinding(string action, Action callback) { }
     }
 
     public sealed class ThrowingSingleton

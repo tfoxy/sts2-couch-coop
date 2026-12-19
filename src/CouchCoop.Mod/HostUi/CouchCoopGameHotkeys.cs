@@ -9,21 +9,23 @@ internal sealed class CouchCoopGameHotkeys
 {
     internal static readonly CouchCoopGameHotkeys Shared = new(
         () => Type.GetType("MegaCrit.Sts2.Core.Nodes.CommonUi.NHotkeyManager, sts2"),
-        message =>
-        {
-            if (CouchCoopMod.EngineAvailable) CouchCoopLog.Warn(message);
-            else CouchCoopLog.Stderr(message);
-        });
+        // Routed through the feature record so a missing shape also shows in the compat-summary line.
+        reason => CouchCoopMod.DisableFeature("game-hotkeys", reason));
 
-    private sealed record Bindings(PropertyInfo Instance, MethodInfo Push, MethodInfo Remove, bool HasOwner, long DefaultSequence);
+    // Owner: (string, Node, Action, long). Sequenced: (string, Action, long). Plain: (string, Action), the
+    // stable game's shape, with no owner and no ordering argument.
+    private enum Shape { Owner, Sequenced, Plain }
+
+    private sealed record Bindings(PropertyInfo Instance, MethodInfo Push, MethodInfo Remove, Shape Shape, long DefaultSequence);
 
     private readonly Lazy<Bindings?> _bindings;
-    private readonly Action<string> _log;
+    private readonly Action<string> _disable;
     private int _reported;
 
-    internal CouchCoopGameHotkeys(Func<Type?> managerType, Action<string> log)
+    /// <param name="disable">Receives the reason, once, when hotkeys turn out to be unavailable.</param>
+    internal CouchCoopGameHotkeys(Func<Type?> managerType, Action<string> disable)
     {
-        _log = log;
+        _disable = disable;
         _bindings = new Lazy<Bindings?>(() => Resolve(managerType));
     }
 
@@ -45,12 +47,15 @@ internal sealed class CouchCoopGameHotkeys
             if (type is not null && instance?.GetMethod is { IsStatic: true }
                 && type.IsAssignableFrom(instance.PropertyType))
             {
-                foreach (var hasOwner in new[] { true, false })
+                foreach (var shape in new[] { Shape.Owner, Shape.Sequenced, Shape.Plain })
                 {
-                    Type[] pushArgs = hasOwner
-                        ? [typeof(string), typeof(Node), typeof(Action), typeof(long)]
-                        : [typeof(string), typeof(Action), typeof(long)];
-                    Type[] removeArgs = hasOwner
+                    Type[] pushArgs = shape switch
+                    {
+                        Shape.Owner => [typeof(string), typeof(Node), typeof(Action), typeof(long)],
+                        Shape.Sequenced => [typeof(string), typeof(Action), typeof(long)],
+                        _ => [typeof(string), typeof(Action)],
+                    };
+                    Type[] removeArgs = shape == Shape.Owner
                         ? [typeof(string), typeof(Node), typeof(Action)]
                         : [typeof(string), typeof(Action)];
                     var push = type.GetMethod("PushHotkeyPressedBinding", pushArgs);
@@ -58,8 +63,8 @@ internal sealed class CouchCoopGameHotkeys
                     if (push is { IsStatic: false, ContainsGenericParameters: false } && push.ReturnType == typeof(void)
                         && remove is { IsStatic: false, ContainsGenericParameters: false }
                         && (remove.ReturnType == typeof(void) || remove.ReturnType == typeof(long)))
-                        return new Bindings(instance, push, remove, hasOwner,
-                            push.GetParameters()[^1].DefaultValue is long sequence ? sequence : 0);
+                        return new Bindings(instance, push, remove, shape,
+                            shape != Shape.Plain && push.GetParameters()[^1].DefaultValue is long sequence ? sequence : 0);
                 }
             }
 
@@ -79,10 +84,14 @@ internal sealed class CouchCoopGameHotkeys
             if (_bindings.Value is not { } bindings || bindings.Instance.GetValue(null) is not { } manager)
                 return false;
 
-            object?[] args = push
-                ? bindings.HasOwner ? [action, owner, callback, sequence ?? bindings.DefaultSequence]
-                    : [action, callback, sequence ?? bindings.DefaultSequence]
-                : bindings.HasOwner ? [action, owner, callback] : [action, callback];
+            // The plain shape has no ordering argument, so a requested sequence is dropped there.
+            object?[] args = (push, bindings.Shape) switch
+            {
+                (true, Shape.Owner) => [action, owner, callback, sequence ?? bindings.DefaultSequence],
+                (true, Shape.Sequenced) => [action, callback, sequence ?? bindings.DefaultSequence],
+                (false, Shape.Owner) => [action, owner, callback],
+                _ => [action, callback],
+            };
             (push ? bindings.Push : bindings.Remove).Invoke(manager, args);
             return true;
         }
@@ -102,6 +111,6 @@ internal sealed class CouchCoopGameHotkeys
     private void Report(string reason)
     {
         if (Interlocked.Exchange(ref _reported, 1) == 0)
-            _log($"feature-disabled name=game-hotkeys reason={reason}");
+            _disable(reason);
     }
 }

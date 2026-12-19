@@ -7,10 +7,11 @@ internal static class CouchCoopHostPanelSetupTests
     public static void Run()
     {
         MissingHotkeysKeepTheButton();
+        PlainHotkeysBindAfterTheButton();
         ThrowingExtrasKeepTheButtonAndLaterExtras();
         OptionalGameCallsHaveAJitBoundary();
         PanelAndModalUseTheGuards();
-        Console.WriteLine("CouchCoopHostPanelSetupTests: 4 cases passed");
+        Console.WriteLine("CouchCoopHostPanelSetupTests: 5 cases passed");
     }
 
     private static void MissingHotkeysKeepTheButton()
@@ -26,6 +27,21 @@ internal static class CouchCoopHostPanelSetupTests
                 Expect(!hotkeys.TryPush("test", null!, () => { }), "the hotkey adapter fails");
             });
         Expect(installed && laidOut && logs.Count == 1, "a failed adapter leaves the button installed and laid out");
+    }
+
+    // The stable game's two-argument manager: the hotkey step binds instead of disabling itself.
+    private static void PlainHotkeysBindAfterTheButton()
+    {
+        var installed = false;
+        var bound = false;
+        var manager = CouchCoopGameHotkeysTests.PlainManager.Instance = new();
+        var hotkeys = new CouchCoopGameHotkeys(() => typeof(CouchCoopGameHotkeysTests.PlainManager),
+            reason => throw new Exception($"unexpected hotkey log: {reason}"));
+        Action open = () => { };
+        CouchCoopHostPanelSetup.Install(() => installed = true, () => { },
+            () => { }, () => { }, () => { }, () => bound = installed && hotkeys.TryPush("couch_qr", null!, open));
+        Expect(bound && manager.Action == "couch_qr" && manager.Callback == open,
+            "the panel hotkey binds through the two-argument shape");
     }
 
     private static void ThrowingExtrasKeepTheButtonAndLaterExtras()

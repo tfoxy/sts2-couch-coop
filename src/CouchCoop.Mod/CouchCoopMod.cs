@@ -443,6 +443,9 @@ public static class CouchCoopMod
 
     private static void ReportCompatibility()
     {
+        // Resolve the hotkey shape now (metadata only) so a missing one lands in the summary below rather
+        // than only when the first panel binds its keys.
+        if (!IsHeadlessClient) _ = CouchCoopGameHotkeys.Shared.IsAvailable;
         var game = DisplayGameVersion(CouchCoopModHelper.Shared, () => _runtime?.Capabilities.GameVersion,
             () => CouchCoopCacheRoot.Content.GameVersion, bestEffort: true);
         var directory = Path.GetDirectoryName(typeof(CouchCoopMod).Assembly.Location);
