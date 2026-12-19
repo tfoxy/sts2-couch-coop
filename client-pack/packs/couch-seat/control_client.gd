@@ -33,6 +33,8 @@ var _frame_seen := false
 var _input_sequence := 0
 var _allowed := false
 var _failed := false
+# Counted for one summary line at session end, so release builds show input results without diagnostics.
+var _input_counts := {"ok": 0, "refused": 0, "access-denied": 0}
 
 
 func start() -> void:
@@ -87,6 +89,7 @@ func _receive(message: Dictionary, seat: bool) -> void:
 		var result := "ok" if message.get("success") == true else "refused"
 		if message.get("code") == "access-denied":
 			result = "access-denied"
+		_input_counts[result] += 1
 		input_result.emit(result)
 		if diagnostics:
 			print("[couch-pack] input-result: " + result)
@@ -191,6 +194,9 @@ func _fail(text: String) -> void:
 
 
 func _exit_tree() -> void:
+	# Fixed text and counts only: nothing the host sent reaches this line.
+	print("[couch-pack] inputs: %d ok, %d refused, %d access-denied" % [
+		_input_counts["ok"], _input_counts["refused"], _input_counts["access-denied"]])
 	for peer: WebSocketPeer in [_seat, _control]:
 		if peer != null and peer.get_ready_state() == WebSocketPeer.STATE_OPEN:
 			peer.close(1000, "pack exit")

@@ -255,6 +255,8 @@ class ControlContract(unittest.TestCase):
             elif scenario == "flow":
                 self.assertIn("[offline] input-result: ok", text)
                 self.assertIn("[offline] input-result: access-denied", text)
+                self.assertEqual(text.count("[couch-pack] inputs: "), 1, text)
+                self.assertIn("[couch-pack] inputs: 1 ok, 0 refused, 1 access-denied", text)
                 if "--receiver-error" not in args and "--receiver-disconnect" not in args:
                     self.assertIn("[pack] leaving: The host ended the stream", text)
                 self.assertEqual([m["type"] for m in messages],
