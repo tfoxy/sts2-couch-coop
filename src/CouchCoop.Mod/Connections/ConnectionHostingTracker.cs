@@ -309,7 +309,7 @@ internal sealed class ConnectionHostingTracker : IDisposable
         }
     }
 
-    private void OnNativeHostingEnded()
+    private void OnNativeHostingEnded(bool runFinished)
     {
         lock (_hostingEndGate)
         {
@@ -323,7 +323,7 @@ internal sealed class ConnectionHostingTracker : IDisposable
                 _hasHosted = false;
             }
 
-            _manager?.EndHosting();
+            _manager?.EndHosting(runFinished);
             ConnectionRegistry.Shared.HostingEnded();
         }
     }

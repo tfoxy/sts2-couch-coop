@@ -11,11 +11,13 @@ namespace CouchCoop.Mod.Session;
 /// <param name="ClaimedName">The display name currently holding this slot's reconnect claim, or null when unclaimed.</param>
 /// <param name="ProcessLive">Whether a headless process for this slot exists AND has not exited.</param>
 /// <param name="Detached">Whether the slot is kept alive mid-run after its browser went away (see MarkDetached).</param>
+/// <param name="RunFinished">Whether the seat has completed the current run and is exiting or has exited.</param>
 public readonly record struct MirrorSeatDescription(
     ulong NetId,
     string? ClaimedName,
     bool ProcessLive,
-    bool Detached);
+    bool Detached,
+    bool RunFinished = false);
 
 /// <summary>The status the clients render for one seat: the wire discriminator plus its human-readable reason.</summary>
 public readonly record struct MirrorSeatStatus(string Status, string? Reason)
@@ -73,8 +75,8 @@ public readonly record struct MirrorSeatStatus(string Status, string? Reason)
 /// </list>
 ///
 /// <para>
-/// PROCESS LIVENESS IS AUTHORITATIVE over the game's connectedness, which is why "no instance" is the FIRST
-/// question <see cref="Evaluate"/> asks. STS2 keeps a dead peer flagged connected indefinitely: after a headless is
+/// For seats that have not completed the run, PROCESS LIVENESS IS AUTHORITATIVE over the game's connectedness.
+/// STS2 keeps a dead peer flagged connected indefinitely: after a headless is
 /// SIGKILLed the host log spams <c>ERROR: Peer not connected.</c> while the run roster still reports that player
 /// <c>IsConnected</c>, so the netId stays in <paramref name="gameConnectedNetIds"/> forever. Asking "is the game
 /// connected?" first therefore made the mid-run "no instance" cell UNREACHABLE in practice — the seat reported
@@ -224,7 +226,14 @@ public sealed class MirrorSeatDirectory
         {
             foreach (var seat in seats)
             {
-                // NO INSTANCE IS THE FIRST QUESTION ASKED, deliberately ahead of the game's connectedness — see
+                if (seat.RunFinished)
+                {
+                    _disconnectedSince.Remove(seat.NetId);
+                    statuses[seat.NetId] = runInProgress ? Finished : MirrorSeatStatus.Ready;
+                    continue;
+                }
+
+                // Check for NO INSTANCE ahead of the game's connectedness — see
                 // "PROCESS LIVENESS IS AUTHORITATIVE" in the class remarks. Nothing to be stuck ON either, so clear
                 // any timer: a later spawn starts with a fresh grace window instead of inheriting the previous
                 // instance's. In a lobby the row stays tappable (tapping spawns a headless bound to this netId —
@@ -342,6 +351,8 @@ public sealed class MirrorSeatDirectory
     }
 
     private static readonly MirrorSeatStatus Offline = new(MirrorSeatStatuses.Offline, OfflineReason);
+    private static readonly MirrorSeatStatus Finished = new(MirrorSeatStatuses.Finished,
+        "Run complete. Waiting for the host to start the next run.");
 
     private static readonly IReadOnlyDictionary<ulong, MirrorSeatStatus> EmptyStatuses =
         new Dictionary<ulong, MirrorSeatStatus>();

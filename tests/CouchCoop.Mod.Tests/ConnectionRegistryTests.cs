@@ -11,6 +11,7 @@ internal static class ConnectionRegistryTests
         IdenticalDeviceLabelsRemainDistinct();
         ConfirmedCauseReplacesOnlyTransportSymptom();
         RetryFencesOldAttemptAndPreservesIssue();
+        RunFinishedFencesALateJoinOutcome();
         FrameNeedsMembershipAndChildReadiness();
         CleanSocketCloseDoesNotRetainChildCountInference();
         AViewerThatNeverArrivedIsNotALostBrowser();
@@ -175,6 +176,25 @@ internal static class ConnectionRegistryTests
         Assert(registry.BuildReport(registry.Snapshot().Rows.Single(x => !x.IsLive).Id)?.Contains("native failed", StringComparison.Ordinal) == true, "old issue is frozen for report");
         Assert(registry.ForAttempt(id, fresh, _ => { }), "current attempt is accepted");
         Assert(registry.Snapshot().Rows.Single(x => x.Id == id).ElapsedMs == 0, "retry resets attempt duration");
+    }
+
+    // The join handler scopes its post-wait bookkeeping to the attempt it began. A run that finished while the join
+    // was still waiting for its seat retires that attempt as a normal end, so the join's late rejection (or late
+    // advance) must not bring back a failure row or a live attempt for it.
+    private static void RunFinishedFencesALateJoinOutcome()
+    {
+        var registry = new ConnectionRegistry(new FakeTime()); var id = Guid.NewGuid(); registry.Connected(id, null);
+        var attempt = registry.BeginAttempt(id);
+        registry.BindProcess(id, null, 7);
+        registry.Advance(id, ConnectionStage.Joining);
+        registry.RunFinished(id, attempt, 7);
+        Assert(!registry.ForAttempt(id, attempt, r => r.Fail(id, "spawn-failed", "late", "retry")),
+            "a join that outlived its run cannot record a failure");
+        Assert(!registry.ForAttempt(id, attempt, r => r.Advance(id, ConnectionStage.LoadingView)),
+            "a join that outlived its run cannot advance a retired attempt");
+        var rows = registry.Snapshot().Rows;
+        Assert(rows.All(row => row.Stage != ConnectionStage.Failed && row.Issue is null),
+            "a normal run end leaves no failure row");
     }
 
     private static void FrameNeedsMembershipAndChildReadiness()

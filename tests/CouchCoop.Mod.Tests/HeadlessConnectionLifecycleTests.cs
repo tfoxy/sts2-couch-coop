@@ -22,6 +22,14 @@ internal static class HeadlessConnectionLifecycleTests
         await MembershipChangeDuringListenerProbeKeepsWaiting();
         await HealthyChildDoesNotCompleteBeforeBrowserAcknowledgement();
         await NativeFailureRetainsItsCauseWhenChildExits();
+        await RunFinishedIsNotAConnectionFailure(sharedRelay: false);
+        await RunFinishedIsNotAConnectionFailure(sharedRelay: true);
+        await RunFinishedIsNotAConnectionFailure(sharedRelay: false, viaFile: true);
+        await RunFinishedIsNotAConnectionFailure(sharedRelay: true, viaFile: true);
+        await RunFinishedIsNotAConnectionFailure(sharedRelay: false, detached: true);
+        await RunFinishedIsNotAConnectionFailure(sharedRelay: true, detached: true);
+        await RunFinishedIsNotAConnectionFailure(sharedRelay: false, viaFile: true, detached: true);
+        await RunFinishedIsNotAConnectionFailure(sharedRelay: true, viaFile: true, detached: true);
         await ALateRunInProgressReasonRefinesTheGenericRejection();
         await AHandshakeRefusalInTheGenericReportIsNamed();
         await ALateModMismatchReasonRefinesTheGenericRejection();
@@ -269,6 +277,120 @@ internal static class HeadlessConnectionLifecycleTests
                 "the native failure detail remains the primary diagnostic after cleanup");
         }
         finally { CleanupControl(id); ConnectionRegistry.Shared.Clear(); }
+    }
+
+    private static async Task RunFinishedIsNotAConnectionFailure(bool sharedRelay, bool viaFile = false, bool detached = false)
+    {
+        var id = BeginAttempt();
+        var registry = ConnectionRegistry.Shared;
+        // The previous attempt had the same transport symptom, but belongs to a different attempt.
+        registry.BindProcess(id, null, 99);
+        registry.Fail(id, "browser-transport-lost", "Previous attempt failed", "Retry");
+        registry.BeginAttempt(id);
+        var previousIssue = registry.Snapshot().Rows.Single(row => row.Id != id).Id;
+        var process = new HostSeatExitTests.Child(2, Environment.ProcessId);
+        var dir = Path.Combine(Path.GetTempPath(), "couch-seat-finished-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, HeadlessUserDirSeeder.CouchCoopDirName));
+        using var manager = new HeadlessClientManager(_ => process, (_, _) => Task.FromResult(true),
+            sharedRelay: sharedRelay, registerProcessExit: false);
+        manager.ConfigureConnectionMonitoring(_ => true, () => 12345);
+        var facts = new CouchCoopGameFactsTests.FakeFacts
+        {
+            RosterRead = () => new CouchCoop.Mod.Contracts.RosterFacts(
+                CouchCoop.Mod.Contracts.RosterRootScenes.CharacterSelect,
+                new CouchCoop.Mod.Contracts.RosterLobby("host", "p:1", false,
+                    [new CouchCoop.Mod.Contracts.RosterLobbySeat("p:1002", "completed", null, true)], []),
+                null),
+        };
+        try
+        {
+            await CouchCoopGameFactsTests.WithSourceAsync(facts, async () =>
+            {
+                var pending = manager.EnsureHeadlessAsync(id, "completed", CancellationToken.None);
+                var control = await WaitForControlAsync(id);
+                var seat = manager.CaptureSeatStatusFile(control.Slot, dir)!.Value;
+                SeatStatusFile.PathOverride = () => seat.StatusPath;
+                var port = HeadlessClientManager.SlotToPort(control.Slot);
+                var heartbeat = new HeadlessConnectionStatus(1, "Connecting", null, null, 1, port,
+                    CloudSaveIsolated: true, RelayReady: true);
+                HeadlessConnectionControl.Shared.Observe(seat.Token, control.Generation, heartbeat);
+                Assert(await pending.WaitAsync(TimeSpan.FromSeconds(2)) == port, "the seat joins the host");
+                var attempt = registry.AttemptId(id);
+                registry.Advance(id, ConnectionStage.LoadingView);
+                registry.Presented(id, attempt);
+                Assert(registry.Snapshot().Rows.Single(row => row.Id == id).Stage == ConnectionStage.Complete,
+                    "the joined browser presented its view");
+                Assert(registry.ClientViewError(id, attempt, "browser-transport-lost", "socket closed"),
+                    "a browser that missed the reload envelope reports a drop before the terminal status arrives");
+                Assert(registry.Snapshot().Rows.Single(row => row.Id == id).Issue?.Code == "browser-transport-lost",
+                    "the provisional view error is recorded on the current attempt");
+
+                if (detached)
+                {
+                    await manager.FinishReportedFailureAsync(id);
+                    Assert(!process.HasExited && process.Signals == 0 && process.Kills == 0,
+                        "the healthy seat survives browser failure cleanup");
+                    registry.Disconnected(id);
+                    manager.MarkDetached(id);
+                    Assert(registry.Snapshot().Rows.Any(row => !row.IsLive && row.Attempt?.AttemptId == attempt
+                        && row.Issue?.Code == "browser-transport-lost"), "the completed attempt's failure is archived");
+                }
+
+                var finished = heartbeat with { Sequence = 2, NativePhase = "Disconnected",
+                    ErrorCode = HeadlessDisconnectReason.RunFinishedCode };
+                if (viaFile)
+                {
+                    // The terminal POST alone failed. The previous HTTP report is still fresh when the
+                    // process exits, so the final status must be recovered before declaring a failure.
+                    Assert(SeatStatusFile.TryWrite(finished, seat.Token, control.Generation),
+                        "the seat can leave its terminal status in the fallback file");
+                    process.Exit();
+                    await Task.WhenAll(manager.FinishReportedFailureAsync(id), process.Disposed.Task)
+                        .WaitAsync(TimeSpan.FromSeconds(2));
+                }
+                else
+                {
+                    Assert(HeadlessConnectionControl.Shared.Observe(seat.Token, control.Generation, finished).Accepted,
+                        "the terminal completion report is authenticated");
+                    Assert(HeadlessConnectionControl.Shared.Observe(seat.Token, control.Generation,
+                        finished with { Sequence = 3 }).Accepted, "the seat can still flush status during its exit");
+                }
+                Assert(manager.DescribeSeats().Single(seat => seat.NetId == 1002).RunFinished,
+                    "the completion report immediately marks the seat");
+                var rows = registry.Snapshot().Rows;
+                Assert(rows.Count == (detached ? 1 : 2) && rows.All(row => row.Attempt?.AttemptId != attempt)
+                    && registry.AttemptId(id) is null,
+                    "the run completion retires the attempt and retracts its archived failure");
+                Assert(rows.Single(row => row.Id != id).Id == previousIssue,
+                    "the previous attempt's unrelated failure remains retained");
+                Assert(!registry.ClientViewError(id, attempt, "browser-transport-lost", null),
+                    "a delayed view error for the completed attempt is ignored");
+                Assert(manager.Release(id) is null && process.Signals == 0 && process.Kills == 0,
+                    "browser teardown cannot interrupt the seat's final messages");
+                process.Exit();
+                await process.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                var seatAfterExit = manager.DescribeSeats().Single(seat => seat.NetId == 1002);
+                Assert(seatAfterExit.RunFinished && !seatAfterExit.ProcessLive && process.Kills == 0 && process.Signals == 0,
+                    "the finished marker survives process disposal without an early signal or kill");
+                Assert(HeadlessConnectionControl.Shared.Snapshot(control.Slot, control.Generation) is null,
+                    "the control registration is retired when the process exits");
+
+                manager.ReapDetachedSlots();
+                Assert(!manager.DescribeSeats().Single(seat => seat.NetId == 1002).RunFinished,
+                    "leaving both run and lobby clears the finished marker");
+                registry.Disconnected(id);
+                registry.HostingEnded();
+                Assert(registry.Snapshot().Rows.Single().Id == previousIssue,
+                    "only the previous attempt's unrelated failure remains after hosting ends");
+            });
+        }
+        finally
+        {
+            SeatStatusFile.PathOverride = null;
+            CleanupControl(id);
+            ConnectionRegistry.Shared.Clear();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
     }
 
     // A seat that loaded a different copy of CouchCoop than the host reports it and exits at mod init,

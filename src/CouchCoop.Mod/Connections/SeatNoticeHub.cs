@@ -16,10 +16,10 @@ namespace CouchCoop.Mod.Connections;
 /// has to be reachable from outside <c>CouchCoop.Mod</c>.
 /// </para>
 /// </remarks>
-public readonly record struct SeatNotice(string Cause, string Detail);
+public readonly record struct SeatNotice(string Cause, string? Detail);
 
 /// <summary>
-/// Carries a seat's readiness verdict to the BROWSERS bound to that seat, on the socket they already have open.
+/// A seat's readiness verdict or run completion reaches its bound browsers on the host socket they already have open.
 /// </summary>
 /// <remarks>
 /// <para>

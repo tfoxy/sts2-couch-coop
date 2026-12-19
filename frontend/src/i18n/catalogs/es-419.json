@@ -211,6 +211,7 @@
   "settings.help.latencyOverlay": "Mantiene estos números en pantalla como un pequeño indicador flotante después de cerrar este panel. Cuesta un ping cada 250 ms mientras está activado.",
   "seat.stuck": "Este lugar quedó atascado y en este momento no puedes unirte a él.",
   "seat.offline": "Este jugador está desconectado y en este momento no puedes unirte como él.",
+  "seat.finished": "La partida terminó. Esperando a que el anfitrión inicie la siguiente.",
   "repro.marker": "marcador {count} ✓",
   "repro.saved": "guardado {size} MB ✓",
   "repro.rec": "REC {time} · {fill}%",

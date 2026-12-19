@@ -307,6 +307,8 @@ public sealed partial class CouchCoopBrowserServer(
                 CouchCoopStreamDecorFreeze.Changed += OnStreamDecorChanged;
                 _decorSubscribed = true;
             }
+            if (_mirrorConnectionCount == 0 && _headlessManager is not null)
+                _headlessManager.SeatStatusChanged += ResendSessions;
             _mirrorConnectionCount++;
             RefreshObserversLocked();
             count = _mirrorConnectionCount;
@@ -322,6 +324,8 @@ public sealed partial class CouchCoopBrowserServer(
         lock (_observerGate)
         {
             _mirrorConnectionCount = Math.Max(0, _mirrorConnectionCount - 1);
+            if (_mirrorConnectionCount == 0 && _headlessManager is not null)
+                _headlessManager.SeatStatusChanged -= ResendSessions;
             RefreshObserversLocked();
             count = _mirrorConnectionCount;
             generation = ++_browserDemandGeneration;

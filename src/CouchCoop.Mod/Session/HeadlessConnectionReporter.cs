@@ -143,8 +143,11 @@ public sealed class HeadlessConnectionReporter : IDisposable
     private readonly IDisposable _subscription;
     private readonly Timer _heartbeat;
     private readonly object _reportGate = new();
+    private readonly object _fallbackGate = new();
+    private long _exitFallbackSequence;
     private int _browserCount;
     private MultiplayerConnectionSnapshot? _native;
+    private bool _runFinished;
     private int _disposed;
     private bool _sending;
     private TaskCompletionSource? _activeReport;
@@ -180,6 +183,19 @@ public sealed class HeadlessConnectionReporter : IDisposable
 
     public static void BrowserOpened() => ChangeBrowserCount(1);
     public static void BrowserClosed() => ChangeBrowserCount(-1);
+
+    internal static void MarkRunFinished()
+    {
+        lock (StaticGate)
+        {
+            if (_current is { } current) current._runFinished = true;
+        }
+    }
+
+    internal static bool RunFinished
+    {
+        get { lock (StaticGate) return _current is { _runFinished: true }; }
+    }
 
     /// <summary>
     /// Tell the host which browser port this process actually bound, and push it immediately rather than waiting
@@ -238,7 +254,7 @@ public sealed class HeadlessConnectionReporter : IDisposable
             if (snapshot.Phase == MultiplayerConnectionPhase.Failed)
             {
                 // The shutdown sequence arms its backstop before FlushAsync publishes this terminal status.
-                _requestShutdown(snapshot.Error?.Code ?? "native-connection-failed");
+                _requestShutdown(_runFinished ? HeadlessDisconnectReason.RunFinishedCode : snapshot.Error?.Code ?? "native-connection-failed");
                 return;
             }
             QueueReport();
@@ -304,27 +320,11 @@ public sealed class HeadlessConnectionReporter : IDisposable
         HeadlessConnectionStatus? status = null;
         try
         {
-            var native = _native;
-            var names = HeadlessClientNameSync.Running;
-            status = new HeadlessConnectionStatus(
-                NextSequence(),
-                native?.Phase.ToString() ?? "starting",
-                Bound(native?.Error?.Code, 128),
-                Bound(native?.Error?.NativeDetail, 2048),
-                Volatile.Read(ref _browserCount),
-                Volatile.Read(ref _browserPort),
-                ViewerArrivals(),
-                // The seat's standing declaration that it is keeping out of the account's cloud saves. On every
-                // heartbeat rather than once at startup, because the host's check is "the last thing this seat
-                // said", and a fact stated once is a fact the host would have to remember on the seat's behalf.
-                HeadlessSeatCloudIsolationGuard.Installed,
-                Volatile.Read(ref _relayReady) != 0,
-                names?.AppliedHash,
-                names?.NamesUnavailable ?? false);
+            status = ComposeStatus();
             if (Forced is { } forced)
             {
                 Report("control-status-failed", ForcedCause, started);
-                PublishFallback(status, _token, _generation, forced);
+                PublishReportFallback(status, forced);
                 return;
             }
 
@@ -342,12 +342,13 @@ public sealed class HeadlessConnectionReporter : IDisposable
                 // a completely different fault from an unreachable host and has a completely different fix —
                 // yet both left this method having returned quietly.
                 Report("control-status-refused", $"the host answered {Status(response)}", started);
-                PublishFallback(status, _token, _generation);
+                PublishReportFallback(status);
                 return;
             }
 
             NoteAccepted();
-            ClearFallback();
+            lock (_fallbackGate)
+                if (status.Sequence >= _exitFallbackSequence) ClearFallback();
             // The host's answer, which is also the ONE THING THE FALLBACK CANNOT CARRY: a status recovered from
             // the seat's file gets no response. The host also sends SIGTERM when asking a failed seat to stop,
             // so a blocked POST no longer prevents capture disarm; the host's bounded shutdown grace covers it.
@@ -360,8 +361,46 @@ public sealed class HeadlessConnectionReporter : IDisposable
             // still swallows everything. What it no longer does is swallow it SILENTLY, and what it now also does
             // is leave the status somewhere the host can still find it.
             Report("control-status-failed", Describe(exception), started);
-            PublishFallback(status, _token, _generation);
+            PublishReportFallback(status);
         }
+    }
+
+    private HeadlessConnectionStatus ComposeStatus()
+    {
+        MultiplayerConnectionSnapshot? native;
+        bool runFinished;
+        long sequence;
+        // A terminal run status survives subsequent native snapshots. Assign its sequence with the snapshot
+        // so an older in-flight report cannot supersede the terminal file written at the exit deadline.
+        lock (StaticGate)
+        {
+            native = _native;
+            runFinished = _runFinished;
+            sequence = NextSequence();
+        }
+        var names = HeadlessClientNameSync.Running;
+        return new HeadlessConnectionStatus(
+            sequence,
+            runFinished ? "Disconnected" : native?.Phase.ToString() ?? "starting",
+            runFinished ? HeadlessDisconnectReason.RunFinishedCode : Bound(native?.Error?.Code, 128),
+            runFinished ? null : Bound(native?.Error?.NativeDetail, 2048),
+            Volatile.Read(ref _browserCount),
+            Volatile.Read(ref _browserPort),
+            ViewerArrivals(),
+            // The seat's standing declaration that it is keeping out of the account's cloud saves. On every
+            // heartbeat rather than once at startup, because the host's check is "the last thing this seat
+            // said", and a fact stated once is a fact the host would have to remember on the seat's behalf.
+            HeadlessSeatCloudIsolationGuard.Installed,
+            Volatile.Read(ref _relayReady) != 0,
+            names?.AppliedHash,
+            names?.NamesUnavailable ?? false);
+    }
+
+    private void PublishReportFallback(HeadlessConnectionStatus? status, ForcedControlFailure? forced = null)
+    {
+        lock (_fallbackGate)
+            if (status is not null && status.Sequence >= _exitFallbackSequence)
+                PublishFallback(status, _token, _generation, forced);
     }
 
     /// <summary>
@@ -705,6 +744,35 @@ public sealed class HeadlessConnectionReporter : IDisposable
     public static Task FlushAsync(CancellationToken cancellationToken)
     {
         lock (StaticGate) return (_current?.QueueReport() ?? Task.CompletedTask).WaitAsync(cancellationToken);
+    }
+
+    internal static async Task FlushForExitAsync(CancellationToken cancellationToken)
+    {
+        HeadlessConnectionReporter? current;
+        lock (StaticGate) current = _current;
+        if (current is null) return;
+        try
+        {
+            await current.QueueReport().WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // The caller's exit deadline can expire before HttpClient's own deadline (or before the terminal
+            // POST even starts). Persist the current terminal status now, before the process can exit.
+            var status = current.ComposeStatus();
+            if (status.ErrorCode == HeadlessDisconnectReason.RunFinishedCode)
+            {
+                lock (current._fallbackGate)
+                {
+                    if (status.Sequence >= current._exitFallbackSequence)
+                    {
+                        current._exitFallbackSequence = status.Sequence;
+                        PublishFallback(status, current._token, current._generation, Forced);
+                    }
+                }
+            }
+            throw;
+        }
     }
 
     /// <summary>This seat's control channel, out of its environment. See <see cref="TryParseChannel"/>.</summary>

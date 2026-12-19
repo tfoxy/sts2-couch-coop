@@ -211,6 +211,7 @@
   "settings.help.latencyOverlay": "Bu panel kapandıktan sonra da bu sayıları ekranda küçük, yüzen bir gösterge olarak tutar. Açıkken her 250 ms'de bir ping'e mal olur.",
   "seat.stuck": "Bu oyuncu takıldı ve şu anda katılınamıyor.",
   "seat.offline": "Bu oyuncu çevrimdışı ve şu anda katılınamıyor.",
+  "seat.finished": "Bu koşu sona erdi. Ev sahibinin bir sonraki koşuyu başlatması bekleniyor.",
   "repro.marker": "işaret {count} ✓",
   "repro.saved": "{size} MB kaydedildi ✓",
   "repro.rec": "REC {time} · %{fill}",

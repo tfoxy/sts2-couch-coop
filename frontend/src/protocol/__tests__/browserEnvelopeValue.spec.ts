@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseBrowserEnvelope, parseBrowserEnvelopeValue } from "@/protocol/browserEnvelope";
+import { parseBrowserEnvelope, parseBrowserEnvelopeValue, RUN_FINISHED_REASON } from "@/protocol/browserEnvelope";
 
 // PARSE ONCE. The mirror client parses every incoming frame itself (it dispatches on `raw.type` before it knows
 // whether the frame is even an envelope), and then used to hand the ORIGINAL STRING to `parseBrowserEnvelope`,
@@ -94,6 +94,23 @@ describe("parseBrowserEnvelopeValue — the string and object entry points agree
       .toMatchObject({ renderStreamUnavailableReason: "no-matching-record" });
     expect(parseBrowserEnvelopeValue({ ...SESSION, renderStreamUnavailableReason: { detail: "private" } }))
       .toMatchObject({ renderStreamUnavailableReason: null });
+  });
+
+  it("preserves the run completion reload reason", () => {
+    const frame = { type: "server-reload", reason: "run-finished", requestId: "reload:1" };
+    expect(RUN_FINISHED_REASON).toBe(frame.reason);
+    expect(parseBrowserEnvelopeValue(frame)).toEqual(frame);
+    expect(parseBrowserEnvelope(JSON.stringify(frame))).toEqual(frame);
+  });
+
+  it("preserves a finished seat in the run roster", () => {
+    const frame = {
+      ...SESSION,
+      players: [{ ...SESSION.players[0], seatStatus: "finished", seatStatusReason: "Run complete." }]
+    };
+    const expected = { players: [{ seatStatus: "finished", seatStatusReason: "Run complete." }] };
+    expect(parseBrowserEnvelopeValue(frame)).toMatchObject(expected);
+    expect(parseBrowserEnvelope(JSON.stringify(frame))).toMatchObject(expected);
   });
 
   it.each([

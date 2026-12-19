@@ -5,6 +5,7 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Multiplayer;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Runs;
 
 namespace CouchCoop.Mod.Patches;
 
@@ -35,8 +36,8 @@ namespace CouchCoop.Mod.Patches;
 ///   POSTFIX on <c>NetClientGameService.OnDisconnectedFromHost(ulong, NetErrorInfo)</c> → start the exit
 ///   sequence. That method only reports drops we were connected for, so it fires only on a POST-JOIN
 ///   disconnect — which for a headless is always permanent: it has no reconnect logic of its own, and mid-run
-///   the host would refuse it anyway. Exiting hands the seat back cleanly: the host sees the process go, reports
-///   the seat offline with the "reload the saved run" guidance, and a fresh instance spawns on the rejoin.
+///   the host would refuse it anyway. Exiting hands the seat back cleanly, with a distinct terminal status for
+///   completed runs so the viewer can wait for the next lobby.
 ///   </description></item>
 /// </list>
 ///
@@ -112,21 +113,39 @@ internal static class HeadlessDisconnectExitPatch
     // Production wiring for the sequence: the last gasp goes out over THIS instance's own browser server (the
     // viewers attached to the headless), capture disarms beside the notify, then the seat leaves the process
     // without SceneTree.Quit(). The backstop is a SIGKILL. Kept here so the sequence stays game-free and testable.
-    // The sequence's `reason` is the human/log rendering of NetErrorInfo; what goes on the WIRE is the fixed
-    // machine-readable code both clients branch on (the viewer's copy is client-side, and a raw NetError name
-    // would be meaningless to a player anyway).
     private static HeadlessDisconnectExitSequence CreateSequence() => new(
-        notifyViewers: static async (_, cancellationToken) =>
-        {
-            await HeadlessConnectionReporter.FlushAsync(cancellationToken).ConfigureAwait(false);
-            await CouchCoopMod.CloseBrowserConnectionsAsync(BrowserServerReloadReasons.HeadlessHostDisconnected, cancellationToken).ConfigureAwait(false);
-        },
+        notifyViewers: static (reason, cancellationToken) =>
+            NotifyViewersAsync(reason, cancellationToken, CouchCoopMod.CloseBrowserConnectionsAsync),
         quit: HeadlessProcessExit.Now,
         disarm: RenderStreamCaptureQuit.DisarmDeferredAsync,
         // A reason that arrives after the shutdown has started still has somewhere to go: one terminal status to
         // the HOST, which is the only surface that outlives this process. Without it the refinement would be a
         // log line in a file nobody reads, in a seat that is about to disappear.
         refineReason: ReportRefinedReason);
+
+    internal static async Task NotifyViewersAsync(
+        string reason,
+        CancellationToken cancellationToken,
+        Func<string, CancellationToken, Task> closeViewers)
+    {
+        // Reserve time for the viewer envelope even if the seat's control POST is still in flight.
+        using var flushDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        flushDeadline.CancelAfter(HeadlessDisconnectExitSequence.NotifyTimeout / 2);
+        try
+        {
+            await HeadlessConnectionReporter.FlushForExitAsync(flushDeadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            CouchCoopLog.Stderr($"headless disconnect-exit status flush failed: {exception.GetType().Name}: {exception.Message}");
+        }
+        await closeViewers(ReloadReason(reason), cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static string ReloadReason(string reason)
+        => reason == HeadlessDisconnectReason.RunFinishedCode || HeadlessConnectionReporter.RunFinished
+            ? BrowserServerReloadReasons.RunFinished
+            : BrowserServerReloadReasons.HeadlessHostDisconnected;
 
     /// <summary>
     /// Send the refined disconnect reason to the host as this seat's terminal status, best-effort and bounded.
@@ -143,6 +162,12 @@ internal static class HeadlessDisconnectExitPatch
         try
         {
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            if (reason == HeadlessDisconnectReason.RunFinishedCode)
+            {
+                cancel.CancelAfter(HeadlessDisconnectExitSequence.NotifyTimeout / 2);
+                await HeadlessConnectionReporter.FlushForExitAsync(cancel.Token).ConfigureAwait(false);
+                return;
+            }
             await HeadlessConnectionReporter.ReportTerminalFailureAsync(
                 reason,
                 "The host refused this player's game after the connection had already been reported lost, "
@@ -178,7 +203,7 @@ internal static class HeadlessDisconnectExitPatch
             harmony.Patch(
                 target,
                 prefix: prefix is null ? null : new HarmonyMethod(Handler(prefix)),
-                postfix: postfix is null ? null : new HarmonyMethod(Handler(postfix)));
+                postfix: postfix is null ? null : new HarmonyMethod(Handler(postfix)) { priority = Priority.First });
         }
         catch (Exception exception)
         {
@@ -205,7 +230,7 @@ internal static class HeadlessDisconnectExitPatch
     // never blocked by the last-gasp send; the sequence is one-shot, so repeat notifications are free.
     private static void PostfixOnDisconnectedFromHost(NetErrorInfo info)
     {
-        RequestExit(Describe(info));
+        RequestExit(ClassifyAndStamp(info, RunManager.Instance.HasRunEnded));
     }
 
     /// <summary>
@@ -217,8 +242,15 @@ internal static class HeadlessDisconnectExitPatch
     /// free text and left with the process. Classifying it here is what lets the sequence tell a reason that says
     /// something from one that only says the socket closed — see <see cref="HeadlessDisconnectReason"/>.
     /// </remarks>
-    private static string Describe(NetErrorInfo info)
+    internal static string ClassifyAndStamp(NetErrorInfo info, bool hasRunEnded)
     {
+        if (hasRunEnded || IsGameOverDisconnect(info))
+        {
+            // Stamp the terminal status before the runtime's disconnect observer can queue its native report.
+            HeadlessConnectionReporter.MarkRunFinished();
+            return HeadlessDisconnectReason.RunFinishedCode;
+        }
+
         try
         {
             return HeadlessDisconnectReason.Classify(info.ToString());
@@ -226,6 +258,19 @@ internal static class HeadlessDisconnectExitPatch
         catch
         {
             return "unknown";
+        }
+    }
+
+    private static bool IsGameOverDisconnect(NetErrorInfo info)
+    {
+        try
+        {
+            return info.GetReason() == NetError.QuitGameOver;
+        }
+        catch
+        {
+            // The typed conversion may fail. Preserve the existing textual classification of such errors.
+            return false;
         }
     }
 }

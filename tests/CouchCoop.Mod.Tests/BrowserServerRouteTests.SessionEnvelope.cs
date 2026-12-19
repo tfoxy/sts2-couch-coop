@@ -3,11 +3,13 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using CouchCoop.MirrorProtocol.Envelopes;
+using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
+using CouchCoop.Mod.Tests;
 using Spirectl.Sts2.Embedding;
 using static TestAssert.InvalidOperation;
 
@@ -34,6 +36,8 @@ internal sealed partial class BrowserServerRouteTests
         await RunRendererAvailabilityRoutesAsync();
         await AssertEachEnvelopeIsOneRosterReadAndNoSnapshotAsync(root.Path);
         await AssertFanOutsShareOneReadAsync(root.Path);
+        await AssertRunFinishedResendsSessionsAsync(root.Path);
+        await AssertRunFinishedNotifiesOwnerOnMainMenuAsync(root.Path);
         await AssertAJoinReplyReadsNoSnapshotAsync(root.Path);
         await AssertAnUnreadableRosterIsUnavailableNotEmptyAsync(root.Path);
         Console.WriteLine("session envelope reads: ok");
@@ -150,7 +154,8 @@ internal sealed partial class BrowserServerRouteTests
         private int _capProbes;
 
         private SessionReadRig(string rootPath, bool headlessClient,
-            RenderCaptureAvailability.UnavailableReason? streamingReason = null, bool captureConfigured = false)
+            RenderCaptureAvailability.UnavailableReason? streamingReason = null, bool captureConfigured = false,
+            Func<int, IHeadlessProcess?>? launcher = null)
         {
             Runtime = new RecordingSpirectlRuntime();
             Host = new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(Runtime, Runtime, Runtime, Runtime, Runtime, Runtime, Runtime, Runtime, Runtime));
@@ -163,7 +168,7 @@ internal sealed partial class BrowserServerRouteTests
             Manager = headlessClient
                 ? null
                 : new HeadlessClientManager(
-                    launcher: _ => null,
+                    launcher: launcher ?? (_ => null),
                     readinessProbe: (_, _) => Task.FromResult(true),
                     maxSeatsProbe: () =>
                     {
@@ -201,9 +206,10 @@ internal sealed partial class BrowserServerRouteTests
         public int CapProbes => Volatile.Read(ref _capProbes);
 
         public static async Task<SessionReadRig> StartAsync(string rootPath, bool headlessClient = false,
-            RenderCaptureAvailability.UnavailableReason? streamingReason = null, bool captureConfigured = false)
+            RenderCaptureAvailability.UnavailableReason? streamingReason = null, bool captureConfigured = false,
+            Func<int, IHeadlessProcess?>? launcher = null)
         {
-            var rig = new SessionReadRig(rootPath, headlessClient, streamingReason, captureConfigured);
+            var rig = new SessionReadRig(rootPath, headlessClient, streamingReason, captureConfigured, launcher);
             try
             {
                 rig.BaseUri = await rig.Server.StartAsync();
@@ -349,6 +355,119 @@ internal sealed partial class BrowserServerRouteTests
     }
 
     // ---- a fan-out: one read for every connection --------------------------------------------------------------------
+
+    private static async Task AssertRunFinishedResendsSessionsAsync(string rootPath)
+    {
+        var process = new HostSeatExitTests.Child(2);
+        await using var rig = await SessionReadRig.StartAsync(rootPath, launcher: _ => process);
+        var manager = rig.Manager!;
+        manager.ConfigureConnectionMonitoring(_ => true, () => 12345);
+        rig.SetCap(4);
+        var id = Guid.NewGuid();
+        var registry = ConnectionRegistry.Shared;
+        registry.Connected(id, null);
+        registry.BeginAttempt(id);
+        try
+        {
+            var pending = manager.EnsureHeadlessAsync(id, "Ann", default);
+            var control = await HeadlessConnectionLifecycleTests.WaitForControlAsync(id);
+            const string token = "route-run-finished";
+            HeadlessConnectionLifecycleTests.RegisterKnown(control, id, token);
+            var port = HeadlessClientManager.SlotToPort(control.Slot);
+            var status = new HeadlessConnectionStatus(1, "Connecting", null, null, 1, port, CloudSaveIsolated: true);
+            Expect(HeadlessConnectionControl.Shared.Observe(token, control.Generation, status).Accepted,
+                "the seat reports its startup status");
+            Expect(await pending.WaitAsync(TimeSpan.FromSeconds(2)) == port, "the seat joins the host");
+
+            var run = RunWithSeatsAtTheEdgeOfTheCap();
+            rig.Facts.RosterRead = () => run;
+            using var gated = await rig.ConnectAsync(GatedQuery, readSession: false);
+            using var other = await rig.ConnectAsync(GatedQuery, readSession: false);
+            foreach (var socket in new[] { gated, other })
+            {
+                var session = await ReadNextWsMessageOfTypeAsync(socket, "session");
+                Expect(SeatStatusOn(session, "p:1002") == MirrorSeatStatuses.Ready, "the running seat is ready");
+            }
+            Expect(rig.Feed.Active, "the picker has subscribed to roster changes");
+            rig.Feed.Push(run);
+            foreach (var socket in new[] { gated, other })
+                _ = await ReadNextWsMessageOfTypeAsync(socket, "session");
+
+            // The last roster read has already been handled. Only the terminal seat status changes now.
+            var before = rig.Mark();
+            Expect(HeadlessConnectionControl.Shared.Observe(token, control.Generation,
+                status with { Sequence = 2, NativePhase = "Disconnected", ErrorCode = HeadlessDisconnectReason.RunFinishedCode }).Accepted,
+                "the host accepts the seat's completion report");
+            foreach (var socket in new[] { gated, other })
+            {
+                var session = await ReadNextWsMessageOfTypeAsync(socket, "session");
+                Expect(SeatStatusOn(session, "p:1002") == MirrorSeatStatuses.Finished,
+                    "the open picker learns the seat finished without a roster or screen change");
+            }
+            Expect(rig.Since(before) is { Rosters: 1, Caps: 1, Hops: 1, Probes: 0 },
+                "the finished-seat fan-out shares one session read");
+            process.Exit();
+            await process.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await CloseWebSocketSilentlyAsync(gated);
+            await CloseWebSocketSilentlyAsync(other);
+        }
+        finally
+        {
+            HeadlessConnectionLifecycleTests.CleanupControl(id);
+            registry.Disconnected(id);
+        }
+    }
+
+    private static async Task AssertRunFinishedNotifiesOwnerOnMainMenuAsync(string rootPath)
+    {
+        var process = new HostSeatExitTests.Child(2);
+        await using var rig = await SessionReadRig.StartAsync(rootPath, launcher: _ => process);
+        var manager = rig.Manager!;
+        manager.ConfigureConnectionMonitoring(_ => true, () => 12345);
+        rig.SetCap(4);
+        rig.Facts.RosterRead = RunWithSeatsAtTheEdgeOfTheCap;
+        var registry = ConnectionRegistry.Shared;
+        var before = registry.Snapshot().Rows.Select(row => row.Id).ToHashSet();
+        using var owner = await rig.ConnectAsync(GatedQuery);
+        var id = registry.Snapshot().Rows.Single(row => row.IsLive && !before.Contains(row.Id)).Id;
+        registry.BeginAttempt(id);
+        try
+        {
+            var pending = manager.EnsureHeadlessAsync(id, "Ann", default);
+            var control = await HeadlessConnectionLifecycleTests.WaitForControlAsync(id);
+            const string token = "route-owner-run-finished";
+            HeadlessConnectionLifecycleTests.RegisterKnown(control, id, token);
+            var port = HeadlessClientManager.SlotToPort(control.Slot);
+            Expect(HeadlessConnectionControl.Shared.Observe(token, control.Generation,
+                new HeadlessConnectionStatus(1, "Connecting", null, null, 1, port, CloudSaveIsolated: true)).Accepted,
+                "the seat reports its startup status");
+            Expect(await pending.WaitAsync(TimeSpan.FromSeconds(2)) == port, "the owning browser has a live seat");
+
+            var menu = new RosterFacts(RosterRootScenes.MainMenu, null, null);
+            rig.Facts.RosterRead = () => menu;
+            rig.Feed.Push(menu);
+            using (var session = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(owner, "session")))
+            {
+                Expect(session.RootElement.GetProperty("screen").GetProperty("mirrorMode").GetString() == "main-menu",
+                    "the owner has already seen the host's main menu");
+                Expect(SeatStatusOn(session.RootElement.GetRawText(), "p:1002") is null,
+                    "the main menu has no finished roster row");
+            }
+
+            manager.EndHosting(runFinished: true);
+            using var notice = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(owner, "seat-notice"));
+            Expect(notice.RootElement.GetProperty("cause").GetString() == "run-finished",
+                "the owning host socket learns completion independently of the seat view and roster");
+            process.Exit();
+            await process.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await CloseWebSocketSilentlyAsync(owner);
+        }
+        finally
+        {
+            HeadlessConnectionLifecycleTests.CleanupControl(id);
+            registry.Disconnected(id);
+        }
+    }
 
     private static async Task AssertFanOutsShareOneReadAsync(string rootPath)
     {

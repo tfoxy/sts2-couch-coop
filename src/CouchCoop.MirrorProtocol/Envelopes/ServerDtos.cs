@@ -159,7 +159,7 @@ public static class BrowserJoinProgressStages
 /// <see cref="Cause"/> is a token from <see cref="BrowserSeatNoticeCauses"/>, never a raw enum name or ordinal:
 /// the client maps it to player-facing copy in its own language. <see cref="Detail"/> is the host's English
 /// technical line — the same sentence the panel shows in grey and the report quotes verbatim — carried so the two
-/// surfaces cannot drift, and null on a withdrawal.
+/// surfaces cannot drift, and null on a withdrawal or run completion.
 /// </para>
 /// <para>
 /// Safe to add: unknown envelope types are dropped by every existing client, so an older browser against a newer
@@ -199,6 +199,8 @@ public static class BrowserSeatNoticeCauses
     public const string NetworkPath = "network-path";
     /// <summary>The seat's private browser relay failed before its view could open.</summary>
     public const string RelayUnavailable = "relay-unavailable";
+    /// <summary>The owning browser seat completed its run and can wait for the next lobby.</summary>
+    public const string RunFinished = "run-finished";
 }
 
 // Browser → host runtime settings (the mirror Settings panel). Every field optional; a null field means "leave
@@ -268,6 +270,9 @@ public static class BrowserServerReloadReasons
     /// TS twin: <c>HEADLESS_HOST_DISCONNECTED_REASON</c> in <c>frontend/src/protocol/browserEnvelope.ts</c>.
     /// </summary>
     public const string HeadlessHostDisconnected = "headless-host-disconnected";
+
+    /// <summary>The seat's run ended. Its viewer should return to the host and wait for the next lobby.</summary>
+    public const string RunFinished = "run-finished";
 }
 
 // Server-owned permission for the game instance serving this connection.

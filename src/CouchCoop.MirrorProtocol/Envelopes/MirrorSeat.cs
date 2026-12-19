@@ -41,9 +41,12 @@ public static class MirrorSeatStatuses
     /// </summary>
     public const string Offline = "offline";
 
+    /// <summary>The seat completed this run and can be picked again in the next lobby.</summary>
+    public const string Finished = "finished";
+
     /// <summary>True only for a status emitted by the current browser-session contract.</summary>
     public static bool IsKnown(string? status)
-        => status is Ready or Stuck or Offline;
+        => status is Ready or Stuck or Offline or Finished;
 
     /// <summary>True for any status the clients must render as a genuinely disabled (untappable) row.</summary>
     public static bool IsJoinable(string? status)
@@ -63,6 +66,7 @@ public static class MirrorSeatStatuses
             Ready => Ready,
             Stuck => Stuck,
             Offline => Offline,
+            Finished => Finished,
             _ => Offline,
         };
 }

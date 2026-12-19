@@ -21,9 +21,14 @@ describe("parseSeatNotice", () => {
   });
 
   it("accepts every cause token the host can send", () => {
-    for (const cause of ["none", "port-conflict", "host-local-block", "network-path"]) {
+    for (const cause of ["none", "port-conflict", "host-local-block", "network-path", "relay-unavailable", "run-finished"]) {
       expect(parseSeatNotice({ ...NOTICE, cause })?.cause, cause).toBe(cause);
     }
+  });
+
+  it("reads run completion without a technical detail", () => {
+    expect(parseSeatNotice({ type: "seat-notice", cause: "run-finished" }))
+      .toEqual({ cause: "run-finished", detail: null });
   });
 
   it("refuses an unknown cause rather than inventing a fix for it", () => {

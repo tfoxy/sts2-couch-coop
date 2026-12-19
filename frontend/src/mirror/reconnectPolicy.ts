@@ -153,7 +153,7 @@ export function findAutoRejoinSeat(
  * {@link findAutoRejoinSeat} so "our seat is REFUSED" and "our seat is ready" are read off the SAME match rule —
  * they are two answers to one question, and letting them drift would escalate on the wrong row.
  */
-function findRejoinRow(
+export function findRejoinRow(
   players: BrowserPlayerOption[],
   target: RejoinTarget | null
 ): BrowserPlayerOption | null {

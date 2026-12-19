@@ -211,6 +211,7 @@
   "settings.help.latencyOverlay": "Zachowaj te liczby na ekranie jako mały, pływający odczyt po zamknięciu tego panelu. Gdy jest włączony, kosztuje jeden ping co 250 ms.",
   "seat.stuck": "To miejsce się zawiesiło i nie można go teraz zająć.",
   "seat.offline": "Ten gracz jest offline i nie można teraz nim zagrać.",
+  "seat.finished": "Rozgrywka zakończona. Poczekaj, aż gospodarz rozpocznie następną.",
   "repro.marker": "znacznik {count} ✓",
   "repro.saved": "zapisano {size} MB ✓",
   "repro.rec": "NAGR. {time} · {fill}%",

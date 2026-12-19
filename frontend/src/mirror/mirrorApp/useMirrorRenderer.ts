@@ -32,6 +32,7 @@ export function useMirrorRenderer(options: {
   readonly unmounted: boolean;
   joined: Readonly<Ref<boolean>>;
   directView: Readonly<Ref<boolean>>;
+  runFinished: Readonly<Ref<boolean>>;
   status: Readonly<Ref<MirrorClientStatus>>;
   revision: Readonly<Ref<number>>;
   joinSession: Readonly<Ref<BrowserSessionEnvelope | null>>;
@@ -46,7 +47,7 @@ export function useMirrorRenderer(options: {
   pushServerSettings: (client: MirrorClient) => boolean;
 }) {
   const {
-    joined, directView, status, revision, joinSession, hostSession, joinInfo, mirrorScreen, pendingName, urlSeatIntent,
+    joined, directView, runFinished, status, revision, joinSession, hostSession, joinInfo, mirrorScreen, pendingName, urlSeatIntent,
     mirrorState, presentationTarget, onFirstSceneFramePresented, pushServerSettings
   } = options;
 
@@ -309,7 +310,7 @@ export function useMirrorRenderer(options: {
   // Multiplayer pickers and pending joins stay coordination-only. Watch intent registers mirror demand even
   // while presentation readiness holds scene admission; retaining old visuals for a stream never adds demand.
   const wantsHostStream = computed(() =>
-    sceneAblation.streamsScene && shouldWatchHostStream(
+    !runFinished.value && sceneAblation.streamsScene && shouldWatchHostStream(
       joinInfo.value, pendingName.value, mirrorScreen.value, joined.value, directView.value, urlSeatIntent.value
     ) && (joined.value || directView.value || isHostOnlyMirrorMode(mirrorScreen.value))
       // Host access is tied to watch intent; scene admission alone closes while its capture streams.

@@ -38,9 +38,10 @@ export interface BrowserSessionAssignment {
 //               a zombie that can neither play nor be rejoined. The host reaps it; until then the row is disabled.
 //   "offline" — not tappable, mid-run only. No game-connected instance while a run is in progress, so the game
 //               refuses to admit it (NetError.RunInProgress). Nothing is broken — the run just can't be joined.
-// Both non-ready values render as a genuinely DISABLED row (never merely dimmed): the server refuses such a join
+//   "finished" — not tappable, mid-run only. The seat has completed the run and is waiting for the next lobby.
+// All non-ready values render as a genuinely DISABLED row (never merely dimmed): the server refuses such a join
 // too.
-export type MirrorSeatStatus = "ready" | "stuck" | "offline";
+export type MirrorSeatStatus = "ready" | "stuck" | "offline" | "finished";
 
 export interface BrowserPlayerOption {
   playerId: string;
@@ -349,6 +350,9 @@ export interface BrowserServerReloadEnvelope {
  */
 export const HEADLESS_HOST_DISCONNECTED_REASON = "headless-host-disconnected";
 
+/** C# twin: `BrowserServerReloadReasons.RunFinished`. Return to the host and wait for the next lobby. */
+export const RUN_FINISHED_REASON = "run-finished";
+
 export interface BrowserHandTarget {
   instanceId: string;
   single: boolean;
@@ -486,11 +490,12 @@ export interface BrowserSeatNotice {
  * `none` is the WITHDRAWAL: the named cause stopped being true (the device got through, a browser attached), so
  * take the message off the screen rather than leaving a wrong accusation on it. There is no token for the host's
  * fourth cause, "still starting" — that is the normal state of every healthy join for its whole 20-60 seconds and
- * is never announced. C# twin: `BrowserSeatNoticeCauses` (CouchCoop.MirrorProtocol).
+ * is never announced. `run-finished` informs the owning browser that its run ended.
+ * C# twin: `BrowserSeatNoticeCauses` (CouchCoop.MirrorProtocol).
  */
-export type SeatNoticeCause = "none" | "port-conflict" | "host-local-block" | "network-path" | "relay-unavailable";
+export type SeatNoticeCause = "none" | "port-conflict" | "host-local-block" | "network-path" | "relay-unavailable" | "run-finished";
 
-const SEAT_NOTICE_CAUSES: readonly SeatNoticeCause[] = ["none", "port-conflict", "host-local-block", "network-path", "relay-unavailable"];
+const SEAT_NOTICE_CAUSES: readonly SeatNoticeCause[] = ["none", "port-conflict", "host-local-block", "network-path", "relay-unavailable", "run-finished"];
 
 function isSeatNoticeCause(value: unknown): value is SeatNoticeCause {
   return typeof value === "string" && (SEAT_NOTICE_CAUSES as readonly string[]).includes(value);
@@ -775,8 +780,8 @@ function hasNullableString(record: Record<string, unknown>, field: string): bool
     && (record[field] === null || typeof record[field] === "string");
 }
 
-function isSeatStatus(value: unknown): value is "ready" | "stuck" | "offline" {
-  return value === "ready" || value === "stuck" || value === "offline";
+function isSeatStatus(value: unknown): value is MirrorSeatStatus {
+  return value === "ready" || value === "stuck" || value === "offline" || value === "finished";
 }
 
 function normalizeScreen(screen: unknown): BrowserScreenSummary {

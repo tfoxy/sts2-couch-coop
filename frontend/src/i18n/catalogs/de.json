@@ -211,6 +211,7 @@
   "settings.help.latencyOverlay": "Zeigt diese Werte als kleine schwebende Anzeige weiter auf dem Bildschirm an, nachdem dieses Panel geschlossen wurde. Kostet einen Ping alle 250 ms, solange es aktiv ist.",
   "seat.stuck": "Dieser Platz hängt fest; gerade kann niemand beitreten.",
   "seat.offline": "Dieser Spieler ist offline und gerade nicht verfügbar.",
+  "seat.finished": "Der Durchlauf ist beendet. Warte, bis der Host den nächsten startet.",
   "repro.marker": "Markierung {count} ✓",
   "repro.saved": "{size} MB gespeichert ✓",
   "repro.rec": "REC {time} · {fill}%",

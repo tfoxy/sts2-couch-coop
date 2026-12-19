@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Patches;
 using CouchCoop.Mod.Session;
 using HarmonyLib;
@@ -35,6 +36,9 @@ internal static class HeadlessDisconnectExitTests
         await ScheduledBackstopForceExits();
         ARunInProgressRefusalIsClassified();
         TheJoinHandshakeRefusalsAreClassified();
+        ARunEndedDisconnectIsClassified();
+        AHostGameOverDisconnectIsClassified();
+        AMidRunDisconnectKeepsItsReason();
         await ASpecificReasonRefinesTheGenericOneThatStartedTheShutdown();
         await QuitReceivesTheReasonRefinedBeforeItRuns();
         await QuitWaitsForTheRefinedReasonReport();
@@ -44,7 +48,40 @@ internal static class HeadlessDisconnectExitTests
         await AFailedRefinedReasonReportStillQuits();
         await AGenericSecondReasonNeverDisplacesASpecificOne();
         await RefinementHappensAtMostOnceAndNeverThrows();
-        Console.WriteLine("HeadlessDisconnectExitTests: 26 passed.");
+        Console.WriteLine("HeadlessDisconnectExitTests: 29 passed.");
+    }
+
+    private static void ARunEndedDisconnectIsClassified()
+    {
+        var reason = HeadlessDisconnectExitPatch.ClassifyAndStamp(new NetErrorInfo(NetError.Quit, selfInitiated: true), hasRunEnded: true);
+        Assert(reason == HeadlessDisconnectReason.RunFinishedCode, "a seat leaving its completed run has a terminal run status");
+        Assert(HeadlessDisconnectExitPatch.ReloadReason(reason) == BrowserServerReloadReasons.RunFinished,
+            "viewers of the finished seat are told to wait for the next run");
+        Assert(HeadlessDisconnectReason.IsSpecific(reason) && !HeadlessDisconnectReason.IsJoinRefusal(reason),
+            "run completion is distinct from a join refusal");
+    }
+
+    private static void AHostGameOverDisconnectIsClassified()
+    {
+        var reason = HeadlessDisconnectExitPatch.ClassifyAndStamp(new NetErrorInfo(NetError.QuitGameOver, selfInitiated: false), hasRunEnded: false);
+        Assert(reason == HeadlessDisconnectReason.RunFinishedCode, "the host can finish the run before the seat does");
+        Assert(HeadlessDisconnectExitPatch.ReloadReason(reason) == BrowserServerReloadReasons.RunFinished,
+            "the host ending the run also tells seat viewers to wait for the next run");
+    }
+
+    private static void AMidRunDisconnectKeepsItsReason()
+    {
+        var info = new NetErrorInfo(NetError.UnknownNetworkError, selfInitiated: false);
+        var reason = HeadlessDisconnectExitPatch.ClassifyAndStamp(info, hasRunEnded: false);
+        Assert(reason == HeadlessDisconnectReason.Classify(info.ToString()), "an ordinary mid-run drop keeps its original reason");
+        Assert(HeadlessDisconnectExitPatch.ReloadReason(reason) == BrowserServerReloadReasons.HeadlessHostDisconnected,
+            "viewers of a mid-run drop still get the disconnected reload reason");
+        var quit = new NetErrorInfo(NetError.Quit, selfInitiated: true);
+        Assert(HeadlessDisconnectExitPatch.ClassifyAndStamp(quit, hasRunEnded: false) == HeadlessDisconnectReason.Classify(quit.ToString()),
+            "quitting before the run ends keeps its original reason too");
+        var unknown = default(NetErrorInfo);
+        Assert(HeadlessDisconnectExitPatch.ClassifyAndStamp(unknown, hasRunEnded: false) == HeadlessDisconnectReason.Classify(unknown.ToString()),
+            "an error without a typed reason retains its original textual classification");
     }
 
     // The seat learns its refusal as a rendered NetErrorInfo — free text — and the host panel resolves its copy

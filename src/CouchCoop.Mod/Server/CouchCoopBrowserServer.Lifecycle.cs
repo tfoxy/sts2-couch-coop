@@ -158,6 +158,7 @@ public sealed partial class CouchCoopBrowserServer
             _rendererSubscription = null;
             if (_decorSubscribed) CouchCoopStreamDecorFreeze.Changed -= OnStreamDecorChanged;
             _decorSubscribed = false;
+            if (_headlessManager is not null) _headlessManager.SeatStatusChanged -= ResendSessions;
             _mirrorConnectionCount = 0;
             _streamingMirrorConnectionCount = 0;
             _gatedStaticBgViewerCount = 0;

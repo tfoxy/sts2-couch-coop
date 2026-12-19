@@ -357,7 +357,7 @@ internal sealed partial class BrowserServerRouteTests
             => root.TryGetProperty("type", out var type) && type.GetString() == "join-progress";
     }
 
-    private static async Task<string> ReadNextWsMessageOfTypeAsync(ClientWebSocket socket, string type, int timeoutMs = 5000)
+    internal static async Task<string> ReadNextWsMessageOfTypeAsync(ClientWebSocket socket, string type, int timeoutMs = 5000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
         while (true)

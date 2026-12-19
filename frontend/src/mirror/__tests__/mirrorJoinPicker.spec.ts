@@ -206,12 +206,12 @@ describe("MirrorJoinPicker", () => {
     expect(wrapper.emitted("join")).toEqual([["Bob", "p:1003"]]);
   });
 
-  // Both non-ready statuses render the SAME way — truly disabled with the server's reason — while staying separate
-  // on the wire (different copy; only the zombie is auto-reaped host-side).
+  // Non-ready statuses render disabled, with localized copy keyed on their status.
   it.each([
-    ["stuck", "Cannot rejoin — host must restart the game", "host must restart the game"],
-    ["offline", "Disconnected — the host must reload the saved run to let this seat rejoin", "reload the saved run"]
-  ] as const)("renders a %s seat disabled with its reason and refuses the tap", async (status, reason, _expected) => {
+    ["stuck", "Cannot rejoin — host must restart the game", "This seat is stuck and cannot be joined right now."],
+    ["offline", "Disconnected — the host must reload the saved run to let this seat rejoin", "This player is offline and cannot be joined right now."],
+    ["finished", "Run ended", "Run complete. Waiting for the host to start the next run."]
+  ] as const)("renders a %s seat disabled with its reason and refuses the tap", async (status, reason, expected) => {
     const wrapper = mountPicker({
       mode: "picker",
       players: [player({
@@ -229,9 +229,7 @@ describe("MirrorJoinPicker", () => {
     expect(button.classes()).not.toContain("claimable");
     expect(button.attributes("disabled")).toBeDefined();
     expect(button.attributes("data-seat-status")).toBe(status);
-    expect(wrapper.find('[data-testid="seat-status-reason"]').text()).toBe(
-      status === "stuck" ? "This seat is stuck and cannot be joined right now." : "This player is offline and cannot be joined right now."
-    );
+    expect(wrapper.find('[data-testid="seat-status-reason"]').text()).toBe(expected);
     expect(wrapper.find('[data-testid="connection-count"]').exists()).toBe(false);
     await button.trigger("click");
     expect(wrapper.emitted("join")).toBeUndefined();

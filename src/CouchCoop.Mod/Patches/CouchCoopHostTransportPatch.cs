@@ -240,7 +240,8 @@ internal static class CouchCoopHostTransportPatch
     // Postfix on NetHostGameService.Disconnect(NetError, bool): the hosting session is over. Clearing here (rather
     // than only on the next start) matters because the browser server keeps reading these statics — a stale
     // EnetAvailable would let it spawn a seat into a host that no longer exists.
-    private static void PostfixDisconnect() => CouchCoopHostTransport.ResetSession();
+    private static void PostfixDisconnect(NetError reason)
+        => CouchCoopHostTransport.ResetSession(runFinished: reason == NetError.QuitGameOver);
 
     // This leaves the native getter alone unless this is the exact service which won a saved-run Steam-offline
     // fallback. The saved-run ENet host still owns its wire identity; this supplies the same identity to the game

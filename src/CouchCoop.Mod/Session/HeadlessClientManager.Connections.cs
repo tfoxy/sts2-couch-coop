@@ -43,7 +43,7 @@ public sealed partial class HeadlessClientManager
         lock (_lock)
         {
             if (_disposed || _hostExiting) return null;
-            cleanup = _connectionCleanup.Values.ToArray();
+            cleanup = _connectionCleanup.Values.Concat(_runFinishedCleanup.Values).ToArray();
         }
         await Task.WhenAll(cleanup).WaitAsync(ct).ConfigureAwait(false);
         await CleanupExitedConnectionsAsync(ct).ConfigureAwait(false);
@@ -101,7 +101,8 @@ public sealed partial class HeadlessClientManager
         var unusable = false;
         lock (_lock)
         {
-            if (!_ownedConnections.TryGetValue(slot, out owned) || !_processBySlot.TryGetValue(slot, out var process)) return null;
+            if (!_ownedConnections.TryGetValue(slot, out owned) || !_processBySlot.TryGetValue(slot, out var process)
+                || _runFinishedCleanup.ContainsKey(slot)) return null;
             owned.Process = process;
             if (owned.Quarantined)
                 unusable = true;
@@ -112,7 +113,8 @@ public sealed partial class HeadlessClientManager
             }
             else
             {
-                _browserAttempts[sessionId] = new(slot, owned.Generation, ConnectionRegistry.Shared.AttemptId(sessionId));
+                BindBrowserAttemptLocked(owned, sessionId);
+                ConnectionRegistry.Shared.BindProcess(sessionId, process.Id, owned.Generation);
                 if (owned.RouteMode == SeatBrowserRouteMode.Direct && !owned.MonitorStarted)
                 {
                     owned.MonitorStarted = true;
@@ -131,7 +133,6 @@ public sealed partial class HeadlessClientManager
             else await StopFailedConnectionAsync(owned).ConfigureAwait(false);
             return null;
         }
-        ConnectionRegistry.Shared.BindProcess(sessionId, owned.Process.Id, owned.Generation);
         ConnectionRegistry.Shared.BindLogs(sessionId, owned.Logs);
         ConnectionRegistry.Shared.RecordDiagnostic(sessionId, "process", $"pid={owned.Process.Id}; slot={slot}; generation={owned.Generation}; netId={SlotToNetId(slot)}");
         if (owned.RouteMode == SeatBrowserRouteMode.Shared)
@@ -197,7 +198,9 @@ public sealed partial class HeadlessClientManager
                     owned, HeadlessConnectionControl.Shared.Snapshot(slot, owned.Generation));
                 if (!IsCurrent(owned) || owned.Quarantined) return null;
                 SetTerminalFailure(owned, afterProbe?.Status);
-                if (ProcessExited(owned.Process!)) owned.Failure ??= ProcessExitedIssue(owned.Process!);
+                if (!IsCurrent(owned)) return null;
+                NoteProcessExit(owned);
+                if (!IsCurrent(owned)) return null;
                 if (owned.Failure is not null)
                 {
                     await StopFailedConnectionAsync(owned).ConfigureAwait(false);
@@ -227,6 +230,18 @@ public sealed partial class HeadlessClientManager
         return null;
     }
 
+    private void BindBrowserAttemptLocked(OwnedConnection owned, Guid sessionId)
+    {
+        // Keep the last detached attempt until a newer viewer claims this process. Active attempts
+        // remain associated with it so completion can retire every currently attached viewer.
+        foreach (var (id, previous) in owned.LastAttempts.ToArray())
+            if (_browserAttempts.GetValueOrDefault(id) != previous)
+                owned.LastAttempts.Remove(id);
+        var attempt = new BrowserAttempt(owned.Slot, owned.Generation, ConnectionRegistry.Shared.AttemptId(sessionId));
+        _browserAttempts[sessionId] = attempt;
+        owned.LastAttempts[sessionId] = attempt;
+    }
+
     private void PrepareConnectionLocked(int slot, Guid sessionId, SeatBrowserRouteMode routeMode)
     {
         if (_membershipProbe is null) return;
@@ -237,7 +252,7 @@ public sealed partial class HeadlessClientManager
             PipeName = SeatBrowserPipe.EndpointFor("CCSeat" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16))),
         };
         _ownedConnections[slot] = owned;
-        _browserAttempts[sessionId] = new(slot, owned.Generation, ConnectionRegistry.Shared.AttemptId(sessionId));
+        BindBrowserAttemptLocked(owned, sessionId);
         if (routeMode == SeatBrowserRouteMode.Shared)
             _seatNames.Register(slot, owned.Generation, owned.PipeName, owned.Token);
         HeadlessConnectionControl.Shared.Register(slot, owned.Generation, sessionId, owned.Token);
@@ -411,6 +426,7 @@ public sealed partial class HeadlessClientManager
         public SeatReadinessCause? LoggedCause;
         /// <summary>The path where this seat writes fallback status when its HTTP report fails.</summary>
         public string? SeatStatusFilePath;
+        public readonly object StatusFileGate = new();
         public long LastFileSequence;
         /// <summary>
         /// What this seat should currently be telling its VIEWERS, and since when. Per seat rather than per
@@ -418,6 +434,7 @@ public sealed partial class HeadlessClientManager
         /// drops and reconnects mid-episode must not restart that clock.
         /// </summary>
         public readonly SeatNoticeSpeaker Notice = new(noticeTime);
+        public readonly Dictionary<Guid, BrowserAttempt> LastAttempts = [];
         public ConnectionIssue? Failure;
         public ConnectionAttemptLogs? Logs;
         public string? QuarantineReason;

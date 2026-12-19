@@ -1,8 +1,15 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text.Json;
+using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.Patches;
+using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
+using Spirectl.Sts2.Embedding;
 
 namespace CouchCoop.Mod.Tests;
 
@@ -25,7 +32,7 @@ namespace CouchCoop.Mod.Tests;
 /// threads.
 /// </para>
 /// </remarks>
-internal static class SeatControlChannelEvidenceTests
+internal static partial class SeatControlChannelEvidenceTests
 {
     public static async Task RunAsync()
     {
@@ -34,6 +41,9 @@ internal static class SeatControlChannelEvidenceTests
         OnlyASpawnedSeatComplainsAboutAMissingChannel();
         await AFailedSendIsRecordedOnceWithItsCause();
         await ARefusedStatusIsRecordedAsARefusalRatherThanSilence();
+        var runCompletion = new List<Func<Task>>();
+        AddRunCompletionTests(runCompletion);
+        foreach (var test in runCompletion) await test();
         TheSilentSeatDecisionUsesMembershipAndTheDirectProbe();
         TheStatusRecordIsOnlyBelievedWhenItIsOursAndSigned();
         await TheStatusRecordIsWrittenOnlyWhileTheChannelIsFailing();
@@ -42,11 +52,6 @@ internal static class SeatControlChannelEvidenceTests
         TheForcedFailureLeverIsAnExactMatch();
         Console.WriteLine("SeatControlChannelEvidenceTests: ok");
     }
-
-    // ---- 1. which part of the environment is wrong -------------------------------------------------------------
-    //
-    // "Not configured" would be true of all four of these and useful for none: the host sets all three variables
-    // together, so WHICH one is wrong is the whole diagnosis.
 
     private static void TheFaultNamesTheVariableThatIsWrong()
     {
@@ -548,6 +553,10 @@ internal static class SeatControlChannelEvidenceTests
         public string Path { get; }
         public void Dispose() => Directory.Delete(Path, recursive: true);
     }
+
+    // Implemented in SeatControlChannelEvidenceTests.RunCompletion.cs, which needs the full mod test fixtures; the
+    // connection test project compiles this file without it, so there the hook adds nothing.
+    static partial void AddRunCompletionTests(List<Func<Task>> tests);
 
     private static void Assert(bool condition, string message)
     {

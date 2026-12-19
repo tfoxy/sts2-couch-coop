@@ -103,34 +103,49 @@ public sealed partial class HeadlessClientManager
     private bool IsCurrent(OwnedConnection owned)
     {
         lock (_lock) return !_disposed && !_hostExiting && _ownedConnections.GetValueOrDefault(owned.Slot) == owned
-            && _processBySlot.GetValueOrDefault(owned.Slot) == owned.Process;
+            && _processBySlot.GetValueOrDefault(owned.Slot) == owned.Process
+            && !_runFinishedCleanup.ContainsKey(owned.Slot);
     }
 
     private static bool Fresh(HeadlessConnectionControlSnapshot snapshot)
         => snapshot.ObservedMonotonicTick is { } at && Stopwatch.GetElapsedTime(at) < TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// Reads fallback status only when reports are overdue and submits it through the ordinary control path.
+    /// Reads fallback status when reports are overdue or the process has exited, and submits it through the ordinary control path.
     /// Authenticate the file against the current seat token, process and generation. Skip already submitted
     /// sequences so repeated reads do not inflate refusal counts.
     /// </summary>
     private HeadlessConnectionControlSnapshot? ObserveSeatStatusFile(
-        OwnedConnection owned, HeadlessConnectionControlSnapshot? current)
+        OwnedConnection owned, HeadlessConnectionControlSnapshot? current, bool processExited = false)
     {
-        if (!OverdueForAStatus(current)) return current;
+        if (!processExited && !OverdueForAStatus(current)) return current;
         if (owned.SeatStatusFilePath is not { } path) return current;
-        var status = SeatStatusFile.Read(path, owned.Token, ProcessId(owned.Process), owned.Generation);
-        if (status is null) return current;
-        var previous = Volatile.Read(ref owned.LastFileSequence);
-        if (status.Sequence <= previous
-            || Interlocked.CompareExchange(ref owned.LastFileSequence, status.Sequence, previous) != previous)
+        // An exit can be observed by both the monitor and browser teardown. Neither may declare a failure
+        // while the other is submitting the final status. This gate is used only on the fallback path.
+        lock (owned.StatusFileGate)
         {
-            return current;
+            current = HeadlessConnectionControl.Shared.Snapshot(owned.Slot, owned.Generation) ?? current;
+            if (!processExited && !OverdueForAStatus(current)) return current;
+            var status = SeatStatusFile.Read(path, owned.Token, ProcessId(owned.Process), owned.Generation);
+            if (status is null || status.Sequence <= owned.LastFileSequence || status.Sequence <= current?.Status?.Sequence)
+                return current;
+            owned.LastFileSequence = status.Sequence;
+            HeadlessConnectionControl.Shared.Observe(
+                owned.Token, owned.Generation, status, HeadlessStatusChannel.File);
+            return HeadlessConnectionControl.Shared.Snapshot(owned.Slot, owned.Generation) ?? current;
         }
+    }
 
-        HeadlessConnectionControl.Shared.Observe(
-            owned.Token, owned.Generation, status, HeadlessStatusChannel.File);
-        return HeadlessConnectionControl.Shared.Snapshot(owned.Slot, owned.Generation) ?? current;
+    private void NoteProcessExit(OwnedConnection owned)
+    {
+        if (owned.Process is not { } process || !ProcessExited(process) || !IsCurrent(owned)) return;
+        // The final POST may have failed just after a healthy heartbeat. Recover the authenticated final
+        // status before deciding that the process exited unexpectedly, even if that heartbeat is still fresh.
+        var status = ObserveSeatStatusFile(owned,
+            HeadlessConnectionControl.Shared.Snapshot(owned.Slot, owned.Generation), processExited: true);
+        if (status?.Status?.ErrorCode == HeadlessDisconnectReason.RunFinishedCode)
+            SetTerminalFailure(owned, status.Status);
+        if (IsCurrent(owned)) owned.Failure ??= ProcessExitedIssue(process);
     }
 
     /// <summary>
@@ -176,9 +191,8 @@ public sealed partial class HeadlessClientManager
             if (owned is null || owned.Generation != snapshot.Generation) return;
             clients = _browserAttempts.Where(p => p.Value.Slot == owned.Slot && p.Value.Generation == owned.Generation).Select(p => p.Key).ToArray();
         }
-        if (SetTerminalFailure(owned, status))
+        if (SetTerminalFailure(owned, status) && owned.Failure is { } failure)
         {
-            var failure = owned.Failure!;
             foreach (var id in clients) ApplyToAttempt(id, owned, registry => registry.Fail(id, failure.Code, failure.Summary, failure.Action, failure.Detail));
         }
         else if (status?.NativePhase == "Connecting")
@@ -195,8 +209,7 @@ public sealed partial class HeadlessClientManager
         if (owned is not null && IsCurrent(owned))
         {
             SetTerminalFailure(owned, HeadlessConnectionControl.Shared.Snapshot(owned.Slot, owned.Generation)?.Status);
-            if (owned.Process is not null && ProcessExited(owned.Process))
-                owned.Failure ??= ProcessExitedIssue(owned.Process);
+            NoteProcessExit(owned);
         }
         if (owned?.Failure is not null) await StopFailedConnectionAsync(owned).ConfigureAwait(false);
         else if (owned?.Logs is not null && ConnectionRegistry.Shared.Snapshot().Rows
@@ -222,6 +235,7 @@ public sealed partial class HeadlessClientManager
                     owned, HeadlessConnectionControl.Shared.Snapshot(owned.Slot, owned.Generation));
                 var native = status?.Status;
                 SetTerminalFailure(owned, native);
+                if (!IsCurrent(owned)) return;
                 var member = (_monitorMembershipProbe ?? _membershipProbe!)(SlotToNetId(owned.Slot));
                 // Keep diagnosing after handoff because the browser path can fail after the host reaches the seat.
                 var verdict = SeatReadinessVerdict.Describe(ReadinessFacts(
@@ -239,8 +253,8 @@ public sealed partial class HeadlessClientManager
                     ApplyToAttempt(id, owned, registry => registry.ReportSeatCondition(id, condition));
                 }
                 if (verdict.Cause == SeatReadinessCause.PortConflict) owned.Failure ??= verdict.Issue;
-                if (owned.Process!.HasExited)
-                    owned.Failure ??= ProcessExitedIssue(owned.Process);
+                NoteProcessExit(owned);
+                if (!IsCurrent(owned)) return;
                 if (owned.HasJoined && status is not null && !Fresh(status))
                     owned.Failure ??= new("child-status-lost", "The client game stopped responding to the host.",
                         "Retry the connection. Copy this report if the client becomes unresponsive again.", "No authenticated child heartbeat arrived for 10 seconds.");
@@ -275,6 +289,7 @@ public sealed partial class HeadlessClientManager
     {
         lock (_lock)
         {
+            if (_runFinishedCleanup.TryGetValue(owned.Slot, out var finished)) return finished;
             if (_connectionCleanup.TryGetValue(owned.Slot, out var cleanup)) return cleanup;
             if (!IsCurrent(owned)) return Task.CompletedTask;
             var task = Task.Run(() => CleanupFailedConnectionAsync(owned));
@@ -287,16 +302,16 @@ public sealed partial class HeadlessClientManager
     {
         Guid[] clients;
         lock (_lock) clients = _browserAttempts.Where(p => p.Value.Slot == owned.Slot && p.Value.Generation == owned.Generation).Select(p => p.Key).ToArray();
-        var issue = owned.Failure!;
-        foreach (var id in clients) ApplyToAttempt(id, owned, registry => registry.Fail(id, issue.Code, issue.Summary, issue.Action, issue.Detail));
         var started = Stopwatch.GetTimestamp();
-        HeadlessConnectionControl.Shared.RequestShutdown(owned.Slot, owned.Generation);
-        try { owned.Process!.RequestGracefulStop(); }
-        catch { /* The control request and bounded hard-kill fallback still cover a failed signal. */ }
         var forced = false;
         Exception? killFailure = null;
         try
         {
+            if (!IsCurrent(owned) || owned.Failure is not { } issue) return;
+            foreach (var id in clients) ApplyToAttempt(id, owned, registry => registry.Fail(id, issue.Code, issue.Summary, issue.Action, issue.Detail));
+            HeadlessConnectionControl.Shared.RequestShutdown(owned.Slot, owned.Generation);
+            try { owned.Process!.RequestGracefulStop(); }
+            catch { /* The control request and bounded hard-kill fallback still cover a failed signal. */ }
             while (IsCurrent(owned) && !owned.Process!.HasExited && Stopwatch.GetElapsedTime(started) < SeatShutdownGrace)
                 await Task.Delay(100).ConfigureAwait(false);
             if (IsCurrent(owned) && !owned.Process!.HasExited)
@@ -359,11 +374,15 @@ public sealed partial class HeadlessClientManager
         finally { lock (_lock) _connectionCleanup.Remove(owned.Slot); }
     }
 
-    internal void EndHosting()
+    internal void EndHosting(bool runFinished = false)
     {
         lock (_lock)
         {
-            foreach (var slot in _processBySlot.Keys.ToArray()) ShutdownSlotLocked(slot, graceful: false);
+            foreach (var slot in _processBySlot.Keys.ToArray())
+            {
+                if (runFinished) BeginRunFinishedLocked(slot);
+                else ShutdownSlotLocked(slot, graceful: false);
+            }
             _sessionToSlot.Clear(); _nameToSlot.Clear(); _detachedSlots.Clear(); _browserAttempts.Clear();
             _pendingPeerCleanup.Clear();
         }
@@ -374,11 +393,13 @@ public sealed partial class HeadlessClientManager
         OwnedConnection[] exited;
         lock (_lock)
         {
-            exited = _ownedConnections.Values.Where(owned => owned.Process is not null && ProcessExited(owned.Process)).ToArray();
-            foreach (var owned in exited) owned.Failure ??= ProcessExitedIssue(owned.Process!);
+            exited = _ownedConnections.Values.Where(owned => IsCurrent(owned) && owned.Process is not null && ProcessExited(owned.Process)).ToArray();
         }
 
         foreach (var owned in exited)
+        {
+            NoteProcessExit(owned);
             await StopFailedConnectionAsync(owned).WaitAsync(ct).ConfigureAwait(false);
+        }
     }
 }

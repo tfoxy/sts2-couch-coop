@@ -6,6 +6,7 @@ import {
 } from "@/mirror/sceneTree";
 import {
   HEADLESS_HOST_DISCONNECTED_REASON,
+  RUN_FINISHED_REASON,
   parseBrowserEnvelopeValue,
   parseJoinProgress,
   parseSeatNotice,
@@ -358,10 +359,8 @@ export function connectMirrorClient(options: {
   WebSocketCtor?: typeof WebSocket;
   location?: Pick<Location, "href" | "protocol">;
   reloadOnServerReload?: () => void;
-  // Called INSTEAD of the page reload when a `server-reload` carries the headless-host-disconnected reason: the
-  // server on the other end is a headless instance that is EXITING because its connection to the host game is
-  // permanently gone. Reloading the page would only re-open this dying port, so the app can fall back to the
-  // original host (picker + reconnect) instead. Without this handler the client reloads the page.
+  // A headless instance is exiting after losing its host connection or completing a run. The app returns to
+  // the original host. For a completed run, notify it before publishing the disconnected status.
   onHostGone?: (reason: string) => void;
   // TEST SEAM for the client-vitals census: where it reads the page from. Production leaves it unset and gets
   // `defaultClientVitalsSources()`, which reads the real document, window and settings store.
@@ -999,11 +998,17 @@ export function connectMirrorClient(options: {
     }
 
     if (raw && typeof raw === "object" && (raw as { type?: unknown }).type === "server-reload") {
+      const reason = (raw as { reason?: unknown }).reason;
+      if (reason === RUN_FINISHED_REASON && options.onHostGone) {
+        // Let the app retire the completed view before onChange can report a transport failure for it.
+        options.onHostGone(reason);
+        finishConnection();
+        return;
+      }
       finishConnection();
       // A HEADLESS instance's last gasp before it exits (its host game connection is permanently gone) is NOT a
       // "the server is coming back, reload" — the port this socket points at is going away. Hand it to the app,
       // which falls back to the original host, instead of reloading the page against a dying instance.
-      const reason = (raw as { reason?: unknown }).reason;
       if (reason === HEADLESS_HOST_DISCONNECTED_REASON && options.onHostGone) {
         options.onHostGone(reason);
         return;

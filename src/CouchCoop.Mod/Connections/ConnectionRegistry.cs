@@ -383,6 +383,40 @@ public sealed class ConnectionRegistry
         }
     }
 
+    // An authenticated completion explains terminal transport symptoms, including reports archived
+    // when the browser closed first. Match the whole attempt identity so older failures survive.
+    internal void RunFinished(Guid id, string? attemptId, long generation)
+    {
+        if (string.IsNullOrEmpty(attemptId)) return;
+        lock (_gate)
+        {
+            bool Matches(Entry entry) => entry.ClientId == id && entry.AttemptId == attemptId
+                && entry.ProcessGeneration == generation;
+            var removed = false;
+            foreach (var (issueId, issue) in _issues.Where(pair => Matches(pair.Value)
+                         && IsRunExitSymptom(pair.Value)).ToArray())
+                removed |= _issues.Remove(issueId);
+
+            if (_clients.TryGetValue(id, out var entry) && Matches(entry))
+            {
+                if (IsRunExitSymptom(entry))
+                {
+                    entry.Issue = null;
+                    entry.IssueId = null;
+                }
+                EndWaitingIssue(entry, ConnectionIssueOutcome.Ended);
+                ArchiveCurrent(entry);
+                ResetHostingEntry(entry);
+                Changed();
+            }
+            else if (removed) Changed();
+        }
+    }
+
+    private static bool IsRunExitSymptom(Entry entry)
+        => entry.InferredTransportIssue
+            || entry.Issue?.Code is "browser-transport-lost" or "native-disconnected" or "process-exited";
+
     public bool Dismiss(Guid id)
     {
         lock (_gate)
@@ -431,17 +465,22 @@ public sealed class ConnectionRegistry
         {
             foreach (var entry in _clients.Values)
             {
-                entry.Issue = null; entry.IssueId = null; entry.Logs.Clear(); entry.Facts.Clear(); entry.Timeline.Clear();
-                entry.AttemptId = null; entry.ProcessId = null; entry.ProcessGeneration = null;
-                entry.FramePresented = entry.Member = entry.ChildBrowser = false;
-                entry.TransportClosing = entry.InferredTransportIssue = false;
-                entry.ChildBrowserMissingTicks = null;
-                entry.ChildBrowserEverSeen = false;
-                entry.SeatConditionCode = null;
-                SetStage(entry, ConnectionStage.Choosing);
+                ResetHostingEntry(entry);
             }
             Changed();
         }
+    }
+
+    private void ResetHostingEntry(Entry entry)
+    {
+        entry.Issue = null; entry.IssueId = null; entry.Logs.Clear(); entry.Facts.Clear(); entry.Timeline.Clear();
+        entry.AttemptId = null; entry.ProcessId = null; entry.ProcessGeneration = null;
+        entry.FramePresented = entry.Member = entry.ChildBrowser = false;
+        entry.TransportClosing = entry.InferredTransportIssue = false;
+        entry.ChildBrowserMissingTicks = null;
+        entry.ChildBrowserEverSeen = false;
+        entry.SeatConditionCode = null;
+        SetStage(entry, ConnectionStage.Choosing);
     }
 
     public void Clear()
@@ -729,6 +768,7 @@ public sealed class ConnectionRegistry
             DeviceLabel = DeviceLabel, DisplayName = DisplayName, AttemptId = AttemptId, IssueId = IssueId,
             ProcessId = ProcessId, ProcessGeneration = ProcessGeneration, StageStartedTicks = StageStartedTicks, DetailsExpired = DetailsExpired,
             Issue = Issue, Stage = Stage, FailedStage = FailedStage, StepTotal = StepTotal, EndedTicks = now,
+            InferredTransportIssue = InferredTransportIssue,
             Timeline = new(Timeline), Facts = new(Facts), Logs = new(Logs)
         };
     }

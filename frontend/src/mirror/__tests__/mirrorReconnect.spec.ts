@@ -17,7 +17,7 @@ import {
   RECONNECT_MAX_DELAY_MS,
   type ReconnectState
 } from "@/mirror/reconnectPolicy";
-import { HEADLESS_HOST_DISCONNECTED_REASON, type BrowserPlayerOption } from "@/protocol/browserEnvelope";
+import { HEADLESS_HOST_DISCONNECTED_REASON, RUN_FINISHED_REASON, type BrowserPlayerOption } from "@/protocol/browserEnvelope";
 
 // Web half. A viewer's game view is served by a disposable HEADLESS instance; when that instance's own
 // connection to the host game dies for good it now EXITS, after a last-gasp `server-reload` carrying
@@ -78,7 +78,7 @@ class MockWebSocket extends EventTarget {
   }
 }
 
-function connect(options: { onHostGone?: (reason: string) => void; reloadOnServerReload?: () => void } = {}) {
+function connect(options: { onHostGone?: (reason: string) => void; reloadOnServerReload?: () => void; onChange?: () => void } = {}) {
   MockWebSocket.instances = [];
   const client = connectMirrorClient({
     ...options,
@@ -125,6 +125,22 @@ describe("mirror client — headless host-gone envelope", () => {
     expect(onHostGone).toHaveBeenCalledWith(HEADLESS_HOST_DISCONNECTED_REASON);
     expect(reloadOnServerReload).not.toHaveBeenCalled();
     expect(client.status).toBe("disconnected");
+  });
+
+  it("announces a completed run before publishing the disconnected status, without reloading", () => {
+    vi.useFakeTimers();
+    const order: string[] = [];
+    const reloadOnServerReload = vi.fn();
+    const { client, socket } = connect({
+      onHostGone: (reason) => order.push(reason),
+      onChange: () => order.push("change"),
+      reloadOnServerReload
+    });
+    socket.emit({ type: "server-reload", reason: RUN_FINISHED_REASON });
+    vi.advanceTimersByTime(500);
+    expect(order).toEqual([RUN_FINISHED_REASON, "change"]);
+    expect(client.status).toBe("disconnected");
+    expect(reloadOnServerReload).not.toHaveBeenCalled();
   });
 
   it("still reloads for an ordinary server-reload (the hot-reload path is unchanged)", () => {
@@ -324,7 +340,7 @@ describe("MirrorApp drop drills", () => {
     await nextTick();
   };
 
-  function sessionMessage(over: Record<string, unknown> = {}, seatStatus: "ready" | "offline" | "stuck" = "ready") {
+  function sessionMessage(over: Record<string, unknown> = {}, seatStatus: "ready" | "offline" | "stuck" | "finished" = "ready") {
     return {
       type: "session",
       session: { name: null, status: "unassigned", joined: false, playerId: null, connectionCount: 0 },
@@ -358,7 +374,7 @@ describe("MirrorApp drop drills", () => {
   const spinner = () => app!.find('[data-testid="mirror-spinner"]');
 
   /** Mount → connect → session → tap Alice → host redirects us to our own headless. Ends JOINED, no frames yet. */
-  async function joinASeat() {
+  async function joinASeat(openView = true) {
     app = mount(MirrorApp);
     await settle();
     latest().emit(sessionMessage());
@@ -374,8 +390,10 @@ describe("MirrorApp drop drills", () => {
     await settle();
     expect(heading()).toBe("Joining…");
 
-    latest().emit(sessionMessage({ headlessMirrorPort: 14000 }));
+    MockWebSocket.autoOpen = openView;
+    latest().emit(sessionMessage({ headlessMirrorPort: 14000, connectionAttemptId: "attempt-1" }));
     await settle();
+    if (!openView) return;
     // Redirected to our own headless: the join is over ("Joining…" must not stick), the frames are what's left.
     expect(heading()).toBe("Loading…");
     expect(spinner().exists()).toBe(true);
@@ -420,6 +438,9 @@ describe("MirrorApp drop drills", () => {
 
     latest().close(); // the headless serving our view goes away for a moment
     await settle();
+    expect(MockWebSocket.instances[0].sentOfType("client-view-error")).toEqual([
+      expect.objectContaining({ attemptId: "attempt-1", code: "browser-transport-lost" })
+    ]);
     expect(heading()).toBe("Reconnecting…");
     expect(spinner().exists()).toBe(true);
     expect(notice().exists()).toBe(false);
@@ -435,6 +456,200 @@ describe("MirrorApp drop drills", () => {
     await settle();
     expect(heading()).toBe("Loading…");
     expect(notice().exists()).toBe(false); // nothing scary was ever shown, and nothing lingers
+  });
+
+  it.each(["mp-character-select", "mp-load-game"])("waits calmly after a completed run and lets the viewer pick again in %s", async (mirrorMode) => {
+    await joinASeat();
+    const host = MockWebSocket.instances[0];
+    const seatView = latest();
+    expect(window.location.search).toBe("?name=Alice");
+
+    const expectWaiting = () => {
+      expect(heading()).toBe("Run complete. Waiting for the host to start the next run.");
+      expect(spinner().exists()).toBe(false);
+      expect(notice().exists()).toBe(false);
+      expect(app!.find('[data-testid="host-access-notice"]').exists()).toBe(false);
+      expect(app!.find('[data-testid="player-picker"]').exists()).toBe(false);
+    };
+
+    seatView.emit({ type: "server-reload", reason: RUN_FINISHED_REASON });
+    seatView.close();
+    await settle();
+    expect(host.sentOfType("client-view-error")).toHaveLength(0);
+    expect(window.location.search).toBe("");
+    expectWaiting();
+
+    vi.advanceTimersByTime(RECONNECT_BASE_DELAY_MS);
+    await settle();
+    const newHost = latest();
+    expect(newHost).not.toBe(seatView);
+    newHost.emit(sessionMessage({}, "finished"));
+    await settle();
+    expectWaiting();
+
+    // The host can spend time on a private or shared main menu between runs.
+    for (const allowed of [false, true]) {
+      newHost.emit(sessionMessage({
+        screen: { kind: "menu", type: "MainMenu", title: "Main Menu", mirrorMode: "main-menu" },
+        hostAccess: { allowed, reason: allowed ? "allowed" : "menu-open", generation: allowed ? 2 : 1 }
+      }));
+      await settle();
+      expectWaiting();
+      expect(newHost.sentOfType("watch").some((message) => message.on)).toBe(false);
+      expect(newHost.sentOfType("join")).toHaveLength(0);
+    }
+
+    newHost.emit(sessionMessage({ screen: { kind: "lobby", type: "Lobby", title: "Lobby", mirrorMode } }));
+    await settle();
+    expect(newHost.sentOfType("join")).toHaveLength(0);
+    expect(app!.find("h1").exists()).toBe(false);
+    expect(spinner().exists()).toBe(false);
+    const row = app!.findAll('[data-testid="player-picker"] button')[1];
+    expect(row.attributes("disabled")).toBeUndefined();
+    if (mirrorMode === "mp-character-select") {
+      expect((app!.get('[data-testid="join-name-input"]').element as HTMLInputElement).value).toBe("Alice");
+    }
+    await row.trigger("click");
+    expect(newHost.sentOfType("join")).toEqual([
+      expect.objectContaining({ name: "Alice", playerId: "p:1003" })
+    ]);
+  });
+
+  it("recognizes a finished seat from the host roster when the reload envelope was missed", async () => {
+    await joinASeat();
+    latest().close();
+    await settle();
+    vi.advanceTimersByTime(RECONNECT_BASE_DELAY_MS);
+    await settle();
+    const host = latest();
+    host.emit(sessionMessage({}, "finished"));
+    await settle();
+    expect(heading()).toBe("Run complete. Waiting for the host to start the next run.");
+    expect(spinner().exists()).toBe(false);
+    expect(window.location.search).toBe("");
+    host.emit(sessionMessage({ screen: { kind: "lobby", type: "Lobby", title: "Lobby", mirrorMode: "mp-character-select" } }));
+    await settle();
+    expect(host.sentOfType("join")).toHaveLength(0);
+    expect(app!.find('[data-testid="player-picker"]').exists()).toBe(true);
+  });
+
+  it("retires the view when the owning host publishes a finished seat before the view socket closes", async () => {
+    await joinASeat();
+    const host = MockWebSocket.instances[0];
+    host.emit(sessionMessage({}, "finished"));
+    latest().close();
+    await settle();
+    expect(host.sentOfType("client-view-error")).toHaveLength(0);
+    expect(heading()).toBe("Run complete. Waiting for the host to start the next run.");
+    expect(window.location.search).toBe("");
+
+    vi.advanceTimersByTime(RECONNECT_BASE_DELAY_MS);
+    await settle();
+    expect(MockWebSocket.instances).toHaveLength(3);
+    latest().close();
+    await settle();
+    expect(heading()).toBe("Run complete. Waiting for the host to start the next run.");
+    expect(spinner().exists()).toBe(false);
+  });
+
+  it.each(["mp-character-select", "mp-load-game"])("learns run completion from the owning host on its main menu before %s", async (mirrorMode) => {
+    await joinASeat();
+    const host = MockWebSocket.instances[0];
+    const seatView = latest();
+    const menu = (allowed: boolean) => sessionMessage({
+      players: [],
+      screen: { kind: "menu", type: "MainMenu", title: "Main Menu", mirrorMode: "main-menu" },
+      hostAccess: { allowed, reason: allowed ? "allowed" : "menu-open", generation: allowed ? 2 : 1 }
+    });
+    const expectWaiting = () => {
+      expect(heading()).toBe("Run complete. Waiting for the host to start the next run.");
+      expect(spinner().exists()).toBe(false);
+      expect(app!.find('[data-testid="host-access-notice"]').exists()).toBe(false);
+      expect(app!.find('[data-testid="player-picker"]').exists()).toBe(false);
+      expect(window.location.search).toBe("");
+    };
+
+    host.emit(menu(false));
+    host.emit({ type: "seat-notice", cause: "run-finished" });
+    expect(seatView.readyState).toBe(3); // the seat view is retired without any server-reload
+    seatView.close();
+    await settle();
+    expectWaiting();
+    expect(host.sentOfType("client-view-error")).toHaveLength(0);
+    expect(host.sentOfType("watch").some(message => message.on)).toBe(false);
+    host.emit(menu(true));
+    await settle();
+    expectWaiting();
+    expect(host.sentOfType("join")).toHaveLength(1); // the original join
+
+    vi.advanceTimersByTime(RECONNECT_BASE_DELAY_MS);
+    await settle();
+    const newHost = latest();
+    expect(newHost).not.toBe(host);
+    expect(newHost).not.toBe(seatView);
+    expect(newHost.url).toContain("watch=0");
+    for (const allowed of [false, true]) {
+      newHost.emit(menu(allowed));
+      await settle();
+      expectWaiting();
+      expect(newHost.sentOfType("watch").some(message => message.on)).toBe(false);
+      expect(newHost.sentOfType("join")).toHaveLength(0);
+    }
+
+    newHost.emit(sessionMessage({ screen: { kind: "lobby", type: "Lobby", title: "Lobby", mirrorMode } }));
+    await settle();
+    expect(newHost.sentOfType("join")).toHaveLength(0);
+    expect(app!.find('[data-testid="player-picker"]').exists()).toBe(true);
+    expect(app!.find("h1").exists()).toBe(false);
+  });
+
+  it("cancels a held seat retry when the owning host announces completion", async () => {
+    await joinASeat(false);
+    const host = MockWebSocket.instances[0];
+    expect(heading()).toBe("Reconnecting…");
+    expect(host.sentOfType("client-view-error")).toHaveLength(0);
+
+    host.emit({ type: "seat-notice", cause: "run-finished" });
+    await settle();
+    expect(heading()).toBe("Run complete. Waiting for the host to start the next run.");
+    expect(spinner().exists()).toBe(false);
+
+    MockWebSocket.autoOpen = true;
+    vi.advanceTimersByTime(RECONNECT_MAX_DELAY_MS);
+    await settle();
+    const newHost = latest();
+    expect(MockWebSocket.instances).toHaveLength(3);
+    expect(newHost.url).toBe(host.url);
+    expect(host.sentOfType("client-view-error")).toHaveLength(0);
+    expect(heading()).toBe("Run complete. Waiting for the host to start the next run.");
+  });
+
+  it("accepts owning host completion even after the view has already dropped", async () => {
+    await joinASeat();
+    const host = MockWebSocket.instances[0];
+    latest().close();
+    await settle();
+    expect(heading()).toBe("Reconnecting…");
+    host.emit({ type: "seat-notice", cause: "run-finished" });
+    await settle();
+    expect(heading()).toBe("Run complete. Waiting for the host to start the next run.");
+    expect(spinner().exists()).toBe(false);
+    expect(window.location.search).toBe("");
+  });
+
+  it("waits for the next lobby when opening a named link to a finished seat", async () => {
+    window.history.replaceState(null, "", "/?name=Alice");
+    app = mount(MirrorApp);
+    await settle();
+    latest().emit(sessionMessage({}, "finished"));
+    await settle();
+    expect(latest().sentOfType("join")).toHaveLength(0);
+    expect(heading()).toBe("Run complete. Waiting for the host to start the next run.");
+    expect(window.location.search).toBe("");
+    latest().emit(sessionMessage({ screen: { kind: "lobby", type: "Lobby", title: "Lobby", mirrorMode: "mp-character-select" } }));
+    await settle();
+    expect(latest().sentOfType("join")).toHaveLength(0);
+    expect((app!.get('[data-testid="join-name-input"]').element as HTMLInputElement).value).toBe("Alice");
   });
 
   it("automatically reclaims the seat after resume even when the old socket never fires close", async () => {

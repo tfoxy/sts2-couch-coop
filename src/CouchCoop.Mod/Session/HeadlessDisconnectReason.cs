@@ -23,6 +23,9 @@ namespace CouchCoop.Mod.Session;
 /// </summary>
 public static class HeadlessDisconnectReason
 {
+    /// <summary>The seat's run has finished and its connection is ending normally.</summary>
+    public const string RunFinishedCode = "run-finished";
+
     /// <summary>
     /// The connection issue code for "the host's run had already begun". Public-facing in the sense that the
     /// panel's copy keys on the literal (<c>couchcoop_connection_error_seat_run_in_progress_*</c>) — three

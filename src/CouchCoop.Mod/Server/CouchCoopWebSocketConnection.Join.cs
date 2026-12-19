@@ -351,8 +351,11 @@ public sealed partial class CouchCoopWebSocketConnection
             directView = null;
             joinRejection = "join-failed";
             joinRejectionDetail = "The game could not complete the join. Try again.";
-            ConnectionRegistry.Shared.Fail(session.Id, "launch-exception", "The host could not complete the game launch.",
-                "Retry this connection. If it fails again, copy this report.", joinException.ToString());
+            // Attempt-scoped: a run that finished while this join was waiting has already retired the attempt, and
+            // its normal end must not come back as a failure row.
+            ConnectionRegistry.Shared.ForAttempt(session.Id, connectionAttemptId, registry => registry.Fail(
+                session.Id, "launch-exception", "The host could not complete the game launch.",
+                "Retry this connection. If it fails again, copy this report.", joinException.ToString()));
             MessageDiagnostics.Write("join-failed",
                 $"mirror join failed for '{join.Name}': {joinException}");
         }
@@ -368,15 +371,22 @@ public sealed partial class CouchCoopWebSocketConnection
         // teardown below owns its slot release.
         cancellationToken.ThrowIfCancellationRequested();
 
+        // The registry bookkeeping below is scoped to this join's attempt: if the run finished while the join was
+        // waiting for its seat, that attempt was retired as a normal end, and a late rejection or advance must not
+        // resurrect it (a failure row for a finished run, or a live row for a seat that is gone).
         if (joinRejection is not null)
         {
-            ConnectionRegistry.Shared.Fail(session.Id, joinRejection,
-                "The game could not complete the connection.", "Try reconnecting this device.", joinRejectionDetail);
+            ConnectionRegistry.Shared.ForAttempt(session.Id, connectionAttemptId, registry => registry.Fail(
+                session.Id, joinRejection,
+                "The game could not complete the connection.", "Try reconnecting this device.", joinRejectionDetail));
         }
-        else if (headlessPort is not null || headlessPath is not null || directView == true)
+        else if ((headlessPort is not null || headlessPath is not null || directView == true)
+            && ConnectionRegistry.Shared.ForAttempt(session.Id, connectionAttemptId, registry =>
+            {
+                if (directView == true) registry.UseShortPath(session.Id);
+                registry.Advance(session.Id, ConnectionStage.LoadingView);
+            }))
         {
-            if (directView == true) ConnectionRegistry.Shared.UseShortPath(session.Id);
-            ConnectionRegistry.Shared.Advance(session.Id, ConnectionStage.LoadingView);
             var expectedAttempt = connectionAttemptId;
             _ = ConnectionRegistry.Shared.NoticeSlowViewWhenDueAsync(session.Id, expectedAttempt, cancellationToken);
         }

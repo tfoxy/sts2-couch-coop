@@ -293,6 +293,21 @@ public sealed partial class HeadlessClientManager
 
     private bool SetTerminalFailure(OwnedConnection owned, HeadlessConnectionStatus? status)
     {
+        lock (_lock)
+        {
+            if (!IsCurrent(owned)) return false;
+            return SetTerminalFailureLocked(owned, status);
+        }
+    }
+
+    private bool SetTerminalFailureLocked(OwnedConnection owned, HeadlessConnectionStatus? status)
+    {
+        if (status?.ErrorCode == HeadlessDisconnectReason.RunFinishedCode
+            && status.NativePhase.Equals("Disconnected", StringComparison.OrdinalIgnoreCase))
+        {
+            BeginRunFinishedLocked(owned.Slot);
+            return false;
+        }
         // The seat's specific word on a drop the host has already written down generically — or will, from the
         // same report. Checked ahead of the phase arms below because it is the one case that must be allowed to
         // REPLACE a recorded failure.

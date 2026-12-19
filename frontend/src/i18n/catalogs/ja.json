@@ -211,6 +211,7 @@
   "settings.help.latencyOverlay": "このパネルを閉じた後も、これらの数値を小さな表示として画面上に残します。オンの間は250ミリ秒ごとにpingを1回送ります。",
   "seat.stuck": "このプレイヤー枠は応答していないため、現在参加できません。",
   "seat.offline": "このプレイヤーはオフラインのため、現在参加できません。",
+  "seat.finished": "今回のランは終了しました。ホストが次のランを始めるまでお待ちください。",
   "repro.marker": "マーカー {count} ✓",
   "repro.saved": "{size} MB 保存済み ✓",
   "repro.rec": "REC {time} · {fill}%",

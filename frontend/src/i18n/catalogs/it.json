@@ -211,6 +211,7 @@
   "settings.help.latencyOverlay": "Mantiene questi numeri sullo schermo in un piccolo riquadro fluttuante dopo la chiusura di questo pannello. Costa un ping ogni 250 ms finché è attivo.",
   "seat.stuck": "Questo posto è bloccato e al momento non è possibile unirsi.",
   "seat.offline": "Questo giocatore è offline: al momento non puoi unirti.",
+  "seat.finished": "La partita è terminata. In attesa che l’host avvii la prossima.",
   "repro.marker": "marcatore {count} ✓",
   "repro.saved": "salvato {size} MB ✓",
   "repro.rec": "REC {time} · {fill}%",

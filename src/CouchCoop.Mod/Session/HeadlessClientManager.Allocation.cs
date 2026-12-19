@@ -189,6 +189,7 @@ public sealed partial class HeadlessClientManager
                     return null;
                 }
 
+                if (_runFinishedCleanup.ContainsKey(seatSlot)) return null;
                 boundSlot = seatSlot;
             }
 
@@ -235,6 +236,7 @@ public sealed partial class HeadlessClientManager
             else if (name is not null && _nameToSlot.TryGetValue(name, out var claimedSlot))
             {
                 slot = claimedSlot;
+                if (_runFinishedCleanup.ContainsKey(slot)) return null;
                 // Detach any OTHER session bound to this slot so its WS-close doesn't kill our (re)used process.
                 foreach (var sk in _sessionToSlot.Where(p => p.Value == slot && p.Key != sessionId).Select(p => p.Key).ToList())
                     _sessionToSlot.Remove(sk);
@@ -405,6 +407,7 @@ public sealed partial class HeadlessClientManager
                 return null;
             }
             _processBySlot[slot] = proc;
+            _finishedSlots.Remove(slot);
             QueueOwnedSeatCountChangedLocked();
             if (_ownedConnections.TryGetValue(slot, out var owned))
             {

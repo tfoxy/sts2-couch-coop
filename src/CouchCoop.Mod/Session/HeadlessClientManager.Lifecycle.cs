@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Runtime;
 
@@ -162,8 +163,16 @@ public sealed partial class HeadlessClientManager
     {
         lock (_lock)
         {
-            if (_detachedSlots.Count == 0) return [];
             var freed = new List<ulong>();
+            foreach (var slot in _finishedSlots)
+            {
+                if (_nameToSlot.ContainsValue(slot))
+                {
+                    RemoveNameForSlotLocked(slot);
+                    freed.Add(SlotToNetId(slot));
+                }
+            }
+            _finishedSlots.Clear();
             foreach (var slot in _detachedSlots.ToList())
             {
                 CouchCoopLog.Stderr($"reaping detached headless on run-end slot={slot} pid={SlotPidLocked(slot)} netId={SlotToNetId(slot)}");
@@ -177,6 +186,91 @@ public sealed partial class HeadlessClientManager
             }
             _detachedSlots.Clear();
             return freed;
+        }
+    }
+
+    // A finished seat owns its last-gasp message. Keep the process and control/relay registrations
+    // until it exits, but retire the browser bindings immediately so release cannot kill it first.
+    private void BeginRunFinishedLocked(int slot)
+    {
+        if (_hostExiting || _runFinishedCleanup.ContainsKey(slot)
+            || !_processBySlot.TryGetValue(slot, out var process)) return;
+        if (_ownedConnections.TryGetValue(slot, out var owned))
+        {
+            owned.Failure = null;
+            foreach (var (id, attempt) in owned.LastAttempts)
+                ConnectionRegistry.Shared.RunFinished(id, attempt.AttemptId, attempt.Generation);
+        }
+        var statusChanged = _finishedSlots.Add(slot);
+        CancelBrowserReconnectGraceLocked(slot);
+        _detachedSlots.Remove(slot);
+        var viewers = _sessionToSlot.Where(pair => pair.Value == slot).Select(pair => pair.Key)
+            .Union(_browserAttempts.Where(pair => pair.Value.Slot == slot).Select(pair => pair.Key)).ToArray();
+        foreach (var id in viewers)
+        {
+            // The owning host socket can still deliver completion after the seat view or run roster is gone.
+            SeatNoticeHub.Shared.Publish(id, new SeatNotice(BrowserSeatNoticeCauses.RunFinished, null));
+            _sessionToSlot.Remove(id);
+            _browserAttempts.Remove(id);
+        }
+        _runFinishedCleanup[slot] = Task.Run(() => FinishRunFinishedAsync(slot, process));
+        // A terminal report can arrive after the last game roster signal. Wake the session fan-out
+        // independently, off the bookkeeping lock because it reads game facts on the main thread.
+        if (statusChanged && SeatStatusChanged is not null)
+        {
+            _ = Task.Run(() =>
+            {
+                try { SeatStatusChanged?.Invoke(); }
+                catch (Exception exception)
+                {
+                    CouchCoopLog.Stderr($"seat status callback failed: {exception.GetType().Name}: {exception.Message}");
+                }
+            });
+        }
+    }
+
+    private async Task FinishRunFinishedAsync(int slot, IHeadlessProcess process)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_runFinishedStop.Token);
+        deadline.CancelAfter(SeatShutdownGrace);
+        try
+        {
+            if (!process.HasExited)
+            {
+                if (process is IHeadlessProcessExitSignal signal)
+                    await signal.WaitForExitAsync(deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
+                else
+                    await Task.Delay(Timeout.InfiniteTimeSpan, deadline.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+        catch
+        {
+            // An unavailable exit notification still grants the seat its full grace period.
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, deadline.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+        }
+
+        bool exited = false;
+        try
+        {
+            // Never signal SIGTERM here: it could win the race against the game's run-ended disconnect.
+            if (!process.HasExited) process.Kill();
+            exited = process.HasExited;
+        }
+        catch (Exception exception)
+        {
+            CouchCoopLog.Stderr($"finished seat shutdown failed slot={slot}: {exception.Message}");
+        }
+
+        lock (_lock)
+        {
+            _runFinishedCleanup.Remove(slot);
+            if (_processBySlot.GetValueOrDefault(slot) != process) return;
+            if (exited)
+                ForgetProcessLocked(slot, process);
+            else if (_ownedConnections.TryGetValue(slot, out var owned))
+                QuarantineLocked(owned, "The finished seat's process could not be terminated.");
         }
     }
 
@@ -240,11 +334,13 @@ public sealed partial class HeadlessClientManager
                         ? RenderStreamCaptureQuit.DisarmDeferredAsync : null);
             }
             _hostExiting = true;
+            _runFinishedStop.Cancel();
             _phoneTexturePrepareStop.Cancel();
             _hostExitStarted = Stopwatch.GetTimestamp();
             foreach (var slot in _browserReconnectPending.Keys.ToArray()) CancelBrowserReconnectGraceLocked(slot);
-            foreach (var process in _processBySlot.Values)
+            foreach (var (slot, process) in _processBySlot)
             {
+                if (_runFinishedCleanup.ContainsKey(slot)) continue;
                 try
                 {
                     if (process.HasExited) continue;
@@ -281,7 +377,12 @@ public sealed partial class HeadlessClientManager
     private async Task FinishHostExitAsync()
     {
         IHeadlessProcess[] seats;
-        lock (_lock) seats = _processBySlot.Values.ToArray();
+        Task[] finishing;
+        lock (_lock)
+        {
+            seats = _processBySlot.Where(pair => !_runFinishedCleanup.ContainsKey(pair.Key)).Select(pair => pair.Value).ToArray();
+            finishing = _runFinishedCleanup.Values.ToArray();
+        }
         var remaining = GracefulStopTimeout - Stopwatch.GetElapsedTime(_hostExitStarted);
         if (remaining > TimeSpan.Zero && seats.Length > 0)
         {
@@ -307,6 +408,8 @@ public sealed partial class HeadlessClientManager
             catch (Exception exception) { CouchCoopLog.Stderr("headless host exit kill failed: " + exception.Message); }
             finally { try { process.Dispose(); } catch { } }
         }
+        await Task.WhenAll(finishing).ConfigureAwait(false);
+        _runFinishedStop.Dispose();
         _windowsSeatJob.Dispose();
         lock (_lock)
         {
@@ -315,6 +418,7 @@ public sealed partial class HeadlessClientManager
             _nameToSlot.Clear();
             _sessionToSlot.Clear();
             _detachedSlots.Clear();
+            _finishedSlots.Clear();
             _pendingPeerCleanup.Clear();
             foreach (var slot in _ownedConnections.Keys.ToArray()) ForgetConnectionLocked(slot);
             QueueOwnedSeatCountChangedLocked();
@@ -342,6 +446,7 @@ public sealed partial class HeadlessClientManager
         List<int>? dead = null;
         foreach (var kv in _processBySlot)
         {
+            if (_runFinishedCleanup.ContainsKey(kv.Key)) continue;
             bool exited;
             try { exited = kv.Value.HasExited; }
             catch { exited = true; } // process handle gone → treat as dead
@@ -376,7 +481,7 @@ public sealed partial class HeadlessClientManager
     /// </summary>
     private bool ShutdownSlotLocked(int slot, bool graceful)
     {
-        if (_hostExiting) return false; // Host exit owns the common deadline and process handles now.
+        if (_hostExiting || _runFinishedCleanup.ContainsKey(slot)) return false;
         CancelBrowserReconnectGraceLocked(slot);
         if (!_processBySlot.TryGetValue(slot, out var proc)) return false;
         if (_ownedConnections.TryGetValue(slot, out var owned) && owned.Quarantined)
@@ -431,12 +536,17 @@ public sealed partial class HeadlessClientManager
             if (owned is not null) QuarantineLocked(owned, "The client shutdown did not complete.");
             return false;
         }
+        ForgetProcessLocked(slot, proc);
+        return true;
+    }
+
+    private void ForgetProcessLocked(int slot, IHeadlessProcess proc)
+    {
         _processBySlot.Remove(slot);
         _detachedSlots.Remove(slot);
         QueueOwnedSeatCountChangedLocked();
         ForgetConnectionLocked(slot);
         proc.Dispose();
-        return true;
     }
 
     /// <summary>

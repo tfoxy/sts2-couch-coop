@@ -211,6 +211,7 @@
   "settings.help.latencyOverlay": "이 패널을 닫은 후에도 이 수치를 화면에 작은 표시로 띄워 둡니다. 켜져 있는 동안 250ms마다 핑을 한 번 보냅니다.",
   "seat.stuck": "이 플레이어 슬롯이 멈춰 있어 지금은 참여할 수 없습니다.",
   "seat.offline": "이 플레이어는 오프라인 상태라 지금은 참여할 수 없습니다.",
+  "seat.finished": "이번 등반이 종료되었습니다. 호스트가 다음 등반을 시작할 때까지 기다려 주세요.",
   "repro.marker": "마커 {count} ✓",
   "repro.saved": "{size}MB 저장됨 ✓",
   "repro.rec": "녹화 {time} · {fill}%",

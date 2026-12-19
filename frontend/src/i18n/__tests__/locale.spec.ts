@@ -107,6 +107,13 @@ describe("catalogue integrity", () => {
     }
   });
 
+  it("ships localized run-complete copy in every raw catalogue", () => {
+    for (const [locale, catalog] of Object.entries({ ...rawCatalogs, zhHans: messages["zh-Hans"] })) {
+      expect(catalog["seat.finished"]?.trim(), locale).toBeTruthy();
+      expect(catalog["seat.finished"], locale).not.toBe(en["seat.finished"]);
+    }
+  });
+
   // The parity above reads `messages`, i.e. AFTER preservePlaceholders, which drops an unknown token and appends
   // the English one — and whose ASCII `\w` never even sees `{値}`, so that token rendered literally. Every
   // catalogue once shipped translated token names past it ({Wert}, {rótulo}, {ラベル}). Assert on what ships.

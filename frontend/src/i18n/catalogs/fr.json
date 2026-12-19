@@ -211,6 +211,7 @@
   "settings.help.latencyOverlay": "Garde ces chiffres à l'écran dans un petit affichage flottant après la fermeture de ce panneau. Coûte un ping toutes les 250 ms tant qu'il est activé.",
   "seat.stuck": "Cet emplacement est bloqué et ne peut pas être rejoint pour le moment.",
   "seat.offline": "Ce joueur est hors ligne et ne peut pas être rejoint pour le moment.",
+  "seat.finished": "La partie est terminée. En attente que l’hôte lance la suivante.",
   "repro.marker": "marqueur {count} ✓",
   "repro.saved": "sauvegardé {size} Mo ✓",
   "repro.rec": "REC {time} · {fill} %",

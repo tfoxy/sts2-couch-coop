@@ -140,6 +140,7 @@ const countLabel = (player: BrowserPlayerOption): string =>
 const seatStatusReason = (player: BrowserPlayerOption): string => {
   if (player.seatStatus === "stuck") return t("seat.stuck");
   if (player.seatStatus === "offline") return t("seat.offline");
+  if (player.seatStatus === "finished") return t("seat.finished");
   return player.seatStatusReason ?? t("common.unavailable");
 };
 

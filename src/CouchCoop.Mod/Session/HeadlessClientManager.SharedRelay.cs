@@ -38,8 +38,9 @@ public sealed partial class HeadlessClientManager
                 owned, HeadlessConnectionControl.Shared.Snapshot(owned.Slot, owned.Generation));
             LogFirstContact(owned, status);
             SetTerminalFailure(owned, status?.Status);
-            if (owned.Process is not null && ProcessExited(owned.Process))
-                owned.Failure ??= ProcessExitedIssue(owned.Process);
+            if (!IsCurrent(owned)) return null;
+            NoteProcessExit(owned);
+            if (!IsCurrent(owned)) return null;
             if (owned.Failure is not null || owned.Quarantined)
             {
                 await StopFailedConnectionAsync(owned).ConfigureAwait(false);
@@ -149,8 +150,9 @@ public sealed partial class HeadlessClientManager
                     owned, HeadlessConnectionControl.Shared.Snapshot(owned.Slot, owned.Generation));
                 var report = status?.Status;
                 SetTerminalFailure(owned, report);
-                if (owned.Process is not null && ProcessExited(owned.Process))
-                    owned.Failure ??= ProcessExitedIssue(owned.Process);
+                if (!IsCurrent(owned)) return;
+                NoteProcessExit(owned);
+                if (!IsCurrent(owned)) return;
                 if (status is null || !Fresh(status))
                     owned.Failure ??= new ConnectionIssue("child-status-lost",
                         "The client game stopped responding to the host.",

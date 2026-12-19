@@ -11,6 +11,7 @@ internal static class EnvelopeTests
     public static void Run()
     {
         ParsesAFullSessionEnvelope();
+        ParsesAFullSessionEnvelope("finished");
         RejectsMissingCurrentSessionFields();
         RejectsMalformedCurrentSessionFields();
         RejectsNonSessionType();
@@ -21,6 +22,29 @@ internal static class EnvelopeTests
         StreamStaticParticlesRoundTrips();
         StreamClientSettingsRoundTrip();
         PongSeatClockIsOptional();
+        RunFinishedReloadRoundTrips();
+        RunFinishedSeatNoticeRoundTrips();
+    }
+
+    private static void RunFinishedReloadRoundTrips()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var reload = new BrowserServerReloadEnvelope("server-reload", "reload:1", BrowserServerReloadReasons.RunFinished);
+        const string wire = """{"type":"server-reload","requestId":"reload:1","reason":"run-finished"}""";
+        Check.Equal(JsonSerializer.Serialize(reload, options), wire, "run completion reload reason on the wire");
+        Check.Equal(JsonSerializer.Deserialize<BrowserServerReloadEnvelope>(wire, options), reload, "run completion reload round trips");
+    }
+
+    private static void RunFinishedSeatNoticeRoundTrips()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        };
+        var notice = new BrowserSeatNoticeEnvelope("seat-notice", BrowserSeatNoticeCauses.RunFinished, null);
+        const string wire = """{"type":"seat-notice","cause":"run-finished"}""";
+        Check.Equal(JsonSerializer.Serialize(notice, options), wire, "owning host completion notice on the wire");
+        Check.Equal(JsonSerializer.Deserialize<BrowserSeatNoticeEnvelope>(wire, options), notice, "completion notice round trips");
     }
 
     private static void PongSeatClockIsOptional()
@@ -39,7 +63,7 @@ internal static class EnvelopeTests
         Check.Equal(JsonSerializer.Deserialize<BrowserPongEnvelope>(json, options), stamped, "stamped pong round trips");
     }
 
-    private static void ParsesAFullSessionEnvelope()
+    private static void ParsesAFullSessionEnvelope(string seatStatus = MirrorSeatStatuses.Ready)
     {
         var fields = new Dictionary<string, object?>
         {
@@ -49,13 +73,13 @@ internal static class EnvelopeTests
                 ["name"] = "Alice",
                 ["status"] = "joined",
                 ["joined"] = true,
-                ["playerId"] = "p:2",
+                ["playerId"] = "p:1002",
                 ["connectionCount"] = 3,
             },
             ["players"] = new List<object?>
             {
                 new Dictionary<string, object?> { ["playerId"] = "p:1", ["name"] = "Host", ["isHost"] = true, ["isRunPlayer"] = false, ["connectionCount"] = 1, ["disconnected"] = false, ["isLocal"] = true, ["netId"] = null, ["isMirrorSeat"] = false, ["seatStatus"] = "ready", ["seatStatusReason"] = null, ["characterId"] = null },
-                new Dictionary<string, object?> { ["playerId"] = "p:2", ["name"] = "Bob", ["isHost"] = false, ["isRunPlayer"] = true, ["connectionCount"] = 0, ["disconnected"] = true, ["isLocal"] = false, ["netId"] = 2, ["isMirrorSeat"] = false, ["seatStatus"] = "ready", ["seatStatusReason"] = null, ["characterId"] = null },
+                new Dictionary<string, object?> { ["playerId"] = "p:1002", ["name"] = "Bob", ["isHost"] = false, ["isRunPlayer"] = true, ["connectionCount"] = 0, ["disconnected"] = true, ["isLocal"] = false, ["netId"] = 1002, ["isMirrorSeat"] = true, ["seatStatus"] = seatStatus, ["seatStatusReason"] = null, ["characterId"] = null },
             },
             ["screen"] = new Dictionary<string, object?> { ["kind"] = "run", ["type"] = "run", ["title"] = "Run", ["mirrorMode"] = "mp-run" },
             ["headlessMirrorPort"] = 41234,
@@ -74,16 +98,21 @@ internal static class EnvelopeTests
         Check.Equal(env!.Session.Name, "Alice", "session.name");
         Check.Equal(env.Session.Status, "joined", "session.status");
         Check.Equal(env.Session.Joined, true, "session.joined");
-        Check.Equal(env.Session.PlayerId, "p:2", "session.playerId");
+        Check.Equal(env.Session.PlayerId, "p:1002", "session.playerId");
         Check.Equal(env.Session.ConnectionCount, 3, "session.connectionCount");
 
         Check.Equal(env.Players.Count, 2, "players count");
         Check.Equal(env.Players[0].PlayerId, "p:1", "players[0].playerId");
         Check.Equal(env.Players[0].IsHost, true, "players[0].isHost");
-        Check.Equal(env.Players[1].PlayerId, "p:2", "players[1].playerId");
+        Check.Equal(env.Players[1].PlayerId, "p:1002", "players[1].playerId");
         Check.Equal(env.Players[1].Name, "Bob", "players[1].name");
         Check.Equal(env.Players[1].IsRunPlayer, true, "players[1].isRunPlayer");
         Check.Equal(env.Players[1].Disconnected, true, "players[1].disconnected");
+        Check.Equal(env.Players[1].SeatStatus, seatStatus, "players[1].seatStatus");
+        Check.Equal(MirrorSeatStatuses.Normalize(seatStatus), seatStatus, "known seat status normalizes unchanged");
+        Check.Equal(MirrorSeatStatuses.IsJoinable(seatStatus), seatStatus == MirrorSeatStatuses.Ready, "only ready seats are joinable");
+        Check.Equal(CouchCoop.MirrorProtocol.Join.JoinModel.SeatIsUnavailable(env.Players[1]),
+            seatStatus != MirrorSeatStatuses.Ready, "the picker disables a finished seat");
 
         Check.Equal(env.Screen.Kind, "run", "screen.kind");
         Check.Equal(env.Screen.Type, "run", "screen.type");

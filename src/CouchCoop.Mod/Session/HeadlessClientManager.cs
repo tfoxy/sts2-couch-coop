@@ -163,6 +163,13 @@ public sealed partial class HeadlessClientManager : IDisposable
     // Seats retained after a browser disconnect: for the run's duration, or a bounded lobby reconnect grace.
     // Reaped once the host has left both run and lobby, or quits; cleared when the browser reclaims the seat.
     private readonly HashSet<int> _detachedSlots = [];
+    // A completed run is retained in the seat description until roster cleanup or a replacement launch.
+    private readonly HashSet<int> _finishedSlots = [];
+    /// <summary>Signals a newly finished seat to the active browser server generation, off the bookkeeping lock.</summary>
+    public event Action? SeatStatusChanged;
+    // Owns the still-exiting processes and reservations until their final viewer messages have had time to flush.
+    private readonly Dictionary<int, Task> _runFinishedCleanup = [];
+    private readonly CancellationTokenSource _runFinishedStop = new();
     private readonly Func<int, IHeadlessProcess?> _launcher;
     private readonly bool _supportsSharedRelay;
     // Probe used by WaitForReadyAsync to decide when a freshly spawned headless is serving on its port.
@@ -424,7 +431,8 @@ public sealed partial class HeadlessClientManager : IDisposable
                     SlotToNetId(slot),
                     claimedName,
                     processLive,
-                    _detachedSlots.Contains(slot)));
+                    _detachedSlots.Contains(slot),
+                    _finishedSlots.Contains(slot)));
             }
 
             return seats;

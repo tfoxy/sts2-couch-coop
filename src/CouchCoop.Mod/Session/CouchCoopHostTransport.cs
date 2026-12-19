@@ -24,7 +24,7 @@ namespace CouchCoop.Mod.Session;
 /// </summary>
 internal static class CouchCoopHostTransport
 {
-    internal static event Action? HostingEnded;
+    internal static event Action<bool>? HostingEnded;
 
     // The net host this process installed for the current hosting session (dual Steam+ENet, or the ENet-only
     // fallback), dropped with the other transport facts. Written and read on the game main thread.
@@ -218,14 +218,14 @@ internal static class CouchCoopHostTransport
     }
 
     /// <summary>Forget the current host's transport facts when the hosting session ends.</summary>
-    internal static void ResetSession()
+    internal static void ResetSession(bool runFinished = false)
     {
         ResetTransportState();
-        foreach (Action listener in HostingEnded?.GetInvocationList() ?? [])
+        foreach (Action<bool> listener in HostingEnded?.GetInvocationList() ?? [])
         {
             try
             {
-                listener();
+                listener(runFinished);
             }
             catch (Exception exception)
             {

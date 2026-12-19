@@ -21,6 +21,7 @@ internal static class MirrorSeatRosterTests
         SeatsAreReadyWithoutASeatTable();
 
         MidRunSeatMatrix();
+        FinishedSeatWaitsForTheNextLobby();
         LobbySeatMatrix();
         DeadProcessBeatsTheGamesStaleConnectedFlag();
         MidRunOfflineSeatIsNotReapedButReapsOnceTheHostIsBackInALobby();
@@ -240,6 +241,28 @@ internal static class MirrorSeatRosterTests
             Assert(statuses[1004].Status == MirrorSeatStatuses.Ready, $"{mode}: an absent instance stays joinable");
             Assert(reaped.Count == 1 && reaped[0] == 1003, $"{mode}: exactly the zombie is reaped");
         }
+    }
+
+    private static void FinishedSeatWaitsForTheNextLobby()
+    {
+        var (directory, live) = MutableDirectory(
+            Seat(1002, processLive: true, name: "Ann") with { RunFinished = true },
+            Seat(1003, processLive: false, name: "Bea"));
+        var staleConnected = new HashSet<ulong> { 1002, 1003 };
+        var finishing = directory.Evaluate(staleConnected, MirrorSeatDirectory.RunMirrorMode);
+        Assert(finishing[1002].Status == MirrorSeatStatuses.Finished && !finishing[1002].IsReady,
+            "a finishing seat is disabled even while its process is flushing its final messages");
+        Assert(directory.RefuseJoin(1002) == MirrorSeatStatuses.UnavailableRejection,
+            "the completed seat cannot be joined during the run");
+        live[0] = live[0] with { ProcessLive = false };
+        var finished = directory.Evaluate(staleConnected, MirrorSeatDirectory.RunMirrorMode);
+        Assert(finished[1002].Status == MirrorSeatStatuses.Finished && finished[1002].Reason is not null,
+            "an exited seat retains its run completion status");
+        Assert(finished[1003].Status == MirrorSeatStatuses.Offline,
+            "a seat that exited for another reason stays offline");
+        foreach (var mode in new[] { "mp-character-select", "mp-load-game" })
+            Assert(directory.Evaluate(new HashSet<ulong>(), mode)[1002].IsReady,
+                "both next-lobby modes offer the completed seat again");
     }
 
     // THE REGRESSION THIS SUITE MISSED, and the exact state live validation found: mid-run, the seat's headless has

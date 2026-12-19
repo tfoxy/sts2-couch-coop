@@ -941,7 +941,7 @@ public static class CouchCoopMod
             RefreshDiscovery();
         };
         CouchPlayModeStore.Changed += _ => RefreshDiscovery();
-        CouchCoopHostTransport.HostingEnded += () =>
+        CouchCoopHostTransport.HostingEnded += _ =>
         {
             demand.MultiplayerHosting = false;
             RefreshDiscovery();

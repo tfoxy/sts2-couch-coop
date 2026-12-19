@@ -1,9 +1,10 @@
 using System.Diagnostics;
 using CouchCoop.Mod;
+using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Session;
 using MegaCrit.Sts2.Core.Nodes;
 
-internal static class HostSeatExitTests
+internal static partial class HostSeatExitTests
 {
     internal const string Verb = "host-seat-exit";
 
@@ -18,7 +19,9 @@ internal static class HostSeatExitTests
         await QueuedReconnectExpiryCannotInterruptHostExit();
         await HostExitPostTests.RunInFreshProcessAsync("seat-teardown");
         await AsyncSeatStopReusesTheDisposeTask();
-        Console.WriteLine("host seat exit: 9 passed.");
+        await GameOverWaitsOffThreadWithoutSignalling(cancelWait: false);
+        await GameOverWaitsOffThreadWithoutSignalling(cancelWait: true);
+        Console.WriteLine("host seat exit: 11 passed.");
     }
 
     internal static void PatchTargetResolves()
@@ -206,34 +209,54 @@ internal static class HostSeatExitTests
             "Dispose reuses the completed async stop without signalling or disposing seats again");
     }
 
-    private sealed class Child(int slot) : IHeadlessProcess, IHeadlessProcessExitSignal
+    private static async Task GameOverWaitsOffThreadWithoutSignalling(bool cancelWait)
     {
-        private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Action? OnSignal, OnWait, OnKill;
-        public bool ExitOnSignal, ThrowOnSignal, IgnoreWaitCancellation;
-        public int Signals, Kills, HostExitKills, Disposals;
-        public CancellationToken WaitToken;
-        public int Id => 20000 + slot;
-        public int ExitCode => 0;
-        public bool HasExited => _exit.Task.IsCompleted;
-        public bool RequestGracefulStop()
+        var grace = TimeSpan.FromSeconds(1);
+        var cooperative = new Child(2);
+        var survivor = new Child(3) { IgnoreWaitCancellation = true, CancelWaitImmediately = cancelWait };
+        using var manager = new HeadlessClientManager(slot => slot == 2 ? cooperative : survivor,
+            (_, _) => Task.FromResult(true), seatShutdownGrace: grace, registerProcessExit: false);
+        using var tracker = new ConnectionHostingTracker(manager);
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        await manager.EnsureHeadlessAsync(first, "completed", default);
+        await manager.EnsureHeadlessAsync(second, "still ending", default);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        survivor.OnWait = () => waiting.TrySetResult();
+        var started = Stopwatch.StartNew();
+        var killElapsed = TimeSpan.Zero;
+        var deadlineElapsed = false;
+        survivor.OnKill = () =>
         {
-            Signals++;
-            OnSignal?.Invoke();
-            if (ThrowOnSignal) throw new IOException("stop signal unavailable");
-            if (ExitOnSignal) _exit.TrySetResult();
-            return false;
-        }
-        public Task WaitForExitAsync(CancellationToken cancellationToken)
-        {
-            OnWait?.Invoke();
-            WaitToken = cancellationToken;
-            return IgnoreWaitCancellation ? _exit.Task : _exit.Task.WaitAsync(cancellationToken);
-        }
-        public void Kill() { Kills++; OnKill?.Invoke(); _exit.TrySetResult(); }
-        public void KillForHostExit() { HostExitKills++; Kill(); }
-        public void Exit() => _exit.TrySetResult();
-        public void Dispose() => Disposals++;
+            killElapsed = started.Elapsed;
+            deadlineElapsed = survivor.WaitToken.IsCancellationRequested;
+        };
+        CouchCoopHostTransport.ResetSession(runFinished: true);
+        Assert(started.Elapsed < grace / 2, "the transport callback returns without waiting for the seats");
+        Assert(!manager.HasNameClaim("completed") && !manager.HasNameClaim("still ending")
+            && manager.Release(first) is null && manager.Release(second) is null,
+            "game-over teardown retires the slot claims and browser bindings immediately");
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert(cooperative.Signals == 0 && survivor.Signals == 0 && survivor.Kills == 0,
+            "neither SIGTERM nor a hard kill can overtake the run-ended disconnect");
+        Assert(manager.DescribeSeats().Where(seat => seat.NetId is 1002 or 1003).All(seat => seat.RunFinished),
+            "the seats are already marked as finished while they flush their final messages");
+        manager.ReapDetachedSlots();
+        manager.EndHosting(); // a later ordinary teardown also leaves the pending exit alone
+        cooperative.Exit();
+        await cooperative.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert(cooperative.Kills == 0 && cooperative.Signals == 0 && cooperative.Disposals == 1,
+            "the cooperative seat exits and is disposed without a signal or kill");
+        await survivor.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        // The timer and Stopwatch have different resolution. Check the actual deadline token at the kill as well
+        // as the elapsed time (allow one system timer tick), including when the seat's own wait cancels immediately.
+        Assert(deadlineElapsed && killElapsed >= grace - TimeSpan.FromMilliseconds(20)
+            && survivor.Kills == 1 && survivor.Signals == 0 && survivor.Disposals == 1,
+            $"a seat that ignores its exit-wait cancellation is killed only after the grace period "
+            + $"(elapsed={killElapsed.TotalMilliseconds:F1}ms, deadline={deadlineElapsed}, "
+            + $"kills={survivor.Kills}, signals={survivor.Signals}, disposals={survivor.Disposals})");
+        Assert(manager.DescribeSeats().All(seat => !seat.RunFinished && !seat.ProcessLive),
+            "the run-and-lobby cleanup clears the completion markers and the processes have gone");
     }
 
     private static void Assert(bool condition, string message)

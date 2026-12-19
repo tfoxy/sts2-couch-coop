@@ -51,6 +51,7 @@ import {
 } from "@/mirror/mirrorSettings";
 import {
   findAutoRejoinSeat,
+  findRejoinRow,
   nextReconnectDelayMs,
   reconnectStateAfterDrop,
   reconnectStateAfterReconnect,
@@ -75,6 +76,7 @@ import {
 } from "@/mirror/hostStaticBackground";
 import { sceneAblation } from "@/mirror/sceneAblation";
 import { createMirrorState } from "@/mirror/sceneTree";
+import { RUN_FINISHED_REASON } from "@/protocol/browserEnvelope";
 import type {
   BrowserJoinProgress,
   BrowserSeatNotice,
@@ -325,6 +327,8 @@ const urlSeatName = ref(expectedUrlName.name);
 const viewIntent = ref<ViewIntent>(expectedUrlName.name !== null ? "player" : hasNameParam() ? "host" : "unassigned");
 const prefillName = ref(expectedUrlName.name ?? readStoredName(globalThis.sessionStorage) ?? "");
 const pendingName = ref<string | null>(null);
+// A completed seat waits for the next multiplayer lobby, even while the host is on other screens.
+const runFinished = ref(false);
 const urlSeatIntent = computed(() => viewIntent.value === "player");
 let autoJoinSent = false;
 let hostViewRequested = false;
@@ -668,6 +672,22 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
           return;
         }
         hostSession.value = c.session;
+        if (c.status === "connected" && c.session) {
+          const mode = c.session.screen?.mirrorMode;
+          const target = rejoinTarget ?? lastJoinAttempt ?? (urlSeatName.value ? { name: urlSeatName.value } : null);
+          if (!runFinished.value && !directView.value && mode === "mp-run"
+            && findRejoinRow(c.session.players ?? [], target)?.seatStatus === "finished") {
+            latchRunFinished();
+            if (activeClient !== c) {
+              retireFinishedSeatView();
+              return;
+            }
+          }
+          if (activeClient === c && runFinished.value && (mode === "mp-character-select" || mode === "mp-load-game")) {
+            runFinished.value = false;
+            reconnectState.value = steadyReconnectState();
+          }
+        }
         if (activeClient !== c) resolveInitialView();
       }
       if (activeClient !== c) return; // stale callback from a superseded client
@@ -778,6 +798,7 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
       }
       // Seat-targeted rejoin FIRST: it carries the exact playerId, so it must win over a `?name=` auto-join
       // (which only knows a label) when both are armed after a reconnect.
+      if (runFinished.value) return;
       maybeAutoRejoin();
       maybeAutoJoin();
       maybeAutoHostView();
@@ -787,7 +808,7 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
       latency.value = { ...c.latency };
     },
     onHeadlessRedirect(target) {
-      if (activeClient !== c) return; // prevent double-redirect
+      if (activeClient !== c || runFinished.value) return; // prevent double-redirect
       // Selection already stamped the URL. Persist only after the host grants the view;
       // the URL equality guard prevents adding another history entry.
       if (pendingName.value) rememberJoinedName(pendingName.value);
@@ -822,7 +843,7 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
       // The host connection is closed on unmount (via allClients) instead.
     },
     onDirectView() {
-      if (activeClient !== c) return;
+      if (activeClient !== c || runFinished.value) return;
       bindPresentation(c, c);
       viewIntent.value = "host";
       // Watch the host's own stream in place: no redirect, stay on THIS (host) socket. `directView` unlocks
@@ -867,7 +888,7 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
       }
     },
     onJoinRejected(reason, detail) {
-      if (activeClient !== c) return;
+      if (activeClient !== c || runFinished.value) return;
       presentationTarget.value = null;
       retireJoinIntent(c);
       // Name isn't servable → drop the pending join (recomputes back to the picker) and surface the message.
@@ -893,7 +914,7 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
       lastJoinAttempt = null;
     },
     onActionError(message) {
-      if (activeClient !== c) return;
+      if (activeClient !== c || runFinished.value) return;
       presentationTarget.value = null;
       retireJoinIntent(c);
       // The backstop (see mirrorClient.onActionError): the host faulted on our join and answered on the channel
@@ -919,15 +940,21 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
     // case this speaks for, never opens — and the host socket we keep alive is where this arrives. A `none`
     // cause is the host withdrawing it, which lands here as null and takes the message off the screen.
     onSeatNotice(notice) {
-      if (hostClient !== c) return;
+      if (hostClient !== c || runFinished.value || unmounted || retiredClients.has(c)) return;
+      if (notice.cause === RUN_FINISHED_REASON) {
+        latchRunFinished();
+        if (activeClient !== c) retireFinishedSeatView();
+        return;
+      }
       seatNotice.value = notice.cause === "none" ? null : notice;
     },
     onScrollAck(ack) {
       if (activeClient !== c) return; // a superseded connection's answer is about a game we are no longer watching
       scrollAck.value = ack;
     },
-    onHostGone() {
-      if (activeClient !== c) return;
+    onHostGone(reason) {
+      if (activeClient !== c || unmounted || retiredClients.has(c)) return;
+      if (reason === RUN_FINISHED_REASON) latchRunFinished();
       // The headless serving our view is EXITING (its host game connection is gone for good). Same fallback as a
       // bare socket drop — the `handleActiveClientDrop` guard makes the two arriving together harmless.
       handleActiveClientDrop();
@@ -991,7 +1018,7 @@ const mirrorScreen = computed(() => joinSession.value?.screen?.mirrorMode ?? nul
 // was never cleared after a redirect, so the mode stayed title-only — so now that the join state ends properly,
 // the real reason is stated here.
 const joinMode = computed(() =>
-  joined.value || directView.value
+  runFinished.value || joined.value || directView.value
     ? "title-only"
     : computeMirrorJoinMode(joinInfo.value, pendingName.value, mirrorScreen.value)
 );
@@ -1003,7 +1030,7 @@ const {
   wantsHostStream, hostAccess, hostAccessBlocked, showFixedChrome, showStageChrome, showStreamChrome,
   onRenderStreamRefresh, setStreamFlipbookClient, onSceneRenderError, clearPendingMirrorRequest, confirmSpritesDeferred
 } = useMirrorRenderer({
-  joined, directView, status, revision, joinSession, hostSession, joinInfo, mirrorScreen, pendingName, urlSeatIntent,
+  joined, directView, runFinished, status, revision, joinSession, hostSession, joinInfo, mirrorScreen, pendingName, urlSeatIntent,
   mirrorState, presentationTarget, onFirstSceneFramePresented, pushServerSettings,
   // Read the current sockets after a redirect or reconnect.
   get activeClient() { return activeClient; },
@@ -1018,7 +1045,7 @@ const hostAccessNoticeKey = computed(() => {
 });
 // Keep the picker usable for other seats; privacy replaces only the host view/waiting surface.
 const showHostAccessNotice = computed(() =>
-  (viewIntent.value === "host" || (isHostOnlyMirrorMode(mirrorScreen.value) && wantsHostStream.value))
+  !runFinished.value && (viewIntent.value === "host" || (isHostOnlyMirrorMode(mirrorScreen.value) && wantsHostStream.value))
   && status.value === "connected" && joinSession.value !== null
   && !joined.value && !pendingName.value && !joinMessage.value && !seatNotice.value
   && hostAccessBlocked.value && hostAccess.value?.reason !== "transitioning"
@@ -1028,7 +1055,7 @@ const showHostAccessNotice = computed(() =>
 // "Joining…" / "Loading…", or null when the screen is steady. Non-null also means the picker shows a spinner,
 // lets the placeholder outrank a (by then stale) screen title, and hides the steady-state APK hint.
 const loadingState = computed(() =>
-  computeMirrorLoadingState({
+  runFinished.value ? null : computeMirrorLoadingState({
     status: status.value,
     reconnectPhase: reconnectState.value.phase,
     pendingName: pendingName.value,
@@ -1041,7 +1068,7 @@ const loadingState = computed(() =>
 // the game's own screen title over this one — see MirrorJoinPicker.titleText).
 const joinPlaceholder = computed(
   () =>
-    mirrorLoadingLabel(loadingState.value, t) ??
+    runFinished.value ? t("seat.finished") : mirrorLoadingLabel(loadingState.value, t) ??
     // Unreachable in practice (every drop schedules a reconnect, which makes the phase non-steady) — kept as an
     // honest fallback for a socket that is down with no recovery armed.
     (status.value === "disconnected" ? t("picker.disconnected") : t("picker.waiting"))
@@ -1344,6 +1371,38 @@ function holdSeatView(target: string | number): void {
   reconnectDelayMs = nextReconnectDelayMs(reconnectDelayMs);
 }
 
+function latchRunFinished(): void {
+  if (runFinished.value) return;
+  runFinished.value = true;
+  // Completion supersedes any held retry of the old seat route.
+  if (seatViewTarget !== null && reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  presentationTarget.value = null;
+  rejoinTarget = null;
+  lastJoinAttempt = null;
+  grantedSelection = null;
+  viewIntentBeforeHostOnly = null;
+  autoJoinSent = false;
+  hostViewRequested = false;
+  setUrlNameParam(null, "replace");
+  activeClient.cancelPendingJoin();
+  pendingName.value = null;
+  joinMessage.value = null;
+  joinDetail.value = null;
+  joinProgress.value = null;
+  seatNotice.value = null;
+  reconnectState.value = steadyReconnectState();
+}
+
+// The owning host can report completion while the view socket is still live (or retrying).
+function retireFinishedSeatView(): void {
+  handleActiveClientDrop();
+  retiredClients.add(activeClient);
+  activeClient.close();
+}
+
 // The ACTIVE connection went away (socket closed/errored, or a headless told us it is exiting). Fall back to the
 // picker on the original host and start reconnecting. Guarded by `reconnectTimer` so the several signals a single
 // drop produces (last-gasp envelope, then `close`, then `error`) schedule exactly one attempt.
@@ -1353,7 +1412,9 @@ function handleActiveClientDrop(): void {
   // to escalate); the screen shows a brief "Reconnecting…" + spinner meanwhile. The old behavior — the full "the
   // host must reload the saved run" guidance on EVERY drop, including a 1s singleplayer blip that healed itself —
   // told the viewer to go fix something that wasn't broken, and then never took it back.
-  reconnectState.value = reconnectStateAfterDrop(reconnectState.value, joined.value || directView.value);
+  if (!runFinished.value) {
+    reconnectState.value = reconnectStateAfterDrop(reconnectState.value, joined.value || directView.value);
+  }
   // A rejection message is about a join dance we are restarting from scratch below; keep the surface for the
   // escalated notice only (which is derived from the phase, never written here).
   joinMessage.value = null;
@@ -1694,7 +1755,7 @@ onBeforeUnmount(() => {
         v-else
         data-testid="mirror-status"
         :mode="joinMode"
-        :screen-title="joinInfo.screenTitle"
+        :screen-title="runFinished ? null : joinInfo.screenTitle"
         :players="joinInfo.players"
         :pending-join-name="pendingName"
         :prefill-name="prefillName"
