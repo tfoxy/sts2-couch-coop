@@ -12,6 +12,10 @@
     "godot-scene-web": {
       "repository": "https://github.com/tfoxy/godot-scene-web.git",
       "commit": "cec427258e617fc7c905700b09b84740fe4ff9d4"
+    },
+    "godot-couch-client": {
+      "repository": "https://github.com/tfoxy/godot-couch-client.git",
+      "commit": "93e541014871766987c01aa0f02e9676cc113f9b2e376aeab5ec2287e331180e"
     }
   }
 }
