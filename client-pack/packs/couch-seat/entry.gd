@@ -49,6 +49,7 @@ func _ready() -> void:
 	control.stretch_enabled = settings["stretch"]
 	control.status_changed.connect(_show_status)
 	control.input_result.connect(_show_input_result)
+	control.failed.connect(_control_failed)
 	control.descriptor_received.connect(_connect_descriptor)
 	add_child(control)
 	control.start()
@@ -128,6 +129,21 @@ func _receiver_finished(code: int) -> void:
 		_api.leave("Lost the connection to the host")
 	else:
 		_api.leave("The stream stopped unexpectedly")
+
+
+func _control_failed(text: String) -> void:
+	# A failed seat cannot recover on its own, so return to the hosts screen with the reason.
+	_api.log("Connection failed: " + text)
+	var reason := text
+	match text:
+		"Seat disconnected", "Control disconnected":
+			reason = "Lost the connection to the host"
+		"Control connection failed", "Seat connection failed":
+			reason = "Could not connect to the host"
+		"Join rejected":
+			reason = "The host did not let you join"
+	# Deferred: a failure can happen while the shell is still adding this entry.
+	_api.leave.call_deferred(reason)
 
 
 func _report_failure() -> Dictionary:

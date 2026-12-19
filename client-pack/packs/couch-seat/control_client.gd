@@ -2,6 +2,7 @@ extends Node
 ## The host socket owns the join lifetime; the seat socket owns renderer and input messages.
 
 signal status_changed(text: String)
+signal failed(text: String)
 
 # Godot's WebSocketPeer closes with 1009 on any message over its inbound buffer (64 KiB by default). The host's
 # seat watch stream and post-join session envelopes outgrow that; a browser has no limit.
@@ -186,6 +187,7 @@ func _fail(text: String) -> void:
 	_failed = true
 	presentation_ready = false
 	status_changed.emit(text)
+	failed.emit(text)
 
 
 func _exit_tree() -> void:

@@ -147,7 +147,7 @@ class ControlContract(unittest.TestCase):
                     await send(writer, dict(type="session", requestId="join:1", connectionAttemptId="attempt-1", headlessMirrorPath=route))
                     if scenario == "invalid-route":
                         return
-                    if scenario in ("shell", "unsupported-protocol"):
+                    if scenario in ("shell", "unsupported-protocol", "seat-closed"):
                         await reader.read()
                         return
                     message, _ = await receive(reader)
@@ -172,6 +172,9 @@ class ControlContract(unittest.TestCase):
                             self.assertGreater(expected_aspect, 0)
                         expected_renderer["aspect"] = expected_aspect
                     self.assertEqual(message, expected_renderer)
+                    if scenario == "seat-closed":
+                        writer.close()
+                        return
                     if scenario == "shell":
                         await send(writer, session(41, ready=False, access=False))
                         await grant_access(reader, writer, 42, ready=False)
@@ -260,8 +263,14 @@ class ControlContract(unittest.TestCase):
             elif scenario == "unsupported-protocol":
                 self.assertIn("[pack] Unsupported stream protocol (expected render-stream/24)", text)
                 self.assertEqual([m["type"] for m in messages], ["join", "renderer"], text)
+            elif scenario == "seat-closed":
+                self.assertIn("[pack] Connection failed: Seat disconnected", text)
+                self.assertIn("[pack] leaving: Lost the connection to the host", text)
+                self.assertEqual([m["type"] for m in messages], ["join", "renderer"], text)
             else:
                 self.assertIn("Join rejected" if scenario == "rejection" else "Invalid seat route", text)
+                if scenario == "rejection":
+                    self.assertIn("[pack] leaving: The host did not let you join", text)
                 self.assertEqual(len(messages), 1)
         finally:
             server.close()
@@ -346,6 +355,9 @@ class ControlContract(unittest.TestCase):
         text = self.run_scenario("flow", args=["--rs-env=COUCH_PACK_DIAGNOSTICS=1"], log_name="diagnostics-arg")
         self.assertIn("[couch-pack] control recv type=session bytes=", text)
         self.assertIn("[couch-pack] seat recv type=input-result bytes=", text)
+
+    def test_seat_close_returns_to_hosts(self):
+        self.run_scenario("seat-closed")
 
     def test_join_rejection(self):
         self.run_scenario("rejection")
