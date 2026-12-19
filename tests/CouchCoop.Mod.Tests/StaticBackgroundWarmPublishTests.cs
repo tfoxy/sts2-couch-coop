@@ -3,7 +3,7 @@ using static TestAssert.InvalidOperation;
 
 // WARM-AT-PUBLISH: the fix for the permanently-404ing qualified variant.
 //
-// THE DEFECT. `/bg/<id>?layers=<digest>&v=1` may only RENDER while `<digest>` is the tracker's CURRENT publish
+// THE DEFECT. `/bg/<id>?layers=<digest>&v=2` may only RENDER while `<digest>` is the tracker's CURRENT publish
 // (the immutable-URL contract: serving different bytes under a URL that names a variant is the one forbidden
 // outcome). The host keeps no `digest → layer paths` history, so a client fetch that arrives one publish late
 // cannot be served from anything — it is a PERMANENT `unknown-background-variant` 404, not a transient one. Live

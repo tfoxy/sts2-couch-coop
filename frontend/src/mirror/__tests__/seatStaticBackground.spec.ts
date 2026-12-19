@@ -62,8 +62,8 @@ const SHOP = "res://scenes/rooms/merchant_room.tscn";
 // host's route checks.
 const HOST_NEOW = { scenePath: NEOW, url: "/bg/events/neow?frame=0,0,1920,1080&v=1" };
 const SEAT_NEOW = { scenePath: NEOW, url: "/bg/events/neow?frame=7,7,1906,1066&v=1" };
-const HOST_UNDERDOCKS = { scenePath: UNDERDOCKS, url: "/bg/underdocks?layers=aaaaaaaaaaaaaaaa&v=1" };
-const SEAT_UNDERDOCKS = { scenePath: UNDERDOCKS, url: "/bg/underdocks?layers=bbbbbbbbbbbbbbbb&v=1" };
+const HOST_UNDERDOCKS = { scenePath: UNDERDOCKS, url: "/bg/underdocks?layers=aaaaaaaaaaaaaaaa&v=2" };
+const SEAT_UNDERDOCKS = { scenePath: UNDERDOCKS, url: "/bg/underdocks?layers=bbbbbbbbbbbbbbbb&v=2" };
 const HOST_SHOP = { scenePath: SHOP, url: "/bg/rooms/merchant_room?frame=290,20,1340,1040&v=2" };
 const SEAT_SHOP = { scenePath: SHOP, url: "/bg/rooms/merchant_room?frame=291,21,1340,1040&v=2" };
 

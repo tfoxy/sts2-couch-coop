@@ -923,21 +923,24 @@ public sealed class CouchCoopStaticBackgroundTracker
     // nested instances (props inside underdocks_bg_01_c.tscn) from being mistaken for the layer; the depth cap
     // bounds the probe on any unexpected scene shape. A placeholder with nothing instanced contributes nothing
     // (legal: the live room may mount no variant there) — the render's selector honors per-placeholder absence.
-    // The traversal is GENERIC over (children, scenePath) accessors purely so it is unit-testable: the test host
-    // has Godot loaded but no engine, so a real Node tree cannot be built (it segfaults) — the tests drive this
-    // same code over a plain record tree. The live call site below passes the Godot accessors.
+    // Hidden branches contribute nothing. Read local visibility below the bg root because the stream still
+    // can hide the root itself.
+    // The traversal is GENERIC over (children, scenePath, visibility) accessors purely so it is unit-testable:
+    // the test host has Godot loaded but no engine, so a real Node tree cannot be built (it segfaults) — the
+    // tests drive this same code over a plain record tree. The live call site below passes the Godot accessors.
     internal const int LayerProbeMaxDepth = 3;
 
     internal static List<string> CollectMountedLayerPaths<TNode>(
         TNode bgRoot,
         Func<TNode, IReadOnlyList<TNode>> children,
         Func<TNode, string?> scenePath,
+        Func<TNode, bool> isLocallyVisible,
         int maxDepth = LayerProbeMaxDepth)
     {
         var layers = new List<string>();
         foreach (var placeholder in children(bgRoot))
         {
-            if (FindShallowestInstancedScene(placeholder, children, scenePath, maxDepth) is { } layerPath)
+            if (FindShallowestInstancedScene(placeholder, children, scenePath, isLocallyVisible, maxDepth) is { } layerPath)
             {
                 layers.Add(layerPath);
             }
@@ -951,6 +954,7 @@ public sealed class CouchCoopStaticBackgroundTracker
         TNode start,
         Func<TNode, IReadOnlyList<TNode>> children,
         Func<TNode, string?> scenePath,
+        Func<TNode, bool> isLocallyVisible,
         int maxDepth)
     {
         var frontier = new List<TNode> { start };
@@ -959,6 +963,11 @@ public sealed class CouchCoopStaticBackgroundTracker
             var next = new List<TNode>();
             foreach (var node in frontier)
             {
+                if (!isLocallyVisible(node))
+                {
+                    continue;
+                }
+
                 if (scenePath(node) is { Length: > 0 } path)
                 {
                     return path;
@@ -977,7 +986,8 @@ public sealed class CouchCoopStaticBackgroundTracker
         => CollectMountedLayerPaths<Node>(
             bgRoot,
             node => [.. node.GetChildren()],
-            node => node.SceneFilePath);
+            node => node.SceneFilePath,
+            node => node is not CanvasItem item || item.Visible);
 
     /// <summary>
     /// WARM-AT-PUBLISH gate: is this publish a QUALIFIED variant — one carrying a layer digest (combat) or a

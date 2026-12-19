@@ -196,7 +196,7 @@ internal sealed partial class BrowserServerRouteTests
 #endif
 
             // …and nothing the bench rendered may be served afterwards: the /bg route still renders its own.
-            var served = await GetRawAsync(baseUri, "/bg/underdocks?v=1");
+            var served = await GetRawAsync(baseUri, "/bg/underdocks?v=2");
             Expect(served.StatusLine.Contains("200 OK", StringComparison.Ordinal), "the real /bg route still serves");
             Expect(
                 served.Headers.TryGetValue("X-Cache", out var servedStatus) && servedStatus == "miss",

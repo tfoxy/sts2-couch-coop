@@ -9,7 +9,7 @@ using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
 {
-    // Static background route /bg/<id>?layers=<digest>&v=1 — 200 + image/png + immutable + X-Cache
+    // Static background route /bg/<id>?layers=<digest>&v=2 — 200 + image/jpeg + immutable + X-Cache
     // (miss → memory → disk hit), 400 on malformed paths/digests, 404 on unknown ids / stale digests / valve-off,
     // and the current-digest render carrying the tracker's published layer set as the CompositionSelector.
     /// <summary>
@@ -210,7 +210,7 @@ internal sealed partial class BrowserServerRouteTests
             var tracker = server.StaticBgTrackerForTest!;
             Expect(Hidden(null), "stream demand keeps the live background when no root is known");
             var state = new CouchCoopStaticBackgroundState("res://scenes/backgrounds/underdocks/underdocks_background.tscn",
-                [], null, "/bg/underdocks?v=1", Id: "room-1");
+                [], null, "/bg/underdocks?v=2", Id: "room-1");
             tracker.PublishForTest(state);
             Expect(await WaitForAsync(() => Hidden("room-1")), "stream demand hides without any ready vote");
             Expect(!server.BgSkipStateForTest().BgSkipDesired, "stream demand never engages the old walk skip");
@@ -555,6 +555,8 @@ internal sealed partial class BrowserServerRouteTests
             var badId = await GetAsync(baseUri, "/bg/Under-Docks.png");
             Expect(badId.StatusLine.Contains("400 BadRequest", StringComparison.Ordinal), "an id outside the lowercase convention is malformed");
             Expect(badId.Body.Contains("invalid-bg-route", StringComparison.Ordinal), "/bg malformed rejection is structured");
+            Expect(badId.Body.Contains("v=2 (combat)", StringComparison.Ordinal), "the route grammar advertises combat v=2");
+            Expect(badId.Body.Contains("v=1 (event backdrops", StringComparison.Ordinal), "the route grammar keeps events at v=1");
 
             var badDigest = await GetAsync(baseUri, "/bg/underdocks?layers=XYZ");
             Expect(badDigest.StatusLine.Contains("400 BadRequest", StringComparison.Ordinal), "a garbled layers digest is malformed");
@@ -569,7 +571,7 @@ internal sealed partial class BrowserServerRouteTests
             // The canonical URL lost its file extension, because the encoder became a policy (jpg@0.9 today)
             // and Content-Type is what names it. `/bg/<id>` used to be a 400 — this is the assertion that flipped.
             var callsBefore = AssetCalls();
-            var miss = await GetRawAsync(baseUri, "/bg/underdocks?v=1");
+            var miss = await GetRawAsync(baseUri, "/bg/underdocks?v=2");
             Expect(miss.StatusLine.Contains("200 OK", StringComparison.Ordinal), "the deterministic bg request succeeds without a file extension");
             Expect(
                 miss.Headers.TryGetValue("Content-Type", out var bgContentType) && bgContentType == "image/jpeg",
@@ -593,7 +595,7 @@ internal sealed partial class BrowserServerRouteTests
             // Memory hit: the second request answers from RAM — ZERO further provider calls.
             var afterMiss = AssetCalls();
             Expect(afterMiss == callsBefore + 1, "the miss extracted exactly once");
-            var memory = await GetRawAsync(baseUri, "/bg/underdocks?v=1");
+            var memory = await GetRawAsync(baseUri, "/bg/underdocks?v=2");
             Expect(memory.Headers.TryGetValue("X-Cache", out var memoryStatus) && memoryStatus == "memory", "the second bg request serves from memory");
             Expect(memory.Body.SequenceEqual(miss.Body), "memory serves the identical bytes");
             Expect(AssetCalls() == afterMiss, "a memory hit makes zero provider calls");
@@ -616,7 +618,7 @@ internal sealed partial class BrowserServerRouteTests
                 resourceCacheRoot: cacheRoot.Path, hostBrowserAccess: new TestHostBrowserAccess()))
             {
                 var coldBase = await coldServer.StartAsync();
-                var hit = await GetRawAsync(coldBase, "/bg/underdocks?v=1");
+                var hit = await GetRawAsync(coldBase, "/bg/underdocks?v=2");
                 Expect(hit.StatusLine.Contains("200 OK", StringComparison.Ordinal), "the cold-server bg request succeeds");
                 Expect(hit.Headers.TryGetValue("X-Cache", out var hitStatus) && hitStatus == "hit", "the cold server serves the disk cache");
                 Expect(hit.Body.SequenceEqual(miss.Body), "disk serves the identical bytes");
@@ -637,14 +639,14 @@ internal sealed partial class BrowserServerRouteTests
                 digest,
                 CouchCoopStaticBackgroundProvider.BuildImageUrl("underdocks", digest)));
 
-            var variant = await GetRawAsync(baseUri, $"/bg/underdocks?layers={digest}&v=1");
+            var variant = await GetRawAsync(baseUri, $"/bg/underdocks?layers={digest}&v=2");
             Expect(variant.StatusLine.Contains("200 OK", StringComparison.Ordinal), "the current-digest bg request renders");
             Expect(variant.Headers.TryGetValue("X-Cache", out var variantStatus) && variantStatus == "miss", "the current-digest variant is its own cache entry");
             Expect(
                 runtime.LastAssetRequest?.CompositionSelector == string.Join(',', layers),
                 "the current-digest render carries the published layer set as the CompositionSelector");
 
-            var stale = await GetAsync(baseUri, "/bg/underdocks?layers=0123456789abcdef&v=1");
+            var stale = await GetAsync(baseUri, "/bg/underdocks?layers=0123456789abcdef&v=2");
             Expect(stale.StatusLine.Contains("404 NotFound", StringComparison.Ordinal), "a stale (non-current) digest that was NEVER rendered 404s instead of rendering");
             Expect(stale.Body.Contains("unknown-background-variant", StringComparison.Ordinal), "the stale-digest failure is structured");
 
@@ -660,7 +662,7 @@ internal sealed partial class BrowserServerRouteTests
                 "fedcba9876543210",
                 CouchCoopStaticBackgroundProvider.BuildImageUrl("spire", "fedcba9876543210")));
             var callsBeforeStaleServe = AssetCalls();
-            var stillServed = await GetRawAsync(baseUri, $"/bg/underdocks?layers={digest}&v=1");
+            var stillServed = await GetRawAsync(baseUri, $"/bg/underdocks?layers={digest}&v=2");
             Expect(stillServed.StatusLine.Contains("200 OK", StringComparison.Ordinal), "a no-longer-current digest whose bytes were rendered still SERVES");
             Expect(stillServed.Body.SequenceEqual(variant.Body), "…and serves the same bytes the URL has always named");
             Expect(AssetCalls() == callsBeforeStaleServe, "…from cache, with no render (the currency rule still forbids rendering it)");
@@ -720,7 +722,7 @@ internal sealed partial class BrowserServerRouteTests
             var staleFrame = await GetAsync(baseUri, "/bg/events/neow?frame=1.0,2.0,0.500&v=1");
             Expect(staleFrame.StatusLine.Contains("404 NotFound", StringComparison.Ordinal), "a stale (non-current) frame 404s instead of rendering");
             Expect(staleFrame.Body.Contains("unknown-background-variant", StringComparison.Ordinal), "the stale-frame failure is structured");
-            var combatFrame = await GetAsync(baseUri, $"/bg/underdocks?frame={Uri.EscapeDataString(frameSpec)}&v=1");
+            var combatFrame = await GetAsync(baseUri, $"/bg/underdocks?frame={Uri.EscapeDataString(frameSpec)}&v=2");
             Expect(combatFrame.StatusLine.Contains("400 BadRequest", StringComparison.Ordinal), "a combat URL carrying frame= is malformed");
             var garbledFrame = await GetAsync(baseUri, "/bg/events/neow?frame=nonsense&v=1");
             Expect(garbledFrame.StatusLine.Contains("400 BadRequest", StringComparison.Ordinal), "a garbled frame spec is malformed");

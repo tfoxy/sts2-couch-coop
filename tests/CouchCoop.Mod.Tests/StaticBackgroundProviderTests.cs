@@ -253,10 +253,10 @@ internal static class StaticBackgroundProviderTests
     {
         var digest = CouchCoopStaticBackgroundProvider.ComputeLayersDigest(Layers)!;
         Assert(
-            CouchCoopStaticBackgroundProvider.BuildCacheKey("underdocks", digest) == $"bg://underdocks?w=2520&h=1080&layers={digest}&v=1",
+            CouchCoopStaticBackgroundProvider.BuildCacheKey("underdocks", digest) == $"bg://underdocks?w=2520&h=1080&layers={digest}&v=2",
             "the cache key carries the fixed render policy and the layer digest");
         Assert(
-            CouchCoopStaticBackgroundProvider.BuildCacheKey("underdocks", null) == "bg://underdocks?w=2520&h=1080&v=1",
+            CouchCoopStaticBackgroundProvider.BuildCacheKey("underdocks", null) == "bg://underdocks?w=2520&h=1080&v=2",
             "the digest-less key is the deterministic-fallback variant");
         // No file extension. The encoder is a policy (RenderCodec), so pinning it into the path would force
         // every future codec change to move the URL, the client fallback and the route grammar in lockstep.
@@ -271,16 +271,16 @@ internal static class StaticBackgroundProviderTests
         // the install's release_info), so it is read from the host; every other character is pinned here.
         var build = $"&b={Uri.EscapeDataString(CouchCoopAssetVersion.Token)}";
         Assert(
-            CouchCoopStaticBackgroundProvider.BuildImageUrl("underdocks", digest) == $"/bg/underdocks?layers={digest}&v=1{build}",
-            "the URL grammar is /bg/<id>?layers=<digest>&v=1&b=<build>");
+            CouchCoopStaticBackgroundProvider.BuildImageUrl("underdocks", digest) == $"/bg/underdocks?layers={digest}&v=2{build}",
+            "the URL grammar is /bg/<id>?layers=<digest>&v=2&b=<build>");
         Assert(
-            CouchCoopStaticBackgroundProvider.BuildImageUrl("underdocks", null) == $"/bg/underdocks?v=1{build}",
+            CouchCoopStaticBackgroundProvider.BuildImageUrl("underdocks", null) == $"/bg/underdocks?v=2{build}",
             "the digest-less URL omits layers");
         // The client's wire fallback in frontend/src/mirror/StaticBackground.vue hardcodes this `v=`; if the two
         // drift the fallback asks for a namespace the host stopped serving and every descriptor-less room is blank.
         Assert(
-            CouchCoopStaticBackgroundProvider.KeyVersion == "1",
-            "KeyVersion is 1; the frontend fallback must match");
+            CouchCoopStaticBackgroundProvider.CombatKeyVersion == "2",
+            "CombatKeyVersion is 2; the frontend fallback must match");
         // Rooms moved to their own namespace when the mis-anchored shop renders were fixed; the frontend's room
         // fallback hardcodes this `v=` too, and a room URL must never reach the v=1 bytes a browser still holds.
         Assert(
@@ -296,7 +296,11 @@ internal static class StaticBackgroundProviderTests
             "the room cache key rides v=2, never the mis-anchored v=1 bytes");
         Assert(
             CouchCoopStaticBackgroundProvider.BuildImageUrl(StaticBackgroundFamily.Events, "neow", null) == $"/bg/events/neow?v=1{build}",
-            "events keep v=1 — only rooms moved");
+            "events keep v=1");
+        Assert(
+            CouchCoopStaticBackgroundProvider.BuildImageUrl(StaticBackgroundFamily.CharacterSelect, "silent", null)
+                == $"/bg/char-select/silent?v=1{build}",
+            "character-select keeps v=1");
 
         // Variant fan-out: distinct digests mint distinct keys (and neither collides with the digest-less one).
         var other = CouchCoopStaticBackgroundProvider.ComputeLayersDigest([Layers[0]])!;
@@ -413,11 +417,14 @@ internal static class StaticBackgroundProviderTests
         try
         {
             var cache = new SpirectlAssetBinaryCache(root);
+            Assert(await cache.TryWriteAsync("bg://underdocks?w=2520&h=1080&v=1", [1, 2, 3], "image/jpeg"),
+                "seeding the old combat cache entry succeeds");
             var fake = new ScriptedBackgroundAssetProvider(failSelector: false, failComposed: false);
             var provider = new CouchCoopStaticBackgroundProvider(fake, cache, isHeadlessClient: false);
 
             var miss = await provider.GetImageAsync("underdocks", null, null);
-            Assert(miss.CacheStatus == "miss" && fake.Requests.Count == 1, "the first deterministic request extracts once");
+            Assert(miss.CacheStatus == "miss" && fake.Requests.Count == 1,
+                "the current deterministic request extracts once even when v=1 bytes are cached");
 
             var memory = await provider.GetImageAsync("underdocks", null, null);
             Assert(memory.CacheStatus == "memory" && fake.Requests.Count == 1, "the second request is a memory hit with zero provider calls");

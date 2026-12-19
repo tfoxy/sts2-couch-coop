@@ -776,7 +776,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
   }
 
   const imageFamilies = [
-    { name: "combat", scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" },
+    { name: "combat", scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" },
     { name: "event", scenePath: NEOW_BG, url: "/bg/events/neow?frame=0,0,1&v=1" },
     { name: "shop", scenePath: MERCHANT_ROOM, url: "/bg/rooms/merchant_room?frame=0,0,1&v=2" }
   ] as const;
@@ -833,7 +833,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     let ready: ((ok: boolean) => void) | undefined;
     const provided = shallowRef<MirrorRenderer | null>(null);
     const wrapper = mount(StaticBackground, {
-      props: { descriptor: { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" }, state: createMirrorState(), revision: 0 },
+      props: { descriptor: { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" }, state: createMirrorState(), revision: 0 },
       global: { provide: { [MIRROR_RENDERER_KEY as symbol]: provided } }
     });
     expect(wrapper.find('[data-testid="mirror-static-bg-image"]').exists()).toBe(false);
@@ -849,7 +849,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
       }
     } as unknown as MirrorRenderer;
     await nextTick();
-    expect(bridgeCalls).toEqual([{ scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" }]);
+    expect(bridgeCalls).toEqual([{ scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" }]);
     expect(wrapper.find('[data-testid="mirror-static-bg-image"]').exists()).toBe(false);
 
     ready!(true);
@@ -873,7 +873,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
           callback?: (ok: boolean) => void
         ) => { sourceCalls.push(source); ready = callback; }
       } as unknown as MirrorRenderer);
-      const descriptor = { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" };
+      const descriptor = { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" };
       const wrapper = mount(StaticBackground, {
         props: { descriptor, state: createMirrorState(), revision: 0 },
         global: { provide: { [MIRROR_RENDERER_KEY as symbol]: provided } }
@@ -899,9 +899,9 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     try {
       __setStillDecoderForTest((_url, ready) => ready(true));
       const calls: ShownCall[] = [];
-      const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" });
+      const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" });
       await nextTick();
-      expect(wrapper.get('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=1");
+      expect(wrapper.get('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=2");
       expect(calls).toEqual([{ scenePath: UNDERDOCKS_BG }]);
       wrapper.unmount();
     } finally {
@@ -925,7 +925,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
           if (callback) readies.push(callback);
         }
       } as unknown as MirrorRenderer);
-      const first = { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" };
+      const first = { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" };
       const wrapper = mount(StaticBackground, {
         props: { descriptor: first, state: createMirrorState(), revision: 0 },
         global: { provide: { [MIRROR_RENDERER_KEY as symbol]: provided } }
@@ -933,7 +933,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
       readies[0](true);
       await nextTick();
 
-      const second = { scenePath: SPIRE_BG, url: "/bg/spire?v=1" };
+      const second = { scenePath: SPIRE_BG, url: "/bg/spire?v=2" };
       await wrapper.setProps({ descriptor: second });
       expect(sources).toEqual([first, null, second]);
       wrapper.unmount();
@@ -948,7 +948,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
       pending = ready;
     });
     const calls: ShownCall[] = [];
-    const url = "/bg/underdocks?layers=0123456789abcdef&v=1";
+    const url = "/bg/underdocks?layers=0123456789abcdef&v=2";
     const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url });
 
     // Decode still in flight: nothing shown, nothing suppressed.
@@ -972,7 +972,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
   it("a COMBAT failure shows no image", async () => {
     __setStillDecoderForTest((_url, ready) => ready(false));
     const calls: ShownCall[] = [];
-    const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" });
+    const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" });
     await wrapper.vm.$nextTick();
     expect(calls[calls.length - 1]).toEqual({ scenePath: null });
     expect(wrapper.find('[data-testid="mirror-static-bg-image"]').exists()).toBe(false);
@@ -1002,15 +1002,15 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     const calls: ShownCall[] = [];
     const wrapper = mountBg(calls, {
       scenePath: UNDERDOCKS_BG,
-      url: "/bg/underdocks?layers=6f2d501405db6ef5&v=1"
+      url: "/bg/underdocks?layers=6f2d501405db6ef5&v=2"
     });
     await wrapper.vm.$nextTick();
     expect(asked).toEqual([
-      "/bg/underdocks?layers=6f2d501405db6ef5&v=1",
-      "/bg/underdocks?v=1"
+      "/bg/underdocks?layers=6f2d501405db6ef5&v=2",
+      "/bg/underdocks?v=2"
     ]);
     expect(calls[calls.length - 1]).toEqual({ scenePath: UNDERDOCKS_BG });
-    expect(wrapper.find('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=1");
+    expect(wrapper.find('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=2");
     wrapper.unmount();
   });
 
@@ -1022,16 +1022,16 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     let asked = 0;
     __setStillDecoderForTest((_url, ready) => ready(asked++ < failFrom));
     const calls: ShownCall[] = [];
-    const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" });
+    const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" });
     await wrapper.vm.$nextTick();
-    expect(wrapper.find('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=1");
+    expect(wrapper.find('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=2");
 
     // A new digest for the SAME room, and nothing resolves any more.
     failFrom = 0;
     asked = 0;
-    await wrapper.setProps({ descriptor: { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?layers=deadbeef&v=1" } });
+    await wrapper.setProps({ descriptor: { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?layers=deadbeef&v=2" } });
     await wrapper.vm.$nextTick();
-    expect(wrapper.find('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=1");
+    expect(wrapper.find('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=2");
     expect(calls[calls.length - 1]).toEqual({ scenePath: UNDERDOCKS_BG });
     wrapper.unmount();
   });
@@ -1044,7 +1044,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
       ready(true);
     });
     const calls: ShownCall[] = [];
-    const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" });
+    const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" });
     await wrapper.vm.$nextTick();
     expect(decoded).toEqual([]);
     expect(calls[calls.length - 1]).toEqual({ scenePath: null });
@@ -1058,13 +1058,13 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
       readies.push(ready);
     });
     const calls: ShownCall[] = [];
-    const first = { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" };
+    const first = { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" };
     const wrapper = mountBg(calls, first);
     readies[0](true);
     await wrapper.vm.$nextTick();
     expect(wrapper.get('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe(first.url);
 
-    const second = { scenePath: SPIRE_BG, url: "/bg/spire?v=1" };
+    const second = { scenePath: SPIRE_BG, url: "/bg/spire?v=2" };
     await wrapper.setProps({ descriptor: second });
     expect(wrapper.find('[data-testid="mirror-static-bg-image"]').exists()).toBe(false);
     expect(calls[calls.length - 1]).toEqual({ scenePath: null });
@@ -1084,7 +1084,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     const wrapper = mountBg(calls, null, state);
     await wrapper.vm.$nextTick();
     const img = wrapper.get('[data-testid="mirror-static-bg-image"]');
-    expect(img.attributes("src")).toBe("/bg/underdocks?v=1");
+    expect(img.attributes("src")).toBe("/bg/underdocks?v=2");
     expect(calls[calls.length - 1]).toEqual({ scenePath: UNDERDOCKS_BG });
     wrapper.unmount();
   });
@@ -1102,9 +1102,9 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     const state = createMirrorState();
     // The wire says SPIRE; the envelope still says UNDERDOCKS.
     full(state, combatNodes("bg", SPIRE_BG, "res://scenes/backgrounds/spire/layers/spire_bg_00_c.tscn"), COMBAT_ORDER);
-    const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" }, state);
+    const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" }, state);
     await wrapper.vm.$nextTick();
-    expect(decoded).toEqual(["/bg/spire?v=1"]);
+    expect(decoded).toEqual(["/bg/spire?v=2"]);
     expect(calls[calls.length - 1]).toEqual({ scenePath: SPIRE_BG });
     wrapper.unmount();
   });
@@ -1116,7 +1116,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
       ready(true);
     });
     const calls: ShownCall[] = [];
-    const url = "/bg/underdocks?layers=0123456789abcdef&v=1";
+    const url = "/bg/underdocks?layers=0123456789abcdef&v=2";
     // Empty wire — a host that is skipping the bg subtree streams no root for it.
     const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url }, createMirrorState());
     await wrapper.vm.$nextTick();
@@ -1139,7 +1139,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     const wrapper = mountBg(calls, null, state);
     readies[0](true);
     await wrapper.vm.$nextTick();
-    expect(wrapper.get('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=1");
+    expect(wrapper.get('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=2");
 
     // The wire flips to another room; no descriptor at all, so the wire is the only source.
     full(state, combatNodes("bg", SPIRE_BG, "res://scenes/backgrounds/spire/layers/spire_bg_00_c.tscn"), COMBAT_ORDER);
@@ -1149,7 +1149,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
 
     readies[1](true);
     await wrapper.vm.$nextTick();
-    expect(wrapper.get('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/spire?v=1");
+    expect(wrapper.get('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/spire?v=2");
     expect(calls[calls.length - 1]).toEqual({ scenePath: SPIRE_BG });
     wrapper.unmount();
   });
@@ -1219,7 +1219,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     full(state, [...eventNodes(), ...combatNodes()], [...EVENT_ORDER, ...COMBAT_ORDER]);
     const wrapper = mountBg(calls, null, state);
     await wrapper.vm.$nextTick();
-    expect(decoded).toEqual(["/bg/underdocks?v=1"]);
+    expect(decoded).toEqual(["/bg/underdocks?v=2"]);
     expect(calls[calls.length - 1]).toEqual({ scenePath: UNDERDOCKS_BG });
     wrapper.unmount();
   });
@@ -1234,7 +1234,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     const state = createMirrorState();
     // The wire says the NEOW event screen; the envelope still says the previous combat room.
     full(state, eventNodes(), EVENT_ORDER);
-    const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" }, state);
+    const wrapper = mountBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" }, state);
     await wrapper.vm.$nextTick();
     expect(decoded).toEqual(["/bg/events/neow?v=1"]);
     expect(calls[calls.length - 1]).toEqual({ scenePath: NEOW_BG });
@@ -1256,7 +1256,7 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
     full(state, combatNodes(), COMBAT_ORDER);
     const wrapper = mountBg(calls, null, state);
     await wrapper.vm.$nextTick();
-    expect(decoded).toEqual(["/bg/underdocks?v=1"]);
+    expect(decoded).toEqual(["/bg/underdocks?v=2"]);
 
     // Ten incremental deltas shaped exactly like the traced watch stream (a volatile upsert + an orderPatch):
     // each mints a NEW orderedIds array (applyOrderPatch always allocates) but touches only "hero", which the
@@ -1275,14 +1275,14 @@ describe("StaticBackground.vue — decode gate + shown-signal ordering", () => {
       );
       await wrapper.setProps({ revision: state.revision });
     }
-    expect(decoded).toEqual(["/bg/underdocks?v=1"]); // still exactly one decode
+    expect(decoded).toEqual(["/bg/underdocks?v=2"]); // still exactly one decode
     expect(calls[calls.length - 1]).toEqual({ scenePath: UNDERDOCKS_BG });
 
     // A REAL room change must still be detected despite the ten no-op reorders in between.
     full(state, combatNodes("bg", SPIRE_BG, "res://scenes/backgrounds/spire/layers/spire_bg_00_c.tscn"), COMBAT_ORDER);
     await wrapper.setProps({ revision: state.revision });
     await wrapper.vm.$nextTick();
-    expect(decoded).toEqual(["/bg/underdocks?v=1", "/bg/spire?v=1"]);
+    expect(decoded).toEqual(["/bg/underdocks?v=2", "/bg/spire?v=2"]);
     expect(calls[calls.length - 1]).toEqual({ scenePath: SPIRE_BG });
     wrapper.unmount();
   });
@@ -1379,7 +1379,7 @@ describe("StaticBackground.vue — host-authoritative (seat view)", () => {
   }
 
   const hostFamilies = [
-    { name: "combat", scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?layers=0123456789abcdef&v=1", nodes: combatNodes, order: COMBAT_ORDER },
+    { name: "combat", scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?layers=0123456789abcdef&v=2", nodes: combatNodes, order: COMBAT_ORDER },
     { name: "event", scenePath: NEOW_BG, url: "/bg/events/neow?frame=0,0,1920,1080&v=1", nodes: eventNodes, order: EVENT_ORDER },
     { name: "shop", scenePath: MERCHANT_ROOM, url: "/bg/rooms/merchant_room?frame=290,20,1340,1040&v=2", nodes: shopNodes, order: SHOP_ORDER }
   ] as const;
@@ -1426,7 +1426,7 @@ describe("StaticBackground.vue — host-authoritative (seat view)", () => {
     const calls: ShownCall[] = [];
     const state = createMirrorState();
     full(state, combatNodes("bg", SPIRE_BG, "res://scenes/backgrounds/spire/layers/spire_bg_00_c.tscn"), COMBAT_ORDER);
-    const wrapper = mountSeatBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=1" }, state);
+    const wrapper = mountSeatBg(calls, { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?v=2" }, state);
     await nextTick();
     expect(decoded).toEqual([]);
     expect(wrapper.find('[data-testid="mirror-static-bg-image"]').exists()).toBe(false);
@@ -1437,7 +1437,7 @@ describe("StaticBackground.vue — host-authoritative (seat view)", () => {
     const decoded = recordingDecoder();
     const state = createMirrorState();
     full(state, combatNodes(), COMBAT_ORDER);
-    const host = { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?layers=aaaaaaaaaaaaaaaa&v=1" };
+    const host = { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?layers=aaaaaaaaaaaaaaaa&v=2" };
     const wrapper = mountSeatBg([], host, state);
     await nextTick();
     expect(wrapper.get('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe(host.url);
@@ -1459,10 +1459,10 @@ describe("StaticBackground.vue — host-authoritative (seat view)", () => {
   // The combat digest-less rung is still the host's own rendering of the host's scene, so a seat keeps it.
   it("LADDER: a failed digest-qualified host combat URL still retries the digest-less one", async () => {
     const decoded = recordingDecoder((url) => !url.includes("layers="));
-    const wrapper = mountSeatBg([], { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?layers=6f2d501405db6ef5&v=1" });
+    const wrapper = mountSeatBg([], { scenePath: UNDERDOCKS_BG, url: "/bg/underdocks?layers=6f2d501405db6ef5&v=2" });
     await nextTick();
-    expect(decoded).toEqual(["/bg/underdocks?layers=6f2d501405db6ef5&v=1", "/bg/underdocks?v=1"]);
-    expect(wrapper.get('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=1");
+    expect(decoded).toEqual(["/bg/underdocks?layers=6f2d501405db6ef5&v=2", "/bg/underdocks?v=2"]);
+    expect(wrapper.get('[data-testid="mirror-static-bg-image"]').attributes("src")).toBe("/bg/underdocks?v=2");
     wrapper.unmount();
   });
 

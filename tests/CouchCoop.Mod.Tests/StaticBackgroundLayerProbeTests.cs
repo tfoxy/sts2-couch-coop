@@ -11,28 +11,87 @@ using CouchCoop.Mod.Server;
 // live in the underdocks room, the mounted set was 00_a/01_c/02_c/03_c/04_b/fg_a while a first-sorted render
 // picks the `_a` variant for every placeholder — four of six layers wrong, and no signal that anything was off.
 //
-// The traversal is generic over (children, scenePath) accessors ONLY so it can be driven here: this test host has
-// Godot loaded but no engine, so building a real Node tree segfaults. The live call site passes the Godot
-// accessors to the very same method.
+// The traversal is generic over (children, scenePath, visibility) accessors ONLY so it can be driven here:
+// this test host has Godot loaded but no engine, so building a real Node tree segfaults. The live call site
+// passes the Godot accessors to the very same method.
 internal static class StaticBackgroundLayerProbeTests
 {
     // A stand-in for a live Godot node: what the probe is allowed to know about one.
-    private sealed record ProbeNode(string? ScenePath, params ProbeNode[] Children);
+    private sealed record ProbeNode(string? ScenePath, params ProbeNode[] Children)
+    {
+        public bool Visible { get; init; } = true;
+    }
 
     private static readonly Func<ProbeNode, IReadOnlyList<ProbeNode>> Children = node => node.Children;
     private static readonly Func<ProbeNode, string?> ScenePath = node => node.ScenePath;
+    private static readonly Func<ProbeNode, bool> Visible = node => node.Visible;
 
     private static List<string> Probe(ProbeNode bgRoot, int maxDepth = CouchCoopStaticBackgroundTracker.LayerProbeMaxDepth)
-        => CouchCoopStaticBackgroundTracker.CollectMountedLayerPaths(bgRoot, Children, ScenePath, maxDepth);
+        => CouchCoopStaticBackgroundTracker.CollectMountedLayerPaths(bgRoot, Children, ScenePath, Visible, maxDepth);
 
     public static void Run()
     {
         ReadsTheVariantInstancedUnderEachPlaceholder();
+        HiddenPlaceholdersDoNotContributeToTheDigest();
+        HiddenLayerBranchesAreSkipped();
+        HiddenBackgroundRootDoesNotMaskItsLayers();
         TakesTheShallowestInstanceSoNestedPropsCannotWin();
         DirectlyInstancedLayersStillWork();
         EmptyPlaceholdersContributeNothing();
         RespectsTheDepthCap();
         Console.WriteLine("StaticBackgroundLayerProbeTests passed");
+    }
+
+    private static void HiddenPlaceholdersDoNotContributeToTheDigest()
+    {
+        const string Layers = "res://scenes/backgrounds/queen_boss/layers/";
+        ProbeNode Background(string hiddenVariant) => new(
+            "res://scenes/backgrounds/queen_boss/queen_boss_background.tscn",
+            new ProbeNode(null, new ProbeNode($"{Layers}queen_boss_bg_00_a.tscn")),
+            new ProbeNode(null, new ProbeNode($"{Layers}queen_boss_bg_01_a.tscn")) { Visible = false },
+            new ProbeNode(null, new ProbeNode($"{Layers}queen_boss_bg_02_{hiddenVariant}.tscn")) { Visible = false },
+            new ProbeNode(null, new ProbeNode($"{Layers}queen_boss_bg_03_a.tscn")) { Visible = false },
+            new ProbeNode(null, new ProbeNode($"{Layers}queen_boss_fg_b.tscn")));
+
+        var layers = Probe(Background("c"));
+        Assert(layers.SequenceEqual([$"{Layers}queen_boss_bg_00_a.tscn", $"{Layers}queen_boss_fg_b.tscn"]),
+            "only locally visible placeholders contribute to the Queen background");
+        Assert(
+            CouchCoopStaticBackgroundProvider.ComputeLayersDigest(layers)
+                == CouchCoopStaticBackgroundProvider.ComputeLayersDigest(Probe(Background("a"))),
+            "changing a hidden variant must not change the layer digest");
+    }
+
+    private static void HiddenLayerBranchesAreSkipped()
+    {
+        var bgRoot = new ProbeNode(
+            "res://scenes/backgrounds/foo/foo_background.tscn",
+            new ProbeNode("res://scenes/backgrounds/foo/layers/foo_bg_00_a.tscn") { Visible = false },
+            new ProbeNode(null,
+                new ProbeNode("res://scenes/backgrounds/foo/layers/foo_bg_01_a.tscn",
+                    new ProbeNode("res://scenes/props/barrel.tscn")) { Visible = false }),
+            new ProbeNode(null,
+                new ProbeNode(null, new ProbeNode("res://scenes/backgrounds/foo/layers/foo_bg_02_a.tscn")) { Visible = false }),
+            new ProbeNode(null,
+                new ProbeNode("res://scenes/backgrounds/foo/layers/foo_bg_02_a.tscn") { Visible = false },
+                new ProbeNode("res://scenes/backgrounds/foo/layers/foo_bg_02_b.tscn")),
+            new ProbeNode("res://scenes/backgrounds/foo/layers/foo_fg_a.tscn"));
+
+        Assert(Probe(bgRoot).SequenceEqual([
+            "res://scenes/backgrounds/foo/layers/foo_bg_02_b.tscn",
+            "res://scenes/backgrounds/foo/layers/foo_fg_a.tscn"]),
+            "hidden layer roots and their descendants must be skipped without masking a visible sibling");
+    }
+
+    private static void HiddenBackgroundRootDoesNotMaskItsLayers()
+    {
+        const string Layer = "res://scenes/backgrounds/foo/layers/foo_bg_00_a.tscn";
+        var bgRoot = new ProbeNode(
+            "res://scenes/backgrounds/foo/foo_background.tscn",
+            new ProbeNode(null, new ProbeNode(Layer))) { Visible = false };
+
+        Assert(Probe(bgRoot).SequenceEqual([Layer]),
+            "hiding the background root for the stream still must preserve its locally visible layers");
     }
 
     // THE REGRESSION: the exact shape measured off the live underdocks room (placeholder container → variant).

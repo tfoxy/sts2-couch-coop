@@ -87,8 +87,8 @@ const BG_WIDTH = STATIC_BACKGROUND_WIDTH;
 const BG_HEIGHT = 1080;
 
 // The wire-derived FALLBACK target (descriptor-less host): the combat bg root's sceneFilePath → the digest-less
-// deterministic /bg/ URL (`/bg/<id>?v=1` — the same grammar the server route parses; v=1 pins the key policy,
-// and MUST match CouchCoopStaticBackgroundProvider.KeyVersion or this fallback asks for a namespace the host no
+// deterministic /bg/ URL (`/bg/<id>?v=2` — the same grammar the server route parses; v=2 pins the key policy,
+// and MUST match CouchCoopStaticBackgroundProvider.CombatKeyVersion or this fallback asks for a namespace the host no
 // longer serves). No file extension: the host picks the encoder (jpg@0.9 today) and Content-Type names it.
 //
 // R-WPC: rescanned only when `state.sceneRootEpoch` moves — bumped by applySceneDelta ONLY when a node this scan
@@ -127,7 +127,7 @@ const wireFallback = computed<BrowserStaticBackgroundDescriptor | null>(() => {
         if (match && isCombatBackgroundSceneRoot(node, props.state.nodes)) {
           // Same host-origin treatment the envelope descriptor gets in normalizeStaticBackground, so the two
           // sources of a bg URL stay directly comparable (`next.url === shownUrl.value` below).
-          lastScanResult = { scenePath: path, url: hostUrl(`/bg/${match[1]}?v=1`) };
+          lastScanResult = { scenePath: path, url: hostUrl(`/bg/${match[1]}?v=2`) };
           break;
         }
         if (familyCandidate === null && isEventBackgroundSceneRoot(node)) {
@@ -241,7 +241,7 @@ function armWatchdog(): void {
 // visibly mis-placed (the recovered placement lerp drifts from the shipped game), so those families go blank.
 function deterministicUrlFor(scenePath: string): string | null {
   const match = COMBAT_BG_SCENE_RE.exec(scenePath);
-  return match ? hostUrl(`/bg/${match[1]}?v=1`) : null;
+  return match ? hostUrl(`/bg/${match[1]}?v=2`) : null;
 }
 
 // One attempt failed (decode error, or the watchdog gave up on it). Take the next rung of the ladder.

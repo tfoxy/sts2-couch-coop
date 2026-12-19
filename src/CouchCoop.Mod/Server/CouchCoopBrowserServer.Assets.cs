@@ -59,7 +59,7 @@ public sealed partial class CouchCoopBrowserServer
                 HttpStatusCode.BadRequest,
                 "invalid-bg-route",
                 "The /bg route serves background images as /bg/{id}?layers={digest}&v="
-                + CouchCoopStaticBackgroundProvider.KeyVersion
+                + CouchCoopStaticBackgroundProvider.CombatKeyVersion
                 + " (combat) or /bg/events/{id}?v="
                 + CouchCoopStaticBackgroundProvider.KeyVersion
                 + " (event backdrops, no layers) or /bg/rooms/{id}?v="

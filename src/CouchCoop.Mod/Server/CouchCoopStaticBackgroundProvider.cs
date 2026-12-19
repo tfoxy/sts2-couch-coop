@@ -78,15 +78,24 @@ public sealed class CouchCoopStaticBackgroundProvider(
     // policy changes so URLs and disk keys move to a fresh byte namespace together.
     public const string KeyVersion = "1";
 
+    // Combat stills now honor the live layer visibility. Invalidate both the host's cached bytes and the
+    // browser's immutable URLs, including the digest-less discovery variant.
+    public const string CombatKeyVersion = "2";
+
     // The ROOMS family's own namespace. The first shop stills were rendered with the subtree root shifted by half
     // the render (a centre-anchored root re-resolved its detached position when it was attached), and those bytes
     // sit on hosts' disks and in browsers' HTTP caches under an `immutable` v=1 URL. Correct renders therefore need
-    // a key AND a URL no stale copy can answer; combat and events never had the defect, so their caches stay.
+    // a key AND a URL no stale copy can answer.
     public const string RoomsKeyVersion = "2";
 
-    /// <summary>The <c>v=</c> a family's keys and URLs carry — <see cref="RoomsKeyVersion"/> for rooms.</summary>
+    /// <summary>The <c>v=</c> a family's keys and URLs carry.</summary>
     public static string KeyVersionFor(StaticBackgroundFamily family)
-        => family == StaticBackgroundFamily.Rooms ? RoomsKeyVersion : KeyVersion;
+        => family switch
+        {
+            StaticBackgroundFamily.Combat => CombatKeyVersion,
+            StaticBackgroundFamily.Rooms => RoomsKeyVersion,
+            _ => KeyVersion,
+        };
 
     // How many hex chars of the SHA-256 the layer digest keeps. 16 (64 bits) is comfortably collision-free for the
     // handful of layer variants a background randomizes over, and keeps URLs readable.
@@ -220,7 +229,7 @@ public sealed class CouchCoopStaticBackgroundProvider(
 
     /// <summary>
     /// The ready-to-fetch `/bg/` URL for a background variant — the exact grammar the route parses back:
-    /// <c>/bg/&lt;id&gt;?layers=&lt;digest&gt;&amp;v=1&amp;b=&lt;build&gt;</c> (digest-absent = deterministic
+    /// <c>/bg/&lt;id&gt;?layers=&lt;digest&gt;&amp;v=2&amp;b=&lt;build&gt;</c> (digest-absent = deterministic
     /// variant). The digest in the URL is what keeps the bytes cache-stable under the route's immutable caching: a
     /// NEW layer variant mints a NEW URL (via the envelope descriptor) instead of new bytes under the old one.
     /// </summary>
