@@ -9,6 +9,44 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-18
+
+### Added
+
+- Hand cards follow your finger or mouse right away in the new renderer, instead of waiting for the host.
+- While art loads, the new renderer shows a blurred preview of cards, relics and characters, and no longer shows white shapes for creatures that are still loading.
+- Enemy intents bob and animate smoothly in the new renderer.
+- Taps and drags on the stream show sooner, and an experimental setting in the stream options answers touches from a background worker.
+- Phones and tablets use compressed textures in the new renderer, using less memory. Hosts can prepare them ahead of time from the QR dialog.
+- Resizing the browser, going fullscreen or another player joining no longer reloads the new renderer.
+- Browser audio also works when watching the host's own game.
+- On game v0.115 and later, the HTTPS setup file is saved in the game's mod data folder.
+
+### Changed
+
+- Phones and tablets start with lighter stream effects for faster taps: only the room background is frozen, so other effects keep moving. Settings can restore the full effects.
+- The new renderer preloads card, relic and interface art while you wait in the lobby, and redraws unchanged text with less work.
+- Streamed combat and event backgrounds run much smoother on phones.
+
+### Fixed
+
+- On the stable game branch, the QR panel hotkey and the keys in couch dialogs work again.
+- Card handling in the new renderer matches the game: a card let go before the play area goes back to your hand, a card that needs a target rises as soon as you drag it into play, an unplayable card no longer floats above your hand, and a held card lifts and drops at the game's play line.
+- With Raise Hand on, a dragged card's arrow and return point follow your finger, and "Raise held card" works again.
+- Hand cards, and the number above each one, move smoothly and together on phones.
+- Mods that use their own network channel reach couch seats, and couch seats in a Steam-hosted game no longer count as missing mods.
+- Player seats no longer sometimes fail to join the lobby when another mod changes how the game starts.
+- Host music and ambience reach browser players again when RitsuLib is installed.
+- Particles and animated effects in the new renderer no longer play in slow motion.
+- Faded effects such as the low-health vignette show at full strength again.
+- Older Android phones and tablets no longer freeze on the first frame, and Mali-G615 phones no longer show white flickering blocks.
+- Phones returning from another app get the host view back without a reload.
+- The player list, the streamed view and a seat's sound cues no longer sometimes stop after the game drops a scheduled update.
+- A watching browser no longer keeps access after the host turns couch play off, and with every screen shared the host view no longer flashes a notice on screen changes.
+- The static background setting matches the shop again, and interface art is preloaded in the lobby again, on current game versions.
+- Streaming seats no longer create files outside the game's mod storage.
+- The Linux installer finds Steam through either `~/.steam/root` or `~/.steam/steam`.
+
 ## [0.7.3] - 2026-12-02
 
 ### Added
@@ -359,7 +397,8 @@ First public release. Turn the phones, tablets and laptops on your network into 
 a local Slay the Spire 2 co-op session — no app to install on the other devices, and no `sts2` CLI
 needed to run the mod.
 
-[Unreleased]: https://github.com/tfoxy/sts2-couch-coop/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/tfoxy/sts2-couch-coop/compare/v0.7.4...HEAD
+[0.7.4]: https://github.com/tfoxy/sts2-couch-coop/releases/tag/v0.7.4
 [0.7.3]: https://github.com/tfoxy/sts2-couch-coop/releases/tag/v0.7.3
 [0.7.2]: https://github.com/tfoxy/sts2-couch-coop/releases/tag/v0.7.2
 [0.7.1]: https://github.com/tfoxy/sts2-couch-coop/releases/tag/v0.7.1
