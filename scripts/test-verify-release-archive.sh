@@ -83,9 +83,37 @@ done
 [[ "$(printf '%s\n' v9.10.2 v10.2.1 v9.99.99 | release_semver_tag_latest)" == "v10.2.1" ]] \
   || fail "tag semantic ordering does not preserve the v prefix"
 
+# Throwaway publisher keys, generated for this run only.
+pack_key="$fixture_root/pack-key.pem"
+other_pack_key="$fixture_root/other-pack-key.pem"
+small_pack_key="$fixture_root/small-pack-key.pem"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$pack_key" 2>/dev/null
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$other_pack_key" 2>/dev/null
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$small_pack_key" 2>/dev/null
+# Every case runs pinned to the fixture key, as a release does; the unpinned path is checked on its own below.
+COUCHCOOP_EXPECTED_PACK_FINGERPRINT="$(openssl pkey -in "$pack_key" -pubout -outform DER 2>/dev/null \
+  | python3 -I -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
+export COUCHCOOP_EXPECTED_PACK_FINGERPRINT
+
+# A signed format 2 client pack, laid out as package-release.sh installs it: client-pack/manifest (the
+# envelope, extensionless) and client-pack/<sha256>.pck.
+make_client_pack() { # make_client_pack <root> <pack version> [key] [inner overrides JSON]
+  local overrides="${4:-}"
+  [[ -n "$overrides" ]] || overrides='{}'
+  python3 -I "$repo_root/scripts/lib/client-pack-fixture.py" "$1/client-pack" "$2" "${3:-$pack_key}" "$overrides" >/dev/null
+}
+
+# The summary package-release.sh records as build-info.txt's clientPack.
+client_pack_record() {
+  python3 -I "$repo_root/scripts/verify-client-pack.py" "$1/client-pack" \
+    | jq -c '{packVersion, sha256, publisherId, fingerprint}'
+}
+
 write_build_info() { # write_build_info <root> <version> <lane>...
   local root="$1" version="$2" lane
   shift 2
+  # The pack is versioned with the release, so a build-info for another version needs its own pack.
+  make_client_pack "$root" "$version"
   local references="{}"
   for lane in "$@"; do
     references="$(jq -n --argjson acc "$references" --arg lane "$lane" \
@@ -96,7 +124,8 @@ write_build_info() { # write_build_info <root> <version> <lane>...
                          bridgeGameApi: "v0", laneDirectory: $directory,
                          nugetLockSha256: "fixture"}}')"
   done
-  jq -n --argjson references "$references" --arg version "$version" '{
+  jq -n --argjson references "$references" --arg version "$version" \
+    --argjson clientPack "$(client_pack_record "$root")" '{
     schemaVersion: "couchcoop-release-build-info/v2",
     sourceCommit: "0000000000000000000000000000000000000000",
     tag: null,
@@ -105,8 +134,10 @@ write_build_info() { # write_build_info <root> <version> <lane>...
       spirectl: "0000000000000000000000000000000000000001",
       godotScenewire: "0000000000000000000000000000000000000002",
       godotSceneWeb: "0000000000000000000000000000000000000003",
+      godotCouchClient: "0000000000000000000000000000000000000000000000000000000000000004",
       sts2References: $references
-    }
+    },
+    clientPack: $clientPack
   }' > "$root/build-info.txt"
 }
 
@@ -468,7 +499,15 @@ expect_reject_saying missing-scenewire-record 'build-info.txt is invalid' \
 
 legacy_renderer="$(clone_payload legacy-renderer "$missing_scenewire_record")"
 rm "$legacy_renderer/licenses/"godot-scenewire-{LICENSE,NOTICE}
+# The one-renderer shape predates only the renderer split, not the client pack: it still records the
+# Couch Client commit, and without one it fails like any other payload.
+jq -e '.dependencies.godotCouchClient | test("^[a-f0-9]{64}$")' "$legacy_renderer/build-info.txt" >/dev/null \
+  || fail "the legacy renderer fixture must still record godotCouchClient"
 "$verifier" --payload "$legacy_renderer" --version 1.2.3 "${all_lane_args[@]}" --complete >/dev/null
+bad="$(clone_payload legacy-renderer-no-couch-client "$legacy_renderer")"
+jq 'del(.dependencies.godotCouchClient)' "$legacy_renderer/build-info.txt" > "$bad/build-info.txt"
+expect_reject_saying legacy-renderer-no-couch-client 'no valid godotCouchClient commit' \
+  "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}" --complete
 
 for file in godot-scenewire-LICENSE godot-scenewire-NOTICE; do
   bad="$(clone_payload "missing-$file")"
@@ -784,4 +823,159 @@ for file in render-capture/linux/libgrc_fmod.so render-capture/windows/grc_fmod.
   expect_reject_saying "fmod-missing-$(basename "$file")" "release payload is missing: $file" \
     "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
 done
-echo "test-verify-release-archive: ok ($native_dev_checks native development-path rejection cases, 21 FMOD cases passed)"
+
+# ------------------------------------------------------------------------------------------------
+# The native client pack.
+# ------------------------------------------------------------------------------------------------
+pack_dir() { printf '%s/client-pack\n' "$1"; }
+pack_file() { find "$1/client-pack" -name '*.pck' | head -n 1; }
+fingerprint="$(jq -r '.clientPack.fingerprint' "$valid/build-info.txt")"
+[[ "$fingerprint" == "$COUCHCOOP_EXPECTED_PACK_FINGERPRINT" ]] || fail "fixture pack fingerprint is not the fixture key's"
+env -u COUCHCOOP_EXPECTED_PACK_FINGERPRINT "$verifier" --payload "$valid" --version 1.2.3 "${all_lane_args[@]}" --complete 2>"$fixture_root/pack-note.log" >/dev/null
+grep -qF 'COUCHCOOP_EXPECTED_PACK_FINGERPRINT unset' "$fixture_root/pack-note.log" \
+  || fail "an unpinned pack check does not say so"
+COUCHCOOP_EXPECTED_PACK_FINGERPRINT="$fingerprint" \
+  "$verifier" --payload "$valid" --version 1.2.3 "${all_lane_args[@]}" --complete 2>"$fixture_root/pack-pinned.log" >/dev/null
+! grep -qF 'COUCHCOOP_EXPECTED_PACK_FINGERPRINT unset' "$fixture_root/pack-pinned.log" \
+  || fail "a pinned pack check still printed the unpinned note"
+COUCHCOOP_EXPECTED_PACK_FINGERPRINT="$fingerprint" "$verifier" --archive "$valid_archive" >/dev/null 2>&1 \
+  || fail "the pinned fingerprint was refused in archive mode"
+pack_cases=0
+expect_pack_reject() { # expect_pack_reject <label> <needle> <payload>
+  expect_reject_saying "$1" "$2" "$verifier" --payload "$3" --version 1.2.3 "${all_lane_args[@]}" --complete
+  pack_cases=$((pack_cases + 1))
+}
+bad="$(clone_payload pack-wrong-fingerprint)"
+expect_reject_saying pack-wrong-fingerprint 'is not the expected' env \
+  COUCHCOOP_EXPECTED_PACK_FINGERPRINT="$(printf '0%.0s' {1..64})" \
+  "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}" --complete
+pack_cases=$((pack_cases + 1))
+bad="$(clone_payload pack-wrong-fingerprint-archive)"
+(cd "$(dirname "$bad")" && zip -X -q -r "$fixture_root/pack-wrong-fingerprint.zip" couchcoop)
+expect_reject_saying pack-wrong-fingerprint-archive 'is not the expected' env \
+  COUCHCOOP_EXPECTED_PACK_FINGERPRINT="$(printf '0%.0s' {1..64})" \
+  "$verifier" --archive "$fixture_root/pack-wrong-fingerprint.zip"
+pack_cases=$((pack_cases + 1))
+bad="$(clone_payload pack-tampered-manifest)"
+python3 -I - "$(pack_dir "$bad")/manifest" <<'PYTAMPER'
+import base64, json, sys
+envelope = json.load(open(sys.argv[1]))
+inner = json.loads(base64.b64decode(envelope["manifest"]))
+inner["entry"] = "res://packs/couch-seat/other.tscn"
+envelope["manifest"] = base64.b64encode(json.dumps(inner, separators=(",", ":")).encode()).decode()
+json.dump(envelope, open(sys.argv[1], "w"))
+PYTAMPER
+expect_pack_reject pack-tampered-manifest 'signature does not verify' "$bad"
+bad="$(clone_payload pack-other-signer)"
+python3 -I - "$(pack_dir "$bad")/manifest" "$other_pack_key" <<'PYRESIGN'
+import json, subprocess, sys
+envelope = json.load(open(sys.argv[1]))
+# The original signature under someone else's public key.
+envelope["publicKeyPem"] = subprocess.run(["openssl", "pkey", "-in", sys.argv[2], "-pubout"],
+                                          capture_output=True, check=True).stdout.decode()
+json.dump(envelope, open(sys.argv[1], "w"))
+PYRESIGN
+expect_pack_reject pack-other-signer 'signature does not verify' "$bad"
+bad="$(clone_payload pack-small-key)"
+make_client_pack "$bad" 1.2.3 "$small_pack_key"
+expect_pack_reject pack-small-key 'fewer than 3072 bits' "$bad"
+bad="$(clone_payload pack-wrong-hash)"
+printf 'GDPC fixture pacK\n' > "$(pack_file "$bad")"
+expect_pack_reject pack-wrong-hash 'does not match its SHA-256' "$bad"
+bad="$(clone_payload pack-wrong-size)"
+printf 'extra\n' >> "$(pack_file "$bad")"
+expect_pack_reject pack-wrong-size 'the manifest declares' "$bad"
+bad="$(clone_payload pack-missing)"
+rm "$(pack_file "$bad")"
+expect_pack_reject pack-missing 'named by the manifest is missing' "$bad"
+bad="$(clone_payload pack-missing-manifest)"
+rm "$(pack_dir "$bad")/manifest"
+expect_pack_reject pack-missing-manifest 'release payload is missing: client-pack/manifest' "$bad"
+bad="$(clone_payload pack-extra-pck)"
+printf 'stale\n' > "$(pack_dir "$bad")/$(printf 'a%.0s' {1..64}).pck"
+expect_pack_reject pack-extra-pck 'holds files other than the manifest and its PCK' "$bad"
+bad="$(clone_payload pack-extra-file)"
+printf 'note\n' > "$(pack_dir "$bad")/README"
+expect_pack_reject pack-extra-file 'not allowlisted: client-pack/README' "$bad"
+bad="$(clone_payload pack-json-manifest)"
+mv "$(pack_dir "$bad")/manifest" "$(pack_dir "$bad")/manifest.json"
+expect_pack_reject pack-json-manifest 'scans as a mod manifest' "$bad"
+bad="$(clone_payload pack-unrecorded)"
+jq 'del(.clientPack)' "$valid/build-info.txt" > "$bad/build-info.txt"
+expect_pack_reject pack-unrecorded 'clientPack does not describe the shipped client pack' "$bad"
+bad="$(clone_payload pack-misrecorded)"
+jq '.clientPack.publisherId = "couch-coop-dev"' "$valid/build-info.txt" > "$bad/build-info.txt"
+expect_pack_reject pack-misrecorded 'clientPack does not describe the shipped client pack' "$bad"
+bad="$(clone_payload pack-bad-couch-client)"
+jq '.dependencies.godotCouchClient = "1234"' "$valid/build-info.txt" > "$bad/build-info.txt"
+expect_pack_reject pack-bad-couch-client 'no valid godotCouchClient commit' "$bad"
+# Signed by the pinned key, but refused by the app: the gate must refuse it too (docs/pack-format.md).
+long_version="$(printf 'v%.0s' {1..65})"
+while IFS='|' read -r label overrides; do
+  bad="$(clone_payload "pack-inner-$label")"
+  make_client_pack "$bad" 1.2.3 "$pack_key" "$overrides"
+  expect_pack_reject "pack-inner-$label" 'inner manifest' "$bad"
+done <<EOF
+publisher-no-name|{"publisher":{"id":"couch-coop"}}
+publisher-extra-field|{"publisher":{"id":"couch-coop","name":"Couch Co-op","extra":1}}
+publisher-bad-id|{"publisher":{"id":"UPPER_BAD","name":"Couch Co-op"}}
+publisher-long-id|{"publisher":{"id":"$(printf 'a%.0s' {1..65})","name":"Couch Co-op"}}
+publisher-empty-name|{"publisher":{"id":"couch-coop","name":""}}
+publisher-not-object|{"publisher":"couch-coop"}
+float-format|{"format":2.0}
+extra-key|{"extra":1}
+missing-entry|{"entry":null}
+empty-game|{"game":""}
+long-version|{"packVersion":"$long_version"}
+bad-pack-id|{"packId":"../bad"}
+entry-outside-pack|{"entry":"res://wrong.tscn"}
+entry-not-scene|{"entry":"res://packs/couch-seat/entry.gd"}
+entry-dot-segment|{"entry":"res://packs/couch-seat/../x.tscn"}
+core-api-reversed|{"coreApi":{"min":2,"max":1}}
+core-api-bool|{"coreApi":{"min":true,"max":1}}
+core-api-unsupported|{"coreApi":{"min":2,"max":3}}
+render-stream-number|{"renderStream":[123]}
+settings-not-list|{"settings":"not-a-list"}
+settings-bad-type|{"settings":[{"key":"a","type":"text","label":"A","default":"x"}]}
+settings-bad-range|{"settings":[{"key":"a","type":"range","label":"A","default":5,"min":0,"max":1,"step":1}]}
+EOF
+bad="$(clone_payload pack-non-ascii-key)"
+python3 -I - "$(pack_dir "$bad")/manifest" <<'PYPEM'
+import json, sys
+envelope = json.load(open(sys.argv[1]))
+lines = envelope["publicKeyPem"].splitlines()
+lines[1] = "\u00e9" + lines[1][1:]
+envelope["publicKeyPem"] = "\n".join(lines) + "\n"
+json.dump(envelope, open(sys.argv[1], "w"))
+PYPEM
+expect_pack_reject pack-non-ascii-key 'publicKeyPem' "$bad"
+grep -q Traceback "$fixture_root/pack-non-ascii-key.log" && fail "a non-ASCII public key crashed the verifier"
+bad="$(clone_payload pack-noncanonical-base64)"
+python3 -I - "$(pack_dir "$bad")/manifest" <<'PYB64'
+import base64, json, sys
+envelope = json.load(open(sys.argv[1]))
+# The PEM body of an RSA-3072 SubjectPublicKeyInfo (422 bytes) ends in one padding character.
+lines = envelope["publicKeyPem"].strip().splitlines()
+value = lines[-2]
+alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+data = value.rstrip("=")
+if len(data) == len(value):
+    sys.exit("fixture key body has no padding")
+body = "".join(lines[1:-1])
+# Same decoded bytes, different text: set unused trailing bits of the last data character.
+for candidate in alphabet:
+    variant = data[:-1] + candidate + value[len(data):]
+    if variant != value and base64.b64decode(body[:-len(value)] + variant) == base64.b64decode(body):
+        lines[-2] = variant
+        envelope["publicKeyPem"] = "\n".join(lines) + "\n"
+        break
+else:
+    sys.exit("no non-canonical variant")
+json.dump(envelope, open(sys.argv[1], "w"))
+PYB64
+expect_pack_reject pack-noncanonical-base64 'not canonical base64' "$bad"
+good="$(clone_payload pack-sha1-couch-client)"
+jq '.dependencies.godotCouchClient = "0000000000000000000000000000000000000004"' "$valid/build-info.txt" > "$good/build-info.txt"
+"$verifier" --payload "$good" --version 1.2.3 "${all_lane_args[@]}" --complete >/dev/null 2>&1 \
+  || fail "a 40-digit godotCouchClient commit was refused"
+echo "test-verify-release-archive: ok ($native_dev_checks native development-path rejection cases, 21 FMOD cases, $pack_cases client pack rejection cases passed)"

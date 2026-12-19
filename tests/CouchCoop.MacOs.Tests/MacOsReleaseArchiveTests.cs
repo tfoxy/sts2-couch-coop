@@ -26,6 +26,13 @@ internal static class MacOsReleaseArchiveTests
             Assert(!IsCaptureRecordOrTable($"render-capture/{os}/calibration.stable"), "retired record alias refused");
             Assert(!IsCaptureRecordOrTable($"render-capture/{os}/calibration.megadot-4.5.1-m12-1234abcd.json"), "JSON manifest refused");
         }
+        var packHash = new string('a', 64);
+        Assert(IsClientPackFile("client-pack/manifest"), "client pack manifest");
+        Assert(IsClientPackFile($"client-pack/{packHash}.pck"), "content-addressed client pack");
+        Assert(!IsClientPackFile("client-pack/manifest.json"), "client pack JSON manifest refused");
+        Assert(!IsClientPackFile($"client-pack/{packHash.ToUpperInvariant()}.pck"), "upper-case pack hash refused");
+        Assert(!IsClientPackFile("client-pack/seat.pck"), "unaddressed pack refused");
+        Assert(!IsClientPackFile($"client-pack/nested/{packHash}.pck"), "nested pack refused");
         DependencyClosure.AssertOwnedReferencesResolve(
             [new("CouchCoop.Mod", ["CouchCoop.Spirectl", "GodotSharp"])],
             new HashSet<string>(["CouchCoop.Mod", "CouchCoop.Spirectl"], StringComparer.Ordinal),
@@ -84,7 +91,7 @@ internal static class MacOsReleaseArchiveTests
         {
             var relative = Path.GetRelativePath(payload, file).Replace(Path.DirectorySeparatorChar, '/');
             var isLane = LaneAssemblies.Any(name => relative == $"lanes/0.111.0/{name}" || relative == $"lanes/0.113.0/{name}");
-            var isKnownShared = allowed.Contains(relative) || IsCaptureRecordOrTable(relative);
+            var isKnownShared = allowed.Contains(relative) || IsCaptureRecordOrTable(relative) || IsClientPackFile(relative);
             var isAllowedFrontend = relative.StartsWith("frontend/", StringComparison.Ordinal);
             var isAllowedLicense = relative.StartsWith("licenses/", StringComparison.Ordinal);
             Assert(isLane || isKnownShared || isAllowedFrontend || isAllowedLicense, $"unexpected release file {relative}");
@@ -110,6 +117,10 @@ internal static class MacOsReleaseArchiveTests
     private static bool IsCaptureRecordOrTable(string path) => Regex.IsMatch(path,
         @"\Arender-capture/(linux|windows|macos)/(calibration\.megadot-[0-9]+\.[0-9]+\.[0-9]+-m[0-9]+-[0-9a-f]{8}|abi-table\.godot-[0-9]+\.[0-9]+\.[0-9]+-(rendering-server|audio-driver))\z");
 
+    // The native client pack beside frontend/ (scripts/verify-client-pack.py checks its signature and hash).
+    private static bool IsClientPackFile(string path) =>
+        path == "client-pack/manifest" || Regex.IsMatch(path, @"\Aclient-pack/[0-9a-f]{64}\.pck\z");
+
     private static void VerifyOptionalFmodModule()
     {
         using var fixture = new TempDirectory("optional host module archive");
@@ -132,6 +143,10 @@ internal static class MacOsReleaseArchiveTests
             Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, name), "host module fixture");
         }
+        var clientPack = Path.Combine(payload, "client-pack");
+        Directory.CreateDirectory(clientPack);
+        File.WriteAllText(Path.Combine(clientPack, "manifest"), "{}");
+        File.WriteAllText(Path.Combine(clientPack, new string('0', 64) + ".pck"), "pack fixture");
         var archive = Path.Combine(fixture.Path, "release.zip");
         void Verify()
         {
@@ -142,6 +157,9 @@ internal static class MacOsReleaseArchiveTests
         Verify();
         File.Delete(Path.Combine(payload, "render-capture", "macos", "libgrc_fmod.dylib"));
         Verify();
+        File.WriteAllText(Path.Combine(clientPack, "manifest.json"), "{}");
+        ExpectFailure("client pack JSON manifest", Verify);
+        File.Delete(Path.Combine(clientPack, "manifest.json"));
         File.WriteAllText(Path.Combine(payload, "render-capture", "linux", "libgrc_fmod2.so"), "unexpected module");
         ExpectFailure("unreviewed host module filename", Verify);
     }

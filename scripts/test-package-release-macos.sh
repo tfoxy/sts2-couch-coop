@@ -7,7 +7,8 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/couch/scripts/lib" "$scratch/bin"
 cp "$repo_root/scripts/package-release.sh" "$scratch/couch/scripts/"
-cp "$repo_root/scripts/lib/release-"*.sh "$repo_root/scripts/lib/renderer-source-roots.sh" "$scratch/couch/scripts/lib/"
+cp "$repo_root/scripts/lib/release-"*.sh "$repo_root/scripts/lib/renderer-source-roots.sh" \
+  "$repo_root/scripts/lib/client-pack.sh" "$scratch/couch/scripts/lib/"
 cat > "$scratch/bin/git" <<'SH'
 #!/usr/bin/env bash
 # Stop after the macOS preflight, before packaging begins.
@@ -31,6 +32,28 @@ run_reject incomplete 'missing macOS capture file' bash "$scratch/couch/scripts/
 bash "$repo_root/scripts/test-build-render-capture-macos.sh" --fixture "$COUCHCOOP_MACOS_CAPTURE_DIR"
 run_reject complete 'requires a clean working tree' bash "$scratch/couch/scripts/package-release.sh"
 ! grep -q 'omits render-capture/macos/' "$scratch/complete.log"
+# Past the clean-tree check, a release needs the pack release key and the release publisher.
+mkdir -p "$scratch/clean-bin"
+printf '#!/usr/bin/env bash\n' > "$scratch/clean-bin/git"
+chmod +x "$scratch/clean-bin/git"
+run_reject_clean() {
+  local label="$1" needle="$2"; shift 2
+  if PATH="$scratch/clean-bin:$PATH" "$@" > "$scratch/$label.log" 2>&1; then
+    echo "FAIL: accepted $label" >&2; exit 1
+  fi
+  grep -Fq "$needle" "$scratch/$label.log"
+}
+run_reject_clean no-pack-key 'releases require COUCH_PACK_SIGNING_KEY' \
+  env -u COUCH_PACK_SIGNING_KEY bash "$scratch/couch/scripts/package-release.sh"
+run_reject_clean missing-pack-key 'releases require COUCH_PACK_SIGNING_KEY' \
+  env COUCH_PACK_SIGNING_KEY="$scratch/absent.pem" bash "$scratch/couch/scripts/package-release.sh"
+printf 'fixture key\n' > "$scratch/pack.pem"
+run_reject_clean dev-publisher 'unset COUCH_PACK_DEV_PUBLISHER' \
+  env COUCH_PACK_SIGNING_KEY="$scratch/pack.pem" COUCH_PACK_DEV_PUBLISHER=1 \
+  bash "$scratch/couch/scripts/package-release.sh"
+run_reject_clean snapshot-no-key-check 'no STS2 reference lane' \
+  env -u COUCH_PACK_SIGNING_KEY bash "$scratch/couch/scripts/package-release.sh" --snapshot
+! grep -q 'COUCH_PACK_SIGNING_KEY' "$scratch/snapshot-no-key-check.log"
 # Stage the snapshot sources from a linked worktree whose HEAD differs from the default sibling.
 awk '/^  for name in .*sibling_repos/ { selected = 1 }
   selected { print }
@@ -49,7 +72,7 @@ git -C "$scratch/scenewire-worktree" -c user.name=fixture -c user.email=fixture@
   mkdir -p "$source_parent"
   export COUCHCOOP_SCENEWIRE_ROOT="$scratch/scenewire-worktree"
   snapshot=1
-  sibling_repos=(godot-scenewire)
+  staged_sibling_repos=(godot-scenewire)
   source "$scratch/snapshot-siblings.sh"
   [[ "$sibling_commit_godot_scenewire" == "$(git -C "$COUCHCOOP_SCENEWIRE_ROOT" rev-parse HEAD)" ]] || {
     echo 'snapshot sourced the wrong Scenewire commit' >&2; exit 1;
@@ -63,11 +86,12 @@ awk '
 ' "$repo_root/scripts/package-release.sh" > "$scratch/net-licenses.sh"
 python3() { printf '%s\n' "$@" > "$scratch/license-args"; }
 source_parent="$scratch/sources"
-sed -n '/^export COUCHCOOP_SCENE_WEB_ROOT=/p; /^export COUCHCOOP_SCENEWIRE_ROOT=/p' \
+sed -n '/^export COUCHCOOP_SCENE_WEB_ROOT=/p; /^export COUCHCOOP_SCENEWIRE_ROOT=/p; /^export COUCHCOOP_COUCH_CLIENT_ROOT=/p' \
   "$repo_root/scripts/package-release.sh" > "$scratch/renderer-roots.sh"
 source "$scratch/renderer-roots.sh"
 [[ "$COUCHCOOP_SCENE_WEB_ROOT" == "$source_parent/godot-scene-web" ]]
 [[ "$COUCHCOOP_SCENEWIRE_ROOT" == "$source_parent/godot-scenewire" ]]
+[[ "$COUCHCOOP_COUCH_CLIENT_ROOT" == "$source_parent/godot-couch-client" ]]
 license_dir="$scratch/licenses"
 macos_capture_dir=
 source "$scratch/net-licenses.sh"
@@ -225,4 +249,8 @@ for name in spirectl godot-scenewire godot-scene-web; do
   cmp "$source_parent/$name/LICENSE" "$license_dir/$name-LICENSE"
   cmp "$source_parent/$name/NOTICE" "$license_dir/$name-NOTICE"
 done
-echo 'test-package-release-macos: 21 cases passed'
+# godot-couch-client is a build tool, staged but not shipped, so its licence stays out of the payload.
+[[ ! -e "$license_dir/godot-couch-client-LICENSE" && ! -e "$license_dir/godot-couch-client-NOTICE" ]] || {
+  echo 'package-release copied the build-tool sibling licence into the payload' >&2; exit 1;
+}
+echo 'test-package-release-macos: 26 cases passed'

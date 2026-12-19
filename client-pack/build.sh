@@ -13,18 +13,30 @@ if [[ -z "$KEY" ]]; then
 fi
 # shellcheck source=../scripts/lib/renderer-source-roots.sh
 source "$REPO_ROOT/scripts/lib/renderer-source-roots.sh"
-SCENEWIRE="$(couchcoop_scenewire_root "$REPO_ROOT")"
-SIGN_PACK="$(couchcoop_couch_client_root "$REPO_ROOT")/tools/sign-pack.py"
+COUCH_CLIENT="$(couchcoop_couch_client_root "$REPO_ROOT")"
+SIGN_PACK="$COUCH_CLIENT/tools/sign-pack.py"
 EDITOR="${COUCH_PACK_GODOT:-$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64}"
 [[ "$("$EDITOR" --version)" = 4.5.1.stable.official.* ]] || { echo 'non-mono Godot 4.5.1 required' >&2; exit 1; }
 [[ -f "$SIGN_PACK" ]] || { echo 'Couch Client signing tool unavailable (set COUCHCOOP_COUCH_CLIENT_ROOT)' >&2; exit 1; }
 
-PACK_VERSION="$(git -C "$REPO_ROOT" rev-parse --short HEAD)"
-TREE_STATUS="$(git -C "$REPO_ROOT" status --porcelain)"
-if [[ -n "$TREE_STATUS" ]]; then
-  PACK_VERSION+=".dirty"
+# The app pins the release publisher ID to the release key, so a pack signed with any other key
+# carries the development publisher ID instead of being refused as a key mismatch.
+if [[ -n "${COUCH_PACK_SIGNING_KEY:-}" && -z "${COUCH_PACK_DEV_PUBLISHER:-}" ]]; then
+  PUBLISHER='{"id":"couch-coop","name":"Couch Co-op"}'
+else
+  PUBLISHER='{"id":"couch-coop-dev","name":"Couch Co-op (development)"}'
 fi
-FIELDS="$(python3 - "$REPO_ROOT" "$PACK_VERSION" <<'PY'
+
+# The release packager builds in a workspace without .git and names the version itself.
+if [[ -n "${COUCH_PACK_VERSION:-}" ]]; then
+  PACK_VERSION="$COUCH_PACK_VERSION"
+else
+  PACK_VERSION="$(git -C "$REPO_ROOT" rev-parse --short HEAD)"
+  TREE_STATUS="$(git -C "$REPO_ROOT" status --porcelain)"
+  if [[ -n "$TREE_STATUS" ]]; then
+    PACK_VERSION+=".dirty"
+  fi
+  PACK_VERSION="$(python3 - "$REPO_ROOT" "$PACK_VERSION" <<'PY'
 import json, sys
 from pathlib import Path
 
@@ -32,17 +44,22 @@ root = Path(sys.argv[1])
 package_json = root / "package.json"
 if not package_json.is_file():
     package_json = root / "frontend/package.json"
-package_version = json.loads(package_json.read_text())["version"]
+print(f'{json.loads(package_json.read_text())["version"]}+{sys.argv[2]}')
+PY
+)"
+fi
+FIELDS="$(python3 - "$PACK_VERSION" "$PUBLISHER" <<'PY'
+import json, sys
 
 print(json.dumps({
     "game": "sts2",
     "packId": "couch-seat",
-    "packVersion": f"{package_version}+{sys.argv[2]}",
+    "packVersion": sys.argv[1],
     "entry": "res://packs/couch-seat/entry.tscn",
     "coreApi": {"min": 1, "max": 1},
     "renderStream": ["render-stream/24"],
     "settings": [],
-    "publisher": {"id": "couch-coop", "name": "Couch Co-op"},
+    "publisher": json.loads(sys.argv[2]),
 }))
 PY
 )"
@@ -67,11 +84,11 @@ run_editor() {
     tail -50 "$HERE/build/$log" >&2
     return 1
   fi
-  if rg 'SCRIPT ERROR:|Parse Error:|Failed to load script|ERROR:' "$HERE/build/$log"; then return 1; fi
+  if grep -E 'SCRIPT ERROR:|Parse Error:|Failed to load script|ERROR:' "$HERE/build/$log"; then return 1; fi
 }
 run_editor import.log --import
 run_editor export.log --export-pack Pack "$HERE/build/seat.pck"
-node "$HERE/tests/inspect-pack.mjs" "$HERE/build/seat.pck" "$SCENEWIRE" > "$HERE/build/pack-files.json"
+node "$HERE/tests/inspect-pack.mjs" "$HERE/build/seat.pck" "$COUCH_CLIENT" > "$HERE/build/pack-files.json"
 
 if [[ -z "${COUCH_PACK_SIGNING_KEY:-}" ]]; then
   (

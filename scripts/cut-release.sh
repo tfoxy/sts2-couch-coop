@@ -17,12 +17,14 @@ usage() {
   cat >&2 <<'EOF'
 usage: scripts/cut-release.sh major|minor|patch
 
-Runs the full CouchCoop release: verifies spirectl, godot-scenewire and godot-scene-web have pushed main,
-re-pins release-dependencies.json to their tips, drafts the CHANGELOG.md section (pausing for
+Runs the full CouchCoop release: verifies spirectl, godot-scenewire, godot-scene-web and godot-couch-client
+have pushed main, re-pins release-dependencies.json to their tips, drafts the CHANGELOG.md section (pausing for
 your review), bumps src/CouchCoop.Mod.Loader/couchcoop.json, commits, tags, builds and
 verifies the release archive locally, pushes, waits for the release workflow, and finally runs
 scripts/upload-workshop-release.sh (which asks its own confirmation before publishing to the
 public Steam Workshop listing).
+
+The local build signs the client pack, so COUCH_PACK_SIGNING_KEY must name the release key file.
 
 See docs/commit-and-release.md, "Cutting a release".
 EOF
@@ -58,6 +60,16 @@ dirty="$(git status --porcelain -- . \
   echo "$dirty" >&2
   exit 1
 }
+# The local build-verify in step 10 signs the client pack with the release key; refuse now rather than
+# after the commit and tag exist.
+[[ -n "${COUCH_PACK_SIGNING_KEY:-}" && -s "$COUCH_PACK_SIGNING_KEY" ]] || {
+  echo "COUCH_PACK_SIGNING_KEY must name the client pack release key file to cut a release." >&2
+  exit 1
+}
+[[ -z "${COUCH_PACK_DEV_PUBLISHER:-}" ]] || {
+  echo "A release signs as the release publisher; unset COUCH_PACK_DEV_PUBLISHER to cut a release." >&2
+  exit 1
+}
 
 # ---- 2. verify sibling repos are pushed ----------------------------------------------------
 # Reads each sibling's `main` branch tip directly, not HEAD -- a sibling checkout may currently
@@ -76,7 +88,7 @@ verify_sibling_pushed() {
   printf '%s' "$local_sha"
 }
 
-echo "Verifying spirectl, godot-scenewire and godot-scene-web have pushed main..."
+echo "Verifying spirectl, godot-scenewire, godot-scene-web and godot-couch-client have pushed main..."
 if [[ "$repo_root/../godot-scenewire" -ef "$repo_root/../godot-scene-web" ]]; then
   echo "godot-scenewire and godot-scene-web must be separate checkouts to cut a release." >&2
   exit 1
@@ -84,6 +96,8 @@ fi
 spirectl_commit="$(verify_sibling_pushed spirectl "$repo_root/../spirectl")"
 godot_scenewire_commit="$(verify_sibling_pushed godot-scenewire "$repo_root/../godot-scenewire")"
 godot_scene_web_commit="$(verify_sibling_pushed godot-scene-web "$repo_root/../godot-scene-web")"
+# godot-couch-client uses the SHA-256 object format, so this pin has 64 hex digits.
+godot_couch_client_commit="$(verify_sibling_pushed godot-couch-client "$repo_root/../godot-couch-client")"
 
 # ---- 3. compute the new version ------------------------------------------------------------
 current_version="$(jq -er '.version' "$MANIFEST")"
@@ -108,9 +122,11 @@ echo "Cutting $tag (bump: $bump_kind, from $current_version)"
 # ---- 4. re-pin release-dependencies.json ---------------------------------------------------
 deps_tmp="$work_dir/release-dependencies.json"
 jq --arg spirectl "$spirectl_commit" --arg scenewire "$godot_scenewire_commit" --arg scene_web "$godot_scene_web_commit" \
+  --arg couch_client "$godot_couch_client_commit" \
   '.dependencies.spirectl.commit = $spirectl
    | .dependencies["godot-scenewire"].commit = $scenewire
-   | .dependencies["godot-scene-web"].commit = $scene_web' \
+   | .dependencies["godot-scene-web"].commit = $scene_web
+   | .dependencies["godot-couch-client"].commit = $couch_client' \
   release-dependencies.json > "$deps_tmp"
 mv "$deps_tmp" release-dependencies.json
 

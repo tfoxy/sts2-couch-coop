@@ -10,12 +10,11 @@ raising are outside this spike.
 
 Install the non-mono Godot 4.5.1 editor through mise, along with Python 3, OpenSSL, Node.js with
 TypeScript module support, and the repository's frontend dependencies. The pack requires
-`render-stream/24` and advertises that version in its manifest. By default the build uses the pack
-inspection helper from `../godot-scenewire` and the signing tool from `../godot-couch-client`.
-Override either checkout if needed.
+`render-stream/24` and advertises that version in its manifest. The build uses the PCK reader and
+the signing tool from `../godot-couch-client` (from a linked worktree, the main checkout's sibling).
+Override the checkout if needed.
 
 ```sh
-export COUCHCOOP_SCENEWIRE_ROOT=/path/to/godot-scenewire
 export COUCHCOOP_COUCH_CLIENT_ROOT=/path/to/godot-couch-client
 client-pack/build.sh
 client-pack/test.sh
@@ -31,6 +30,12 @@ checkout. A clone without the private companion requires this variable. With the
 `private/` and the variable unset, the build uses `private/keys/couch-pack-dev.pem`. It creates
 an RSA-3072 key with permissions `0600` on first use and writes a `private/keys/.gitignore` to keep
 keys out of the companion's Git status. Every build prints the publisher fingerprint.
+
+The publisher is `couch-coop` ("Couch Co-op") only when `COUCH_PACK_SIGNING_KEY` is set and
+`COUCH_PACK_DEV_PUBLISHER` is not. Otherwise it is `couch-coop-dev` ("Couch Co-op (development)").
+The app pins `couch-coop` to the couch release key, so only release builds use that ID; see
+`docs/commit-and-release.md`, "The native client pack". `COUCH_PACK_VERSION` sets the pack version;
+without it the build uses `<package version>+<short commit>`, with `.dirty` for a modified tree.
 
 Install `build/client-pack/manifest.json` as `client-pack/manifest` beside the mod's `frontend/`
 directory, with the named `<sha256>.pck` in the same `client-pack/` directory. The extensionless

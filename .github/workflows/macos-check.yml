@@ -138,7 +138,8 @@ jobs:
         run: |
           set -euo pipefail
           pins=sts2-couch-coop/release-dependencies.json
-          for name in spirectl godot-scenewire godot-scene-web; do
+          # godot-couch-client builds and signs the client pack; it uses SHA-256 object ids.
+          for name in spirectl godot-scenewire godot-scene-web godot-couch-client; do
             url="$(jq -er --arg name "$name" '.dependencies[$name].repository' "$pins")"
             commit="$(jq -er --arg name "$name" '.dependencies[$name].commit' "$pins")"
             git clone --quiet "$url" "$name"
@@ -165,6 +166,22 @@ jobs:
           scripts/verify-sts2-reference-sdk.sh
           scripts/test-verify-release-archive.sh
           scripts/test-check-render-capture-records.sh
+
+      - name: Install the Godot 4.5.1 editor for the client pack
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          # The official non-mono editor exports the native client pack (client-pack/build.sh).
+          godot_dir="$RUNNER_TEMP/godot"
+          mkdir -p "$godot_dir"
+          curl -fsSL --retry 3 -o "$godot_dir/godot.zip" \
+            https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip
+          echo "02ec53d1cc7dbb9cc6355393c61b9ab43d1244751a124f10248a4802830788cd  $godot_dir/godot.zip" | sha256sum --check --strict
+          unzip -q "$godot_dir/godot.zip" -d "$godot_dir"
+          editor="$godot_dir/Godot_v4.5.1-stable_linux.x86_64"
+          chmod +x "$editor"
+          "$editor" --headless --version
+          echo "COUCH_PACK_GODOT=$editor" >> "$GITHUB_ENV"
 
       - name: Set up Rust WASM tooling
         timeout-minutes: 15
@@ -203,12 +220,14 @@ jobs:
           test "$(awk '$2 != "libgrc_fmod.dylib"' SHA256SUMS | wc -l)" -eq 4
           test "$(wc -l < SHA256SUMS)" -le 5
 
+      # No signing key: the snapshot signs its client pack with a throwaway key as the development publisher.
       - name: Build and validate the production snapshot package
         timeout-minutes: 55
         working-directory: sources/sts2-couch-coop
         env:
           COUCHCOOP_SCENE_WEB_ROOT: ${{ github.workspace }}/sources/godot-scene-web
           COUCHCOOP_SCENEWIRE_ROOT: ${{ github.workspace }}/sources/godot-scenewire
+          COUCHCOOP_COUCH_CLIENT_ROOT: ${{ github.workspace }}/sources/godot-couch-client
           COUCHCOOP_MACOS_CAPTURE_DIR: ${{ github.workspace }}/macos-capture
         run: scripts/package-release.sh --snapshot
 

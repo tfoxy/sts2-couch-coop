@@ -110,9 +110,11 @@ Whoever lands the branch writes the squash message, with the whole branch diff i
 
 Run `scripts/cut-release.sh major|minor|patch` from the root checkout. It verifies that the local
 `main` of each sibling matches its `origin/main` after fetching, then updates
-`release-dependencies.json` with all three commits. This pins spirectl's STS2 tooling, Scenewire's
-stream stack and godot-scene-web's scene packages. The script drafts the changelog and pauses for
-review before committing, tagging, building the archive and publishing.
+`release-dependencies.json` with all four commits. This pins spirectl's STS2 tooling, Scenewire's
+stream stack, godot-scene-web's scene packages and the Couch Client tools that build the client pack
+(a 64-digit SHA-256 commit id). The script drafts the changelog and pauses for
+review before committing, tagging, building the archive and publishing. Its local build signs the
+client pack, so it refuses to start unless `COUCH_PACK_SIGNING_KEY` names the release key file.
 
 A manual `macos-check.yml` dispatch before the next `cut-release.sh` run uses the old-layout pins and is expected to fail.
 
@@ -138,7 +140,7 @@ The manual steps use the same pins and release checks.
 2. Rewrite the draft in the reader's voice under a new `## [x.y.z] - YYYY-MM-DD` heading in
    `CHANGELOG.md`, and move `[Unreleased]` above it.
 
-3. Fetch `origin/main` in `spirectl`, `godot-scenewire` and `godot-scene-web`, and verify that each
+3. Fetch `origin/main` in `spirectl`, `godot-scenewire`, `godot-scene-web` and `godot-couch-client`, and verify that each
    local `main` matches the fetched tip. Record those commits in `release-dependencies.json` and
    bump `src/CouchCoop.Mod.Loader/couchcoop.json`. Commit the pins, version and changelog together.
 
@@ -195,7 +197,7 @@ The two lanes are `public-beta` (v0.111.0 floor, serving Steam stable v0.111.x) 
 (v0.113.0 floor, serving v0.113.0 and newer), shipping under `lanes/0.111.0/` and `lanes/0.113.0/`.
 The loader picks the highest floor at or below the running game version. Lane names stay unchanged.
 
-`scripts/package-release.sh` builds every lane in one invocation — it clones the three pinned sibling
+`scripts/package-release.sh` builds every lane in one invocation — it clones the four pinned sibling
 repositories once and then stages the lanes into one payload — because the workflow calls it once and
 publishes `dist/*` and attests `dist/*.zip` wholesale. That same wholesale publish is why it refuses
 to start while `dist/` still holds a lane-suffixed `.zip` or `.SHA256SUMS` from the retired
@@ -246,6 +248,31 @@ check, not an *authenticity* one: anyone who rewrites a payload rewrites its man
 pass. Authenticity comes from GitHub's per-asset digests and the workflow's `actions/attest`
 signature, and one small checksum file next to them costs nothing while working offline and without
 `gh`. It is not redundant with the in-payload metadata, and it is not a candidate for simplification.
+
+### The native client pack
+
+Every payload carries the native Couch Client's seat pack in `couchcoop/client-pack/`, beside
+`frontend/`: the signed format 2 manifest as the extensionless `manifest` and the PCK it names as
+`<sha256>.pck`. Any host serves them at `/client-pack/manifest.json` and `/client-pack/<sha256>.pck`.
+`package-release.sh` builds the pack with `client-pack/build.sh` from the pinned `godot-couch-client`
+commit (its signing tool and PCK reader; none of its files ship), versions it with the release
+version, and records the pack version, SHA-256, publisher ID and key fingerprint as `clientPack` in
+`build-info.txt`, with the Couch Client commit as `dependencies.godotCouchClient`.
+
+- **A release** signs with the couch release key as publisher `couch-coop`, the ID the app pins to
+  that key. `COUCH_PACK_SIGNING_KEY` is the key file's path; the release workflow writes the
+  `COUCH_PACK_SIGNING_KEY` secret (PEM) to a private file and passes that path. A release never falls
+  back to another key, and refuses `COUCH_PACK_DEV_PUBLISHER`.
+- **Anything else** signs as publisher `couch-coop-dev` ("Couch Co-op (development)"): a snapshot
+  without a key uses a throwaway key generated for that build, and `client-pack/build.sh` and
+  `scripts/build-local-mod.sh` use the development key. A development-signed `couch-coop` pack would
+  be refused by the app as a publisher key mismatch, so it never claims that ID.
+
+`scripts/verify-release-archive.sh` checks the pack with `scripts/verify-client-pack.py`: the
+envelope signature over the exact inner manifest bytes, a key of at least 3072 bits, the PCK's size
+and hash, no other file in `client-pack/`, and the `clientPack` record. With
+`COUCHCOOP_EXPECTED_PACK_FINGERPRINT` set (the release workflow reads the repository variable of
+that name) it also pins the publisher key; without it the gate prints a note.
 
 ### `min_game_version`, and what it cannot do
 

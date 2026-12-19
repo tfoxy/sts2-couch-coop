@@ -332,9 +332,16 @@ class ControlContract(unittest.TestCase):
         if not package_json.is_file():
             package_json = root / "frontend/package.json"
         version = json.loads(package_json.read_text())["version"]
-        commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=root, text=True).strip()
-        dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=root)
-        pack_version = f"{version}+{commit}" + (".dirty" if dirty else "")
+        pack_version = os.environ.get("COUCH_PACK_VERSION")
+        if not pack_version:
+            commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=root, text=True).strip()
+            dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=root)
+            pack_version = f"{version}+{commit}" + (".dirty" if dirty else "")
+        # build.sh signs as the release publisher only with an explicit key and no development override.
+        if os.environ.get("COUCH_PACK_SIGNING_KEY") and not os.environ.get("COUCH_PACK_DEV_PUBLISHER"):
+            publisher = {"id": "couch-coop", "name": "Couch Co-op"}
+        else:
+            publisher = {"id": "couch-coop-dev", "name": "Couch Co-op (development)"}
         out = OUTPUT / "client-pack"
         envelope = json.loads((out / "manifest.json").read_text())
         self.assertEqual(set(envelope), {"format", "manifest", "signature", "publicKeyPem"})
@@ -347,7 +354,7 @@ class ControlContract(unittest.TestCase):
         self.assertEqual(manifest["entry"], "res://packs/couch-seat/entry.tscn")
         self.assertEqual(manifest["coreApi"], {"min": 1, "max": 1})
         self.assertEqual(manifest["settings"], [])
-        self.assertEqual(manifest["publisher"], {"id": "couch-coop", "name": "Couch Co-op"})
+        self.assertEqual(manifest["publisher"], publisher)
         self.assertEqual(manifest["renderStream"], ["render-stream/24"])
         pack = (out / f'{manifest["sha256"]}.pck').read_bytes()
         self.assertEqual(len(pack), manifest["size"])

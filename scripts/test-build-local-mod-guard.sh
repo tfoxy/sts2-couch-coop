@@ -26,7 +26,7 @@ beta="$tmp/game beta"
 mkdir -p "$fixture/scripts/lib" "$stubbin" "$log" \
   "$stable/assemblies" "$stable/mods" "$beta/assemblies" "$beta/mods"
 cp "$repo_root/scripts/build-local-mod.sh" "$repo_root/scripts/stamp-local-mod.sh" "$fixture/scripts/"
-cp "$repo_root/scripts/lib/renderer-source-roots.sh" "$fixture/scripts/lib/"
+cp "$repo_root/scripts/lib/renderer-source-roots.sh" "$repo_root/scripts/lib/client-pack.sh" "$fixture/scripts/lib/"
 for helper in build-msdf-generator build-render-stream; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture/scripts/$helper.sh"
   chmod +x "$fixture/scripts/$helper.sh"
@@ -66,6 +66,8 @@ resolve_config() { # assemblies, config dir, game path
 run() {
   env -u STS2_ASSEMBLIES_DIR -u CouchCoopLocalConfigPath -u SPIRECTL_CONFIG_DIR \
     -u SPIRECTL_DEPLOY_OUTPUT_DIR -u COUCHCOOP_LOCAL_MOD_DIR \
+    -u COUCHCOOP_COUCH_CLIENT_ROOT -u COUCHCOOP_REQUIRE_CLIENT_PACK -u COUCH_PACK_GODOT \
+    -u COUCH_PACK_SIGNING_KEY -u COUCH_PACK_DEV_PUBLISHER -u COUCH_PACK_VERSION \
     PATH="$stubbin:$PATH" BUILD_GUARD_LOG="$log" BUILD_GUARD_RESOLVE="$tmp/resolve.json" \
     "$@" > "$tmp/stdout" 2> "$tmp/stderr"
 }
@@ -201,6 +203,112 @@ build --output "$stable/mods/couchcoop"
 eq 'missing assembliesDir fails before compiling' 1 "$?"
 ok 'missing assembliesDir has a setup error' grep -qF 'game.assembliesDir' "$tmp/stderr"
 ok 'missing assembliesDir never publishes' test ! -e "$log/publish"
+
+printf 'game:\n  path: "%s"\n  assembliesDir: "%s/assemblies"\n' "$stable" "$stable" > "$fixture/sts2.local.yaml"
+
+echo '== the client pack is skipped with a note when its tools are absent =='
+resolve_config "$beta/assemblies" "$fixture" "$beta"
+mkdir -p "$output/client-pack"
+touch "$output/client-pack/stale.pck"
+run COUCH_PACK_GODOT="$tmp/absent-godot" bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+eq 'build without the Couch Client checkout succeeds' 0 "$?"
+ok 'missing checkout is reported' grep -qF 'skipping the client pack: no Couch Client checkout' "$tmp/stderr"
+ok 'a stale pack is not left behind' test ! -e "$output/client-pack"
+resolve_config "$beta/assemblies" "$fixture" "$beta"
+run COUCH_PACK_GODOT="$tmp/absent-godot" COUCHCOOP_REQUIRE_CLIENT_PACK=1 \
+  bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+eq 'a required pack without its tools fails' 1 "$?"
+ok 'required pack names the reason' grep -qF 'COUCHCOOP_REQUIRE_CLIENT_PACK=1 but the client pack cannot be built' "$tmp/stderr"
+ok 'a required pack fails before publishing' test ! -e "$log/publish"
+client="$tmp/couch client"
+mkdir -p "$client/tools"
+touch "$client/tools/sign-pack.py"
+run COUCHCOOP_COUCH_CLIENT_ROOT="$client" COUCH_PACK_GODOT="$tmp/absent-godot" COUCHCOOP_REQUIRE_CLIENT_PACK=1 \
+  bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+eq 'a required pack without Godot fails' 1 "$?"
+ok 'missing Godot is reported' grep -qF 'no Godot 4.5.1 editor' "$tmp/stderr"
+
+printf '#!/usr/bin/env bash\necho 4.5.1.stable.official.fixture\n' > "$tmp/godot"
+printf '#!/usr/bin/env bash\necho 4.5.2.stable.official.fixture\n' > "$tmp/godot-4.5.2"
+printf '#!/usr/bin/env bash\necho 4.5.1.stable.mono.official.fixture\n' > "$tmp/godot-mono"
+chmod +x "$tmp/godot" "$tmp/godot-4.5.2" "$tmp/godot-mono"
+mkdir -p "$fixture/client-pack"
+cat > "$fixture/client-pack/build.sh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$COUCHCOOP_COUCH_CLIENT_ROOT" "$COUCH_PACK_GODOT" > "$BUILD_GUARD_LOG/pack-env"
+printf 'key=%s\ndev=%s\nversion=%s\n' "${COUCH_PACK_SIGNING_KEY-<unset>}" "${COUCH_PACK_DEV_PUBLISHER-<unset>}" \
+  "${COUCH_PACK_VERSION-<unset>}" > "$BUILD_GUARD_LOG/pack-signing"
+out="$(dirname "$0")/build/client-pack"
+mkdir -p "$out"
+printf 'pack bytes\n' > "$out/pack.tmp"
+sha="$(sha256sum "$out/pack.tmp" | cut -d' ' -f1)"
+mv "$out/pack.tmp" "$out/$sha.pck"
+printf 'stale\n' > "$out/$(printf '0%.0s' {1..64}).pck"
+inner="$(printf '{"format":2,"sha256":"%s"}' "$sha" | base64 -w0)"
+printf '{"format":2,"manifest":"%s","signature":"","publicKeyPem":""}\n' "$inner" > "$out/manifest.json"
+echo 'publisher fingerprint: fixture'
+STUB
+chmod +x "$fixture/client-pack/build.sh"
+printf 'release key fixture\n' > "$tmp/release.pem"
+
+echo '== a local pack needs official non-mono Godot 4.5.1, decided before anything is written =='
+mkdir -p "$fixture/private"
+for editor in godot-4.5.2 godot-mono; do
+  resolve_config "$beta/assemblies" "$fixture" "$beta"
+  run COUCHCOOP_COUCH_CLIENT_ROOT="$client" COUCH_PACK_GODOT="$tmp/$editor" \
+    bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+  eq "$editor: optional pack skips and the deploy succeeds" 0 "$?"
+  ok "$editor: skip names the editor" grep -qF 'skipping the client pack: no Godot 4.5.1 editor' "$tmp/stderr"
+  ok "$editor: pack build never ran" test ! -e "$log/pack-signing"
+  ok "$editor: no pack is deployed" test ! -e "$output/client-pack"
+  eq "$editor: stdout still ends with the deploy JSON" "$output" "$(tail -n 1 "$tmp/stdout" | jq -r .outputDir)"
+  resolve_config "$beta/assemblies" "$fixture" "$beta"
+  run COUCHCOOP_COUCH_CLIENT_ROOT="$client" COUCH_PACK_GODOT="$tmp/$editor" COUCHCOOP_REQUIRE_CLIENT_PACK=1 \
+    bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+  eq "$editor: a required pack fails" 1 "$?"
+  ok "$editor: a required pack fails before publishing" test ! -e "$log/publish"
+done
+
+echo '== a local deploy signs as the development publisher, never with the release key =='
+resolve_config "$beta/assemblies" "$fixture" "$beta"
+run COUCHCOOP_COUCH_CLIENT_ROOT="$client" COUCH_PACK_GODOT="$tmp/godot" \
+  COUCH_PACK_SIGNING_KEY="$tmp/release.pem" COUCH_PACK_VERSION=9.9.9 \
+  bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+eq 'build with an exported release key succeeds' 0 "$?"
+eq 'pack build never sees the release key, a version override, or a missing dev publisher' \
+  "$(printf 'key=<unset>\ndev=1\nversion=<unset>')" "$(cat "$log/pack-signing")"
+
+echo '== without the private companion the local pack has no development key, so it is skipped =='
+mv "$fixture/private" "$tmp/private-kept"
+for key_env in COUCH_PACK_SIGNING_KEY= "COUCH_PACK_SIGNING_KEY=$tmp/release.pem"; do
+  resolve_config "$beta/assemblies" "$fixture" "$beta"
+  run COUCHCOOP_COUCH_CLIENT_ROOT="$client" COUCH_PACK_GODOT="$tmp/godot" "$key_env" \
+    bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+  eq "no companion ($key_env): optional pack skips" 0 "$?"
+  ok "no companion ($key_env): skip is reported" grep -qF 'skipping the client pack: no development key' "$tmp/stderr"
+  ok "no companion ($key_env): pack build never ran" test ! -e "$log/pack-signing"
+  resolve_config "$beta/assemblies" "$fixture" "$beta"
+  run COUCHCOOP_COUCH_CLIENT_ROOT="$client" COUCH_PACK_GODOT="$tmp/godot" "$key_env" COUCHCOOP_REQUIRE_CLIENT_PACK=1 \
+    bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+  eq "no companion ($key_env): a required pack fails" 1 "$?"
+  ok "no companion ($key_env): a required pack fails before publishing" test ! -e "$log/publish"
+done
+mv "$tmp/private-kept" "$fixture/private"
+
+echo '== the client pack is staged beside frontend/ as a release stages it =='
+resolve_config "$beta/assemblies" "$fixture" "$beta"
+run COUCHCOOP_COUCH_CLIENT_ROOT="$client" COUCH_PACK_GODOT="$tmp/godot" \
+  bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+eq 'build with the pack tools succeeds' 0 "$?"
+pack_sha="$(printf 'pack bytes\n' | sha256sum | cut -d' ' -f1)"
+eq 'client-pack holds the manifest and its PCK only' "$(printf '%s\n' manifest "$pack_sha.pck" | LC_ALL=C sort)" \
+  "$(cd "$output/client-pack" && find . -type f | sed 's#^\./##' | LC_ALL=C sort)"
+ok 'manifest is installed without an extension' cmp "$fixture/client-pack/build/client-pack/manifest.json" "$output/client-pack/manifest"
+eq 'pack build receives the Couch Client checkout' "$client" "$(head -n 1 "$log/pack-env")"
+eq 'pack build receives the Godot editor' "$tmp/godot" "$(tail -n 1 "$log/pack-env")"
+ok 'pack build output stays off stdout' bash -c '! grep -qF "publisher fingerprint" "$1"' _ "$tmp/stdout"
+eq 'stdout still ends with the deploy JSON' "$output" "$(tail -n 1 "$tmp/stdout" | jq -r .outputDir)"
 
 printf '\nbuild-local-mod-guard: %d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

@@ -16,13 +16,18 @@ At a clean vMAJOR.MINOR.PATCH tag, builds ONE archive carrying every pinned STS2
   dist/couchcoop-vMAJOR.MINOR.PATCH.zip        one payload, lanes/<floor>/ per game branch
   dist/couchcoop-vMAJOR.MINOR.PATCH.SHA256SUMS
 --snapshot permits a clean untagged commit and builds couchcoop-snapshot-<short-sha>.zip with
-version <manifest version>+snapshot.<short-sha>. It sources spirectl, godot-scenewire and
-godot-scene-web from local checkouts at their current commits. Each must have a clean working
-tree. Tagged releases use the commits pinned in release-dependencies.json.
+version <manifest version>+snapshot.<short-sha>. It sources spirectl, godot-scenewire,
+godot-scene-web and godot-couch-client from local checkouts at their current commits. Each must
+have a clean working tree. Tagged releases use the commits pinned in release-dependencies.json.
 
 Environment:
   COUCHCOOP_MACOS_CAPTURE_DIR prebuilt macOS bundle (required for releases; optional for snapshots).
   COUCHCOOP_SCENEWIRE_ROOT     select a clean Scenewire checkout for snapshots.
+  COUCHCOOP_COUCH_CLIENT_ROOT  select a clean Couch Client checkout for snapshots.
+  COUCH_PACK_SIGNING_KEY       path of the client pack signing key (required for releases). A
+                                snapshot without it signs with a throwaway key as the development
+                                publisher.
+  COUCH_PACK_GODOT             non-mono Godot 4.5.1 editor that exports the client pack.
   COUCHCOOP_RELEASE_STS2_LANE   build only these lanes (space separated); default: every lane on
                                 disk. A payload built this way is a LOCAL build: it carries fewer
                                 lanes than a release and the gate is told so explicitly.
@@ -34,8 +39,13 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$repo_root/scripts/lib/release-lanes.sh"
 # shellcheck source=lib/renderer-source-roots.sh
 source "$repo_root/scripts/lib/renderer-source-roots.sh"
+# shellcheck source=lib/client-pack.sh
+source "$repo_root/scripts/lib/client-pack.sh"
 
 sibling_repos=(spirectl godot-scenewire godot-scene-web)
+# godot-couch-client is a build tool: its signing tool and PCK reader build the client pack, and none of
+# its files ship, so its licence stays out of the payload's sibling licence copies.
+staged_sibling_repos=("${sibling_repos[@]}" godot-couch-client)
 sdk_root="$repo_root/eng/Sts2.ReferenceSdk"
 sts2_package_id="FuYnAloft.Sts2.References"
 lane_project() { printf '%s/%s/Sts2.ReferenceSdk.%s.csproj\n' "$sdk_root" "$1" "$1"; }
@@ -69,6 +79,22 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
   if [[ -n "$(git -C "$repo_root" status --porcelain)" ]]; then
     echo "release packaging requires a clean working tree" >&2
     exit 1
+  fi
+  # A release pack is signed with the couch release key as the release publisher, never with a
+  # development key: the app pins the release publisher ID to that key.
+  if [[ "$snapshot" != "1" ]]; then
+    [[ -n "${COUCH_PACK_SIGNING_KEY:-}" && -s "$COUCH_PACK_SIGNING_KEY" ]] || {
+      echo 'package-release: releases require COUCH_PACK_SIGNING_KEY, the path of the client pack release key' >&2
+      exit 1
+    }
+    [[ -z "${COUCH_PACK_DEV_PUBLISHER:-}" ]] || {
+      echo 'package-release: releases sign as the release publisher; unset COUCH_PACK_DEV_PUBLISHER' >&2
+      exit 1
+    }
+  fi
+  if [[ -n "${COUCH_PACK_SIGNING_KEY:-}" ]]; then
+    COUCH_PACK_SIGNING_KEY="$(cd "$(dirname "$COUCH_PACK_SIGNING_KEY")" && pwd -P)/$(basename "$COUCH_PACK_SIGNING_KEY")"
+    export COUCH_PACK_SIGNING_KEY
   fi
 
   # One invocation emits one archive carrying every lane, because .github/workflows/release.yml
@@ -168,12 +194,15 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
   sibling_commit_spirectl=""
   sibling_commit_godot_scenewire=""
   sibling_commit_godot_scene_web=""
-  for name in "${sibling_repos[@]}"; do
+  sibling_commit_godot_couch_client=""
+  for name in "${staged_sibling_repos[@]}"; do
     if [[ "$snapshot" == "1" ]]; then
       # A snapshot stages each sibling's current commit into the build workspace.
       sibling_repo="$repo_root/../$name"
       if [[ "$name" == godot-scenewire ]]; then
         sibling_repo="$(couchcoop_scenewire_root "$repo_root")"
+      elif [[ "$name" == godot-couch-client ]]; then
+        sibling_repo="$(couchcoop_couch_client_root "$repo_root")"
       fi
       [[ -e "$sibling_repo/.git" ]] || { echo "no sibling checkout at $sibling_repo" >&2; exit 1; }
       sibling_repo="$(cd "$sibling_repo" && pwd -P)"
@@ -194,7 +223,8 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
     else
       url="$(jq -er --arg name "$name" '.dependencies[$name].repository' "$deps")"
       commit="$(jq -er --arg name "$name" '.dependencies[$name].commit' "$deps")"
-      [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid locked commit for $name" >&2; exit 1; }
+      # godot-couch-client uses the SHA-256 object format, so its commit ids have 64 digits.
+      [[ "$commit" =~ ^[0-9a-f]{40}$|^[0-9a-f]{64}$ ]] || { echo "invalid locked commit for $name" >&2; exit 1; }
       git clone --quiet "$url" "$source_parent/$name"
       git -C "$source_parent/$name" checkout --quiet --detach "$commit"
       [[ "$(git -C "$source_parent/$name" rev-parse HEAD)" == "$commit" ]] || { echo "locked $name revision did not resolve" >&2; exit 1; }
@@ -203,6 +233,7 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
       spirectl) sibling_commit_spirectl="$commit" ;;
       godot-scenewire) sibling_commit_godot_scenewire="$commit" ;;
       godot-scene-web) sibling_commit_godot_scene_web="$commit" ;;
+      godot-couch-client) sibling_commit_godot_couch_client="$commit" ;;
     esac
   done
 
@@ -211,6 +242,7 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
   COUCHCOOP_RELEASE_SPIRECTL_COMMIT="$sibling_commit_spirectl" \
   COUCHCOOP_RELEASE_GODOT_SCENEWIRE_COMMIT="$sibling_commit_godot_scenewire" \
   COUCHCOOP_RELEASE_GODOT_SCENE_WEB_COMMIT="$sibling_commit_godot_scene_web" \
+  COUCHCOOP_RELEASE_GODOT_COUCH_CLIENT_COMMIT="$sibling_commit_godot_couch_client" \
   COUCHCOOP_RELEASE_SOURCE_COMMIT="$source_commit" \
   COUCHCOOP_RELEASE_TAG="$tag" \
   COUCHCOOP_RELEASE_VERSION="$version" \
@@ -238,6 +270,7 @@ done
 source_parent="$(cd "$repo_root/.." && pwd)"
 export COUCHCOOP_SCENE_WEB_ROOT="$source_parent/godot-scene-web"
 export COUCHCOOP_SCENEWIRE_ROOT="$source_parent/godot-scenewire"
+export COUCHCOOP_COUCH_CLIENT_ROOT="$source_parent/godot-couch-client"
 "$repo_root/scripts/check-render-capture-records.sh"
 lane_assemblies=()
 while IFS= read -r assembly; do lane_assemblies+=("$assembly"); done < <(release_lane_assembly_names)
@@ -265,7 +298,7 @@ deps="$repo_root/release-dependencies.json"
 
 if [[ "$snapshot" != "1" ]]; then
   # Snapshots use the current local commits recorded by the outer pass.
-  for name in "${sibling_repos[@]}"; do
+  for name in "${staged_sibling_repos[@]}"; do
     expected="$(jq -er --arg name "$name" '.dependencies[$name].commit' "$deps")"
     actual="$(git -C "$source_parent/$name" rev-parse HEAD)"
     [[ "$actual" == "$expected" ]] || { echo "$name does not match release-dependencies.json" >&2; exit 1; }
@@ -363,6 +396,23 @@ done
 
 COUCHCOOP_RELEASE_BUILD=1 COUCHCOOP_FRONTEND_OUT_DIR="$payload_dir/frontend" \
   npm --prefix "$repo_root/frontend" run build
+
+# The native client pack, served by every host at /client-pack/. A release signs it with the release key
+# as the release publisher; a snapshot without a key signs with a throwaway key as the development
+# publisher, so it never claims the release publisher ID. The workspace has no .git, so the pack is
+# versioned with the mod release version.
+if [[ "$snapshot" != "1" ]]; then
+  [[ -n "${COUCH_PACK_SIGNING_KEY:-}" && -s "$COUCH_PACK_SIGNING_KEY" && -z "${COUCH_PACK_DEV_PUBLISHER:-}" ]] || {
+    echo 'package-release: a release needs COUCH_PACK_SIGNING_KEY and no COUCH_PACK_DEV_PUBLISHER' >&2
+    exit 1
+  }
+elif [[ -z "${COUCH_PACK_SIGNING_KEY:-}" ]]; then
+  (umask 077 && openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$work_dir/couch-pack-snapshot.pem")
+  export COUCH_PACK_SIGNING_KEY="$work_dir/couch-pack-snapshot.pem" COUCH_PACK_DEV_PUBLISHER=1
+fi
+COUCH_PACK_VERSION="$version" "$repo_root/client-pack/build.sh" >&2
+couchcoop_install_client_pack "$repo_root/client-pack/build/client-pack" "$payload_dir"
+client_pack_summary="$(couchcoop_client_pack_summary "$payload_dir/client-pack/manifest")"
 
 # ------------------------------------------------------------------------------------------------
 # The lane loop. Each lane is a clean-room compile against its own pinned STS2 references; only the
@@ -583,10 +633,12 @@ if [[ "$snapshot" == "1" ]]; then
   spirectl_commit="${COUCHCOOP_RELEASE_SPIRECTL_COMMIT:?missing spirectl commit}"
   godot_scenewire_commit="${COUCHCOOP_RELEASE_GODOT_SCENEWIRE_COMMIT:?missing godot-scenewire commit}"
   godot_scene_web_commit="${COUCHCOOP_RELEASE_GODOT_SCENE_WEB_COMMIT:?missing godot-scene-web commit}"
+  godot_couch_client_commit="${COUCHCOOP_RELEASE_GODOT_COUCH_CLIENT_COMMIT:?missing godot-couch-client commit}"
 else
   spirectl_commit="$(jq -r '.dependencies.spirectl.commit' "$deps")"
   godot_scenewire_commit="$(jq -r '.dependencies["godot-scenewire"].commit' "$deps")"
   godot_scene_web_commit="$(jq -r '.dependencies["godot-scene-web"].commit' "$deps")"
+  godot_couch_client_commit="$(jq -r '.dependencies["godot-couch-client"].commit' "$deps")"
 fi
 
 # `dependencies.sts2References` is a SET KEYED BY LANE, in the order the lanes were built: a merged
@@ -616,6 +668,8 @@ jq -n \
   --arg spirectl "$spirectl_commit" \
   --arg godotScenewire "$godot_scenewire_commit" \
   --arg godotSceneWeb "$godot_scene_web_commit" \
+  --arg godotCouchClient "$godot_couch_client_commit" \
+  --argjson clientPack "$client_pack_summary" \
   --argjson sts2References "$sts2_references" \
   --argjson captureRecords "$(jq -s 'map({key: .engineId, value: {gameBuildsSeen, exeSha256, recordSha256}}) | from_entries' "${capture_sources[@]}")" \
   --argjson macosCapture "$macos_info" \
@@ -626,7 +680,7 @@ jq -n \
   --arg spirectlLock "$(release_sha256 "$source_parent/spirectl/presentation/web/pnpm-lock.yaml")" \
   --arg godotScenewireLock "$(release_sha256 "$COUCHCOOP_SCENEWIRE_ROOT/pnpm-lock.yaml")" \
   --arg godotSceneWebLock "$(release_sha256 "$source_parent/godot-scene-web/pnpm-lock.yaml")" \
-  '{schemaVersion: $schema, sourceCommit: $sourceCommit, tag: ($tag | if length > 0 then . else null end), version: $version, dependencies: {spirectl: $spirectl, godotScenewire: $godotScenewire, godotSceneWeb: $godotSceneWeb, sts2References: $sts2References}, toolchain: {dotnet: $dotnet, node: $node, pnpm: $pnpm}, renderCapture: ({windows: {llvmMingw: $llvmMingw, rustc: $rustc, rustTarget: "x86_64-pc-windows-gnullvm", records: $captureRecords} } + (if $macosCapture == null then {} else {macos: $macosCapture} end)), lockfileSha256: {frontendPackageLock: $frontendLock, spirectlPresentationPnpmLock: $spirectlLock, godotScenewirePnpmLock: $godotScenewireLock, godotSceneWebPnpmLock: $godotSceneWebLock}}' > "$build_info"
+  '{schemaVersion: $schema, sourceCommit: $sourceCommit, tag: ($tag | if length > 0 then . else null end), version: $version, dependencies: {spirectl: $spirectl, godotScenewire: $godotScenewire, godotSceneWeb: $godotSceneWeb, godotCouchClient: $godotCouchClient, sts2References: $sts2References}, clientPack: $clientPack, toolchain: {dotnet: $dotnet, node: $node, pnpm: $pnpm}, renderCapture: ({windows: {llvmMingw: $llvmMingw, rustc: $rustc, rustTarget: "x86_64-pc-windows-gnullvm", records: $captureRecords} } + (if $macosCapture == null then {} else {macos: $macosCapture} end)), lockfileSha256: {frontendPackageLock: $frontendLock, spirectlPresentationPnpmLock: $spirectlLock, godotScenewirePnpmLock: $godotScenewireLock, godotSceneWebPnpmLock: $godotSceneWebLock}}' > "$build_info"
 
 # The payload is complete here, build-info.txt included, so the gate sees exactly what ships. The
 # lane expectations are stated, not inferred: every lane built must be present, and a full release

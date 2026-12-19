@@ -13,8 +13,19 @@ couchcoop_scene_web_root() {
   printf '%s\n' "${COUCHCOOP_SCENE_WEB_ROOT:-$1/../godot-scene-web}"
 }
 
+# A linked worktree (under .worktrees/) has no godot-couch-client beside it, so the default falls back to
+# the sibling of the main checkout, found through the shared git directory.
 couchcoop_couch_client_root() {
-  printf '%s\n' "${COUCHCOOP_COUCH_CLIENT_ROOT:-$1/../godot-couch-client}"
+  if [[ -n "${COUCHCOOP_COUCH_CLIENT_ROOT:-}" ]]; then
+    printf '%s\n' "$COUCHCOOP_COUCH_CLIENT_ROOT"
+    return
+  fi
+  local root="$1/../godot-couch-client" common
+  if [[ ! -e "$root" ]] && common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+    common="${common%/.git}"
+    [[ ! -e "$common/../godot-couch-client" ]] || root="$common/../godot-couch-client"
+  fi
+  printf '%s\n' "$root"
 }
 
 # A new worktree links its generated wasm output dirs to the main checkout's so readers (vitest, Vite) work

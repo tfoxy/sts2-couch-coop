@@ -136,6 +136,34 @@ jobs:
           test "$(awk '$2 != "libgrc_fmod.dylib"' SHA256SUMS | wc -l)" -eq 4
           test "$(wc -l < SHA256SUMS)" -le 5
 
+      - name: Install the Godot 4.5.1 editor for the client pack
+        run: |
+          set -euo pipefail
+          # The official non-mono editor exports the native client pack (client-pack/build.sh).
+          godot_dir="$RUNNER_TEMP/godot"
+          mkdir -p "$godot_dir"
+          curl -fsSL --retry 3 -o "$godot_dir/godot.zip" \
+            https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip
+          echo "02ec53d1cc7dbb9cc6355393c61b9ab43d1244751a124f10248a4802830788cd  $godot_dir/godot.zip" | sha256sum --check --strict
+          unzip -q "$godot_dir/godot.zip" -d "$godot_dir"
+          editor="$godot_dir/Godot_v4.5.1-stable_linux.x86_64"
+          chmod +x "$editor"
+          "$editor" --headless --version
+          echo "COUCH_PACK_GODOT=$editor" >> "$GITHUB_ENV"
+
+      # The client pack is signed with the couch release key. package-release.sh takes a key path, so the
+      # secret's PEM goes to a private file that only lives for this job.
+      - name: Write the client pack signing key
+        env:
+          COUCH_PACK_SIGNING_KEY_PEM: ${{ secrets.COUCH_PACK_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$COUCH_PACK_SIGNING_KEY_PEM" || { echo 'COUCH_PACK_SIGNING_KEY secret is not set' >&2; exit 1; }
+          key="$RUNNER_TEMP/couch-pack.pem"
+          (umask 077 && printf '%s\n' "$COUCH_PACK_SIGNING_KEY_PEM" > "$key")
+          echo "COUCH_PACK_SIGNING_KEY=$key" >> "$GITHUB_ENV"
+
+      # package-release.sh clones godot-couch-client at its release-dependencies.json pin itself.
       - name: Build release archive
         working-directory: sources/couchcoop
         env:
@@ -143,7 +171,12 @@ jobs:
           COUCHCOOP_SCENEWIRE_ROOT: ${{ github.workspace }}/sources/godot-scenewire
           COUCHCOOP_MACOS_CAPTURE_DIR: ${{ github.workspace }}/macos-capture
           COUCHCOOP_RELEASE_EXPECTED_TAG: ${{ github.ref_name }}
+          COUCHCOOP_EXPECTED_PACK_FINGERPRINT: ${{ vars.COUCHCOOP_EXPECTED_PACK_FINGERPRINT }}
         run: ./scripts/package-release.sh
+
+      - name: Remove the client pack signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/couch-pack.pem"
 
       - name: Refuse to replace an existing release
         env:

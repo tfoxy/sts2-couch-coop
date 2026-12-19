@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const helper = path.resolve(process.argv[3], "render-stream/scripts/lib/godot-pck.ts");
+// The PCK directory reader ships with the Couch Client checkout, beside the signing tool.
+const helper = path.resolve(process.argv[3], "scripts/lib/godot-pck.ts");
 const { listPck, pckEntryBytes } = await import(pathToFileURL(helper).href);
 const bytes = fs.readFileSync(process.argv[2]);
 const listing = listPck(bytes);

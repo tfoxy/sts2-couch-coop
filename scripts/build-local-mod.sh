@@ -4,6 +4,10 @@ set -euo pipefail
 unset STS2_HEAVY_REENTRY
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/renderer-source-roots.sh
+source "$repo_root/scripts/lib/renderer-source-roots.sh"
+# shellcheck source=lib/client-pack.sh
+source "$repo_root/scripts/lib/client-pack.sh"
 config_path="${CouchCoopLocalConfigPath:-$repo_root/sts2.local.yaml}"
 configuration="${COUCHCOOP_CONFIGURATION:-Debug}"
 # `sts2 game deploy --build` exports the absolute directory it will copy into the mods folder.
@@ -19,6 +23,11 @@ By default, builds into game.modsDir/couchcoop or game.path/mods/couchcoop, reso
 `sts2 --json config resolve` (falling back to reading sts2.local.yaml directly).
 Honours $SPIRECTL_DEPLOY_OUTPUT_DIR (set by `sts2 game deploy --build`) when no --output is given.
 Builds the new renderer's parts when stale (scripts/build-render-stream.sh); COUCHCOOP_SKIP_RENDER_STREAM=1 skips.
+Builds the native client pack with client-pack/build.sh and stages it in client-pack/ beside frontend/, as a
+release does. It always signs with the private companion's development key as the development publisher, never
+with COUCH_PACK_SIGNING_KEY. Without the companion, the official non-mono Godot 4.5.1 editor (COUCH_PACK_GODOT or
+mise) or the Couch Client checkout (COUCHCOOP_COUCH_CLIENT_ROOT) it skips the pack with a note;
+COUCHCOOP_REQUIRE_CLIENT_PACK=1 makes that an error.
 EOF
 }
 
@@ -162,6 +171,32 @@ else
   printf 'Local build version guard skipped: %s\n' "${skip_reasons[*]}" >&2
 fi
 
+# Decided before anything is written, so a required pack that cannot be built fails fast.
+client_pack_skip=""
+couch_client_root="$(couchcoop_couch_client_root "$repo_root")"
+client_pack_godot="${COUCH_PACK_GODOT:-}"
+if [[ -z "$client_pack_godot" ]] && command -v mise >/dev/null 2>&1; then
+  client_pack_godot="$(mise where godot@4.5.1-stable 2>/dev/null || true)"
+  [[ -z "$client_pack_godot" ]] || client_pack_godot="$client_pack_godot/Godot_v4.5.1-stable_linux.x86_64"
+fi
+# client-pack/build.sh refuses any other editor, so the same test here keeps that failure out of a half-written deploy.
+client_pack_godot_version=""
+if [[ -n "$client_pack_godot" && -x "$client_pack_godot" ]]; then
+  client_pack_godot_version="$("$client_pack_godot" --version 2>/dev/null || true)"
+fi
+if [[ ! -f "$couch_client_root/tools/sign-pack.py" ]]; then
+  client_pack_skip="no Couch Client checkout at $couch_client_root (set COUCHCOOP_COUCH_CLIENT_ROOT)"
+elif [[ "$client_pack_godot_version" != 4.5.1.stable.official.* ]]; then
+  client_pack_skip='no Godot 4.5.1 editor (official non-mono; install it with mise or set COUCH_PACK_GODOT)'
+elif [[ ! -d "$repo_root/private" ]]; then
+  # The development key lives in the companion; a local deploy never signs with any other key.
+  client_pack_skip='no development key (the private companion at private/ holds it)'
+fi
+if [[ -n "$client_pack_skip" && "${COUCHCOOP_REQUIRE_CLIENT_PACK:-}" == 1 ]]; then
+  echo "build-local-mod: COUCHCOOP_REQUIRE_CLIENT_PACK=1 but the client pack cannot be built: $client_pack_skip" >&2
+  exit 1
+fi
+
 mkdir -p "$output_dir"
 
 # Remove stale top-level managed assemblies from a previous deploy before publishing. `dotnet publish`
@@ -222,6 +257,20 @@ if [[ "${COUCHCOOP_STREAM_AUDIO:-}" == gsw && "${COUCHCOOP_SKIP_RENDER_STREAM:-}
   cp "$repo_root/.sts2/render-capture/linux/libgrc_fmod.so" "$output_dir/render-capture/linux/"
 fi
 COUCHCOOP_FRONTEND_OUT_DIR="$output_dir/frontend" npm --prefix "$repo_root/frontend" run build
+
+# The native client pack, staged exactly as a release stages it, so this host serves it at /client-pack/.
+# It is signed with the development key as the development publisher whatever the caller exported: the app pins
+# the release publisher to the release key, and a local build of unreleased code must never carry either. A pack
+# from an earlier deploy is removed first, so a skipped build never leaves a stale pack being served.
+rm -rf "$output_dir/client-pack"
+if [[ -n "$client_pack_skip" ]]; then
+  echo "build-local-mod: skipping the client pack: $client_pack_skip" >&2
+else
+  env -u COUCH_PACK_SIGNING_KEY -u COUCH_PACK_VERSION COUCH_PACK_DEV_PUBLISHER=1 \
+    COUCHCOOP_COUCH_CLIENT_ROOT="$couch_client_root" COUCH_PACK_GODOT="$client_pack_godot" \
+    "$repo_root/client-pack/build.sh" >&2
+  couchcoop_install_client_pack "$repo_root/client-pack/build/client-pack" "$output_dir"
+fi
 
 # Last, because it stamps what was actually published: a dev manifest version that cannot lose the
 # game's Workshop-vs-local version comparison, plus the build-info.txt that says which source commit,

@@ -37,7 +37,7 @@ assert_uploaded() {
   assert_eq "${expected_log%$'\n'}" "$(cat "$fixture/uploader.log")"
 }
 
-for command in jq zip unzip sha256sum; do
+for command in jq zip unzip sha256sum openssl python3; do
   command -v "$command" >/dev/null || fail "missing test prerequisite: $command"
 done
 
@@ -134,6 +134,17 @@ done
 #     higher one would make the one payload refuse to load on the older branch it also serves;
 #   * build-info.txt's sts2References is a set KEYED BY LANE (schema v2), and the lane set it
 #     declares has to be exactly the set of lanes/<floor>/ directories that ship.
+# The native client pack every payload ships, signed with a throwaway key generated for this run.
+pack_key="$test_root/pack-key.pem"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$pack_key" 2>/dev/null
+# <payload root> <version>: (re)writes client-pack/ and records it in build-info.txt, as packaging does.
+write_client_pack() {
+  local record
+  record="$(python3 -I "$repo_root/scripts/lib/client-pack-fixture.py" "$1/client-pack" "$2" "$pack_key")"
+  jq --argjson pack "$record" '.clientPack = $pack' "$1/build-info.txt" > "$1/build-info.txt.tmp"
+  mv "$1/build-info.txt.tmp" "$1/build-info.txt"
+}
+
 write_payload() {
   local root="$1" lane references="{}"
   jq -n --arg min "$(release_payload_min_game_version "${lanes[@]}")" \
@@ -154,8 +165,12 @@ write_payload() {
     sourceCommit: "0000000000000000000000000000000000000000",
     tag: "v0.1.0",
     version: "0.1.0",
-    dependencies: {sts2References: $references}
+    dependencies: {
+      godotCouchClient: "0000000000000000000000000000000000000000000000000000000000000004",
+      sts2References: $references
+    }
   }' > "$root/build-info.txt"
+  write_client_pack "$root" 0.1.0
 }
 
 # <archive path> <payload parent dir>: one zip and the one checksum file beside it. A release
@@ -189,6 +204,7 @@ for f in couchcoop.json build-info.txt; do
   jq '.version = "0.1.1+snapshot.abcdef123456"' "$snapshot_payload/couchcoop/$f" > "$snapshot_payload/couchcoop/$f.tmp"
   mv "$snapshot_payload/couchcoop/$f.tmp" "$snapshot_payload/couchcoop/$f"
 done
+write_client_pack "$snapshot_payload/couchcoop" 0.1.1+snapshot.abcdef123456
 publish_assets "$snapshot_dist/couchcoop-snapshot-abcdef123456.zip" "$snapshot_payload"
 
 uploader_dir="$fixture/uploader"
