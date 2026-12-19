@@ -15,6 +15,8 @@ const SELECTORS := "staticBg=0&cardFlight=1&handTween=1&trailDrive=0"
 var origin := "http://127.0.0.1:13337"
 var player_name := "Native client"
 var aspect := 16.0 / 9.0
+var stretch_enabled: bool
+var refresh_rate: int
 var diagnostics := false
 var presentation_epoch := -1
 var presentation_ready := false
@@ -23,6 +25,7 @@ var _seat: WebSocketPeer
 var _page_id := ""
 var _join_sent := false
 var _renderer_sent := false
+var _settings_sent := false
 var _attempt_id := ""
 var _presented := false
 var _frame_seen := false
@@ -116,8 +119,12 @@ func _receive(message: Dictionary, seat: bool) -> void:
 			status_changed.emit("Joining")
 		return
 	if not _renderer_sent:
-		_renderer_sent = true
-		_send(_seat, {"type": "renderer", "rendererProtocol": 2, "renderer": "stream", "aspect": aspect})
+		var renderer := {"type": "renderer", "rendererProtocol": 2, "renderer": "stream"}
+		if stretch_enabled:
+			renderer["aspect"] = aspect
+		_renderer_sent = _send(_seat, renderer)
+		if not _renderer_sent:
+			return
 		status_changed.emit("Waiting for stream")
 	var state: Variant = message.get("rendererState")
 	if state is Dictionary and state.get("presentationEpoch") is float and state["presentationEpoch"] >= 0 and floor(state["presentationEpoch"]) == state["presentationEpoch"]:
@@ -130,6 +137,8 @@ func _receive(message: Dictionary, seat: bool) -> void:
 		presentation_ready = false
 	var access: Variant = message.get("hostAccess")
 	_allowed = access is Dictionary and access.get("allowed") == true and access.get("reason") == "allowed"
+	if _allowed and not _settings_sent:
+		_settings_sent = _send(_seat, {"type": "settings", "requestId": "settings:1", "refreshRate": refresh_rate})
 	# Hand the descriptor over before allowing a tap from the new presentation.
 	if message.get("renderStream") is Dictionary:
 		descriptor_received.emit(message["renderStream"])

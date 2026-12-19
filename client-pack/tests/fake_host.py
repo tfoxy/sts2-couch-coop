@@ -25,6 +25,8 @@ TOKEN = "abcdef0123456789" * 4
 # The real host emits Convert.ToHexString (upper case); the pack must accept it.
 SEAT = "0123456789ABCDEF" * 2
 SELECTORS = dict(staticBg=["0"], cardFlight=["1"], handTween=["1"], trailDrive=["0"])
+SEAT_SETTINGS = json.loads((Path(__file__).resolve().parents[2] / "frontend/src/mirror/seatSettings.json").read_text())
+SEAT_DEFAULTS = {item["key"]: item["default"] for item in SEAT_SETTINGS}
 
 
 async def send(writer, message):
@@ -83,15 +85,29 @@ async def run_godot(project, args, env, log_path, stop=None):
 
 
 class ControlContract(unittest.TestCase):
-    def run_scenario(self, scenario, env_overrides=None, args=(), log_name=None):
-        return asyncio.run(self.scenario(scenario, env_overrides or {}, args, f"offline-{log_name or scenario}"))
+    def run_scenario(self, scenario, env_overrides=None, args=(), log_name=None, settings=None):
+        if settings is not None:
+            args = [*args, "--seat-settings=" + json.dumps(settings)]
+        return asyncio.run(self.scenario(scenario, env_overrides or {}, args, f"offline-{log_name or scenario}", settings))
 
-    async def scenario(self, scenario, env_overrides, args, log_name):
+    async def scenario(self, scenario, env_overrides, args, log_name, settings=None):
         messages, raw_inputs, writers, tasks = [], [], [], []
         errors = []
         control_writer = None
         presented = asyncio.Event()
         shell_done = asyncio.Event()
+        expected_settings = {**SEAT_DEFAULTS, **(settings or {})}
+
+        async def grant_access(reader, writer, epoch, ready=True):
+            # The client has seen denied access. No message may be sent before the grant.
+            with self.assertRaises(asyncio.TimeoutError, msg="Settings sent before access was allowed"):
+                await asyncio.wait_for(reader.readexactly(1), 0.2)
+            await send(writer, session(epoch, ready=ready))
+            message, _ = await receive(reader)
+            self.assertEqual(message, dict(type="settings", requestId="settings:1",
+                                           refreshRate=int(expected_settings["refresh_rate"])))
+            self.assertIs(type(message["refreshRate"]), int)
+            messages.append(message)
 
         async def handle(reader, writer):
             nonlocal control_writer
@@ -147,25 +163,30 @@ class ControlContract(unittest.TestCase):
                 else:
                     self.assertIsNotNone(control_writer)
                     self.assertFalse(control_writer.is_closing())
-                    expected_aspect = 1.6
+                    expected_renderer = dict(type="renderer", rendererProtocol=2, renderer="stream")
+                    if expected_settings["stretch"]:
+                        expected_aspect = 1.6
+                        if scenario == "shell":
+                            # The headless shell uses a synthetic window size.
+                            expected_aspect = message["aspect"]
+                            self.assertGreater(expected_aspect, 0)
+                        expected_renderer["aspect"] = expected_aspect
+                    self.assertEqual(message, expected_renderer)
                     if scenario == "shell":
-                        # The headless shell uses a synthetic window size.
-                        expected_aspect = message["aspect"]
-                        self.assertGreater(expected_aspect, 0)
-                    self.assertEqual(message, dict(type="renderer", rendererProtocol=2, renderer="stream", aspect=expected_aspect))
-                    if scenario == "shell":
+                        await send(writer, session(41, ready=False, access=False))
+                        await grant_access(reader, writer, 42, ready=False)
                         shell_done.set()
                         await reader.read()
                         return
                     if scenario == "unsupported-protocol":
-                        await send(writer, session(41, ready=False, stream_protocol=23))
+                        await send(writer, session(41, ready=False, access=False, stream_protocol=23))
                         await reader.read()
                         return
                     self.assertFalse(presented.is_set(), "receipt before the simulated first frame")
-                    await send(writer, session(41, ready=False, stream_protocol=24))
+                    await send(writer, session(41, ready=False, access=False, stream_protocol=24))
                     await presented.wait()
                     # The first synthetic tap was unready and must not have sent any input.
-                    await send(writer, session(42))
+                    await grant_access(reader, writer, 42)
                     for epoch in [42, 43]:
                         for pressed in [True, False]:
                             message, raw = await receive(reader)
@@ -226,14 +247,15 @@ class ControlContract(unittest.TestCase):
                 self.assertIn("[shell] sha256 verified:", text)
                 self.assertIn("[shell] load_resource_pack succeeded:", text)
                 self.assertIn("[shell] verified pack version=", text)
-                self.assertEqual([m["type"] for m in messages], ["join", "renderer"], text)
+                self.assertEqual([m["type"] for m in messages], ["join", "renderer", "settings"], text)
                 (OUTPUT / "shell-host.json").write_text(json.dumps(messages, indent=2) + "\n")
             elif scenario == "flow":
                 self.assertIn("[offline] input-result: ok", text)
                 self.assertIn("[offline] input-result: access-denied", text)
                 if "--receiver-error" not in args:
                     self.assertIn("[pack] leaving: Stream finished (code 0)", text)
-                self.assertEqual([m["type"] for m in messages], ["join", "renderer", "client-frame-presented"] + ["input"] * 4)
+                self.assertEqual([m["type"] for m in messages],
+                                 ["join", "renderer", "client-frame-presented", "settings"] + ["input"] * 4)
                 (Path(OUTPUT) / "inputs.json").write_text(json.dumps(raw_inputs, indent=2) + "\n")
             elif scenario == "unsupported-protocol":
                 self.assertIn("[pack] Unsupported stream protocol (expected render-stream/24)", text)
@@ -253,10 +275,13 @@ class ControlContract(unittest.TestCase):
             raise errors[0]
         return text
 
-    def test_control_sequence_and_epoch_gates(self):
+    def test_control_sequence_and_epoch_gates_with_missing_settings(self):
         text = self.run_scenario("flow")
         self.assertNotIn(" recv type=", text)
         self.assertNotIn("[couch-pack] input-result:", text)
+
+    def test_custom_seat_settings(self):
+        self.run_scenario("flow", settings={"refresh_rate": 37.0, "stretch": False}, log_name="custom-settings")
 
     def test_receiver_config_defaults(self):
         text = self.run_scenario("flow", log_name="receiver-defaults")
@@ -353,7 +378,7 @@ class ControlContract(unittest.TestCase):
         self.assertEqual(manifest["packVersion"], pack_version)
         self.assertEqual(manifest["entry"], "res://packs/couch-seat/entry.tscn")
         self.assertEqual(manifest["coreApi"], {"min": 1, "max": 1})
-        self.assertEqual(manifest["settings"], [])
+        self.assertEqual(manifest["settings"], SEAT_SETTINGS)
         self.assertEqual(manifest["publisher"], publisher)
         self.assertEqual(manifest["renderStream"], ["render-stream/24"])
         pack = (out / f'{manifest["sha256"]}.pck').read_bytes()

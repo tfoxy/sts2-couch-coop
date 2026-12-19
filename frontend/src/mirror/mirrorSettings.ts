@@ -66,15 +66,19 @@ import {
 import type { MirrorSettingsPayload } from "@/mirror/mirrorClient";
 import { hostBase } from "@/join/hostBase";
 import { tunnelRequestUrl } from "@/tunnel/hostTunnel";
+import { seatBoolSetting, seatRangeSetting } from "@/mirror/seatSettings";
+
+const refreshRateSetting = seatRangeSetting("refresh_rate");
 
 // The game's headless defaults. The panel starts here and only diverges
 // once the viewer flips something.
-export const DEFAULT_REFRESH_RATE = 24;
+export const DEFAULT_REFRESH_RATE = refreshRateSetting.default;
 
 // The refresh-rate slider's range (the host applies the value verbatim as Engine.MaxFps). Exported so the panel's
 // slider and the stored-value validator can't drift apart.
-export const REFRESH_RATE_MIN = 4;
-export const REFRESH_RATE_MAX = 60;
+export const REFRESH_RATE_MIN = refreshRateSetting.min;
+export const REFRESH_RATE_MAX = refreshRateSetting.max;
+export const REFRESH_RATE_STEP = refreshRateSetting.step;
 
 // THE QUALITY ROW's vocabulary: the render-quality ladder (render/quality.ts — High / Medium / Low / Very low /
 // Minimum) plus `auto`, which is the default and means "let this device be detected".
@@ -1016,7 +1020,7 @@ export function createMirrorSettings(
     streamIntentsFrozen: false,
     effectModePinned: false,
     safeAreaPaddingEnabled: saved.safeAreaPaddingEnabled ?? isIphonePlatform(userAgent),
-    stretchEnabled: urlOffFlag(params, "stretch") ?? saved.stretchEnabled ?? true,
+    stretchEnabled: urlOffFlag(params, "stretch") ?? saved.stretchEnabled ?? seatBoolSetting("stretch"),
     raiseHeldCard: urlOffFlag(params, "raiseCard") ?? saved.raiseHeldCard ?? true,
     unfocusOnRelease: urlOffFlag(params, "unfocus") ?? saved.unfocusOnRelease ?? true,
     tapToFocus: urlOffFlag(params, "tapFocus") ?? saved.tapToFocus ?? true,

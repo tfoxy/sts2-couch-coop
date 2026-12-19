@@ -1,6 +1,7 @@
 extends Control
 
 const ControlClient = preload("res://packs/couch-seat/control_client.gd")
+const SeatSettings = preload("res://packs/couch-seat/seatSettings.json")
 const STREAM_PROTOCOL = 24
 
 var control: Node
@@ -37,6 +38,11 @@ func _ready() -> void:
 	control.player_name = _api.player_name
 	control.diagnostics = _api.config("COUCH_PACK_DIAGNOSTICS") == "1"
 	control.aspect = size.x / size.y if size.y > 0 else 16.0 / 9.0
+	var settings := {}
+	for definition: Dictionary in SeatSettings.data:
+		settings[definition["key"]] = _api.settings.get(definition["key"], definition["default"])
+	control.refresh_rate = int(settings["refresh_rate"])
+	control.stretch_enabled = settings["stretch"]
 	control.status_changed.connect(func(text: String) -> void: _status.text = text)
 	control.input_result.connect(func(text: String) -> void: _last_input.text = "Input: " + text)
 	control.descriptor_received.connect(_connect_descriptor)

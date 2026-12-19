@@ -32,4 +32,5 @@ for (const entry of listing.files) {
 assert(listing.files.some(file => file.path === prefix + "entry.tscn.remap"));
 assert(listing.files.some(file => file.path === prefix + "entry.gd"));
 assert(listing.files.some(file => file.path === prefix + "control_client.gd"));
+assert(listing.files.some(file => file.path === prefix + "seatSettings.json"));
 console.log(JSON.stringify(listing, null, 2));

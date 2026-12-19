@@ -48,24 +48,8 @@ print(f'{json.loads(package_json.read_text())["version"]}+{sys.argv[2]}')
 PY
 )"
 fi
-FIELDS="$(python3 - "$PACK_VERSION" "$PUBLISHER" <<'PY'
-import json, sys
-
-print(json.dumps({
-    "game": "sts2",
-    "packId": "couch-seat",
-    "packVersion": sys.argv[1],
-    "entry": "res://packs/couch-seat/entry.tscn",
-    "coreApi": {"min": 1, "max": 1},
-    "renderStream": ["render-stream/24"],
-    "settings": [],
-    "publisher": json.loads(sys.argv[2]),
-}))
-PY
-)"
-
 mkdir -p "$HERE/build"
-python3 - "$HERE" <<'PY'
+python3 - "$HERE" "$REPO_ROOT/frontend/src/mirror/seatSettings.json" <<'PY'
 import shutil, sys
 from pathlib import Path
 here = Path(sys.argv[1])
@@ -76,7 +60,26 @@ stage.mkdir()
 for name in ['project.godot', 'export_presets.cfg']:
     shutil.copy2(here / name, stage / name)
 shutil.copytree(here / 'packs', stage / 'packs')
+shutil.copy2(sys.argv[2], stage / 'packs/couch-seat/seatSettings.json')
 PY
+# Sign the same settings snapshot that the pack reads for its fallback values.
+FIELDS="$(python3 - "$PACK_VERSION" "$PUBLISHER" "$HERE/build/project/packs/couch-seat/seatSettings.json" <<'PY'
+import json, sys
+from pathlib import Path
+
+print(json.dumps({
+    "game": "sts2",
+    "packId": "couch-seat",
+    "packVersion": sys.argv[1],
+    "entry": "res://packs/couch-seat/entry.tscn",
+    "coreApi": {"min": 1, "max": 1},
+    "renderStream": ["render-stream/24"],
+    "settings": json.loads(Path(sys.argv[3]).read_text()),
+    "publisher": json.loads(sys.argv[2]),
+}))
+PY
+)"
+
 run_editor() {
   local log="$1"
   shift

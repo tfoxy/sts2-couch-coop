@@ -44,6 +44,8 @@ import {
   adoptGameTextEffects,
   hasStoredMirrorSetting,
   mirrorSettings,
+  REFRESH_RATE_MIN,
+  REFRESH_RATE_MAX,
   seedServerSettingsFromSession,
   serverSettingsPayload,
   staticBgWireValue,
@@ -762,14 +764,14 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
       }
       // Seed the panel's Refresh-rate from the host's REAL baseline (once) BEFORE the settings push below, so the
       // label is truthful and the push echoes the host's own value (idempotent — a fresh watch never throttles the
-      // host to the old hardcoded 24). Clamp to the slider's 4..60; a 0/unlimited or out-of-range host maps to 60.
+      // host to the old hardcoded 24). A 0/unlimited or out-of-range host maps to the slider's maximum.
       if (!refreshRateSeeded && typeof c.session?.refreshRate === "number") {
         refreshRateSeeded = true;
         // A saved preference outranks the host's baseline (see the note on `refreshRateSeeded`); the question is
         // marked answered either way so a later envelope can't re-open it mid-session.
         if (!hasStoredMirrorSetting("refreshRate")) {
           const r = c.session.refreshRate;
-          mirrorSettings.refreshRate = r >= 4 && r <= 60 ? r : 60;
+          mirrorSettings.refreshRate = r >= REFRESH_RATE_MIN && r <= REFRESH_RATE_MAX ? r : REFRESH_RATE_MAX;
         }
       }
       // Step 1 of the order contract above: adopt THIS connection's reported freeze state before anything is

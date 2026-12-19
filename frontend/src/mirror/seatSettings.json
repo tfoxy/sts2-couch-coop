@@ -1,0 +1,17 @@
+[
+  {
+    "key": "refresh_rate",
+    "type": "range",
+    "label": "Refresh rate",
+    "default": 24,
+    "min": 4,
+    "max": 60,
+    "step": 1
+  },
+  {
+    "key": "stretch",
+    "type": "bool",
+    "label": "Widescreen stretch",
+    "default": true
+  }
+]

@@ -3,8 +3,16 @@
 This GDScript pack joins a CouchCoop seat through the native Couch Client shell's coreApi 1.
 The shell provides Scenewire's native receiver. The pack sends taps as left-button press/release
 pairs with the current presentation epoch.
-The overlay shows connection status and the last input result. Reconnect, settings and hand
+The overlay shows connection status and the last input result. Reconnect and hand
 raising are outside this spike.
+
+The settings screen in the native shell offers Refresh rate and Widescreen stretch. Their
+definitions are shared with the browser in `frontend/src/mirror/seatSettings.json`. The build
+copies that file into the pack and signs its contents into the manifest. The pack applies the
+resolved settings at session start, using the same defaults for any missing values.
+Refresh rate sets the seat's game frame-rate cap once access is allowed. Widescreen stretch
+requests the window's aspect ratio when enabled; disabling it uses the host's standard 1920×1080
+presentation.
 
 ## Build and offline tests
 
@@ -47,7 +55,8 @@ for a year. The native shell verifies the manifest signature and the pack hash.
 
 `test.sh` rebuilds, runs the fake-host tests and the signed pack test in headless Godot, then runs the
 frontend parity test.
-The fake host checks both WebSocket URLs, join and renderer messages, the first-frame receipt,
+The fake host checks both WebSocket URLs, join and renderer messages, seat settings (including
+their defaults, non-default values and the access gate), the first-frame receipt,
 readiness/access/epoch gates, input results, direct window mounting without a SubViewport,
 the overlay's content coordinates, opt-in diagnostics, receiver configuration defaults
 and overrides, and credential-free logs. It captures four raw input

@@ -58,6 +58,8 @@ class FakeApi extends RefCounted:
 				host_origin = arg.trim_prefix("--host-origin=")
 			elif arg.begins_with("--player-name="):
 				player_name = arg.trim_prefix("--player-name=")
+			elif arg.begins_with("--seat-settings="):
+				settings = JSON.parse_string(arg.trim_prefix("--seat-settings="))
 			elif arg.begins_with("--rs-env="):
 				var pair := arg.trim_prefix("--rs-env=").split("=", true, 1)
 				if pair.size() == 2:

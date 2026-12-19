@@ -22,6 +22,7 @@ import {
   QUALITY_CHOICES,
   REFRESH_RATE_MAX,
   REFRESH_RATE_MIN,
+  REFRESH_RATE_STEP,
   streamRendererActive,
   type EffectMode,
   type TextMethod,
@@ -31,6 +32,7 @@ import {
   type StreamPacing,
   type StreamForcedKey
 } from "@/mirror/mirrorSettings";
+import { SEAT_SETTING_FIELDS } from "@/mirror/seatSettings";
 import {
   renderStreamAvailability,
   renderStreamContext,
@@ -312,7 +314,7 @@ function forcedBind<K extends StreamForcedKey>(key: K, persist = true): Writable
 
 // Widescreen stretch updates the active stream's requested width. A shared seat uses its squarest viewer
 // (at least 16:9), re-arming capture when that width changes.
-const stretchEnabled = bind("stretchEnabled");
+const stretchEnabled = bind(SEAT_SETTING_FIELDS.stretch.field);
 const safeAreaPaddingEnabled = bind("safeAreaPaddingEnabled");
 // Raise held card and Un-focus on release run as the held-card stream-ext module plus the input channel's peek /
 // drag gesture, so they are the viewer's under the new renderer too.
@@ -328,7 +330,7 @@ const confirmTap = bind("confirmTap");
 const raiseHandCards = bind("raiseHandCards");
 const uiScaling = bind("uiScaling");
 const backstopOcclusion = forcedBind("backstopOcclusion");
-const refreshRate = bind("refreshRate");
+const refreshRate = bind(SEAT_SETTING_FIELDS.refresh_rate.field);
 const tweenReplay = computed<boolean>({
   get: () => effectivePanelSetting(settings, "tweenReplay"),
   set: (value) => {
@@ -654,9 +656,9 @@ onBeforeUnmount(() => setHelpListeners(false));
         <div class="settings-item">
           <label class="settings-row">
             <input type="checkbox" v-model="stretchEnabled" data-testid="mirror-stretch" />
-            <span>{{ t('settings.stretch') }}</span>
+            <span>{{ t(SEAT_SETTING_FIELDS.stretch.labelKey) }}</span>
           </label>
-          <SettingsHelpTip v-bind="help('stretch', t('settings.stretch'))" />
+          <SettingsHelpTip v-bind="help('stretch', t(SEAT_SETTING_FIELDS.stretch.labelKey))" />
         </div>
         <div class="settings-item">
           <label class="settings-row">
@@ -762,18 +764,18 @@ onBeforeUnmount(() => setHelpListeners(false));
         </p>
         <div class="settings-item settings-item-top">
           <label class="settings-row settings-row-slider">
-            <span>{{ t('settings.refreshRate') }}</span>
+            <span>{{ t(SEAT_SETTING_FIELDS.refresh_rate.labelKey) }}</span>
             <input
               type="range"
               :min="REFRESH_RATE_MIN"
               :max="REFRESH_RATE_MAX"
-              step="1"
+              :step="REFRESH_RATE_STEP"
               v-model.number="refreshRate"
               data-testid="mirror-refresh-rate"
             />
             <span class="settings-value">{{ settings.refreshRate }} fps</span>
           </label>
-          <SettingsHelpTip v-bind="help('refreshRate', t('settings.refreshRate'))" />
+          <SettingsHelpTip v-bind="help('refreshRate', t(SEAT_SETTING_FIELDS.refresh_rate.labelKey))" />
         </div>
         <!-- Quick presets alongside the slider so the common choices are one tap on a phone. Lowering the rate
              slows scene UPDATES (less phone + host CPU) while card motion stays smooth via CSS tween replay —
