@@ -229,8 +229,15 @@ internal static class HeadlessDisconnectExitPatch
     // Harmony postfix: the host connection is gone for good. Fire-and-forget so the game's net update path is
     // never blocked by the last-gasp send; the sequence is one-shot, so repeat notifications are free.
     private static void PostfixOnDisconnectedFromHost(NetErrorInfo info)
+        => RequestExit(ClassifyAndStamp(info));
+
+    internal static string ClassifyAndStamp(NetErrorInfo info)
     {
-        RequestExit(ClassifyAndStamp(info, RunManager.Instance.HasRunEnded));
+#if STS2_API_V113
+        return ClassifyAndStamp(info, RunManager.Instance.HasRunEnded);
+#else
+        return ClassifyAndStamp(info, hasRunEnded: false);
+#endif
     }
 
     /// <summary>

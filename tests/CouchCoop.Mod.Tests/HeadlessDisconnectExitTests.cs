@@ -7,6 +7,7 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Multiplayer;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Runs;
 
 // A headless mirror instance whose host connection is permanently gone must EXIT instead of parking behind
 // STS2's network-error / "report a bug" modal forever. Two halves are covered here:
@@ -36,6 +37,7 @@ internal static class HeadlessDisconnectExitTests
         await ScheduledBackstopForceExits();
         ARunInProgressRefusalIsClassified();
         TheJoinHandshakeRefusalsAreClassified();
+        RunEndedFlagMatchesGameApiLane();
         ARunEndedDisconnectIsClassified();
         AHostGameOverDisconnectIsClassified();
         AMidRunDisconnectKeepsItsReason();
@@ -48,7 +50,18 @@ internal static class HeadlessDisconnectExitTests
         await AFailedRefinedReasonReportStillQuits();
         await AGenericSecondReasonNeverDisplacesASpecificOne();
         await RefinementHappensAtMostOnceAndNeverThrows();
-        Console.WriteLine("HeadlessDisconnectExitTests: 29 passed.");
+        Console.WriteLine("HeadlessDisconnectExitTests: 30 passed.");
+    }
+
+    private static void RunEndedFlagMatchesGameApiLane()
+    {
+        var flag = typeof(RunManager).GetProperty("HasRunEnded");
+#if STS2_API_V113
+        Assert(flag?.PropertyType == typeof(bool) && flag.GetMethod is { IsPublic: true, IsStatic: false },
+            "the v113 lane exposes a readable run-ended flag");
+#else
+        Assert(flag is null, "the v111 lane has no run-ended flag");
+#endif
     }
 
     private static void ARunEndedDisconnectIsClassified()
@@ -63,7 +76,7 @@ internal static class HeadlessDisconnectExitTests
 
     private static void AHostGameOverDisconnectIsClassified()
     {
-        var reason = HeadlessDisconnectExitPatch.ClassifyAndStamp(new NetErrorInfo(NetError.QuitGameOver, selfInitiated: false), hasRunEnded: false);
+        var reason = ClassifyWithoutEndedRun(new NetErrorInfo(NetError.QuitGameOver, selfInitiated: false));
         Assert(reason == HeadlessDisconnectReason.RunFinishedCode, "the host can finish the run before the seat does");
         Assert(HeadlessDisconnectExitPatch.ReloadReason(reason) == BrowserServerReloadReasons.RunFinished,
             "the host ending the run also tells seat viewers to wait for the next run");
@@ -72,16 +85,26 @@ internal static class HeadlessDisconnectExitTests
     private static void AMidRunDisconnectKeepsItsReason()
     {
         var info = new NetErrorInfo(NetError.UnknownNetworkError, selfInitiated: false);
-        var reason = HeadlessDisconnectExitPatch.ClassifyAndStamp(info, hasRunEnded: false);
+        var reason = ClassifyWithoutEndedRun(info);
         Assert(reason == HeadlessDisconnectReason.Classify(info.ToString()), "an ordinary mid-run drop keeps its original reason");
         Assert(HeadlessDisconnectExitPatch.ReloadReason(reason) == BrowserServerReloadReasons.HeadlessHostDisconnected,
             "viewers of a mid-run drop still get the disconnected reload reason");
         var quit = new NetErrorInfo(NetError.Quit, selfInitiated: true);
-        Assert(HeadlessDisconnectExitPatch.ClassifyAndStamp(quit, hasRunEnded: false) == HeadlessDisconnectReason.Classify(quit.ToString()),
+        Assert(ClassifyWithoutEndedRun(quit) == HeadlessDisconnectReason.Classify(quit.ToString()),
             "quitting before the run ends keeps its original reason too");
         var unknown = default(NetErrorInfo);
-        Assert(HeadlessDisconnectExitPatch.ClassifyAndStamp(unknown, hasRunEnded: false) == HeadlessDisconnectReason.Classify(unknown.ToString()),
+        Assert(ClassifyWithoutEndedRun(unknown) == HeadlessDisconnectReason.Classify(unknown.ToString()),
             "an error without a typed reason retains its original textual classification");
+    }
+
+    private static string ClassifyWithoutEndedRun(NetErrorInfo info)
+    {
+#if STS2_API_V113
+        // Supply the flag without creating a live run manager.
+        return HeadlessDisconnectExitPatch.ClassifyAndStamp(info, hasRunEnded: false);
+#else
+        return HeadlessDisconnectExitPatch.ClassifyAndStamp(info);
+#endif
     }
 
     // The seat learns its refusal as a rendered NetErrorInfo — free text — and the host panel resolves its copy
