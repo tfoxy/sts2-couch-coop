@@ -574,6 +574,17 @@ internal static class RenderStreamPairingTests
             "direct descriptors accept wire version 24");
         Assert(StreamingSeatDescriptor.BuildRelayed(supported, route) is { Protocol: 24 },
             "relayed descriptors accept wire version 24");
+        foreach (var available in new[] { false, true })
+        {
+            var direct = StreamingSeatDescriptor.Build(supported, origin, env.GetValueOrDefault, inputEcho: available);
+            var relayed = StreamingSeatDescriptor.BuildRelayed(supported, route, inputEcho: available);
+            foreach (var descriptor in new[] { direct, relayed })
+            {
+                var json = BrowserJson.Serialize(descriptor);
+                Assert(descriptor is not null && (available ? json.Contains("\"inputEcho\":true") : !json.Contains("inputEcho")),
+                    "only a capture with input echo support advertises it");
+            }
+        }
 
         var unsupported = Snapshot(version: 25);
         Assert(StreamingSeatDescriptor.Build(unsupported, origin, env.GetValueOrDefault) is null,

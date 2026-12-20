@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace CouchCoop.MirrorProtocol.Envelopes;
 
@@ -20,7 +21,10 @@ public sealed record JoinMessage(string RequestId, string Name, string? PlayerId
     public string Type => "join";
 }
 
-// `{type:"input", requestId, kind, button?, coordX?, coordY?, key?, modifiers?, pressed?, count?}` — upstream
+// The render-stream receiver owns these IDs independently of the seat's input request sequence.
+public sealed record InputEchoTag([property: JsonPropertyName("stream_id")] string StreamId, long Run, long Seq);
+
+// `{type:"input", requestId, kind, button?, coordX?, coordY?, key?, modifiers?, pressed?, count?, inputEcho?}` — upstream
 // raw-input replay. Pointer input carries design-space coordX/coordY and optional node identity; keyboard carries a
 // browser KeyboardEvent.code in `key`. Mirrors MirrorInputMessage; the host's BrowserInputRequestEnvelope ALSO
 // accepts elementId/offset for the spirectl CLI, which the mirror never sends.
@@ -46,7 +50,8 @@ public sealed record InputMessage(
     double? LocalY = null,
     // Decimal Godot instance id; when present it is authoritative over scene/path.
     string? TargetInstance = null,
-    long? PresentationEpoch = null)
+    long? PresentationEpoch = null,
+    InputEchoTag? InputEcho = null)
 {
     public string Type => "input";
 }

@@ -161,14 +161,17 @@ func _receipt() -> void:
 			status_changed.emit("Connected")
 
 
-func tapped(_screen_pos: Vector2, _item: int, game_pos: Vector2) -> void:
+func tapped(_screen_pos: Vector2, _item: int, game_pos: Vector2, echo: Variant = null) -> void:
 	if _failed or not _allowed or not presentation_ready or presentation_epoch < 0 or not game_pos.is_finite():
 		return
 	for pressed: bool in [true, false]:
 		_input_sequence += 1
-		_send(_seat, {"type": "input", "requestId": "input:%d" % _input_sequence,
+		var message := {"type": "input", "requestId": "input:%d" % _input_sequence,
 			"kind": "click", "button": "left", "pressed": pressed,
-			"coordX": _coordinate(game_pos.x), "coordY": _coordinate(game_pos.y), "presentationEpoch": presentation_epoch})
+			"coordX": _coordinate(game_pos.x), "coordY": _coordinate(game_pos.y), "presentationEpoch": presentation_epoch}
+		if not pressed and echo is Dictionary:
+			message["inputEcho"] = echo
+		_send(_seat, message)
 
 
 func _coordinate(value: float) -> Variant:

@@ -16,7 +16,7 @@ import { POINTER_TARGET_SOURCE, type PointerTargetSourceHolder } from "@render-s
 import { createRenderStreamWorkerClient } from "@scenewire/render-stream-client/worker";
 import type { RenderStreamWorkerSetup, SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 import { createClientCardsExtension, type ClientCardsController } from "@/stream-ext/clientCards";
-import { createDragReturnExtension } from "@/stream-ext/dragReturn";
+import { createDragReturnExtension, type DragReturnPicture } from "@/stream-ext/dragReturn";
 import { createConfirmTapExtension, type ConfirmTapControl, type ConfirmTapController, type ConfirmTapPublication } from "@/stream-ext/confirmTap";
 import { createHeldCardExtension, type HeldCardControl, type HeldCardController } from "@/stream-ext/heldCard";
 import type { ExtensionFrame, ItemMeta, ItemQuery, OverrideTable } from "@scenewire/render-stream-client";
@@ -177,6 +177,9 @@ function stubClient(map: StubMap): StreamInputClient {
 
 function makeInput(options: {
   map?: StubMap;
+  nextTapEcho?: StreamInputClient["nextTapEcho"];
+  dragReturn?: StreamInputReader["dragReturn"];
+  frameOfSeq?: StreamInputOptions["frameOfSeq"];
   items?: Record<number, Partial<ItemMeta>>;
   parents?: Record<number, number>;
   tapToFocus?: () => boolean;
@@ -196,6 +199,7 @@ function makeInput(options: {
 } = {}) {
   const map = options.map ?? ((x, y) => ({ x, y, item: null }));
   let client: StreamInputClient | null = stubClient(map);
+  if (options.nextTapEcho) client.nextTapEcho = options.nextTapEcho;
   const policy = createPointerTargetModule();
   const query = {
     meta: (id: number) => options.items?.[id] ? { id, node: true, groups: [], meta: {}, ...options.items[id] } : null,
@@ -214,7 +218,8 @@ function makeInput(options: {
     clientCardsAck: options.clientCardsAck,
     clientCards: options.clientCards,
     tapToFocus: options.tapToFocus,
-    reader: { ...reader, resolveTarget: options.resolveTarget },
+    reader: { ...reader, dragReturn: options.dragReturn ?? reader.dragReturn, resolveTarget: options.resolveTarget },
+    frameOfSeq: options.frameOfSeq,
     now: options.clock,
     raiseHeldCard: options.raiseHeldCard,
     raiseHandCards: options.raiseHandCards,
@@ -1914,6 +1919,85 @@ describe("createStreamInput — held-card lift (raiseHeldCard / unfocusOnRelease
     flushFrames();
     expect(held.setHeld).not.toHaveBeenCalled();
     stage.dispatchEvent(touch("pointerup", { clientX: 200, clientY: 300 }));
+  });
+});
+
+describe("createStreamInput — input echo", () => {
+  const tag = { stream_id: "0123456789abcdef0123456789abcdef", run: 3, seq: 7 };
+  const point = { clientX: 100, clientY: 200 };
+
+  it("pulls one tag at touch release and leaves untagged clicks unchanged", () => {
+    const nextTapEcho = vi.fn().mockReturnValueOnce(tag).mockReturnValue(null);
+    makeInput({ nextTapEcho, clock: () => 47 });
+    for (let i = 0; i < 2; i++) {
+      stage.dispatchEvent(touch("pointerdown", point));
+      const release = touch("pointerup", point);
+      Object.defineProperty(release, "timeStamp", { value: 42 });
+      stage.dispatchEvent(release);
+    }
+    expect(nextTapEcho.mock.calls).toEqual([[42, 47], [42, 47]]);
+    const hover = { kind: "hover", coordX: 100, coordY: 200 };
+    const click = { ...hover, kind: "click", button: "left" };
+    expect(sent).toStrictEqual([hover, { ...click, inputEcho: tag }, hover, click]);
+  });
+
+  it("pulls on the mouse release only", () => {
+    const nextTapEcho = vi.fn(() => tag);
+    makeInput({ nextTapEcho });
+    stage.dispatchEvent(pointerEvent("pointerdown", point));
+    expect(nextTapEcho).not.toHaveBeenCalled();
+    stage.dispatchEvent(pointerEvent("pointerup", point));
+    expect(nextTapEcho).toHaveBeenCalledTimes(1);
+    expect(sent.filter(m => m.kind === "click")).toStrictEqual([
+      { kind: "click", button: "left", coordX: 100, coordY: 200, pressed: true },
+      { kind: "click", button: "left", coordX: 100, coordY: 200, pressed: false, inputEcho: tag }
+    ]);
+  });
+
+  it("tags the player's drag release but leaves the automatic return click untagged", async () => {
+    const nextTapEcho = vi.fn(() => tag);
+    let observe!: (picture: DragReturnPicture) => void;
+    makeInput({
+      nextTapEcho, map: (x, y) => ({ x, y, item: 4 }), frameOfSeq: seq => seq,
+      dragReturn: {
+        holderFor: () => 3,
+        watch(_holder, callback) { observe = callback; return () => {}; }
+      }
+    });
+    stage.dispatchEvent(touch("pointerdown", point));
+    stage.dispatchEvent(touch("pointermove", { ...point, clientY: 160 }));
+    flushFrames();
+    stage.dispatchEvent(touch("pointerup", { ...point, clientY: 150 }));
+    capture.inputResult({ type: "input-result", success: true, requestId: `input:${sent.length}`, frame: 10 });
+    observe({ seq: 11, holder: "root", arrow: false });
+    observe({ seq: 12, holder: "root", arrow: false });
+    await Promise.resolve();
+    expect(sent.filter(m => m.pressed === false)).toStrictEqual([
+      { kind: "click", button: "left", pressed: false, coordX: 100, coordY: 150, ack: true, inputEcho: tag },
+      { kind: "click", button: "right", pressed: false, coordX: 100, coordY: 150 }
+    ]);
+    expect(nextTapEcho).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases a held mouse button on blur without pulling a tag", () => {
+    const nextTapEcho = vi.fn(() => tag);
+    makeInput({ nextTapEcho });
+    stage.dispatchEvent(pointerEvent("pointerdown", { ...point, buttons: 1 }));
+    window.dispatchEvent(new Event("blur"));
+    expect(sent.at(-1)).toStrictEqual({ kind: "click", button: "left", pressed: false, coordX: 100, coordY: 200 });
+    expect(nextTapEcho).not.toHaveBeenCalled();
+  });
+
+  it("tags the confirm commit using the confirm event's timestamp", () => {
+    const nextTapEcho = vi.fn(() => tag);
+    makeInput({ map: (x, y) => ({ x, y, item: 8 }), clock: () => 50, nextTapEcho,
+      confirmTap: confirmController({ id: 8, kind: "shop" }).controller, confirmTapEnabled: () => true });
+    stage.dispatchEvent(touch("pointerdown", point));
+    stage.dispatchEvent(touch("pointerup", point));
+    expect(nextTapEcho).not.toHaveBeenCalled();
+    capture.commitConfirm({ timeStamp: 45 } as PointerEvent);
+    expect(nextTapEcho.mock.calls).toEqual([[45, 50]]);
+    expect(sent.at(-1)).toStrictEqual({ kind: "click", button: "left", coordX: 100, coordY: 200, inputEcho: tag });
   });
 });
 

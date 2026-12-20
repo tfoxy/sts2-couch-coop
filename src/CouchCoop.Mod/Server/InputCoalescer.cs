@@ -67,7 +67,8 @@ internal sealed class InputCoalescer
         if (tail.PresentationEpoch != next.PresentationEpoch || tail.PresentationRevision != next.PresentationRevision
             || tail.AccessGeneration != next.AccessGeneration || tail.InputGeneration != next.InputGeneration
             || tail.WatchEpoch != next.WatchEpoch
-            || !IsFullWheelClick(tail) || !IsFullWheelClick(next))
+            || !IsFullWheelClick(tail) || !IsFullWheelClick(next)
+            || tail.TapEcho is not null) // Merging would discard the first click's tag.
         {
             return false;
         }

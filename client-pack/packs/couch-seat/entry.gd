@@ -97,9 +97,13 @@ func _connect_descriptor(descriptor: Dictionary) -> void:
 	_view.fit_presentation = true
 	var client: RefCounted = _view.live_client()
 	client.origin = control.origin
-	client.tapped.connect(control.tapped)
+	client.tapped.connect(_tapped)
 	_view.first_frame.connect(_receiver_first_frame)
 	_view.finished.connect(_receiver_finished)
+	# Older receivers reject unknown descriptor keys.
+	if descriptor.has("inputEcho") and not client.has_method("take_tap_echo"):
+		descriptor = descriptor.duplicate()
+		descriptor.erase("inputEcho")
 	var result: Error = client.connect_descriptor(descriptor)
 	if result != OK:
 		_show_status("Stream descriptor refused")
@@ -107,6 +111,12 @@ func _connect_descriptor(descriptor: Dictionary) -> void:
 		_view = null
 		return
 	add_child(_view)
+
+
+func _tapped(screen_pos: Vector2, item: int, game_pos: Vector2) -> void:
+	var client: RefCounted = _view.live_client()
+	var echo: Variant = client.take_tap_echo() if client.has_method("take_tap_echo") else null
+	control.tapped(screen_pos, item, game_pos, echo)
 
 
 func _receiver_first_frame() -> void:

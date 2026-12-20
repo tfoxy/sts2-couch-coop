@@ -22,14 +22,15 @@ internal static class StreamingSeatDescriptor
 
     internal static BrowserRenderStreamDto? BuildRelayed(
         (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? snapshot,
-        string? route)
+        string? route, bool inputEcho = false)
     {
         if (!IsSeatRoute(route) || snapshot is not { } arm || LoopbackListen.Match(arm.Listen) is not { Success: true } hub
             || int.Parse(hub.Groups[2].Value, CultureInfo.InvariantCulture) > 65535
             || !TokenShape.IsMatch(arm.Token) || arm.StreamVersion != ProtocolVersion
             || Presentation.Match(arm.RootSize) is not { Success: true } size) return null;
         return new($"/render-stream/{route}/ws", $"/render-stream/{route}", arm.Token, arm.StreamVersion,
-            [int.Parse(size.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(size.Groups[2].Value, CultureInfo.InvariantCulture)]);
+            [int.Parse(size.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(size.Groups[2].Value, CultureInfo.InvariantCulture)],
+            InputEcho: inputEcho ? true : null);
     }
 
     private static readonly Regex TokenShape = new("^[0-9a-f]{64}$", RegexOptions.CultureInvariant);
@@ -45,7 +46,8 @@ internal static class StreamingSeatDescriptor
     /// <summary>Describe this arm only to a page the hub serves; credentials come from its armed signal.</summary>
     internal static BrowserRenderStreamDto? Build(
         (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? snapshot,
-        string? origin, Func<string, string?> environment, Func<string, string, bool>? certificateCovers = null)
+        string? origin, Func<string, string?> environment, Func<string, string, bool>? certificateCovers = null,
+        bool inputEcho = false)
     {
         ArgumentNullException.ThrowIfNull(environment);
         if (snapshot is not { } armed || string.IsNullOrWhiteSpace(origin)) return null;
@@ -113,7 +115,8 @@ internal static class StreamingSeatDescriptor
             ];
         }
 
-        return new BrowserRenderStreamDto(url, resourceBase, token, protocol, presentation, webTransport);
+        return new BrowserRenderStreamDto(url, resourceBase, token, protocol, presentation, webTransport,
+            InputEcho: inputEcho ? true : null);
     }
 
     /// <summary>

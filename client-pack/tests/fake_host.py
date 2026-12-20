@@ -59,7 +59,7 @@ def session(epoch, ready=True, access=True, stream_protocol=None):
                                       presentationWidth=1920, presentationHeight=1080))
     if stream_protocol is not None:
         message["renderStream"] = dict(url="/render-stream", resourceBase="/resources", token=TOKEN,
-                                       protocol=stream_protocol, presentation=[1920, 1080])
+                                       protocol=stream_protocol, presentation=[1920, 1080], inputEcho=True)
     return message
 
 
@@ -195,9 +195,12 @@ class ControlContract(unittest.TestCase):
                         for pressed in [True, False]:
                             message, raw = await receive(reader)
                             sequence = len(raw_inputs) + 1
-                            self.assertEqual(message, dict(type="input", requestId=f"input:{sequence}", kind="click",
-                                                           button="left", pressed=pressed, coordX=812, coordY=640,
-                                                           presentationEpoch=epoch))
+                            expected = dict(type="input", requestId=f"input:{sequence}", kind="click",
+                                            button="left", pressed=pressed, coordX=812, coordY=640,
+                                            presentationEpoch=epoch)
+                            if "--input-echo" in args and epoch == 42 and not pressed:
+                                expected["inputEcho"] = dict(stream_id="0123456789abcdef" * 2, run=3, seq=7)
+                            self.assertEqual(message, expected)
                             messages.append(message)
                             raw_inputs.append(raw)
                         if epoch == 42:
@@ -262,7 +265,8 @@ class ControlContract(unittest.TestCase):
                     self.assertIn("[pack] leaving: The host ended the stream", text)
                 self.assertEqual([m["type"] for m in messages],
                                  ["join", "renderer", "client-frame-presented", "settings"] + ["input"] * 4)
-                (Path(OUTPUT) / "inputs.json").write_text(json.dumps(raw_inputs, indent=2) + "\n")
+                if "--input-echo" not in args:
+                    (Path(OUTPUT) / "inputs.json").write_text(json.dumps(raw_inputs, indent=2) + "\n")
             elif scenario == "unsupported-protocol":
                 self.assertIn("[pack] Unsupported stream protocol (expected render-stream/24)", text)
                 self.assertEqual([m["type"] for m in messages], ["join", "renderer"], text)
@@ -291,6 +295,9 @@ class ControlContract(unittest.TestCase):
         text = self.run_scenario("flow")
         self.assertNotIn(" recv type=", text)
         self.assertNotIn("[couch-pack] input-result:", text)
+
+    def test_input_echo_only_on_tagged_release(self):
+        self.run_scenario("flow", args=["--input-echo"], log_name="input-echo")
 
     def test_custom_seat_settings(self):
         self.run_scenario("flow", settings={"refresh_rate": 37.0, "stretch": False}, log_name="custom-settings")

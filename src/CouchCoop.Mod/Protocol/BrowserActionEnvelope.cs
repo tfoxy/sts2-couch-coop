@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using CouchCoop.MirrorProtocol.Envelopes;
 
 namespace CouchCoop.Mod.Protocol;
 
@@ -101,8 +103,11 @@ public sealed record BrowserInputRequestEnvelope(
     string? TargetInstance = null,
     long? PresentationEpoch = null,
     bool? Ack = null,
-    long? PresentationRevision = null)
+    long? PresentationRevision = null,
+    [property: JsonConverter(typeof(InputEchoTagConverter))] InputEchoTag? InputEcho = null)
 {
+    internal InputEchoTag? TapEcho => Kind == BrowserInputKinds.Click && Pressed != true ? InputEcho : null;
+
     // Stamped at receipt to keep input within the access, input and watch lifetimes that admitted it.
     [System.Text.Json.Serialization.JsonIgnore]
     public long AccessGeneration { get; init; }
@@ -110,6 +115,35 @@ public sealed record BrowserInputRequestEnvelope(
     public long InputGeneration { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public long WatchEpoch { get; init; }
+}
+
+// An unusable echo tag must never invalidate the input carrying it. Capture owns viewer and run matching.
+internal sealed class InputEchoTagConverter : JsonConverter<InputEchoTag>
+{
+    public override InputEchoTag? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        using var document = JsonDocument.ParseValue(ref reader);
+        var tag = document.RootElement;
+        if (tag.ValueKind != JsonValueKind.Object
+            || !tag.TryGetProperty("stream_id", out var stream) || stream.ValueKind != JsonValueKind.String
+            || !PositiveInteger(tag, "run", out var run) || !PositiveInteger(tag, "seq", out var seq)) return null;
+        try
+        {
+            return stream.GetString() is { Length: 32 } id && id.All(char.IsAsciiHexDigitLower)
+                ? new InputEchoTag(id, run, seq) : null;
+        }
+        catch (InvalidOperationException) { return null; } // Unpaired UTF-16 surrogate.
+    }
+
+    private static bool PositiveInteger(JsonElement tag, string key, out long value)
+    {
+        value = 0;
+        return tag.TryGetProperty(key, out var number) && number.ValueKind == JsonValueKind.Number
+            && number.TryGetInt64(out value) && value is > 0 and <= 9_007_199_254_740_991;
+    }
+
+    public override void Write(Utf8JsonWriter writer, InputEchoTag value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize(writer, value, options);
 }
 
 public static class BrowserInputKinds

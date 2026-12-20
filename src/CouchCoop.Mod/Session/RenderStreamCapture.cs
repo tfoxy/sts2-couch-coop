@@ -1,3 +1,4 @@
+using CouchCoop.MirrorProtocol.Envelopes;
 using Godot;
 using Spirectl.Sts2.Embedding;
 
@@ -48,6 +49,28 @@ internal readonly record struct RenderStreamFlipbookFrame<TTexture>(TTexture Tex
 
 internal readonly record struct RenderStreamFlipbook<TFrame>(
     long Id, ulong ObjectId, IReadOnlyList<RenderStreamFlipbookFrame<TFrame>> Frames, double Fps, bool Loop);
+
+// The server can read this capability off-thread. Resolve it once on the game thread when binding capture.
+public static class RenderStreamInputEcho
+{
+    private const string Method = "mark_input_applied";
+    private static volatile bool _supported;
+    public static bool Supported => _supported;
+    internal static void Bind(GodotObject capture) => _supported = capture.HasMethod(Method);
+
+    // Called synchronously on the game thread so only a subsequent snapshot can include this delivery.
+    public static void MarkInputApplied(InputEchoTag tag, bool verified)
+    {
+        if (!Supported || !CouchCoopMod.EngineAvailable) return;
+        GodotRenderStreamCapture.Singleton().Call(Method, new Godot.Collections.Dictionary
+        {
+            ["stream_id"] = tag.StreamId,
+            ["run"] = tag.Run,
+            ["seq"] = tag.Seq,
+            ["verified"] = verified,
+        });
+    }
+}
 
 internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderStreamTweenCapture
 {
@@ -183,6 +206,7 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
     public IDisposable Subscribe(RenderStreamCaptureSignals signals)
     {
         var capture = Singleton();
+        RenderStreamInputEcho.Bind(capture);
         var subscription = new SignalSubscription(capture);
         try
         {
@@ -236,7 +260,7 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
         if (result != Error.Ok) throw new InvalidOperationException($"Cannot connect render-stream {signal}: {result}.");
     }
 
-    private static GodotObject Singleton() => Engine.GetSingleton(SingletonName);
+    internal static GodotObject Singleton() => Engine.GetSingleton(SingletonName);
 
     private sealed class SignalSubscription(GodotObject singleton) : IDisposable
     {

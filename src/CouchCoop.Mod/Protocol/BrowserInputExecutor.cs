@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Diagnostics;
 using CouchCoop.Mod.Session;
@@ -24,6 +25,7 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
     private static readonly RateLimitedDiagnosticLog HostOnlyLog = new(CouchCoopLog.Stderr, TimeSpan.Zero);
     private readonly ISemanticActionSource _actions = actions ?? throw new ArgumentNullException(nameof(actions));
     private readonly Func<long> _frameSource = static () => (long)Godot.Engine.GetProcessFrames();
+    private readonly Action<InputEchoTag, bool> _markInputApplied = RenderStreamInputEcho.MarkInputApplied;
     // This connection's pointer-target placement and press binding. Built on the first pointer message.
     private PointerTargetPlacement? _placement;
     private readonly Func<IPointerTargetFinder> _finder = () => new GodotPointerTargetFinder();
@@ -33,12 +35,13 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
 
     internal BrowserInputExecutor(ISemanticActionSource actions, Func<IPointerTargetFinder> finder,
         Func<BrowserInputRequestEnvelope, bool>? hostOnly = null, Func<long>? frameSource = null,
-        Func<Godot.Rect2?>? viewportBounds = null) : this(actions)
+        Func<Godot.Rect2?>? viewportBounds = null, Action<InputEchoTag, bool>? markInputApplied = null) : this(actions)
     {
         _finder = finder;
         _hostOnly = hostOnly ?? _hostOnly;
         _frameSource = frameSource ?? _frameSource;
         _viewportBounds = viewportBounds;
+        _markInputApplied = markInputApplied ?? _markInputApplied;
     }
 
     public BrowserActionResultEnvelope? Execute(BrowserInputRequestEnvelope request)
@@ -112,6 +115,12 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
         }
         finally { probe?.EndDelivery(); }
 
+        if (result.Success && request.TapEcho is { } tag)
+        {
+            // Injection has flushed both edges of a combined click. Delivery alone cannot verify a visual effect.
+            try { _markInputApplied(tag, false); }
+            catch (Exception) { /* Losing an optional echo must not change the input result. */ }
+        }
         if (result.Success) return request.Kind == BrowserInputKinds.Hover && frame is null
             ? null
             : new BrowserActionResultEnvelope("input-result", requestId, Success: true, Frame: frame);

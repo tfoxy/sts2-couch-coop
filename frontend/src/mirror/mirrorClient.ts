@@ -1,3 +1,4 @@
+import type { RenderStreamTapEcho } from "@scenewire/render-stream-client";
 import {
   applySceneDelta,
   createMirrorState,
@@ -76,6 +77,7 @@ export interface MirrorInputMessage {
   // the pre-gamepad wire. C# twin: BrowserInputRequestEnvelope.Input.
   input?: string;
   pressed?: boolean;
+  inputEcho?: RenderStreamTapEcho;
   // COALESCED WHEEL TICKS. How many identical notches this ONE message stands for. The eager-scroll
   // wheel path folds every notch accumulated within an animation frame into a single send (the host injects one
   // queued input per game-thread turn, so a per-notch message stream arrives as a visible trickle). Only ever set

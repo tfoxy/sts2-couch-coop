@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using System.Text;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
+using CouchCoop.Mod.Session;
 using CouchCoop.MirrorProtocol.Envelopes;
 
 namespace CouchCoop.Mod.Server;
@@ -32,9 +33,9 @@ public sealed partial class CouchCoopWebSocketConnection
         var descriptor = swap.WantsRenderStream(RendererPageId)
             ? _isHeadlessClient && Environment.GetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable) == "1"
                 ? StreamingSeatDescriptor.Build(status.Snapshot, _requestOrigin,
-                    Environment.GetEnvironmentVariable, StreamingSeatDescriptor.CertificateCovers)
+                    Environment.GetEnvironmentVariable, StreamingSeatDescriptor.CertificateCovers, RenderStreamInputEcho.Supported)
                 : relay is { SupportsRenderStreamRelay: true } && _rendererProtocol2
-                    ? StreamingSeatDescriptor.BuildRelayed(status.Snapshot, relay.RenderStreamSeatRoute)
+                    ? StreamingSeatDescriptor.BuildRelayed(status.Snapshot, relay.RenderStreamSeatRoute, RenderStreamInputEcho.Supported)
                     : null
             : null;
         if (_isHeadlessClient && descriptor is not null

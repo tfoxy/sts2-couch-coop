@@ -292,7 +292,8 @@ public sealed record BrowserRenderStreamDto(
     int Protocol,
     IReadOnlyList<int>? Presentation = null,
     BrowserRenderStreamWebTransportDto? WebTransport = null,
-    BrowserRenderStreamAudioDto? Audio = null);
+    BrowserRenderStreamAudioDto? Audio = null,
+    bool? InputEcho = null);
 
 // Audio uses the descriptor's endpoint but its own track credential, never the view token.
 public sealed record BrowserRenderStreamAudioDto(string Token);

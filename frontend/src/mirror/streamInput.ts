@@ -60,6 +60,7 @@ import {
   type PointerStageLike
 } from "@scenewire/input/pointer";
 
+import type { RenderStreamClient } from "@scenewire/render-stream-client";
 import { latInput, LatPointerSamples, type LatStreamProbe } from "@/mirror/latProbe";
 import type { ClientCardsAck, ClientCardsAckKind } from "@/mirror/clientCardsAck";
 import type { MirrorClient, MirrorInputMessage } from "@/mirror/mirrorClient";
@@ -72,7 +73,7 @@ import { createRewardFocusCoordinator } from "@/mirror/rewardFocusCoordinator";
 import { nowMs } from "@/mirror/pureHelpers";
 
 /** The channel uses the render-stream client's `clientToGame` to resolve pointer coordinates. */
-export interface StreamInputClient {
+export interface StreamInputClient extends Pick<RenderStreamClient, "nextTapEcho"> {
   clientToGame(clientX: number, clientY: number): StreamGamePoint | null;
 }
 
@@ -274,6 +275,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   // so the hook costs no second hit test. Nothing is remembered across events or at GSW's motion flush (a flush maps
   // each point once), so no answer outlives the picture it was read from.
   let turnDepth = 0;
+  let eventMs: number | undefined;
   let memo: { client: StreamInputClient | null; x: number; y: number; game: StreamGamePoint | null } | null = null;
   let handDown: { event: PointerEventLike; hand: HandPress; chordHover: boolean } | null = null;
 
@@ -287,13 +289,16 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   }
 
   /** Run one event's work with the mapping memo scoped to it. */
-  function turn(work: () => void): void {
+  function turn(work: () => void, timeStamp?: number): void {
+    const previous = eventMs;
+    eventMs = timeStamp;
     if (turnDepth === 0) memo = null;
     turnDepth += 1;
     try {
       work();
     } finally {
       turnDepth -= 1;
+      eventMs = previous;
       if (turnDepth === 0) memo = null;
     }
   }
@@ -344,10 +349,20 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   // Inside a click scope (GSW's default tap records, couch's own `click()` calls) a press and the release that
   // follows it are ONE full click; everywhere else a press and a release are separate edges.
   let clickScope = 0;
+  let returningDrag = false;
   let scopedPress: { button: CouchButton; at: InputVec2; target: TargetStamp | null } | null = null;
 
   function coord(position: InputVec2): { coordX: number; coordY: number } {
     return { coordX: position[0], coordY: position[1] };
+  }
+
+  function tapEcho(canceled: boolean | undefined) {
+    if (canceled || returningDrag) return null;
+    const sendMs = clock();
+    // Older browsers may report epoch time instead of a timestamp on the performance clock.
+    const tapMs = eventMs !== undefined && eventMs >= 0 && eventMs <= sendMs ? eventMs : sendMs;
+    const inputEcho = getClient()?.nextTapEcho?.(tapMs, sendMs);
+    return inputEcho ? { inputEcho } : null;
   }
 
   // POINTER TARGETS: GSW's declarations (handle → node identity), and the stamp a targeted record carries.
@@ -445,7 +460,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         // One full click: the press's point and target (the seat presses and releases there).
         const press = scopedPress;
         scopedPress = null;
-        send({ kind: "click", button: name, ...coord(record.position), ...press.target });
+        send({ kind: "click", button: name, ...coord(record.position), ...press.target, ...tapEcho(record.canceled) });
         return;
       }
       const cardRelease = button === MouseButton.LEFT && cardTouch?.pressed === true;
@@ -455,7 +470,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       if (cardRelease) endClientCards(record.canceled ? null : record.position);
       const checkReturn = returnRelease && !record.canceled && touchesDown.size === 0;
       const requestId = send({ kind: "click", button: name, pressed: false, ...coord(record.position), ...target,
-        ...(checkReturn ? { ack: true } : {}) }, "release",
+        ...(checkReturn ? { ack: true } : {}), ...tapEcho(record.canceled) }, "release",
         cardRelease && !record.canceled ? "release" : undefined);
       if (returnRelease) dragReturn.released(record.position, checkReturn ? requestId : null);
     }
@@ -588,7 +603,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
             } finally {
               handDown = previous;
             }
-          });
+          }, (raw as PointerEvent).timeStamp);
         }
       : (raw) => {
           if (disposed) return;
@@ -899,7 +914,12 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
   const dragReturn = returnSource && options.frameOfSeq && createDragReturnCheck(returnSource, options.frameOfSeq, (at) => {
     if (disposed || touchesDown.size !== 0) return;
     // An untargeted edge pair uses the raw release point after the seat has cleared the left press's binding.
-    capture.click(MouseButton.RIGHT, at);
+    returningDrag = true;
+    try {
+      capture.click(MouseButton.RIGHT, at);
+    } finally {
+      returningDrag = false;
+    }
   });
 
   const rewardFocusCoordinator = createRewardFocusCoordinator({
@@ -941,7 +961,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         if (game === null) return;
         const at: InputVec2 = [game.point.x, game.point.y];
         inClickScope(() => capture.click(MouseButton.RIGHT, at, [event.clientX, event.clientY]));
-      });
+      }, event.timeStamp);
     } finally {
       if (samples) samples.current = previous;
     }
@@ -964,7 +984,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       turn(() =>
         inClickScope(() =>
           client === null ? capture.click(MouseButton.LEFT, at) : capture.click(MouseButton.LEFT, at, client)
-        )
+        ), event?.timeStamp
       );
     } finally {
       confirmItem = null;

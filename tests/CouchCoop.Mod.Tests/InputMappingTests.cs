@@ -1,4 +1,6 @@
+using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Protocol;
+using CouchCoop.Mod.Server;
 using Spirectl.Sts2.Core.Actions;
 using Spirectl.Sts2.Embedding;
 
@@ -24,7 +26,87 @@ internal static class InputMappingTests
         SuccessfulDiscreteInputsAreAcknowledged();
         SuccessfulHoverStaysSilent();
         MarkedInputsReplyWithInjectionFrame();
+        InputEchoIsOptionalAndIndependentOfRequestIds();
+        InputEchoMarksSuccessfulDeliveryOnce();
         FailureJsonIsUnchanged();
+    }
+
+    private static void InputEchoIsOptionalAndIndependentOfRequestIds()
+    {
+        const string stream = "0123456789abcdef0123456789abcdef";
+        var tag = new InputEchoTag(stream, 3, 9_007_199_254_740_991);
+        var click = new InputMessage("input:42", "click", Button: "left", CoordX: 10, CoordY: 20);
+        var plain = ProtocolJson.Serialize(click);
+        Assert(!plain.Contains("inputEcho"), "untagged input omits inputEcho");
+        var tagged = ProtocolJson.Serialize(click with { InputEcho = tag });
+        Assert(tagged.Contains($$"""{"stream_id":"{{stream}}","run":3,"seq":9007199254740991}"""),
+            "the tag preserves render-stream keys and exact integers");
+        var request = BrowserJson.Deserialize<BrowserInputRequestEnvelope>(tagged)!;
+        Assert(request.TapEcho == tag && request.RequestId == "input:42", "combined click carries both identifiers");
+        Assert((request with { Pressed = false }).TapEcho == tag && (request with { Pressed = true }).TapEcho is null
+            && (request with { Kind = "hover" }).TapEcho is null, "only combined clicks and releases carry tags");
+        var queue = new InputCoalescer();
+        var wheel = request with { Button = "wheel-down" };
+        queue.Enqueue(wheel);
+        Assert(!queue.WouldCoalesce(wheel) && queue.Enqueue(wheel), "wheel coalescing cannot lose an echo");
+
+        var actions = new Actions();
+        var executor = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false);
+        var badTags = new[]
+        {
+            "null", "false", "[]", "{}", "42", "\"tag\"",
+            $$"""{"stream_id":"{{stream.ToUpperInvariant()}}","run":3,"seq":7}""",
+            $$"""{"stream_id":"{{stream}}0","run":3,"seq":7}""",
+            $$"""{"stream_id":"{{stream}}","run":0,"seq":7}""",
+            $$"""{"stream_id":"{{stream}}","run":"3","seq":7}""",
+            $$"""{"stream_id":"{{stream}}","run":3,"seq":0}""",
+            $$"""{"stream_id":"{{stream}}","run":3,"seq":1.5}""",
+            $$"""{"stream_id":"{{stream}}","run":3,"seq":9007199254740992}"""
+        };
+        foreach (var bad in badTags)
+        {
+            var input = BrowserJson.Deserialize<BrowserInputRequestEnvelope>(plain[..^1] + ",\"inputEcho\":" + bad + "}")!;
+            Assert(input.InputEcho is null && executor.Execute(input) is { Success: true, RequestId: "input:42" },
+                "an invalid tag leaves the click usable");
+        }
+        Assert(actions.Count == badTags.Length, "all clicks with invalid tags reached injection");
+    }
+
+    private static void InputEchoMarksSuccessfulDeliveryOnce()
+    {
+        var tag = new InputEchoTag("0123456789abcdef0123456789abcdef", 3, 7);
+        var click = BrowserJson.Deserialize<BrowserInputRequestEnvelope>(ProtocolJson.Serialize(
+            new InputMessage("input:42", "click", Button: "left", CoordX: 10, CoordY: 20, InputEcho: tag)))!;
+        var actions = new Actions();
+        var thread = Environment.CurrentManagedThreadId;
+        var marks = new List<(InputEchoTag Tag, bool Verified, int Delivered, int Thread)>();
+        void Mark(InputEchoTag echo, bool verified)
+            => marks.Add((echo, verified, actions.Count, Environment.CurrentManagedThreadId));
+        var executor = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false,
+            frameSource: () => 101, markInputApplied: Mark);
+        var result = executor.Execute(click);
+        Assert(result is { RequestId: "input:42", Success: true, Frame: null } && marks.SequenceEqual([(tag, false, 1, thread)]),
+            "combined click marked once synchronously after injection, with no visual verification or frame ack");
+
+        var next = tag with { Seq = 8 };
+        executor.Execute(click with { InputEcho = null });
+        executor.Execute(click with { InputEcho = next, Pressed = true });
+        executor.Execute(click with { InputEcho = next, Kind = "hover" });
+        var release = executor.Execute(click with { InputEcho = next, Pressed = false, Ack = true });
+        Assert(release is { Success: true, Frame: 101 }
+            && marks.SequenceEqual([(tag, false, 1, thread), (next, false, 5, thread)]),
+            "only release adds a mark and its process frame acknowledgement stays independent");
+
+        foreach (var refused in new[] { true, false })
+        {
+            var failed = new BrowserInputExecutor(new Actions { Success = false }, () => throw new Exception("no target"),
+                _ => refused, markInputApplied: Mark);
+            Assert(failed.Execute(click) is { Success: null } && marks.Count == 2,
+                "neither host refusal nor failed injection marks a tag");
+        }
+        var unavailable = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false,
+            markInputApplied: (_, _) => throw new InvalidOperationException());
+        Assert(unavailable.Execute(click) == result, "capture failure preserves the successful input result");
     }
 
     private static void SuccessfulDiscreteInputsAreAcknowledged()

@@ -14,8 +14,21 @@ class FakeLive extends RefCounted:
 		assert(value["url"] == "/render-stream")
 		assert(value["resourceBase"] == "/resources")
 		assert(value["presentation"] == [1920.0, 1080.0])
+		if self is EchoLive:
+			assert(value["inputEcho"] == true)
+		else:
+			assert(not value.has("inputEcho"))
 		descriptor = value
 		return OK
+
+
+class EchoLive extends FakeLive:
+	var pending: Variant
+
+	func take_tap_echo() -> Variant:
+		var tag: Variant = pending
+		pending = null
+		return tag
 
 
 class FakeView extends Node:
@@ -102,7 +115,10 @@ class FakeApi extends RefCounted:
 		if effective["RS_RECEIVER_CACHE_MODE"] == "warm":
 			assert(DirAccess.dir_exists_absolute(effective["RS_RECEIVER_CACHE_DIR"]))
 		print("[offline] receiver-config: " + JSON.stringify(effective))
-		return FakeView.new()
+		var view := FakeView.new()
+		if "--input-echo" in OS.get_cmdline_user_args():
+			view.client = EchoLive.new()
+		return view
 
 
 var _api: FakeApi
@@ -196,4 +212,6 @@ func _presentation(epoch: int, _ready: bool) -> void:
 		assert(label.get_canvas_transform() == root.global_canvas_transform)
 		assert(label.mouse_filter == Control.MOUSE_FILTER_IGNORE)
 	print("[offline] direct-window receiver and content-space overlay")
+	if view.client is EchoLive and epoch == 42:
+		view.client.pending = {"stream_id": "0123456789abcdef0123456789abcdef", "run": 3, "seq": 7}
 	view.client.tapped.emit(Vector2(100, 200), 99, Vector2(812, 640))
