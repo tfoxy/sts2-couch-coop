@@ -8,8 +8,9 @@ raising are outside this spike.
 
 The settings screen in the native shell offers Refresh rate and Widescreen stretch. Their
 definitions are shared with the browser in `frontend/src/mirror/seatSettings.json`. The build
-copies that file into the pack and signs its contents into the manifest. The pack applies the
-resolved settings at session start, using the same defaults for any missing values.
+embeds the native settings array in the pack and signs those definitions and native preset values
+into the manifest. The pack applies the resolved settings at session start, using the same
+defaults for any missing values.
 Refresh rate sets the seat's game frame-rate cap once access is allowed. Widescreen stretch
 requests the window's aspect ratio when enabled; disabling it uses the host's standard 1920×1080
 presentation.
@@ -29,7 +30,7 @@ client-pack/test.sh
 ```
 
 `COUCH_PACK_GODOT` can override the editor executable. The build checks the PCK's resource paths
-and writes a signed format-2 manifest and content-addressed PCK to
+and writes a signed format-3 inner manifest in a format-2 envelope and content-addressed PCK to
 `client-pack/build/client-pack/manifest.json` and `client-pack/build/client-pack/<sha256>.pck`.
 The pack file listing is saved as `client-pack/build/pack-files.json`.
 

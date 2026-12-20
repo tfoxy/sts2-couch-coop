@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Verify a mod payload's client-pack/ directory against the Couch Client pack format 2.
+"""Verify a mod payload's client-pack/ directory against the Couch Client pack format.
 
 The directory must hold exactly `manifest` (the signed envelope the host serves as manifest.json) and
 the `<sha256>.pck` its inner manifest names. The envelope signature must verify over the exact inner
 manifest bytes (RSA PKCS#1 v1.5, SHA-256, a key of at least 3072 bits), every inner field must pass the
-checks the app's shell applies (game, packId, packVersion, entry, coreApi, renderStream, settings and
-publisher), and the PCK must match the declared size and SHA-256. Prints {packVersion, sha256, size, publisherId, fingerprint} as JSON.
+checks the app's shell applies (game, packId, packVersion, entry, coreApi, renderStream, settings, presets
+and publisher), and the PCK must match the declared size and SHA-256. Prints {packVersion, sha256, size, publisherId, fingerprint} as JSON.
+The envelope is format 2; the inner manifest may be format 2 or 3 (format 3 adds settings metadata and
+presets, checked by the vendored copy of the shell's settings rules in lib/).
 Standard library plus the OpenSSL CLI, so the release gate needs no Couch Client checkout.
 """
 
@@ -14,21 +16,23 @@ import base64
 import binascii
 import hashlib
 import json
-from math import isfinite
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import couch_client_settings_schema as settings_schema  # noqa: E402
+
 MAX_SIZE = 268435456
 ENVELOPE_KEYS = {"format", "manifest", "signature", "publicKeyPem"}
 INNER_KEYS = {"format", "game", "packId", "packVersion", "sha256", "size", "entry", "coreApi",
               "renderStream", "settings", "publisher"}
+INNER_KEYS_3 = INNER_KEYS | {"presets"}
 HEX64 = re.compile(r"[0-9a-f]{64}")
 PACK_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 PUBLISHER_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-SETTING_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
 # The core API version the shell implements; a manifest whose coreApi range excludes it is refused.
 CORE_API = 1
 
@@ -62,80 +66,13 @@ def clean_segments(path):
     return "\\" not in path and not {"", ".", ".."}.intersection(path.removeprefix("res://").split("/"))
 
 
-def setting_number(value):
-    if type(value) not in (int, float):
-        return False
-    try:
-        return isfinite(value)
-    except OverflowError:
-        return False
-
-
-def range_ticks(value, start, step):
-    # Godot reads JSON numbers as doubles.
-    value, start, step = map(float, (value, start, step))
-    offset = value - start
-    return offset / step if isfinite(offset) else value / step - start / step
-
-
-def valid_range(item):
-    values = [item[key] for key in ("min", "max", "step", "default")]
-    if not all(map(setting_number, values)):
-        return False
-    minimum, maximum, step, default = map(float, values)
-    if minimum >= maximum or step <= 0 or not minimum <= default <= maximum:
-        return False
-    tolerance = 1e-9
-    if range_ticks(maximum, minimum, step) > 1000 + tolerance:
-        return False
-    ticks = range_ticks(default, minimum, step)
-    return isfinite(ticks) and abs(ticks - round(ticks)) <= tolerance
-
-
-def valid_enum(item):
-    options = item["options"]
-    if not isinstance(options, list) or not 1 <= len(options) <= 16:
-        return False
-    values = set()
-    for option in options:
-        if (not isinstance(option, dict) or set(option) != {"value", "label"}
-                or not isinstance(option["value"], str) or not 1 <= len(option["value"]) <= 32
-                or not short_string(option["label"]) or option["value"] in values):
-            return False
-        values.add(option["value"])
-    return isinstance(item["default"], str) and item["default"] in values
-
-
-def valid_settings(schema):
-    if not isinstance(schema, list) or len(schema) > 32:
-        return False
-    common = {"key", "type", "label", "default"}
-    seen = set()
-    for item in schema:
-        if (not isinstance(item, dict) or not common <= set(item) or not isinstance(item["key"], str)
-                or not SETTING_KEY.fullmatch(item["key"]) or item["key"] in seen or not short_string(item["label"])):
-            return False
-        kind = item["type"]
-        if kind == "bool":
-            valid = set(item) == common and isinstance(item["default"], bool)
-        elif kind == "enum":
-            valid = set(item) == common | {"options"} and valid_enum(item)
-        elif kind == "range":
-            valid = set(item) == common | {"min", "max", "step"} and valid_range(item)
-        else:
-            valid = False
-        if not valid:
-            return False
-        seen.add(item["key"])
-    return True
-
-
 def validate_inner(inner):
     """The shell's checks on a verified inner manifest (docs/pack-format.md in the Couch Client)."""
-    if not isinstance(inner, dict) or set(inner) != INNER_KEYS:
-        raise PackError("inner manifest does not have exactly the format 2 keys")
-    if not integer(inner["format"]) or inner["format"] != 2:
-        raise PackError("inner manifest format is not the integer 2")
+    if not isinstance(inner, dict) or not integer(inner.get("format")) or inner["format"] not in (2, 3):
+        raise PackError("inner manifest format is not the integer 2 or 3")
+    format_ = inner["format"]
+    if set(inner) != (INNER_KEYS_3 if format_ == 3 else INNER_KEYS):
+        raise PackError(f"inner manifest does not have exactly the format {format_} keys")
     if not short_string(inner["game"]) or not short_string(inner["packVersion"]):
         raise PackError("inner manifest game or packVersion is not a string of 1-64 characters")
     pack_id = inner["packId"]
@@ -158,8 +95,10 @@ def validate_inner(inner):
     streams = inner["renderStream"]
     if not isinstance(streams, list) or not all(isinstance(protocol, str) for protocol in streams):
         raise PackError("inner manifest renderStream is not an array of strings")
-    if not valid_settings(inner["settings"]):
+    if not settings_schema.valid_settings(inner["settings"], format_):
         raise PackError("inner manifest settings are invalid")
+    if format_ == 3 and not settings_schema.valid_presets(inner["presets"], inner["settings"]):
+        raise PackError("inner manifest presets are invalid")
     publisher = inner["publisher"]
     if (not isinstance(publisher, dict) or set(publisher) != {"id", "name"}
             or not isinstance(publisher["id"], str) or not PUBLISHER_ID.fullmatch(publisher["id"])

@@ -66,7 +66,7 @@ import {
 import type { MirrorSettingsPayload } from "@/mirror/mirrorClient";
 import { hostBase } from "@/join/hostBase";
 import { tunnelRequestUrl } from "@/tunnel/hostTunnel";
-import { seatBoolSetting, seatRangeSetting } from "@/mirror/seatSettings";
+import { seatBoolSetting, seatEnumSetting, seatRangeSetting } from "@/mirror/seatSettings";
 
 const refreshRateSetting = seatRangeSetting("refresh_rate");
 
@@ -92,7 +92,7 @@ export type QualityChoice = "auto" | RenderQualityTier;
 
 export const QUALITY_CHOICES: readonly QualityChoice[] = ["auto", ...RENDER_QUALITY_TIERS] as const;
 
-export const DEFAULT_QUALITY_CHOICE: QualityChoice = "auto";
+export const DEFAULT_QUALITY_CHOICE: QualityChoice = seatEnumSetting("quality", QUALITY_CHOICES);
 
 // Per-viewer effect mode for the two live WebGL effect families (shaders + particles). A tri-state
 // Dynamic / Static / Off, PLUS two web-only reduced-resolution DYNAMIC variants (½-res, ¼-res) that trade
@@ -144,8 +144,8 @@ export const EFFECT_MODES: readonly EffectMode[] = [
 //
 // What a static mode does NOT decide is the backing-store RESOLUTION it renders that one frame at — that stays a
 // device question (quality.ts: staticShaderScale / staticParticleScale, ½ / ¼ on a phone, full on a desktop).
-export const DEFAULT_SHADER_MODE: EffectMode = "static";
-export const DEFAULT_PARTICLE_MODE: EffectMode = "static";
+export const DEFAULT_SHADER_MODE: EffectMode = seatEnumSetting("shaders", EFFECT_MODES);
+export const DEFAULT_PARTICLE_MODE: EffectMode = seatEnumSetting("particles", EFFECT_MODES);
 
 // THE ONE EXCEPTION, and it is a SEED rather than a second default: on iOS both families start `off`.
 //
@@ -966,10 +966,11 @@ export function createMirrorSettings(
   const maxTouchPoints = options.maxTouchPoints === undefined
     ? (typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints) : options.maxTouchPoints;
   const stage = params.get("stage") === "dom" || params.get("stage") === "canvas"
-    ? params.get("stage") as "dom" | "canvas" : saved.stage ?? (isWebKitBrowser(userAgent, maxTouchPoints) ? "canvas" : "dom");
+    ? params.get("stage") as "dom" | "canvas"
+    : saved.stage ?? (isWebKitBrowser(userAgent, maxTouchPoints) ? "canvas" : seatEnumSetting("stage", ["dom", "canvas"]));
   // `?renderer=` wins for the session, then the saved checkbox. `runtimeRenderer` starts on the old renderer and is
   // promoted by `syncRuntimeRenderer` (renderStreamAvailability.ts) once the feature is known to be available.
-  const renderer = parseMirrorRenderer(params.get("renderer")) ?? saved.renderer ?? "mirror";
+  const renderer = parseMirrorRenderer(params.get("renderer")) ?? saved.renderer ?? seatEnumSetting("renderer", ["mirror", "stream"]);
   const streamLite = isBrowserTouchDevice();
   return reactive<MirrorSettings>({
     renderer,
@@ -977,7 +978,8 @@ export function createMirrorSettings(
     renderStreamUrl: parseRenderStreamUrl(params.get("renderStream")),
     renderStreamCarrier: parseRenderStreamCarrier(params.get("rsCarrier")),
     stage,
-    textMethod: parseTextMethod(params.get("textMethod")) ?? saved.textMethod ?? "bitmap",
+    textMethod: parseTextMethod(params.get("textMethod")) ?? saved.textMethod
+      ?? seatEnumSetting("text_method", TEXT_METHODS.map(method => method.id)),
     runtimeStage: stage,
     // THE QUALITY ROW. `?quality=` wins for the session so the panel tells the truth about the tier this page is
     // actually running (quality.ts resolved it from the same param), then the viewer's saved rung, then `auto`.
@@ -996,65 +998,67 @@ export function createMirrorSettings(
     particleMode: particlesHardOff(quality)
       ? "off"
       : (effectModeOverride(search, "particles") ?? saved.particleMode ?? seededParticleMode(quality)),
-    streamFreezeSpines: false,
+    streamFreezeSpines: seatBoolSetting("stream_freeze_spines"),
     streamStillsPreference: saved.streamStillsPreference,
-    streamPacing: STORED_VALIDATORS.streamPacing(params.get("pacing")) ?? saved.streamPacing ?? "fidelity",
+    streamPacing: STORED_VALIDATORS.streamPacing(params.get("pacing")) ?? saved.streamPacing
+      ?? seatEnumSetting("stream_pacing", STREAM_PACING_MODES),
     streamPacingFallback: false,
     // Shaders, particles and spines stay live everywhere: they cost little and a frozen one loses fidelity.
-    streamShaderMode: saved.streamShaderMode ?? "dynamic",
-    streamParticleMode: saved.streamParticleMode ?? "dynamic",
+    streamShaderMode: saved.streamShaderMode ?? seatEnumSetting("stream_shaders", STREAM_SHADER_MODES),
+    streamParticleMode: saved.streamParticleMode ?? seatEnumSetting("stream_particles", STREAM_PARTICLE_MODES),
     // On for phones and tablets (graphics and heap memory), off for desktop browsers, which take block textures.
-    streamCompressedTextures: saved.streamCompressedTextures ?? streamLite,
+    streamCompressedTextures: saved.streamCompressedTextures ?? (streamLite || seatBoolSetting("stream_compressed_textures")),
     // The background is the one lite row phones and tablets default to: it is the GPU-heavy layer, and the weakest
     // part of a phone is its GPU. The client freezes it from textures (`streamStaticBgMode` "client").
-    streamStaticBg: saved.streamStaticBg ?? streamLite,
-    streamStaticBgMode: saved.streamStaticBgMode ?? "client",
-    streamClientDecor: saved.streamClientDecor ?? true,
-    streamClientTweens: saved.streamClientTweens ?? true,
+    streamStaticBg: saved.streamStaticBg ?? (streamLite || seatBoolSetting("stream_static_bg")),
+    streamStaticBgMode: saved.streamStaticBgMode ?? seatEnumSetting("stream_static_bg_mode", ["client", "host"]),
+    streamClientDecor: saved.streamClientDecor ?? seatBoolSetting("stream_freeze_decor"),
+    streamClientTweens: saved.streamClientTweens ?? seatBoolSetting("stream_tween_replay"),
     streamReceiverWorker: params.get("receiverWorker") === "0" ? false
-      : urlOffFlag(params, "receiverWorker") ?? saved.streamReceiverWorker ?? false,
+      : urlOffFlag(params, "receiverWorker") ?? saved.streamReceiverWorker ?? seatBoolSetting("stream_receiver_worker"),
     streamLowLatencyCanvas: params.get("lowLatencyCanvas") === "0" ? false
-      : urlOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas ?? !lowLatencyCanvasSeedOff(quality),
-    streamLowLatencyFloatBuffer: saved.streamLowLatencyFloatBuffer ?? lowLatencyFloatBufferSeedOn(quality),
+      : urlOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas
+        ?? (!lowLatencyCanvasSeedOff(quality) && seatBoolSetting("stream_low_latency_canvas")),
+    streamLowLatencyFloatBuffer: saved.streamLowLatencyFloatBuffer ?? (lowLatencyFloatBufferSeedOn(quality) || seatBoolSetting("stream_low_latency_float_buffer")),
     streamDecorFrozen: false,
     streamIntentsFrozen: false,
     effectModePinned: false,
-    safeAreaPaddingEnabled: saved.safeAreaPaddingEnabled ?? isIphonePlatform(userAgent),
+    safeAreaPaddingEnabled: saved.safeAreaPaddingEnabled ?? (isIphonePlatform(userAgent) || seatBoolSetting("safe_area_padding")),
     stretchEnabled: urlOffFlag(params, "stretch") ?? saved.stretchEnabled ?? seatBoolSetting("stretch"),
-    raiseHeldCard: urlOffFlag(params, "raiseCard") ?? saved.raiseHeldCard ?? true,
-    unfocusOnRelease: urlOffFlag(params, "unfocus") ?? saved.unfocusOnRelease ?? true,
-    tapToFocus: urlOffFlag(params, "tapFocus") ?? saved.tapToFocus ?? true,
-    confirmTap: urlOffFlag(params, "confirmTap") ?? saved.confirmTap ?? true,
+    raiseHeldCard: urlOffFlag(params, "raiseCard") ?? saved.raiseHeldCard ?? seatBoolSetting("raise_held_card"),
+    unfocusOnRelease: urlOffFlag(params, "unfocus") ?? saved.unfocusOnRelease ?? seatBoolSetting("unfocus_on_release"),
+    tapToFocus: urlOffFlag(params, "tapFocus") ?? saved.tapToFocus ?? seatBoolSetting("tap_to_focus"),
+    confirmTap: urlOffFlag(params, "confirmTap") ?? saved.confirmTap ?? seatBoolSetting("confirm_tap"),
     // READABLE-HAND MODE. Query wins for the session, then the viewer's saved choice, then the product default:
     // off everywhere until the viewer deliberately enables it.
-    raiseHandCards: urlOffFlag(params, "raiseHand") ?? saved.raiseHandCards ?? false,
+    raiseHandCards: urlOffFlag(params, "raiseHand") ?? saved.raiseHandCards ?? seatBoolSetting("raise_hand_cards"),
     // READABILITY SCALING (see the field): ON everywhere by default — the enlargements are what make the mirror
     // playable on a phone, and a desktop viewer comparing against the game turns them off deliberately.
-    uiScaling: urlOffFlag(params, "uiScale") ?? saved.uiScaling ?? true,
+    uiScaling: urlOffFlag(params, "uiScale") ?? saved.uiScaling ?? seatBoolSetting("ui_scaling"),
     // BROWSER GAMEPAD: on unless the URL says otherwise. Nothing saved to layer over — see the denylist entry.
     gamepad: urlOffFlag(params, "gamepad") ?? true,
     // BROWSER KEYBOARD: the same, on the same terms.
     keyboard: urlOffFlag(params, "keyboard") ?? true,
     spineMode: parseSpineMode(params.get("spineMode")),
-    backstopOcclusion: urlOffFlag(params, "backstopOcclude") ?? saved.backstopOcclusion ?? true,
-    staticBgEnabled: urlOffFlag(params, "staticBg") ?? saved.staticBgEnabled ?? true,
+    backstopOcclusion: urlOffFlag(params, "backstopOcclude") ?? saved.backstopOcclusion ?? seatBoolSetting("backstop_occlusion"),
+    staticBgEnabled: urlOffFlag(params, "staticBg") ?? saved.staticBgEnabled ?? seatBoolSetting("static_bg"),
     // REPRO RECORDER. `?repro=on|off` wins for the session; otherwise the viewer's saved choice — but ONLY in a
     // build that still shows the switch. In an excluded build the saved value is dropped rather than layered, so
     // a `true` left behind by a previous build cannot arm a recorder the viewer has no way to see or stop. Note
     // the order: the URL param is read either way, which is what keeps the support escape hatch working there.
     reproRecorder: urlOffFlag(params, "repro") ?? (reproUiEnabled ? (saved.reproRecorder ?? false) : false),
-    latencyOverlay: saved.latencyOverlay ?? false,
-    audio: saved.audio ?? false,
+    latencyOverlay: saved.latencyOverlay ?? seatBoolSetting("latency_overlay"),
+    audio: saved.audio ?? seatBoolSetting("audio"),
     // A saved refresh rate is this viewer's preference and outranks the host's reported baseline — MirrorApp skips
     // its session seed when one exists, so the on-connect push carries the saved value to the game.
     refreshRate: saved.refreshRate ?? DEFAULT_REFRESH_RATE,
     // Local defaults while no session measurement is available. A reported state overwrites these per connection
     // via seedServerSettingsFromSession before the first push.
     // Never persisted — they describe the instance, not the viewer.
-    freezeParticles: true,
-    freezeSpines: true,
-    freezeDecor: true,
-    tweenReplay: saved.tweenReplay ?? true,
+    freezeParticles: seatBoolSetting("freeze_particles"),
+    freezeSpines: seatBoolSetting("freeze_spines"),
+    freezeDecor: seatBoolSetting("freeze_decor"),
+    tweenReplay: saved.tweenReplay ?? seatBoolSetting("tween_replay"),
     // The game's default, and the right answer for a host that cannot report its preference: a viewer who has
     // never turned text effects off should see the text move.
     textEffects: true,

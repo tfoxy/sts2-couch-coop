@@ -25,7 +25,8 @@ TOKEN = "abcdef0123456789" * 4
 # The real host emits Convert.ToHexString (upper case); the pack must accept it.
 SEAT = "0123456789ABCDEF" * 2
 SELECTORS = dict(staticBg=["0"], cardFlight=["1"], handTween=["1"], trailDrive=["0"])
-SEAT_SETTINGS = json.loads((Path(__file__).resolve().parents[2] / "frontend/src/mirror/seatSettings.json").read_text())
+SEAT_SCHEMA = json.loads((Path(__file__).resolve().parents[2] / "frontend/src/mirror/seatSettings.json").read_text())
+SEAT_SETTINGS = [item for item in SEAT_SCHEMA["settings"] if "native" in item["platforms"]]
 SEAT_DEFAULTS = {item["key"]: item["default"] for item in SEAT_SETTINGS}
 
 
@@ -391,13 +392,17 @@ class ControlContract(unittest.TestCase):
         self.assertEqual(set(envelope), {"format", "manifest", "signature", "publicKeyPem"})
         self.assertEqual(envelope["format"], 2)
         manifest = json.loads(base64.b64decode(envelope["manifest"], validate=True))
-        self.assertEqual(manifest["format"], 2)
+        self.assertEqual(manifest["format"], 3)
         self.assertEqual(manifest["game"], "sts2")
         self.assertEqual(manifest["packId"], "couch-seat")
         self.assertEqual(manifest["packVersion"], pack_version)
         self.assertEqual(manifest["entry"], "res://packs/couch-seat/entry.tscn")
         self.assertEqual(manifest["coreApi"], {"min": 1, "max": 1})
+        self.assertEqual([item["key"] for item in manifest["settings"]], ["refresh_rate", "stretch"])
         self.assertEqual(manifest["settings"], SEAT_SETTINGS)
+        self.assertEqual(manifest["presets"], [])
+        embedded = json.loads((Path(ARGS.project) / "packs/couch-seat/seatSettings.json").read_text())
+        self.assertEqual(embedded, manifest["settings"])
         self.assertEqual(manifest["publisher"], publisher)
         self.assertEqual(manifest["renderStream"], ["render-stream/24"])
         pack = (out / f'{manifest["sha256"]}.pck').read_bytes()

@@ -938,7 +938,18 @@ render-stream-number|{"renderStream":[123]}
 settings-not-list|{"settings":"not-a-list"}
 settings-bad-type|{"settings":[{"key":"a","type":"text","label":"A","default":"x"}]}
 settings-bad-range|{"settings":[{"key":"a","type":"range","label":"A","default":5,"min":0,"max":1,"step":1}]}
+format-4|{"format":4}
+format3-no-presets|{"format":3}
+format2-with-presets|{"presets":[]}
+format3-bad-group|{"format":3,"presets":[],"settings":[{"key":"a","type":"bool","label":"A","default":true,"group":"other"}]}
+format3-preset-unknown-key|{"format":3,"presets":[{"id":"p","label":"P","values":{"b":true}}],"settings":[{"key":"a","type":"bool","label":"A","default":true}]}
 EOF
+# A format-3 pack with settings metadata and presets passes the gate, as the app accepts it.
+good="$(clone_payload pack-format3)"
+make_client_pack "$good" 1.2.3 "$pack_key" '{"format":3,"presets":[{"id":"quiet","label":"Quiet","values":{"a":false}}],"settings":[{"key":"a","type":"bool","label":"A","default":true,"group":"sound","impact":["battery"],"platforms":["native"],"help":"Plays sound effects."}]}'
+jq --argjson clientPack "$(client_pack_record "$good")" '.clientPack = $clientPack' "$valid/build-info.txt" > "$good/build-info.txt"
+"$verifier" --payload "$good" --version 1.2.3 "${all_lane_args[@]}" --complete >"$fixture_root/pack-format3.log" 2>&1 \
+  || fail "a valid format-3 client pack was refused: $(tail -3 "$fixture_root/pack-format3.log")"
 bad="$(clone_payload pack-non-ascii-key)"
 python3 -I - "$(pack_dir "$bad")/manifest" <<'PYPEM'
 import json, sys

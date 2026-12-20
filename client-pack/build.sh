@@ -49,8 +49,9 @@ PY
 )"
 fi
 mkdir -p "$HERE/build"
-python3 - "$HERE" "$REPO_ROOT/frontend/src/mirror/seatSettings.json" <<'PY'
-import shutil, sys
+# Sign the same native settings snapshot that the pack reads for its fallback values.
+FIELDS="$(python3 - "$HERE" "$REPO_ROOT/frontend/src/mirror/seatSettings.json" "$PACK_VERSION" "$PUBLISHER" <<'PY'
+import json, shutil, sys
 from pathlib import Path
 here = Path(sys.argv[1])
 stage = here / 'build/project'
@@ -60,22 +61,28 @@ stage.mkdir()
 for name in ['project.godot', 'export_presets.cfg']:
     shutil.copy2(here / name, stage / name)
 shutil.copytree(here / 'packs', stage / 'packs')
-shutil.copy2(sys.argv[2], stage / 'packs/couch-seat/seatSettings.json')
-PY
-# Sign the same settings snapshot that the pack reads for its fallback values.
-FIELDS="$(python3 - "$PACK_VERSION" "$PUBLISHER" "$HERE/build/project/packs/couch-seat/seatSettings.json" <<'PY'
-import json, sys
-from pathlib import Path
+
+schema = json.loads(Path(sys.argv[2]).read_text())
+settings = [item for item in schema["settings"] if "native" in item["platforms"]]
+native_keys = {item["key"] for item in settings}
+presets = []
+for preset in schema["presets"]:
+    values = {key: value for key, value in preset["values"].items() if key in native_keys}
+    if values:
+        presets.append({**preset, "values": values})
+(stage / 'packs/couch-seat/seatSettings.json').write_text(json.dumps(settings, indent=2) + "\n")
 
 print(json.dumps({
+    "format": 3,
     "game": "sts2",
     "packId": "couch-seat",
-    "packVersion": sys.argv[1],
+    "packVersion": sys.argv[3],
     "entry": "res://packs/couch-seat/entry.tscn",
     "coreApi": {"min": 1, "max": 1},
     "renderStream": ["render-stream/24"],
-    "settings": json.loads(Path(sys.argv[3]).read_text()),
-    "publisher": json.loads(sys.argv[2]),
+    "settings": settings,
+    "presets": presets,
+    "publisher": json.loads(sys.argv[4]),
 }))
 PY
 )"

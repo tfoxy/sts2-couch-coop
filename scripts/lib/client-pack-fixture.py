@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test fixture: write a signed format 2 client pack as package-release.sh installs it.
+"""Test fixture: write a signed client pack (inner format 2 by default) as package-release.sh installs it.
 
 usage: client-pack-fixture.py <client-pack dir> <pack version> <private key PEM> [<inner overrides JSON>]
 
