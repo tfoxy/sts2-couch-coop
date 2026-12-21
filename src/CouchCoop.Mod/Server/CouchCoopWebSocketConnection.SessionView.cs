@@ -213,7 +213,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         if (pending.Count == 64) (_rendererSwapHost as ISessionFixture)?.QueueFull();
                     }
                 }
-                next = ReadAsync(_socket!, token);
+                next = ReadControlAsync();
             }
         }
         finally

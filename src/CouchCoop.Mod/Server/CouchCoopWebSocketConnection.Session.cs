@@ -15,6 +15,7 @@ internal interface ISessionFixture
     Task BeforeExecutionAsync(CancellationToken token);
     void Presented();
     void QueueFull();
+    void PackRequested();
 }
 
 public sealed partial class CouchCoopWebSocketConnection
@@ -25,6 +26,10 @@ public sealed partial class CouchCoopWebSocketConnection
     private CancellationToken _sessionToken;
     private SessionJoin? _sessionJoin;
     private bool _presented;
+    private bool _denied;
+    private Task<JsonElement?>? _sessionRead;
+
+    private Task<JsonElement?> ReadControlAsync() => _sessionRead = ReadAsync(_socket!, _sessionToken);
 
     private async Task SendSessionAsync(object message, CancellationToken token)
     {
@@ -40,8 +45,11 @@ public sealed partial class CouchCoopWebSocketConnection
         finally { _sendGate.Release(); }
     }
 
-    private Task DenyAsync(string text) =>
-        SendSessionAsync(new { type = "denied", viewGeneration = _generation, text }, _sessionToken);
+    private Task DenyAsync(string text)
+    {
+        _denied = true;
+        return SendSessionAsync(new { type = "denied", viewGeneration = _generation, text }, _sessionToken);
+    }
 
     private Task AttemptAsync() => SendSessionAsync(new
     {
@@ -79,7 +87,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 .ConfigureAwait(false);
             // Keep reading through cold launch. A leave or a broken link must cancel the actual allocation
             // and drain its callbacks before AcceptCore releases the slot.
-            var next = ReadAsync(socket, stop.Token);
+            var next = ReadControlAsync();
             if (!_isHeadlessClient)
             {
                 _headlessManager?.BeginSessionClaim(session.Id);
@@ -111,6 +119,10 @@ public sealed partial class CouchCoopWebSocketConnection
         }
         finally
         {
+            // Godot discards pending packets if it reads a close frame in the same poll.
+            // Let a denied viewer close first, reusing the one outstanding receive.
+            if (_denied && _sessionRead is { IsCompleted: false } read && socket.State == WebSocketState.Open)
+                await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(2), stop.Token)).ConfigureAwait(false);
             if (!stop.IsCancellationRequested && socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
             {
                 await CloseBoundedAsync(socket, WebSocketCloseStatus.NormalClosure, "closed", token).ConfigureAwait(false);
@@ -161,7 +173,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         streaming = true;
                     }
                     await SendSessionAsync(message, stop.Token).ConfigureAwait(false);
-                    if (type == "denied") return;
+                    if (type == "denied") { _denied = true; return; }
                     if (type == "stream") await AttemptAsync().ConfigureAwait(false);
                     reply = ReadAsync(seat, stop.Token);
                 }
@@ -180,7 +192,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         await Forward(record).ConfigureAwait(false);
                         if (type == "leave") return;
                     }
-                    next = ReadAsync(_socket!, stop.Token);
+                    next = ReadControlAsync();
                 }
             }
         }

@@ -749,6 +749,7 @@ public sealed partial class CouchCoopBrowserServer(
 
         if (ClientPackRoute.Matches(request.Path))
         {
+            (rendererSwapHost as ISessionFixture)?.PackRequested();
             return _clientPack.ServeAsync(stream, request, cancellationToken);
         }
 

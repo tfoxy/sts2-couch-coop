@@ -23,7 +23,8 @@ internal sealed partial class BrowserServerRouteTests
         internal int Width = 1920, Height = 1080;
         internal long Revision = 5;
         internal string Mode = "parametersOnly";
-        internal int Receipts, Releases;
+        internal int Receipts, Releases, PackRequests;
+        public void PackRequested() => Interlocked.Increment(ref PackRequests);
         internal string? Owner;
         internal bool Requested;
         internal TaskCompletionSource Attempt = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -124,7 +125,9 @@ internal sealed partial class BrowserServerRouteTests
                     case "replace": host.Replace(); break;
                     case "deny": host.SupportsRenderStreamRelay = false; break;
                     case "allow": host.SupportsRenderStreamRelay = true; break;
-                    case "stop": return;
+                    case "stop":
+                        Console.WriteLine($"session pack requests {host.PackRequests}");
+                        return;
                     default: throw new ArgumentException("Unknown fixture command.");
                 }
                 Console.WriteLine($"session {command} receipts={host.Receipts} releases={host.Releases} cancellations={runtime.InputCancellations}");
@@ -308,6 +311,8 @@ internal sealed partial class BrowserServerRouteTests
                 using var denied = unavailable.Socket;
                 await SendControlAsync(denied, SessionJoinText);
                 Check((await Reply(denied)).GetProperty("type").GetString() == "denied", "no direct fallback");
+                Check(!unavailable.Done.IsCompleted, "denial waits for the viewer to consume the reason");
+                await denied.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "received", token);
                 await unavailable.Done.WaitAsync(token);
             });
         }
