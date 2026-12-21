@@ -17,6 +17,7 @@ public sealed record SessionPublication(string State, bool Ready, int Width, int
 public sealed class SessionRenderer
 {
     public const string PagePrefix = "session:";
+    public const string ProfilePagePrefix = PagePrefix + "profile:";
     private string? _owner;
     public bool Claim(string owner) => Interlocked.CompareExchange(ref _owner, owner, null) is null;
     public bool Owns(string owner) => Volatile.Read(ref _owner) == owner;

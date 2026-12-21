@@ -11,8 +11,9 @@ internal sealed partial class BrowserServerRouteTests
 {
     // Only the game processes are stand-ins. The viewer always talks to the public host, which
     // allocates each seat, connects its private pipe and retains the first-frame receipt.
-    private static async Task SessionSeatsAsync(CancellationToken token)
+    private static async Task SessionSeatsAsync(CancellationToken token, bool profile = false)
     {
+        var join = profile ? ProfileJoinText : SessionJoinText;
         var facts = new CouchCoopGameFactsTests.FakeFacts
         {
             RunRead = () => false,
@@ -74,7 +75,9 @@ internal sealed partial class BrowserServerRouteTests
                 await SendControlAsync(socket, receipt);
                 await SendControlAsync(socket, receipt);
                 // A round trip through the same ordered socket fences both receipts.
-                await SendControlAsync(socket, """{"type":"settings","viewGeneration":1,"values":{"refreshRate":30}}""");
+                await SendControlAsync(socket, profile
+                    ? """{"type":"settings","viewGeneration":1,"values":{"refresh_rate":30}}"""
+                    : """{"type":"settings","viewGeneration":1,"values":{"refreshRate":30}}""");
                 _ = await ReadNextWsMessageOfTypeAsync(socket, "settings");
                 Expect(ConnectionRegistry.Shared.Snapshot().Rows.Single(row => row.Id == id).Stage == ConnectionStage.Complete,
                     "the public host completed the matching attempt");
@@ -93,14 +96,14 @@ internal sealed partial class BrowserServerRouteTests
             await seatB.StartAsync();
             var a = await ConnectSessionAsync(server, token);
             using var viewerA = a.Socket;
-            await SendControlAsync(viewerA, SessionJoinText);
+            await SendControlAsync(viewerA, join);
             var launchA = await StartPipeAsync(first, seatA);
             await using var pipeA = launchA.Pipe;
             await PresentAsync(viewerA, launchA.Id, first);
 
             var b = await ConnectSessionAsync(server, token);
             using var viewerB = b.Socket;
-            await SendControlAsync(viewerB, SessionJoinText.Replace("Alex", "Bea"));
+            await SendControlAsync(viewerB, (profile ? join[..^1] + ",\"seatId\":\"seat-3\"}" : join).Replace("Alex", "Bea"));
             var launchB = await StartPipeAsync(second, seatB);
             await using var pipeB = launchB.Pipe;
             await PresentAsync(viewerB, launchB.Id, second);
@@ -111,9 +114,16 @@ internal sealed partial class BrowserServerRouteTests
                 && !manager.OwnsSessionRoute(launchA.Id, second.RenderStreamSeatRoute)
                 && !manager.OwnsSessionRoute(launchB.Id, first.RenderStreamSeatRoute), "seat routes are not interchangeable");
 
+            if (profile)
+            {
+                using var seats = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(viewerB, "choices"));
+                var options = seats.RootElement.GetProperty("seats").EnumerateArray().Select(item => item.GetString()).ToArray();
+                Expect(options.Contains("seat-4") && !options.Contains("seat-2") && !options.Contains("seat-3"),
+                    "the allocating host excludes both occupied seats");
+            }
             var duplicate = await ConnectSessionAsync(server, token);
             using var rival = duplicate.Socket;
-            await SendControlAsync(rival, SessionJoinText);
+            await SendControlAsync(rival, join);
             _ = await ReadNextWsMessageOfTypeAsync(rival, "denied");
             await duplicate.Done.WaitAsync(token);
             Expect(manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute) && !launched.Reader.TryPeek(out _),
@@ -133,7 +143,17 @@ internal sealed partial class BrowserServerRouteTests
             Expect(result.RootElement.GetProperty("outcome").GetString() == "ok"
                 && secondSink.LastActionRequest?.RequestId == "1" && firstSink.LastActionRequest is null,
                 "the remaining seat still receives its own input");
-            await SendControlAsync(viewerB, leave);
+            if (profile)
+            {
+                using var fresh = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(viewerB, "choices"));
+                var revision = fresh.RootElement.GetProperty("revision").GetUInt32();
+                await SendControlAsync(viewerB, JsonSerializer.Serialize(new { type = "input", viewGeneration = 1,
+                    sequence = 2, requestId = 2, displayedRevision = 5, action = new { kind = "seat", id = "seat-4", revision } }));
+                using var picked = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(viewerB, "result"));
+                Expect(picked.RootElement.GetProperty("outcome").GetString() == "ok"
+                    && secondSink.LastActionRequest?.RequestId == "1", "seat pick ends the attempt without game input");
+            }
+            else await SendControlAsync(viewerB, leave);
             await Task.WhenAll(b.Done, second.Released.Task).WaitAsync(token);
             Expect(!manager.OwnsSessionRoute(launchB.Id, second.RenderStreamSeatRoute) && second.Releases == 1,
                 "the second seat releases once");

@@ -141,6 +141,13 @@ internal sealed class RenderStreamSwap : IDisposable
                     Disarm("shader-policy");
                     return;
                 }
+                if (_parametersOnly && RequiresFrames != _captureFrames && !_pages.Any(pair =>
+                    pair.Value is { Connected: true, Stream: true }
+                    && pair.Key.StartsWith(SessionRenderer.ProfilePagePrefix, StringComparison.Ordinal) == _captureFrames))
+                {
+                    Disarm("capture-frames");
+                    return;
+                }
                 if (_phase == Phase.Armed && _pendingResizeWidth is null && width != _armedWidth) Resize(width);
                 else _onChanged();
             }
@@ -217,6 +224,9 @@ internal sealed class RenderStreamSwap : IDisposable
 
     private bool RequiresParametersOnly => _pages.Any(pair => pair.Value is { Connected: true, Stream: true }
         && pair.Key.StartsWith(SessionRenderer.PagePrefix, StringComparison.Ordinal));
+    private bool RequiresFrames => _pages.Any(pair => pair.Value is { Connected: true, Stream: true }
+        && pair.Key.StartsWith(SessionRenderer.ProfilePagePrefix, StringComparison.Ordinal));
+    private bool _captureFrames;
     private bool _parametersOnly;
 
     private void Arm()
@@ -252,6 +262,12 @@ internal sealed class RenderStreamSwap : IDisposable
             }
         }
         _parametersOnly = RequiresParametersOnly;
+        _captureFrames = RequiresFrames;
+        if (_captureFrames && !_capture.SupportsCaptureFrames)
+        {
+            ArmFailed("capture-frames-unavailable");
+            return;
+        }
         if (_parametersOnly && !_capture.SupportsParametersOnly)
         {
             ArmFailed("parameters-only-unavailable");
@@ -277,6 +293,7 @@ internal sealed class RenderStreamSwap : IDisposable
                 : $"presentation:{_armedWidth.ToString(CultureInfo.InvariantCulture)}x1080",
         };
         if (_parametersOnly) options["GRC_SHADER_POLICY"] = "parametersOnly";
+        if (_captureFrames) options["GRC_CAPTURE_FRAMES"] = "1";
         var result = _capture.Arm(options);
         if (result != 0) ArmFailed($"arm-refused:{result.ToString(CultureInfo.InvariantCulture)}");
     }

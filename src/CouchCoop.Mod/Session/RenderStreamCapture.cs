@@ -9,6 +9,7 @@ internal interface IRenderStreamCapture
 {
     bool HasSingleton { get; }
     bool SupportsParametersOnly => false;
+    bool SupportsCaptureFrames => false;
     string State();
     string AttachmentState { get; }
     int Clients { get; }
@@ -78,6 +79,8 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
     private const string SingletonName = "RenderStreamCapture";
 
     public bool HasSingleton => CouchCoopMod.EngineAvailable && Engine.HasSingleton(SingletonName);
+
+    public bool SupportsCaptureFrames => Singleton().HasSignal("capture_sample") && Singleton().HasSignal("capture_selected");
 
     public bool SupportsParametersOnly => Singleton().Call("state").AsGodotDictionary()
         .TryGetValue("supports_parameters_only", out var value) && value.VariantType == Variant.Type.Bool && value.AsBool();
@@ -214,9 +217,16 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
         var subscription = new SignalSubscription(capture);
         try
         {
+            if (SupportsCaptureFrames)
+            {
+                subscription.Add("capture_sample", Callable.From<Variant>(info => SessionHandCapture.Sample(info.AsGodotDictionary())));
+                subscription.Add("capture_selected", Callable.From<Variant>(info => SessionHandCapture.Selected(info.AsGodotDictionary())));
+            }
             subscription.Add("armed", Callable.From<Variant>(info =>
             {
                 var values = info.AsGodotDictionary();
+                SessionHandCapture.Arm(values.TryGetValue("capture_frames", out var enabled) && enabled.AsBool()
+                    && values.ContainsKey("session_id") ? values["session_id"].AsString() : null);
                 Audio.Seat.GrcAudioCue.Armed(values["token"].AsString());
                 var shaderMode = values.ContainsKey("shader_mode") ? values["shader_mode"].AsString() : null;
                 RenderStreamCardGlow.Arm(capture, shaderMode);
@@ -230,29 +240,41 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
                 subscription.Add("presentation_changed", Callable.From<Variant>(info =>
                 {
                     var values = info.AsGodotDictionary();
-                    signals.PresentationChanged(values["root_size"].AsString(),
-                        values.ContainsKey("session_id") ? values["session_id"].AsString() : null);
+                    var session = values.ContainsKey("session_id") ? values["session_id"].AsString() : null;
+                    SessionHandCapture.PresentationChanged(session);
+                    signals.PresentationChanged(values["root_size"].AsString(), session);
                 }));
             subscription.Add("disarmed", Callable.From<Variant>(_ =>
             {
                 RenderStreamCardGlow.Disarm(captureCleared: true);
+                SessionHandCapture.Arm(null);
                 Audio.Seat.GrcAudioCue.Disarmed();
                 signals.Disarmed();
             }));
             subscription.Add("arm_failed", Callable.From<string>(reason =>
             {
                 RenderStreamCardGlow.Disarm(captureCleared: true);
+                SessionHandCapture.Arm(null);
                 Audio.Seat.GrcAudioCue.Disarmed();
                 signals.ArmFailed(reason);
             }));
             subscription.Add("stream_ended", Callable.From<string>(reason =>
             {
                 RenderStreamCardGlow.Disarm(captureCleared: true);
+                SessionHandCapture.Arm(null);
                 Audio.Seat.GrcAudioCue.Disarmed();
                 signals.StreamEnded(reason);
             }));
-            subscription.Add("client_connected", Callable.From<long, Variant>((connection, _) => signals.ClientConnected(connection)));
-            subscription.Add("client_left", Callable.From<long, string>(signals.ClientLeft));
+            subscription.Add("client_connected", Callable.From<long, Variant>((connection, _) =>
+            {
+                SessionHandCapture.Connected(connection);
+                signals.ClientConnected(connection);
+            }));
+            subscription.Add("client_left", Callable.From<long, string>((connection, reason) =>
+            {
+                SessionHandCapture.Left(connection);
+                signals.ClientLeft(connection, reason);
+            }));
             return subscription;
         }
         catch
@@ -286,6 +308,7 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
         public void Dispose()
         {
             RenderStreamCardGlow.Disarm();
+            SessionHandCapture.Arm(null);
             foreach (var (signal, callback) in _connections)
             {
                 if (GodotObject.IsInstanceValid(singleton) && singleton.IsConnected(signal, callback))

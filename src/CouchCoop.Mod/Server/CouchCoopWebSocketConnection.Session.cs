@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using CouchCoop.Mod.Connections;
+using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Session;
 using static CouchCoop.Mod.Protocol.SessionWire;
@@ -16,6 +17,8 @@ internal interface ISessionFixture
     void Presented();
     void QueueFull();
     void PackRequested();
+    SessionPicture? Picture => null;
+    void Delivered(JsonElement action) { }
 }
 
 public sealed partial class CouchCoopWebSocketConnection
@@ -31,13 +34,16 @@ public sealed partial class CouchCoopWebSocketConnection
 
     private Task<JsonElement?> ReadControlAsync() => _sessionRead = ReadAsync(_socket!, _sessionToken);
 
-    private async Task SendSessionAsync(object message, CancellationToken token)
+    private Task SendSessionAsync(object message, CancellationToken token)
+        => SendSessionBytesAsync(JsonSerializer.SerializeToUtf8Bytes(message, BrowserJson.Options), Limit, token);
+
+    private async Task SendSessionBytesAsync(byte[] bytes, int limit, CancellationToken token, Func<bool>? allowed = null)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(message, BrowserJson.Options);
-        Require(bytes.Length <= Limit);
+        Require(bytes.Length <= limit);
         await _sendGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
+            if (allowed is not null && !allowed()) return;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(HttpResponseWriter.NetworkWriteTimeout);
             await _socket!.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, deadline.Token).ConfigureAwait(false);
@@ -83,6 +89,8 @@ public sealed partial class CouchCoopWebSocketConnection
             if (await ReadAsync(socket, stop.Token).ConfigureAwait(false) is not { } join) return;
             _generation = Counter(join, "viewGeneration");
             var name = Join(join);
+            _profile = join.GetProperty("layer").GetString() == "B";
+            if (_profile) _presentationPageId = SessionRenderer.ProfilePagePrefix + _id.ToString("N");
             await SendSessionAsync(new { type = "progress", viewGeneration = _generation, text = "Joining" }, stop.Token)
                 .ConfigureAwait(false);
             // Keep reading through cold launch. A leave or a broken link must cancel the actual allocation
@@ -91,7 +99,16 @@ public sealed partial class CouchCoopWebSocketConnection
             if (!_isHeadlessClient)
             {
                 _headlessManager?.BeginSessionClaim(session.Id);
-                var joining = RunJoinAsync(session, new("join", "session", name, RendererProtocol: 2), stop.Token);
+                string? playerId = null;
+                if (join.TryGetProperty("seatId", out var requested))
+                {
+                    _viewerName = name;
+                    var seatId = requested.GetString()!;
+                    Require(AvailableSessionSeats().Contains(seatId));
+                    playerId = MirrorSeatNetIds.ToPlayerId(SessionProfile.Seats[seatId]);
+                }
+                var joining = RunJoinAsync(session, new("join", "session", name, PlayerId: playerId,
+                    RendererProtocol: 2), stop.Token);
                 if (await Task.WhenAny(next, joining).ConfigureAwait(false) == next)
                 {
                     stop.Cancel();
@@ -158,8 +175,9 @@ public sealed partial class CouchCoopWebSocketConnection
         {
             if (!Current()) return;
             await Forward(join).ConfigureAwait(false);
-            var reply = ReadAsync(seat, stop.Token);
-            bool streaming = false;
+            var reply = ReadAsync(seat, stop.Token, _profile);
+            bool streaming = false, allowed = false;
+            var picks = new Dictionary<uint, (SessionSelection Pick, bool Authorized)>();
             while (Current())
             {
                 if (await Task.WhenAny(reply, next).ConfigureAwait(false) == reply)
@@ -172,10 +190,40 @@ public sealed partial class CouchCoopWebSocketConnection
                             == "/render-stream/" + route);
                         streaming = true;
                     }
-                    await SendSessionAsync(message, stop.Token).ConfigureAwait(false);
+                    var end = false;
+                    if (type == "access")
+                    {
+                        allowed = message.GetProperty("allowed").GetBoolean();
+                        if (!allowed) { _choices.Clear(); picks.Clear(); }
+                    }
+                    if (type == "choices")
+                    {
+                        if (_profile && allowed)
+                        {
+                            var grant = _choices.Publish(_generation, AvailableSessionSeats(), Environment.TickCount64,
+                                Counter(message, "revision"));
+                            await SendSessionAsync(grant, stop.Token).ConfigureAwait(false);
+                        }
+                    }
+                    else if (type == "objects")
+                    {
+                        if (_profile && allowed)
+                            await SendSessionBytesAsync(Encoding.UTF8.GetBytes(message.GetRawText()), ObjectLimit, stop.Token)
+                                .ConfigureAwait(false);
+                    }
+                    else if (type == "result" && picks.Remove(Counter(message, "requestId"), out var pending))
+                    {
+                        end = allowed && pending.Authorized && Authorized(pending.Pick)
+                            && message.GetProperty("outcome").GetString() == "ok";
+                        await SendSessionAsync(new { type = "result", viewGeneration = _generation,
+                            requestId = Counter(message, "requestId"), outcome = end ? "ok" : "refused",
+                            hostFrame = uint.MaxValue }, stop.Token).ConfigureAwait(false);
+                    }
+                    else await SendSessionAsync(message, stop.Token).ConfigureAwait(false);
+                    if (end) return;
                     if (type == "denied") { _denied = true; return; }
                     if (type == "stream") await AttemptAsync().ConfigureAwait(false);
-                    reply = ReadAsync(seat, stop.Token);
+                    reply = ReadAsync(seat, stop.Token, _profile);
                 }
                 else
                 {
@@ -188,7 +236,11 @@ public sealed partial class CouchCoopWebSocketConnection
                     }
                     else
                     {
-                        Require(type is "leave" or "settings" or "input");
+                        Require(type is "leave" or "settings" or "input" or "fallback");
+                        if (type == "fallback") Downgrade(record);
+                        if (_profile && type == "input" && Selection(record) is { Kind: "seat" } pick)
+                            Require(picks.Count < 64 && picks.TryAdd(Counter(record, "requestId"),
+                                (pick, allowed && Authorized(pick))));
                         await Forward(record).ConfigureAwait(false);
                         if (type == "leave") return;
                     }

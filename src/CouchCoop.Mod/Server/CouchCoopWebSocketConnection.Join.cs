@@ -197,7 +197,13 @@ public sealed partial class CouchCoopWebSocketConnection
                     targetNetId = pickedNetId;
                 }
 
-                if (directOnly)
+                if (_layered && join.PlayerId is not null && (directOnly || targetNetId is null ||
+                    string.Equals(trimmedName, ctx.HostName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    // A profile pick cannot be redirected to the host after a lobby transition.
+                    joinRejection = "seat-unavailable";
+                }
+                else if (directOnly)
                 {
                     // Routing chooses this process without consulting seats. Watch and input still pass
                     // the independent host-access policy, including transitions and protected menus.

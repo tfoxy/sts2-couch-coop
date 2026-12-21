@@ -10,6 +10,7 @@ internal static class SessionWire
 {
     internal const string Control = "/client/session/control";
     internal const int Limit = 16384;
+    internal const int ObjectLimit = 32768;
 
     internal static byte[] Offer(bool autoSeat, string? anchor) => JsonSerializer.SerializeToUtf8Bytes(new
     {
@@ -19,32 +20,33 @@ internal static class SessionWire
             "top-left" or "top-right" or "bottom-left" or "bottom-center" or "bottom-right" => anchor,
             _ => "top-center",
         },
-        layers = new[] { new { layer = "C", features = new[] { new { id = "stream", label = "Live view" } },
-            fallback = "Live view required", requires = new[] { "stream" } } },
+        layers = SessionProfile.Layers(),
     });
 
-    internal static async Task<JsonElement?> ReadAsync(WebSocket socket, CancellationToken token)
+    internal static async Task<JsonElement?> ReadAsync(WebSocket socket, CancellationToken token, bool fromProfileSeat = false)
     {
-        var buffer = new byte[Limit + 1];
+        var limit = fromProfileSeat ? ObjectLimit : Limit;
+        var buffer = new byte[limit + 1];
         int length = 0;
         while (true)
         {
             var part = await socket.ReceiveAsync(buffer.AsMemory(length), token).ConfigureAwait(false);
             if (part.MessageType == WebSocketMessageType.Close) return null;
             length += part.Count;
-            Require(part.MessageType == WebSocketMessageType.Text && length <= Limit);
-            if (part.EndOfMessage) return Parse(buffer.AsMemory(0, length));
+            Require(part.MessageType == WebSocketMessageType.Text && length <= limit);
+            if (part.EndOfMessage) return Parse(buffer.AsMemory(0, length), fromProfileSeat);
         }
     }
 
-    internal static JsonElement Parse(ReadOnlyMemory<byte> bytes)
+    internal static JsonElement Parse(ReadOnlyMemory<byte> bytes, bool fromProfileSeat = false)
     {
-        Require(bytes.Length <= Limit);
+        Require(bytes.Length <= (fromProfileSeat ? ObjectLimit : Limit));
         using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8 });
         var root = doc.RootElement;
         Check(root);
         Require(root.ValueKind == JsonValueKind.Object && Counter(root, "viewGeneration") > 0);
-        Id(root.GetProperty("type"));
+        var type = Id(root.GetProperty("type"));
+        Require(bytes.Length <= Limit || type == "objects");
         return root.Clone();
     }
 
@@ -93,8 +95,14 @@ internal static class SessionWire
 
     internal static string Join(JsonElement obj)
     {
-        Exact(obj, "type", "viewGeneration", "sessionVersion", "streamVersion", "shaderMode", "layer", "name");
-        Require(obj.GetProperty("type").GetString() == "join" && obj.GetProperty("layer").GetString() == "C"
+        var profile = SessionProfile.Enabled && obj.GetProperty("layer").GetString() == "B";
+        if (profile && obj.TryGetProperty("seatId", out var seat))
+        {
+            Exact(obj, "type", "viewGeneration", "sessionVersion", "streamVersion", "shaderMode", "layer", "name", "seatId");
+            Require(SessionProfile.Seats.ContainsKey(Id(seat)));
+        }
+        else Exact(obj, "type", "viewGeneration", "sessionVersion", "streamVersion", "shaderMode", "layer", "name");
+        Require(obj.GetProperty("type").GetString() == "join" && (profile || obj.GetProperty("layer").GetString() == "C")
             && Counter(obj, "sessionVersion") == 1 && Counter(obj, "streamVersion") == 24
             && obj.GetProperty("shaderMode").GetString() == "parametersOnly");
         var name = obj.GetProperty("name").GetString()!;
@@ -102,7 +110,7 @@ internal static class SessionWire
         return name;
     }
 
-    internal static BrowserSettingsRequestEnvelope Settings(JsonElement obj)
+    internal static BrowserSettingsRequestEnvelope Settings(JsonElement obj, bool profile = false)
     {
         Exact(obj, "type", "viewGeneration", "values");
         var values = obj.GetProperty("values");
@@ -112,19 +120,33 @@ internal static class SessionWire
         {
             switch (item.Name)
             {
-                case "refreshRate":
+                case "refreshRate" when !profile:
+                case "refresh_rate" when profile:
                     var fps = Counter(values, item.Name);
                     Require(fps is >= 4 and <= 60);
                     rate = (int)fps;
                     break;
-                case "streamFreezeSpines": freeze = item.Value.GetBoolean(); break;
+                case "streamFreezeSpines" when !profile:
+                case "stream_freeze_spines" when profile: freeze = item.Value.GetBoolean(); break;
                 default: throw new JsonException();
             }
         }
         return new("settings", RefreshRate: rate, StreamFreezeSpines: freeze);
     }
 
-    internal static BrowserInputRequestEnvelope Input(JsonElement obj, uint last, bool echo)
+    internal static SessionSelection? Selection(JsonElement obj)
+    {
+        var action = obj.GetProperty("action");
+        var kind = action.GetProperty("kind").GetString();
+        if (kind is not ("action" or "seat")) return null;
+        Exact(action, "kind", "id", "revision");
+        var revision = Counter(action, "revision");
+        Require(revision > 0);
+        return new(kind, Id(action.GetProperty("id")), revision);
+    }
+
+    internal static BrowserInputRequestEnvelope Input(JsonElement obj, uint last, bool echo,
+        SessionSelection? selection = null)
     {
         var tagged = obj.TryGetProperty("inputEcho", out var tag);
         Require(obj.EnumerateObject().Count() == (tagged ? 7 : 6));
@@ -134,6 +156,14 @@ internal static class SessionWire
         var a = obj.GetProperty("action");
         var kind = a.GetProperty("kind").GetString();
         var id = sequence.ToString(CultureInfo.InvariantCulture);
+        if (selection is not null)
+        {
+            Require(!tagged && selection == Selection(obj));
+            // Seat selection is an ordered control operation, never a game input.
+            return new("input", id, BrowserInputKinds.Pad, Input: SessionProfile.Actions.GetValueOrDefault(selection.Id),
+                Ack: true, PresentationRevision: revision);
+        }
+        if (kind is "action" or "seat") throw new JsonException();
         if (kind is "pad" or "key")
         {
             var key = kind == "pad" ? "input" : "key";

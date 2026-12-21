@@ -24,6 +24,12 @@ internal sealed partial class BrowserServerRouteTests
         internal long Revision = 5;
         internal string Mode = "parametersOnly";
         internal int Receipts, Releases, PackRequests;
+        internal SessionPicture? Selected;
+        public SessionPicture? Picture => Volatile.Read(ref Selected);
+        public void Delivered(JsonElement action)
+        {
+            if (Picture is not null) Console.WriteLine($"session delivered {action.GetRawText()}");
+        }
         public void PackRequested() => Interlocked.Increment(ref PackRequests);
         internal string? Owner;
         internal bool Requested;
@@ -117,6 +123,15 @@ internal sealed partial class BrowserServerRouteTests
             Console.WriteLine($"session ready {server.SecurePort}");
             while (await Console.In.ReadLineAsync() is { } command)
             {
+                // The external capture fixture reports a static control's actual
+                // instance and selected frame. No synthetic presentation is emitted.
+                if (command.Split(' ') is ["picture", var frame, var instance])
+                {
+                    var item = new SessionObject("target", 1, instance, null, "group", 0, 15, 0,
+                        [0, 0, 400, 240], [1, 0, 0, 1, 760, 420], [0, 0], [0, -120]);
+                    Volatile.Write(ref host.Selected, new SessionPicture(uint.Parse(frame), [item]));
+                    continue;
+                }
                 switch (command)
                 {
                     case "attempt": host.Attempt.TrySetResult(); break;
@@ -305,6 +320,7 @@ internal sealed partial class BrowserServerRouteTests
                 Check(host.Releases == 3 && runtime.InputCancellations == 4, "link loss and equal-size replacement release once");
                 await Task.WhenAll(SeatPipeAsync(), SeatPipeAsync());
                 await SessionSeatsAsync(token);
+                await ProfileRoutesAsync(token);
                 checks += 2;
                 host.SupportsRenderStreamRelay = false;
                 var unavailable = await ConnectSessionAsync(server, token);

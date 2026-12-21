@@ -1,0 +1,176 @@
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using CouchCoop.Mod.Protocol;
+using CouchCoop.Mod.Server;
+using CouchCoop.Mod.Session;
+using static TestAssert.InvalidOperation;
+
+internal sealed partial class BrowserServerRouteTests
+{
+    private static readonly string ProfileJoinText = SessionJoinText.Replace("\"C\"", "\"B\"");
+
+    private static async Task ProfileRoutesAsync(CancellationToken token)
+    {
+        var prior = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_B");
+        try
+        {
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", "0");
+            void Invalid(Action action)
+            {
+                try { action(); }
+                catch (JsonException) { return; }
+                throw new InvalidOperationException("Expected a rejected profile record.");
+            }
+            JsonElement Parse(string raw) => SessionWire.Parse(Encoding.UTF8.GetBytes(raw));
+            Invalid(() => SessionWire.Join(Parse(ProfileJoinText)));
+            using var baseOffer = JsonDocument.Parse(SessionWire.Offer(true, null));
+            Expect(baseOffer.RootElement.GetProperty("layers").GetArrayLength() == 1, "disabled profile is absent");
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", "1");
+            using var offer = JsonDocument.Parse(SessionWire.Offer(true, null));
+            var layer = offer.RootElement.GetProperty("layers")[1];
+            using var profile = JsonDocument.Parse(SessionProfile.Bytes);
+            Expect(layer.GetProperty("layer").GetString() == "B" && layer.GetProperty("schema").GetInt32() == 1
+                && layer.GetProperty("bytes").GetInt32() == SessionProfile.Bytes.Length
+                && layer.GetProperty("sha256").GetString() == SessionProfile.Digest(SessionProfile.Bytes)
+                && profile.RootElement.GetProperty("seats").GetArrayLength() == 32
+                && profile.RootElement.GetProperty("presets").GetArrayLength() == 2
+                && profile.RootElement.GetProperty("actions").GetArrayLength() == 2, "B profile metadata and controls");
+            string Pick(string join, string id) => join[..^1] + ",\"seatId\":\"" + id + "\"}";
+            Invalid(() => SessionWire.Join(Parse(Pick(SessionJoinText, "seat-2"))));
+            Invalid(() => SessionWire.Join(Parse(Pick(ProfileJoinText, "seat-1"))));
+            Expect(SessionWire.Join(Parse(Pick(ProfileJoinText, "seat-2"))) == "Alex", "seat selection preserves name");
+            var choices = new SessionChoices();
+            var seat = new SessionSelection("seat", "seat-3", 1);
+            choices.Publish(9, ["seat-3"], 0);
+            Expect(choices.Allows(seat, 499) && !choices.Allows(seat, 500)
+                && !choices.Allows(seat with { Id = "seat-2" }, 0)
+                && !choices.Allows(seat with { Kind = "action" }, 0), "exact active seat and expiry");
+            choices.Publish(9, ["seat-3"], 100);
+            Expect(!choices.Allows(seat, 101), "refresh supersedes a queued choice");
+            choices.Clear();
+            Expect(!choices.Allows(seat with { Revision = 2 }, 101), "access loss retires choices");
+
+            var objects = """{"type":"objects","viewGeneration":1,"objects":[]}""";
+            var extent = Encoding.UTF8.GetBytes(objects.PadRight(SessionWire.ObjectLimit));
+            Invalid(() => SessionWire.Parse(extent));
+            _ = SessionWire.Parse(extent, true);
+            Invalid(() => SessionWire.Parse(new byte[SessionWire.ObjectLimit + 1], true));
+            Invalid(() => SessionWire.Parse(Encoding.UTF8.GetBytes(ProfileJoinText.PadRight(SessionWire.Limit + 1)), true));
+            ProfilePictures();
+            ProfilePresentation();
+
+            var host = new SessionHost();
+            await WithSessionServerAsync(host, async (server, runtime, access) =>
+            {
+                var link = await ConnectSessionAsync(server, token);
+                using var socket = link.Socket;
+                await SendControlAsync(socket, ProfileJoinText);
+                _ = await ReadNextWsMessageOfTypeAsync(socket, "stream");
+                async Task<JsonElement> Message(string type)
+                {
+                    using var message = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, type));
+                    return message.RootElement.Clone();
+                }
+                var revision = (await Message("choices")).GetProperty("revision").GetUInt32();
+                string Select(int id, uint rev) => JsonSerializer.Serialize(new { type = "input", viewGeneration = 1,
+                    requestId = id, sequence = id, displayedRevision = 5, action = new { kind = "action", id = "confirm", revision = rev } });
+                await SendControlAsync(socket, Select(1, revision));
+                Expect((await Message("result")).GetProperty("outcome").GetString() == "ok"
+                    && runtime.LastActionRequest?.ControllerInput == "faceSouth", "confirmed action uses guarded pad path");
+                host.Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                revision = (await Message("choices")).GetProperty("revision").GetUInt32();
+                await SendControlAsync(socket, Select(2, revision));
+                await host.Queued.Task.WaitAsync(token);
+                _ = await Message("choices");
+                host.Resume.SetResult();
+                Expect((await Message("result")).GetProperty("outcome").GetString() == "refused"
+                    && runtime.LastActionRequest?.RequestId == "1", "execution rechecks a refreshed choice");
+                await SendControlAsync(socket, """{"type":"settings","viewGeneration":1,"values":{"refresh_rate":24}}""");
+                Expect((await Message("settings")).GetProperty("values").GetProperty("refresh_rate").GetInt32() == 24,
+                    "profile setting round trip");
+                await SendControlAsync(socket, """{"type":"fallback","viewGeneration":1,"layer":"C"}""");
+                await SendControlAsync(socket, """{"type":"settings","viewGeneration":1,"values":{"refreshRate":30}}""");
+                Expect((await Message("settings")).GetProperty("values").GetProperty("refreshRate").GetInt32() == 30,
+                    "C after fallback");
+                await SendControlAsync(socket, Select(3, revision));
+                _ = await Message("denied");
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "denied", token);
+                await link.Done.WaitAsync(token);
+            });
+
+            await SessionSeatsAsync(token, profile: true);
+        }
+        finally { Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", prior); }
+    }
+
+    private static void ProfilePresentation()
+    {
+        SessionHandCapture.Arm(null);
+        SessionHandCapture.PresentationChanged("legacy");
+        Expect(!SessionHandCapture.Ready("legacy"), "resize cannot opt an ordinary arm into hand capture");
+        try
+        {
+            SessionHandCapture.Arm("original");
+            using var first = SessionHandCapture.Subscribe("original", () => { }, new(), out _);
+            SessionHandCapture.PresentationChanged(null);
+            SessionHandCapture.PresentationChanged("original");
+            Expect(SessionHandCapture.Ready("original"), "unchanged presentation retains its identity");
+            SessionHandCapture.PresentationChanged("replacement");
+            Expect(!SessionHandCapture.Ready("original") && SessionHandCapture.Ready("replacement"),
+                "resize retires the old stream before reconnect");
+            using var next = SessionHandCapture.Subscribe("replacement", () => { }, new(), out var read);
+            first.Dispose();
+            Expect(read() is null, "new stream waits for its own selected picture");
+        }
+        finally { SessionHandCapture.Arm(null); }
+    }
+
+    private static void ProfilePictures()
+    {
+        var identities = new HandIdentityTable();
+        var holder = new HandVisual(9007199254740993, new object(), 7, 0, 0, true, 3,
+            [0, 0, 30, 40], [0, 1, -1, 0, 80, 20]);
+        var initial = identities.Sample([holder]).Single();
+        Expect(initial.InstanceId == "9007199254740993" && initial.Generation == 1 && initial.Flags == 15,
+            "holder ID remains exact above the double precision boundary");
+        var disabled = identities.Sample([holder with { Enabled = false }]).Single();
+        var enabled = identities.Sample([holder]).Single();
+        Expect(disabled.Generation == 1 && disabled.Flags == 1 && enabled.Generation == 1 && enabled.Flags == 15,
+            "disabling a holder removes interaction flags without changing identity");
+        holder = holder with { Parent = 8 };
+        Expect(identities.Sample([holder]).Single().Generation == 2, "reparent retires the prior generation");
+        holder = holder with { Card = new object() };
+        Expect(identities.Sample([holder]).Single().Generation == 3, "a pooled card replacement advances the slot");
+        identities.Remove(holder.Id);
+        Expect(identities.Sample([holder]).Single().Generation == 4, "same-tick remove and reentry");
+        Expect(identities.Sample([]).Length == 0 && identities.Sample([holder]).Single().Generation == 5,
+            "occlusion clears grants before the next visible hand");
+        var pictures = new SessionFrameHistory();
+        pictures.Connected(12);
+        var old = new SessionPicture(5, [initial]);
+        var current = new SessionPicture(6, identities.Sample([holder]));
+        pictures.Sample(old);
+        pictures.Sample(current);
+        Expect(pictures.Select(12, "a", 1, 5) == old && pictures.Select(12, "a", 2, 6) == current,
+            "a held snapshot pairs with its original frame");
+        pictures.Sample(new(69, []));
+        Expect(pictures.Select(12, "a", 3, 5) is null && pictures.Select(12, "b", 4, 6) is null,
+            "expired and unrelated samples never substitute a new pose");
+        pictures.Sample(old with { Frame = 7 }, 0);
+        pictures.Sample(current with { Frame = 8 }, 0);
+        Expect(pictures.Select(12, "a", 4, 7, 499)?.Frame == 7 && pictures.Select(12, "a", 5, 8, 500) is null,
+            "a held picture expires before it can establish a fresh grant");
+        pictures.Sample(current with { Frame = 9 });
+        pictures.Connected(13);
+        Expect(pictures.Select(12, "a", 6, 9) is null, "ambiguous streams cannot publish movement");
+        var writer = new SessionObjectWriter();
+        var bytes = writer.Encode(8, old);
+        var value = SessionWire.Parse(bytes, true);
+        var row = value.GetProperty("objects")[0];
+        Expect(value.GetProperty("frame").GetInt32() == 5 && row.GetProperty("parent").ValueKind == JsonValueKind.Null
+            && row.GetProperty("instanceId").GetString() == initial.InstanceId, "full object shape preserves null parent");
+        Expect(SessionWire.Parse(writer.Encode(8, old), true).GetProperty("sequence").GetInt32() == 2,
+            "refresh increments sequence without inventing a frame");
+    }
+}

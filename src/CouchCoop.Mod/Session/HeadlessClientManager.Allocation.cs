@@ -8,6 +8,15 @@ public sealed partial class HeadlessClientManager
     private readonly HashSet<Guid> _sessionClaims = [];
     public bool SupportsSessionRelay => _supportsSharedRelay;
 
+    public bool SessionSeatFree(ulong netId)
+    {
+        lock (_lock)
+            return TryNetIdToSlot(netId, SlotCeiling, out var slot)
+                && !_sessionToSlot.ContainsValue(slot) && !_runFinishedCleanup.ContainsKey(slot)
+                && !_browserReconnectPending.ContainsKey(slot) && !_finishedSlots.Contains(slot)
+                && !_hostExiting;
+    }
+
     public void BeginSessionClaim(Guid sessionId)
     {
         lock (_lock) _sessionClaims.Add(sessionId);
@@ -209,6 +218,7 @@ public sealed partial class HeadlessClientManager
                 }
 
                 if (_runFinishedCleanup.ContainsKey(seatSlot)) return null;
+                if (_sessionClaims.Contains(sessionId) && !SessionSeatFree(wantedNetId)) return null;
                 boundSlot = seatSlot;
             }
 

@@ -77,6 +77,11 @@ public sealed partial class CouchCoopWebSocketConnection
                         await DenyAsync("The seat has no compatible parameters-only relay.").ConfigureAwait(false);
                         return;
                     }
+                    if (_profile && _rendererSwapHost is not ISessionFixture && !SessionHandCapture.Ready(view.SessionId))
+                    {
+                        await DenyAsync("This seat cannot associate controls with captured pictures.").ConfigureAwait(false);
+                        return;
+                    }
                     if (host.SessionPublication != view) return;
                     var generation = _generation;
                     await SendSessionAsync(new { type = "seat", viewGeneration = generation, seatId = relay.RenderStreamSeatRoute },
@@ -135,7 +140,7 @@ public sealed partial class CouchCoopWebSocketConnection
     }
 
     private sealed record SessionWork(uint Id, long Access, long Input, BrowserInputRequestEnvelope? Action,
-        BrowserSettingsRequestEnvelope? Settings);
+        BrowserSettingsRequestEnvelope? Settings, SessionSelection? Selection, bool Selected, bool Profile, JsonElement FixtureAction);
 
     private async Task ControlViewAsync(SessionPublication view, bool echo, Task<JsonElement?> next,
         ChannelReader<bool> changes, ChannelReader<HostBrowserAccessState> access, Func<bool> current, CancellationToken token)
@@ -150,13 +155,20 @@ public sealed partial class CouchCoopWebSocketConnection
             ? delayed.WaitForAttemptAsync(lifetime.Token) : idle;
         bool allowed = true;
         var worker = Task.Run(ExecuteAsync);
+        var publisher = _profile ? PublishProfileAsync(view, current, lifetime.Token) : idle;
         try
         {
             var changed = changes.ReadAsync(lifetime.Token).AsTask();
             while (current())
             {
-                var completed = await Task.WhenAny(worker, changed, next, attempt).ConfigureAwait(false);
+                var completed = await Task.WhenAny(worker, changed, next, attempt, publisher).ConfigureAwait(false);
                 if (completed == worker || !current()) return;
+                if (completed == publisher)
+                {
+                    await publisher.ConfigureAwait(false);
+                    publisher = idle;
+                    continue;
+                }
                 if (completed == attempt)
                 {
                     await attempt.ConfigureAwait(false);
@@ -175,6 +187,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         {
                             // Revocation retires the whole grant. IDs continue across grants, so an old
                             // worker finishing later cannot consume a new request's slot.
+                            _choices.Clear();
                             pending.Clear();
                             while (queue.Reader.TryRead(out _)) { }
                         }
@@ -190,19 +203,23 @@ public sealed partial class CouchCoopWebSocketConnection
                 var type = MessageType(record);
                 if (type == "leave") return;
                 if (type == "firstFrame") Presented(record);
+                else if (type == "fallback") Downgrade(record);
                 else
                 {
                     var inputGeneration = HostInputGeneration;
                     var grant = AccessState;
                     Require(type is "input" or "settings");
-                    var action = type == "input" ? Input(record, last, echo) : null;
-                    var settings = type == "settings" ? Settings(record) : null;
+                    var selection = _profile && type == "input" ? Selection(record) : null;
+                    var action = type == "input" ? Input(record, last, echo, selection) : null;
+                    var settings = type == "settings" ? Settings(record, _profile) : null;
                     if (action is not null)
                     {
                         last++;
                         Require(pending.Count < 64 && pending.TryAdd(last, 0));
                     }
-                    var work = new SessionWork(last, grant.Generation, inputGeneration, action, settings);
+                    var work = new SessionWork(last, grant.Generation, inputGeneration, action, settings,
+                        selection, selection is null || (allowed && Authorized(selection)), _profile,
+                        action is not null && _rendererSwapHost is ISessionFixture ? record.GetProperty("action") : default);
                     if (!allowed || !Admitted(work))
                     {
                         if (action is not null) await ResultAsync(last, "accessDenied", null).ConfigureAwait(false);
@@ -220,7 +237,7 @@ public sealed partial class CouchCoopWebSocketConnection
         {
             lifetime.Cancel();
             queue.Writer.TryComplete();
-            try { await worker.ConfigureAwait(false); }
+            try { await Task.WhenAll(worker, publisher).ConfigureAwait(false); }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         }
 
@@ -247,6 +264,13 @@ public sealed partial class CouchCoopWebSocketConnection
                 var result = GameMainThread.Invoke(() =>
                 {
                     if (!Admitted(work)) return AccessDenied("", "input-result");
+                    if (work.Selection is { } selection)
+                    {
+                        if (!work.Selected || !Authorized(selection))
+                            return new BrowserActionResultEnvelope("input-result", work.Action!.RequestId, Success: false);
+                        if (selection.Kind == "seat")
+                            return new BrowserActionResultEnvelope("input-result", work.Action!.RequestId, Success: true);
+                    }
                     if (work.Action is { } input)
                     {
                         if (input.CoordX is double x && input.CoordY is double y
@@ -254,15 +278,23 @@ public sealed partial class CouchCoopWebSocketConnection
                             return new BrowserActionResultEnvelope("input-result", input.RequestId, Success: false);
                         return _inputExecutor.Execute(input with { PresentationEpoch = view.Epoch });
                     }
+                    if (work.Profile != _profile) return AccessDenied("", "settings");
                     ApplySessionSettings(work.Settings!);
                     return null;
                 });
                 if (work.Action is not null)
+                {
+                    if (_rendererSwapHost is ISessionFixture observed && result is { Success: true })
+                        observed.Delivered(work.FixtureAction);
                     await ResultAsync(work.Id, result?.Code == "host-access-denied" ? "accessDenied"
                         : result is null or { Success: true } ? "ok" : "refused", result?.Frame).ConfigureAwait(false);
-                else if (result is null && work.Settings is { } settings)
+                    if (!_isHeadlessClient && work.Selection?.Kind == "seat" && result?.Success == true) return;
+                }
+                else if (result is null && work.Settings is { } settings && work.Profile == _profile)
                     await SendSessionAsync(new { type = "settings", viewGeneration = generation,
-                        values = new { refreshRate = settings.RefreshRate, streamFreezeSpines = settings.StreamFreezeSpines } },
+                        values = work.Profile
+                            ? (object)new { refresh_rate = settings.RefreshRate, stream_freeze_spines = settings.StreamFreezeSpines }
+                            : new { refreshRate = settings.RefreshRate, streamFreezeSpines = settings.StreamFreezeSpines } },
                         lifetime.Token).ConfigureAwait(false);
             }
         }

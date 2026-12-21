@@ -19,6 +19,7 @@ public static class HandTargetReporter
 
     internal static void Record(Node node)
     {
+        SessionHandCapture.TreeChanged(node);
         if (Snapshots.HasViewers && node is NHandCardHolder holder) Snapshots.Record(holder);
     }
 
