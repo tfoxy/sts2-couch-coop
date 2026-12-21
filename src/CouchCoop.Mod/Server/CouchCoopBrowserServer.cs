@@ -639,6 +639,25 @@ public sealed partial class CouchCoopBrowserServer(
             return Task.CompletedTask;
         }
 
+        // Reserve the session namespace before the SPA fallback and legacy socket routes.
+        if (request.Path.StartsWith("/client/session/", StringComparison.Ordinal))
+        {
+            var origin = request.Header("Origin");
+            var allowed = isSecure && CouchCoopWebOrigin.AllowsClient(origin);
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Access-Control-Allow-Origin"] = allowed ? origin ?? "" : "",
+                ["Access-Control-Allow-Methods"] = "GET, OPTIONS",
+                ["Cache-Control"] = "no-store",
+                ["Vary"] = "Origin",
+            };
+            if (!allowed)
+                return HttpResponseWriter.WriteBytesAsync(stream, 403, "Forbidden", [], "text/plain", headers, cancellationToken);
+            if (request.Method == "OPTIONS")
+                return HttpResponseWriter.WriteBytesAsync(stream, 204, "No Content", [], "text/plain", headers, cancellationToken);
+            return HttpResponseWriter.WriteBytesAsync(stream, 404, "Not Found", [], "text/plain", headers, cancellationToken);
+        }
+
         // CORS preflight. The SPA's own requests should never trigger one — they are GETs whose only header
         // is a CORS-safelisted `accept` — but a preflight that 405s is an opaque failure in a browser, and
         // answering it costs four lines. `Access-Control-Allow-Origin` rides along from WriteRawAsync.

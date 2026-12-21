@@ -30,6 +30,19 @@ public static class CouchCoopWebOrigin
     /// <summary>Set to <c>0</c> to disable the WebSocket origin check entirely. See <see cref="IsAllowedWebSocketOrigin"/>.</summary>
     public const string OriginCheckEnvironmentVariable = "COUCHCOOP_WS_ORIGIN_CHECK";
 
+    /// <summary>Dedicated HTTPS shell origin, distinct from the legacy bootstrap.</summary>
+    public const string ClientOriginVariable = "COUCHCOOP_CLIENT_ORIGIN";
+
+    public static bool AllowsClient(string? origin)
+    {
+        if (origin is null) return true; // Native clients do not send a browser Origin.
+        var configured = Environment.GetEnvironmentVariable(ClientOriginVariable)?.Trim().TrimEnd('/');
+        return configured is not null && configured.StartsWith("https://", StringComparison.Ordinal)
+            && Normalize(configured) == configured
+            && !string.Equals(configured, Resolve(), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(origin, configured, StringComparison.Ordinal);
+    }
+
     /// <summary>Where the published bootstrap lives.</summary>
     public const string DefaultOrigin = "https://sts2-couch.pages.dev";
 

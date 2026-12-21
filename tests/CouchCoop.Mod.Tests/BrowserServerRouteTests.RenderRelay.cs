@@ -28,6 +28,9 @@ internal sealed partial class BrowserServerRouteTests
     internal static async Task RunRenderRelayRoutesAsync()
     {
         _relayAssertions = 0;
+        const string client = "https://client.example";
+        var previousClient = Environment.GetEnvironmentVariable("COUCHCOOP_CLIENT_ORIGIN");
+        Environment.SetEnvironmentVariable("COUCHCOOP_CLIENT_ORIGIN", client);
         var oldOrigins = Environment.GetEnvironmentVariable("GRC_LIVE_ALLOWED_ORIGINS");
         var oldCheck = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.OriginCheckEnvironmentVariable);
         Environment.SetEnvironmentVariable("GRC_LIVE_ALLOWED_ORIGINS", "http://127.0.0.1:13337");
@@ -43,6 +46,22 @@ internal sealed partial class BrowserServerRouteTests
                 var body = new byte[] { 0x28, 0xb5, 0x2f, 0xfd, 0, 255, 128, 1 };
                 fixture.Response = "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nContent-Type: application/octet-stream\r\nContent-Encoding: zstd\r\nETag: \"abc\"\r\nCache-Control: public, max-age=86400\r\nVary: Accept-Encoding\r\nAccess-Control-Allow-Origin: http://127.0.0.1:13337\r\nAccess-Control-Allow-Credentials: true\r\n\r\n";
                 fixture.Body = body;
+                RelayExpect(CouchCoopWebOrigin.AllowsClient(null) && CouchCoopWebOrigin.AllowsClient(client)
+                    && !CouchCoopWebOrigin.AllowsClient(client + "/path")
+                    && !CouchCoopWebOrigin.AllowsClient(CouchCoopWebOrigin.DefaultOrigin)
+                    && !CouchCoopWebOrigin.AllowsClient("https://client.example.invalid"),
+                    "layered entry accepts native and the dedicated browser origin only");
+                RelayExpect(!CouchCoopWebOrigin.IsAllowedWebSocketOrigin(client, "relay.test:13337"),
+                    "the dedicated client origin does not authorize the legacy socket");
+                RelayExpect(Encoding.ASCII.GetString(await fixture.SecureGetAsync(resource, client))
+                    .Contains("Access-Control-Allow-Origin: " + client + "\r\n"), "dedicated origin gets resource CORS");
+                RelayExpect(Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/control", "https://foreign.invalid", upgrade: true))
+                    .StartsWith("HTTP/1.1 403"), "foreign control upgrade is refused");
+                RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync("/client/session/offer.json", origin: client))
+                    .StartsWith("HTTP/1.1 403"), "session routes require HTTPS");
+                var preflight = Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/offer.json", client, "OPTIONS"));
+                RelayExpect(preflight.StartsWith("HTTP/1.1 204") && preflight.Contains("Access-Control-Allow-Origin: " + client + "\r\n"),
+                    "preflight reflects the dedicated client origin");
                 var response = await fixture.GetAsync(resource);
                 var text = Encoding.Latin1.GetString(response);
                 RelayExpect(response.AsSpan(response.Length - body.Length).SequenceEqual(body), "compressed bytes stream unchanged through the pipe");
@@ -106,6 +125,7 @@ internal sealed partial class BrowserServerRouteTests
         }
         finally
         {
+            Environment.SetEnvironmentVariable("COUCHCOOP_CLIENT_ORIGIN", previousClient);
             Environment.SetEnvironmentVariable("GRC_LIVE_ALLOWED_ORIGINS", oldOrigins);
             Environment.SetEnvironmentVariable(CouchCoopWebOrigin.OriginCheckEnvironmentVariable, oldCheck);
         }
@@ -681,6 +701,24 @@ internal sealed partial class BrowserServerRouteTests
                     await stream.WriteAsync(Body, _stop.Token);
                 }
             }
+        }
+
+        internal async Task<byte[]> SecureGetAsync(string path, string origin, string method = "GET", bool upgrade = false)
+        {
+            var request = $"{method} {path} HTTP/1.1\r\nHost: relay.test:13337\r\nOrigin: {origin}\r\nAuthorization: Bearer test-token\r\n"
+                + (upgrade ? "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" : "Connection: close\r\n") + "\r\n";
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var peer = new TcpClient();
+            await peer.ConnectAsync((IPEndPoint)listener.LocalEndpoint, deadline.Token);
+            using var accepted = await listener.AcceptTcpClientAsync(deadline.Token);
+            await peer.GetStream().WriteAsync(Encoding.ASCII.GetBytes(request), deadline.Token);
+            await _public.ServeAsync(accepted.GetStream(), true, IPAddress.Loopback, deadline.Token);
+            accepted.Close();
+            using var output = new MemoryStream();
+            await peer.GetStream().CopyToAsync(output, deadline.Token);
+            return output.ToArray();
         }
 
         internal async Task<byte[]> GetAsync(string path, string method = "GET", string? origin = null, bool upgrade = false, bool directSeat = false)

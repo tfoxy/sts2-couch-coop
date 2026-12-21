@@ -18,7 +18,8 @@ public sealed partial class CouchCoopBrowserServer
     {
         // Validate the browser's public origin before translating it to the private hub's allow-list.
         if (request.Header("Origin") is { } publicOrigin && CouchCoopWebOrigin.Normalize(publicOrigin) != publicOrigin
-            || !CouchCoopWebOrigin.IsAllowedWebSocketOrigin(request.Header("Origin"), request.Header("Host")))
+            || !(secure && CouchCoopWebOrigin.AllowsClient(request.Header("Origin")))
+                && !CouchCoopWebOrigin.IsAllowedWebSocketOrigin(request.Header("Origin"), request.Header("Host")))
         {
             await RenderStreamRelay.ErrorAsync(browser, 403, null, token).ConfigureAwait(false);
             return;
