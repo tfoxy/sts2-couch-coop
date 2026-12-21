@@ -1284,6 +1284,7 @@ describe("createInputCapture — onHeldCard (touch card lift)", () => {
 // --- long-press peek (touch: hold a card still to focus + raise it, un-focus on release, never a play) ---------
 
 type TouchOpts = {
+  isCrystalSphereCell?: (id: string) => boolean;
   raiseHeldCard?: () => boolean;
   unfocusOnRelease?: () => boolean;
   tapToFocus?: () => boolean;
@@ -1438,6 +1439,29 @@ describe("createInputCapture — long-press peek", () => {
       { kind: "hover", coordX: 960, coordY: 540 },
       { kind: "click", button: "left", coordX: 960, coordY: 540 }
     ]);
+  });
+
+  it("previews the release cell when a tap rolls across a boundary", () => {
+    peekCapture({ isCrystalSphereCell: id => id.startsWith("cell") });
+    function roll(start: string | null, end: string, x: number) {
+      stubTouchStack(...(start ? [start] : []));
+      stage.dispatchEvent(touchEvent("pointerdown", { clientX: x, clientY: 200 }));
+      stubTouchStack(end);
+      stage.dispatchEvent(touchEvent("pointerup", { clientX: x + 1, clientY: 200 }));
+      clock += 300;
+    }
+    roll("cell1", "cell1", 77);
+    roll("cell1", "cell2", 78);
+    expect(sent.every(m => m.kind === "hover")).toBe(true);
+    roll("cell2", "cell2", 79);
+    expect(sent.filter(m => m.kind === "click")).toHaveLength(1);
+    sent = [];
+    stage.dispatchEvent(touchEvent("pointerdown", { clientX: 80, clientY: 200 }));
+    stubTouchStack("cell3");
+    stage.dispatchEvent(touchEvent("pointerup", { clientX: 80, clientY: 200 }));
+    expect(sent.every(m => m.kind === "hover")).toBe(true);
+    roll(null, "cell2", 107);
+    expect(sent.every(m => m.kind === "hover")).toBe(true);
   });
 
   it("still two-steps a quick tap (arm then commit) when tapToFocus is on (default)", () => {

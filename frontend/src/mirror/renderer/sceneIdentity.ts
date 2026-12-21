@@ -2,6 +2,7 @@
 // canvas backend keeps its own hit-list and clip ordering around these pure queries.
 
 import {
+  CRYSTAL_SPHERE_CELL_TYPE,
   PROCEED_BUTTON_SCENE_FILE_SUFFIX,
   TOUCH_TARGET_TYPES,
   isMultiplayerPlayerStateSceneRoot,
@@ -99,6 +100,9 @@ export function resolveTouchInfo(
   let targetId: string | null = null;
   let answer: TouchInfo | null | undefined;
   for (let cur = nodes.get(id); cur; cur = cur.parentId != null ? nodes.get(cur.parentId) : undefined) {
+    const leaf = nodeTypeLeaf(cur.nodeType);
+    // A cell's art can overhang its bounds. Only the Control itself owns a tap, even before it paints.
+    if (targetId === null && leaf === CRYSTAL_SPHERE_CELL_TYPE && cur.id !== id) { answer = null; break; }
     if (memo !== null && targetId === null && !decorative) {
       const cached = memo.touch.get(cur.id);
       if (cached !== undefined) { answer = cached; break; }
@@ -107,8 +111,10 @@ export function resolveTouchInfo(
     if (isEchoContainer(cur)) { answer = null; break; }
     if (targetId !== null) continue;
     if (isDecorativeOverlay(cur)) decorative = true;
-    const leaf = nodeTypeLeaf(cur.nodeType);
-    if (TOUCH_TARGET_TYPES.has(leaf)) {
+    if (leaf === CRYSTAL_SPHERE_CELL_TYPE) {
+      if (cur.mouseFilter !== 0 && cur.mouseFilter !== 1) { answer = null; break; }
+      targetId = cur.id;
+    } else if (TOUCH_TARGET_TYPES.has(leaf)) {
       const scene = sceneIdentityOf(cur.id, nodes, memo);
       if (scene?.file.endsWith(PROCEED_BUTTON_SCENE_FILE_SUFFIX)) { answer = { kind: "block", block: "button" }; break; }
       if (leaf === "NEventOptionButton" && countVisibleEventOptions(nodes) === 1) { answer = { kind: "block", block: "button" }; break; }

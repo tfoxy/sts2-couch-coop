@@ -12,7 +12,7 @@ import { POINTER_TARGETS_ID, type PointerTargetHit, type PointerTargetModule } f
 const CONFIRM_TAP_ID = "couchcoop.confirmTap";
 const HELD_CARD_ID = "couchcoop.heldCard";
 
-type TouchPolicy = Pick<PointerTargetModule, "touchTargetFor" | "isEndTurn" | "subscribeRewardFocus">;
+type TouchPolicy = Pick<PointerTargetModule, "touchTargetFor" | "isCrystalSphereCell" | "isEndTurn" | "subscribeRewardFocus">;
 
 export interface StreamInputReader {
   readonly heldCard?: Pick<HeldCardController, "handCardFor" | "setHeld">;
@@ -124,6 +124,7 @@ export function createClientStreamInputReader(client: WorkerRenderStreamClient):
     },
     touchPolicy: {
       touchTargetFor: (item) => client.hitAnnotation<PointerTargetHit>(POINTER_TARGETS_ID, item)?.touchTarget ?? null,
+      isCrystalSphereCell: (item) => client.hitAnnotation<PointerTargetHit>(POINTER_TARGETS_ID, item)?.crystalSphereCell === true,
       isEndTurn: (item) => client.hitAnnotation<PointerTargetHit>(POINTER_TARGETS_ID, item)?.endTurn ?? false,
       subscribeRewardFocus(listener) {
         const update = () => listener(client.published<RewardFocusSnapshot>(POINTER_TARGETS_ID) ?? { screenId: null, rows: [] });

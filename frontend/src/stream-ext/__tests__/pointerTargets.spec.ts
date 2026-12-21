@@ -160,6 +160,29 @@ describe("pointerTargets — host filters", () => {
     }
   });
 
+  it("uses the picked Crystal Sphere Control and honors its current filter", () => {
+    const scene = "res://scenes/events/custom/crystal_sphere/crystal_sphere_cell.tscn";
+    const cell: ItemMeta = {
+      ...meta(10, [], { scene, path: "." }),
+      script: "res://events/NCrystalSphereCell.cs",
+      mouseFilter: "stop"
+    };
+    const metas: Record<number, ItemMeta> = {
+      10: cell,
+      11: { ...meta(11, [], { scene, path: "Icon" }), mouseFilter: "ignore" },
+      12: { ...meta(12, [], { scene, path: "HoveredFg" }), mouseFilter: "ignore" },
+      13: { ...meta(13, []), script: "res://events/NDivinationButton.cs", mouseFilter: "stop" }
+    };
+    const q = query({ 11: 10, 12: 10 }, metas);
+    expect(touchTargetFor(10, q)).toBe(10);
+    expect(touchTargetFor(11, q)).toBeNull();
+    expect(touchTargetFor(12, q)).toBeNull();
+    expect(touchTargetFor(13, q)).toBeNull();
+    metas[10] = { ...cell, mouseFilter: "ignore" };
+    expect(touchTargetFor(10, q)).toBeNull();
+    expect(touchTargetFor(10, { ...q, meta: () => cell, visible: () => false })).toBeNull();
+  });
+
   it("reads touch policy from the current frame and drops it on dispose", () => {
     const module = createPointerTargetModule();
     const q = query({ 11: 10, 10: null }, { 10: { ...meta(10, []), class: "NCard" } });
@@ -221,7 +244,9 @@ describe("pointerTargets — interactive pages always run it", () => {
     expect(interactive.extensions.map((e) => e.id)).toContain("couchcoop.pointerTargets");
     expect(interactive.pointerTargets).not.toBeNull();
     const viewOnly = buildStreamExtensions({ settings: off, presentationWidth: 1920 });
-    expect(viewOnly.extensions).toEqual([]);
+    expect(viewOnly.extensions).toEqual([
+      { id: "couchcoop.opaqueCover", wants: { groups: ["scenewire_opaque_shader_fallback"] } }
+    ]);
     expect(viewOnly.pointerTargets).toBeNull();
   });
 });

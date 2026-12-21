@@ -5,6 +5,14 @@ import type { InteractiveRect } from "@/mirror/renderer/contracts";
 import { nodeTypeLeaf } from "@/mirror/sceneIdentity";
 import type { MirrorNode } from "@/mirror/sceneTree";
 
+/** A Crystal Sphere tap uses the cell's Control box, independent of its painted children. */
+export const CRYSTAL_SPHERE_CELL_TYPE = "NCrystalSphereCell";
+
+/** Cell previews need a touch arm even when the game already reports focus at that point. */
+export function isTouchReadyFromGameFocus(node: MirrorNode | undefined): boolean {
+  return node?.focused === true && nodeTypeLeaf(node.nodeType) !== CRYSTAL_SPHERE_CELL_TYPE;
+}
+
 // Hover-first TOUCH targets: the interactive widget a touch tap should arm-hover (tap again = click). Keyed by
 // Godot node TYPE (the widget root). The root is often BOXLESS (0x0) and its hittable box lives on flat-DOM
 // descendants, so we resolve the owning widget at render time and stamp `data-touch-id` (the widget node's id)

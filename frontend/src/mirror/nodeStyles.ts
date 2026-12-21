@@ -19,6 +19,7 @@ import { affineCss, affineMul, affineMulInto, nodeMatrix, nodeMatrixInto, type A
 import { bakedStillFor } from "@/mirror/bakedEffects";
 import { isCardTrailNode, isCardTrailRootNode } from "@/mirror/cardTrail";
 import { isSpineSurfaceNode } from "@/mirror/creaturePlaceholder";
+import { isCrystalSphereCover } from "@/mirror/crystalSphereCover";
 import { ninePatchAtlasSlices as computeNinePatchAtlasSlices } from "@/mirror/ninePatch";
 import { isShaderInputNode, isWebglShaderNode, stretchModeToBackgroundSize } from "@/mirror/shaderAttributes";
 import { pxCss, scaleAffineTranslationInPlace } from "@/mirror/stageFit";
@@ -279,8 +280,8 @@ export function nodePaintsContent(node: MirrorNode, effectiveOpacity: number): b
   if (isSpineSurfaceNode(node)) {
     return true;
   }
-  if (isWebglShaderNode(node) || node.shaderId != null) {
-    return true; // WebGL canvas / HSV color-matrix — a real shader paint
+  if (node.shaderId != null || isCrystalSphereCover(node)) {
+    return true;
   }
   if (node.fillColor != null && node.fillColor.a > 0.02) {
     return true;
@@ -420,6 +421,7 @@ function basePlacementCss(
 function paintsTextureInCss(node: MirrorNode): boolean {
   return Boolean(
     node.textureUrl &&
+      !isCrystalSphereCover(node) &&
       node.clipChildren !== 1 &&
       !isWebglShaderNode(node) &&
       !node.particleSpec &&
@@ -635,7 +637,7 @@ export function nodeStyle(item: RenderItem): Record<string, string> {
       case 3: style.mixBlendMode = "multiply";     break; // MUL
     }
   }
-  if (node.fillColor && !node.shaderId) {
+  if (node.fillColor && !node.shaderId && !isCrystalSphereCover(node)) {
     style.backgroundColor = node.fillColor.html;
   }
 
@@ -696,6 +698,7 @@ export function nodeStyle(item: RenderItem): Record<string, string> {
   const shadersOff = !effectiveMirrorQuality().shadersEnabled;
   const paintsTexture =
     node.textureUrl &&
+    !isCrystalSphereCover(node) &&
     clipChildren !== 1 &&
     !isWebglShaderNode(node) &&
     !node.particleSpec &&

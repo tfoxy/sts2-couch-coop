@@ -34,6 +34,7 @@ import { CANVAS_FRAME_PARK_SLOP_MS, createCanvasFrameScheduler, type CanvasPatch
 import { effectiveMirrorQuality, effectiveMirrorRenderSettings, mirrorSettings } from "@/mirror/mirrorSettings";
 import { emitWarmAckTrace, warmAckTraceEnabled } from "@/mirror/warmAckTrace";
 import { bakedStillForRust } from "@/mirror/bakedEffects";
+import { isCrystalSphereCover } from "@/mirror/crystalSphereCover";
 import { emittedPrimitiveRows } from "@/mirror/renderer/semanticPaint";
 import { semanticTextLayout } from "@/mirror/renderer/semanticTextLayout";
 import { handRaiseChromeMatrix } from "@/mirror/handRaiseChrome";
@@ -1948,6 +1949,7 @@ if (isPromiseLike<PresentationResult>(result)) { trackAsyncRetainedPatch(result,
           for (let i = mods.length - 1; i >= 0; i--) opacity *= mods[i];
           if (nodeIsPainting(input.node, input.ownOpacity) !== nodeIsPainting(node, opacity * ownSelf)) return refuse("opacity-paint-threshold");
         }
+        if (node && isCrystalSphereCover(node)) continue; // The cover's solid quads keep unit opacity during entry.
         const range = base.build.ranges.get(id);
         if (range) for (let index = range.start; index < range.paintEnd; index++) {
           const kind = list.kindNameAt(index);

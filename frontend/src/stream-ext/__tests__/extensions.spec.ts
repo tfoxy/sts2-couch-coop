@@ -233,7 +233,7 @@ describe("stream extension live settings", () => {
     try {
       expect(f.built.extensions.map((extension) => extension.id)).toEqual([
         "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.dragReturn", "couchcoop.hoverTips",
-        "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets"
+        "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets", "couchcoop.opaqueCover"
       ]);
       expect(f.built.heldCard).not.toBeNull();
       expect(f.built.clientCards).toBeNull();
@@ -248,7 +248,7 @@ describe("stream extension live settings", () => {
       f.settings.raiseHeldCard = true;
       expect(f.built.extensions.map((extension) => extension.id)).toEqual([
         "couchcoop.raisedHand", "couch.clientCards", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.hoverTips",
-        "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets"
+        "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets", "couchcoop.opaqueCover"
       ]);
       expect(f.built.clientCards).not.toBeNull();
       expect(f.built.heldCard).toBeNull();

@@ -227,6 +227,7 @@ interface RenderRecord {
   // class stays `.mirror-clip-self` — gsw runtimes and the mirrorTextScale sheet key off it.)
   selfLayer: HTMLElement | null;
   selfLayerStyle: Map<string, string>;
+  crystalSphereCover: { layer: HTMLDivElement; path: SVGPathElement; geometry: string } | null;
   // The ordered sub-layer elements (self-paint, anim, atlas, spine, shader, particle, np-slices, range, text) of
   // this element, back-to-front. reconcileOrder places them between the behind-children and the normal children.
   subLayers: HTMLElement[];

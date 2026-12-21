@@ -7,7 +7,7 @@
 // on its elements (`data-scene-file` / `data-scene-node-path` / `data-scene-root-id` / `data-touch-id` /
 // `data-touch-block`), over a scene shaped to exercise every branch of both.
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDrawList } from "@godot-scene-web/canvas";
 
@@ -21,6 +21,9 @@ import {
   type HitEntry
 } from "@/mirror/canvas/hitTest";
 import { createMirrorRenderer, type MirrorRenderer } from "@/mirror/mirrorRenderer";
+import { createInputCapture } from "@/mirror/inputCapture";
+import type { MirrorInputMessage } from "@/mirror/mirrorClient";
+import { isTouchReadyFromGameFocus } from "@/mirror/renderer/interactionPolicy";
 import { applySceneDelta, createMirrorState, parseSceneDelta, type MirrorState } from "@/mirror/sceneTree";
 
 function wireNode(
@@ -384,6 +387,85 @@ describe("scene + touch resolution agrees with what the DOM backend stamps", () 
     renderer.reconcile(state);
     expect(stamped("Art")).toMatchObject({ touchId: null, touchBlock: "1" });
     expect(stamped("HpLabel")).toMatchObject({ touchId: "RemotePlayerState", touchBlock: null });
+  });
+
+  it("focuses Crystal Sphere cells by their Control boxes before hover and clears focus on an immediate tap", () => {
+    const cell = { nodeType: "Game.NCrystalSphereCell", clipContents: true, focused: true };
+    const nodes = [
+      wireNode("cells", null, { ...at(0, 0, 1920, 1080), mouseFilter: 2 }),
+      wireNode("left", "cells", { ...at(100, 100, 57, 57), ...cell }),
+      wireNode("leftIcon", "left", { ...at(-11, -12, 79, 80), nodeType: "Godot.TextureRect", mouseFilter: 2 }),
+      wireNode("right", "cells", { ...at(157, 100, 57, 57), ...cell }),
+      wireNode("rightHover", "right", { ...at(-11, -12, 79, 80), nodeType: "Godot.ColorRect", mouseFilter: 2, visible: false }),
+      wireNode("outside", "cells", { ...at(214, 100, 57, 57), ...cell, mouseFilter: 2 }),
+      wireNode("size", null, { ...at(400, 100, 395, 128), nodeType: "Game.NDivinationButton" })
+    ];
+    const { state, entries } = entriesOf(nodes);
+    renderer.reconcile(state);
+    expect(stamped("left")).toMatchObject({ touchId: "left" });
+    expect(stamped("leftIcon")).toMatchObject({ touchId: null });
+    expect(resolveTouchInfo("rightHover", state.nodes)).toBeNull();
+    expect(stamped("outside")).toMatchObject({ touchId: null });
+    expect(stamped("size")).toMatchObject({ touchId: null, touchBlock: "1" });
+    const targetsAt = (x: number) => hitStack(entries, x, 125).flatMap((e) => e.touchOwnerId ?? []);
+    expect(targetsAt(156)).toEqual(["left"]);
+    expect(targetsAt(158)).toEqual(["right"]);
+    expect(targetsAt(215)).toEqual([]);
+
+    // JSDOM has no box layout. Use the actual placed boxes to supply its DOM hit stack.
+    const original = Object.getOwnPropertyDescriptor(document, "elementsFromPoint");
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: (x: number, y: number) => hitStack(entries, x, y)
+        .map((entry) => stage.querySelector(`[data-node-id="${entry.nodeId}"]`))
+        .filter((element): element is Element => element !== null)
+    });
+    stage.getBoundingClientRect = () => new DOMRect(0, 0, 1920, 1080);
+    let enabled = true;
+    let time = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => time);
+    const sent: MirrorInputMessage[] = [];
+    const capture = createInputCapture(stage, (message) => sent.push(message),
+      undefined, undefined, undefined, {
+        tapToFocus: () => enabled,
+        isCard: () => false,
+        isFocused: (id) => isTouchReadyFromGameFocus(state.nodes.get(id))
+      });
+    function tap(x: number, pointerType = "touch"): MirrorInputMessage[] {
+      time += 250;
+      sent.length = 0;
+      for (const type of ["pointerdown", "pointerup"]) {
+        const event = new MouseEvent(type, { clientX: x, clientY: 125 });
+        Object.defineProperties(event, { pointerType: { value: pointerType }, pointerId: { value: 1 } });
+        stage.dispatchEvent(event);
+      }
+      return sent.filter((message) => message.kind === "click");
+    }
+    const click = (x: number) => ({ kind: "click", button: "left", coordX: x, coordY: 125 });
+    try {
+      expect(tap(156)).toEqual([]);
+      expect(sent).toEqual(expect.arrayContaining([{ kind: "hover", coordX: 156, coordY: 125 }]));
+      expect(tap(158)).toEqual([]);
+      expect(tap(158)).toEqual([click(158)]);
+      // Legacy can retain an interactive filter on a revealed cell. Replaying its normal click lets the game
+      // decide whether it can still act.
+      expect(tap(158)).toEqual([click(158)]);
+      expect(tap(410)).toEqual([click(410)]);
+      expect(tap(158)).toEqual([]);
+      expect(tap(320)).toEqual([click(320)]);
+      expect(tap(158)).toEqual([]);
+      expect(tap(410, "mouse")).toEqual([{ ...click(410), pressed: true }, { ...click(410), pressed: false }]);
+      expect(tap(158)).toEqual([]);
+      expect(tap(215)).toEqual([click(215)]);
+      expect(tap(156, "mouse")).toEqual([{ ...click(156), pressed: true }, { ...click(156), pressed: false }]);
+      enabled = false;
+      expect(tap(156)).toEqual([click(156)]);
+    } finally {
+      capture.dispose();
+      clock.mockRestore();
+      if (original) Object.defineProperty(document, "elementsFromPoint", original);
+      else Reflect.deleteProperty(document, "elementsFromPoint");
+    }
   });
 });
 

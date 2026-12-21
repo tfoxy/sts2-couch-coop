@@ -144,6 +144,7 @@ export function createElementLifecycle(env: ElementLifecycleEnv): ElementLifecyc
     record.subLayers = [];
     record.selfLayer = null;
     record.selfLayerStyle.clear();
+    record.crystalSphereCover = null;
     record.animSelf = null;
     record.animSelfStyle.clear();
     record.animSelfWrapsPaint = false;

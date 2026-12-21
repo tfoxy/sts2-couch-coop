@@ -144,7 +144,7 @@ export function endOfEventScheduler(clock: () => number): {
 
 export interface StreamInput {
   dispose(): void;
-  /** Drop card gestures and release evidence when the stream session is lost. */
+  /** Drop tap focus, card gestures and release evidence when the stream session is lost. */
   resetCardInput(): void;
   inputResult(reply: BrowserInputResultEnvelope): void;
   streamTransaction(): void;
@@ -432,6 +432,7 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         // Any real press on the picture dismisses a confirm button an earlier tap raised.
         dismissConfirm();
         if (name !== null) {
+          clearArmed();
           const touchDrag = startingDrag !== null && button === MouseButton.LEFT;
           const cardPress = touchDrag && startingDrag === cardTouch?.pointerId ? cardTouch : null;
           if (button === MouseButton.LEFT) {
@@ -726,11 +727,11 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       }
     }
     const target = item === null ? null : touchPolicy?.touchTargetFor(item) ?? null;
-    if (target === null) {
+    if (target === null || tapToFocus?.() !== true) {
       clearArmed();
       return "send";
     }
-    if (state?.focusedTargetAtDown === target || tapToFocus?.() !== true) return "send";
+    if (state?.focusedTargetAtDown === target) return "send";
     if (armedItem === target) {
       if (clock() - armedAtMs < TAP_ARM_DEBOUNCE_MS) return "swallow"; // finger bounce
       return "send";
@@ -760,7 +761,9 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
         }
         const target = item === null ? null : touchPolicy?.touchTargetFor(item) ?? null;
         // Latch before the focus hover so it cannot ready its own first tap.
-        const ready = target === focusedItem || target === programmaticFocusedItem;
+        // A cell's preview only becomes a commit on a second touch, even if a mouse hover reached it earlier.
+        const ready = item !== null && !touchPolicy?.isCrystalSphereCell(item) &&
+          (target === focusedItem || target === programmaticFocusedItem);
         touch = { hand: handDown?.hand ?? null, returnHolder: null, pressGameY: at[1],
           peeking: false, focusedTargetAtDown: ready ? target : null };
         rewardFocusCoordinator.noteTouchTarget(target === null ? null : String(target));
@@ -1011,6 +1014,8 @@ export function createStreamInput(options: StreamInputOptions): StreamInput {
       clearOverlayState();
     },
     resetCardInput() {
+      clearArmed();
+      focusedItem = null;
       endClientCards(null);
       dragReturn?.cancel();
     },

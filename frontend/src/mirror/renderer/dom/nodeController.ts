@@ -243,6 +243,7 @@ export function createNodeController(p: NodeControllerPorts): NodeController {
       attrSpreadMode: null,
       selfLayer: null,
       selfLayerStyle: new Map(),
+      crystalSphereCover: null,
       subLayers: [],
       animSelf: null,
       animSelfStyle: new Map(),

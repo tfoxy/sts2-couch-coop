@@ -45,13 +45,14 @@ internal static class RenderStreamItemTagger
     internal const string EventOptionGroup = "couchcoop_rs_event_option";
     internal const string ShopItemGroup = "couchcoop_rs_shop_item";
     internal const string HoverTipGroup = "couchcoop_rs_hover_tip";
+    internal const string OpaqueShaderFallbackGroup = "scenewire_opaque_shader_fallback";
     internal const string RestSiteGroup = "couchcoop_rs_rest_site";
 
     private static readonly HashSet<string> OwnedGroups = new(StringComparer.Ordinal)
     {
         HandHolderGroup, HandRootGroup, HandContainerGroup, HandCoverGroup, TargetingArrowGroup, HandChoiceGroup,
         CreatureHudGroup, CreatureReticleGroup, CreaturePowerGroup, CardRewardRootGroup, CardRewardCardGroup,
-        TreasureRelicGroup, EventOptionGroup, ShopItemGroup, HoverTipGroup, RestSiteGroup
+        TreasureRelicGroup, EventOptionGroup, ShopItemGroup, HoverTipGroup, RestSiteGroup, OpaqueShaderFallbackGroup
     };
 
     // The node-type leaves and names the groups key on (the old mirror's raise/viewScale identity, verbatim).
@@ -245,6 +246,8 @@ internal static class RenderStreamItemTagger
     {
         var groups = new List<string>(2);
 
+        // The cover must occlude the board even while its shader or samplers are unavailable.
+        if (facts.TypeLeaf == "NCrystalSphereMask") groups.Add(OpaqueShaderFallbackGroup);
         if (facts.TypeLeaf == "NHoverTipSet") groups.Add(HoverTipGroup);
         if (facts.TypeLeaf == HandHolderType) groups.Add(HandHolderGroup);
         if (facts.TypeLeaf == HandRootType) groups.Add(HandRootGroup);

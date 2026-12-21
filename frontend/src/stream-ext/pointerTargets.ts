@@ -15,6 +15,7 @@ import {
 } from "@/stream-ext/groups";
 import {
   CARD_GRID_SELECTION_SCREEN_TYPE,
+  CRYSTAL_SPHERE_CELL_TYPE,
   DECK_CARD_SELECT_SCREEN_TYPE,
   ECHO_CONTAINER,
   MULTIPLAYER_PLAYER_STATE_SCENE_FILE,
@@ -46,6 +47,7 @@ export interface PointerTargetModule {
   climb(hit: number, query: ItemQuery): number | null;
   /** The hover-first widget owning a hit, rather than the leaf Control that accepts its input. */
   touchTargetFor(hit: number): number | null;
+  isCrystalSphereCell(hit: number): boolean;
   subscribeRewardFocus(listener: (snapshot: RewardFocusSnapshot) => void): () => void;
   isEndTurn(hit: number): boolean;
 }
@@ -53,6 +55,7 @@ export interface PointerTargetModule {
 export interface PointerTargetHit {
   readonly touchTarget: number | null;
   readonly endTurn: boolean;
+  readonly crystalSphereCell?: true;
 }
 
 function typeLeaf(value: string | null | undefined): string {
@@ -106,7 +109,11 @@ export function touchTargetFor(hit: number, query: ItemQuery, loneEventOption = 
       if (meta?.scene?.endsWith(PROCEED_BUTTON_SCENE_FILE_SUFFIX)) return null;
       const leaves = itemTypes(meta);
       if (loneEventOption && (leaves.includes("NEventOptionButton") || meta?.groups.includes(RS_GROUP_EVENT_OPTION))) return null;
-      if (leaves.some((type) => TOUCH_TARGET_TYPES.has(type)) || hasRole(meta)) target = cur;
+      if (leaves.includes(CRYSTAL_SPHERE_CELL_TYPE)) {
+        // The stream picker already used the Control box. Only accept the picked cell itself, and honor live Ignore.
+        if (cur !== hit || !query.visible(cur) || (meta?.mouseFilter !== "stop" && meta?.mouseFilter !== "pass")) return null;
+        target = cur;
+      } else if (leaves.some((type) => TOUCH_TARGET_TYPES.has(type)) || hasRole(meta)) target = cur;
       else if (meta?.scene === MULTIPLAYER_PLAYER_STATE_SCENE_FILE && meta.path === ".") target = cur;
       else if (leaves.some((type) => isBlockingButtonType(type) || isScrollbarBlockType(type))) return null;
     }
@@ -213,6 +220,9 @@ export function createPointerTargetModule(): PointerTargetModule {
     annotateHit(item, q): PointerTargetHit | null {
       const touchTarget = touchTargetFor(item, q, loneEventOption);
       const endTurn = isEndTurn(item, q);
+      if (touchTarget === item && itemTypes(q.meta(item)).includes(CRYSTAL_SPHERE_CELL_TYPE)) {
+        return { touchTarget, endTurn, crystalSphereCell: true };
+      }
       return touchTarget === null && !endTurn ? null : { touchTarget, endTurn };
     },
     publish() {
@@ -273,6 +283,7 @@ export function createPointerTargetModule(): PointerTargetModule {
       return () => { rewardListeners.delete(listener); };
     },
     touchTargetFor: (hit) => query === null ? null : touchTargetFor(hit, query, loneEventOption),
+    isCrystalSphereCell: (hit) => itemTypes(query?.meta(hit)).includes(CRYSTAL_SPHERE_CELL_TYPE),
     isEndTurn: (hit) => query !== null && isEndTurn(hit, query)
   };
 }

@@ -199,6 +199,7 @@ public sealed class GestureMachine
 
         _mouseX = x;
         _mouseY = y;
+        _armedRootId = null;
         _heldButton = name;
         _pending = null; // a queued hover would land at the pre-press position; drop it
         // freezeAt: a widened stage freezes the press-time field affine here (ResolvePress; identity on 16:9).
@@ -511,6 +512,22 @@ public sealed class GestureMachine
         }
 
         var top = p.Ids.Count > 0 ? p.Ids[0] : null;
+        var startedOnCell = p.Ids is TouchTargetScan.Hits { TopIsCell: true };
+        if ((startedOnCell || x != p.StartX || y != p.StartY) && _options.TapToFocus())
+        {
+            var lift = _cb.TargetsAt(x, y);
+            var liftTop = lift.Count > 0 ? lift[0] : null;
+            var liftCell = lift is TouchTargetScan.Hits { TopIsCell: true };
+            if (liftTop != top && (liftCell || startedOnCell))
+            {
+                _armedRootId = liftCell ? liftTop : null;
+                _armedAtMs = nowMs;
+                _pressedRootId = null;
+                SendHover(release);
+                return;
+            }
+        }
+
         if (top is null)
         {
             // Empty space / a block button → immediate click, disarm + de-press. The END-TURN button is a *Button leaf,

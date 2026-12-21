@@ -550,7 +550,7 @@ describe("RenderStreamStage", () => {
     expect(options.canvas).toBe(wrapper!.get('[data-testid="render-stream-canvas"]').element);
     expect(options.canvas.width).toBe(1920);
     expect(options.canvas.height).toBe(1080);
-    expect((options.extensions ?? []).map((e) => e.id)).toEqual(["couchcoop.intentBob", "couchcoop.decor"]);
+    expect((options.extensions ?? []).map((e) => e.id)).toEqual(["couchcoop.intentBob", "couchcoop.decor", "couchcoop.opaqueCover"]);
     expect(options).not.toHaveProperty("pacingObserver");
     expect(options.endpoint).toEqual(receiverEndpoint);
     expect(options.core).toEqual(core);
@@ -1171,7 +1171,7 @@ describe("RenderStreamStage", () => {
     mirrorSettings.uiScaling = true;
     mountStage();
     expect((clients[0].options.extensions ?? []).map((e) => e.id))
-      .toEqual(["couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor"]);
+      .toEqual(["couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor", "couchcoop.opaqueCover"]);
   });
 
   it("attaches the held-card and confirm-tap modules on the viewer's saved choices", () => {
@@ -1179,7 +1179,7 @@ describe("RenderStreamStage", () => {
     mirrorSettings.confirmTap = true;
     mountStage();
     expect((clients[0].options.extensions ?? []).map((e) => e.id))
-      .toEqual(["couchcoop.heldCard", "couchcoop.intentBob", "couchcoop.decor", "couchcoop.confirmTap"]);
+      .toEqual(["couchcoop.heldCard", "couchcoop.intentBob", "couchcoop.decor", "couchcoop.confirmTap", "couchcoop.opaqueCover"]);
   });
 
   it.each(["main", "worker"] as const)("fits the first drawn presentation after a resize during startup on %s", async (thread) => {
@@ -1273,6 +1273,7 @@ describe("RenderStreamStage", () => {
         for (const extension of options.extensions ?? []) {
           extension.onSession?.({ sessionId: "s", streamId: "s", presentation: null, itemMeta: null, requestRedraw,
             mouseFilter: vi.fn(), pickOrder: vi.fn() });
+          if (extension.id === "couchcoop.opaqueCover") continue; // Metadata only, no watchers.
           disposers.push(vi.spyOn(extension, "dispose"));
         }
         throw new Error("no renderer");
@@ -1417,7 +1418,7 @@ describe("RenderStreamStage", () => {
       const original = clients[0];
       const canvas = original.options.canvas;
       expect(ids(original)).toEqual([
-        "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.dragReturn", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets", "couchcoop.handRaiseChrome"
+        "couchcoop.raisedHand", "couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.heldCard", "couchcoop.dragReturn", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor", "couchcoop.staticBackground", "couchcoop.confirmTap", "couchcoop.pointerTargets", "couchcoop.handRaiseChrome", "couchcoop.opaqueCover"
       ]);
       for (const key of ["raiseHandCards", "uiScaling", "raiseHeldCard", "confirmTap", "streamStaticBg"] as const) {
         for (const enabled of [true, false, true]) {
@@ -1453,7 +1454,7 @@ describe("RenderStreamStage", () => {
       expect(clients).toHaveLength(2);
       expect(clients[1].options.endpoint).toEqual({ ...receiverEndpoint, url: wide.url });
       expect(clients[1].options.canvas.width).toBe(2340);
-      expect(ids(clients[1])).toEqual(["couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor"]);
+      expect(ids(clients[1])).toEqual(["couchcoop.viewScale", "couchcoop.clipAxis", "couchcoop.intentBob", "couchcoop.hoverTips", "couchcoop.textScale", "couchcoop.decor", "couchcoop.opaqueCover"]);
     });
 
     it("a suspended stage remounts nothing, and builds from the current settings when it wakes", async () => {
@@ -1467,7 +1468,7 @@ describe("RenderStreamStage", () => {
       setVisibility("visible");
       await nextTick();
       expect(clients).toHaveLength(2);
-      expect(ids(clients[1])).toEqual(["couchcoop.intentBob", "couchcoop.decor", "couchcoop.confirmTap"]);
+      expect(ids(clients[1])).toEqual(["couchcoop.intentBob", "couchcoop.decor", "couchcoop.confirmTap", "couchcoop.opaqueCover"]);
     });
   });
 

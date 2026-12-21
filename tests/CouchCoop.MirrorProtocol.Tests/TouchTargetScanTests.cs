@@ -18,6 +18,7 @@ internal static class TouchTargetScanTests
         HandCardClassifiesAsCardTarget();
         NonHandCardIsTouchTargetForArmFirst();
         ShopAndTreasureLeavesAreTargets();
+        CrystalSphereUsesEachCellsOwnControlBox();
         DecorativeOverlaySuppressed();
         BoxlessRootReachableViaPaintedDescendant();
         EchoAncestryYieldsNone();
@@ -35,6 +36,66 @@ internal static class TouchTargetScanTests
         ProceedButtonSceneExcludedFromArmFirst();
         RegularEventOptionStaysArmFirstTarget();
         LoneVisibleEventOptionPressesImmediately();
+    }
+
+    private static void CrystalSphereUsesEachCellsOwnControlBox()
+    {
+        var left = Node("left", "cells", "Game.NCrystalSphereCell", 100, 100, 57, 57, clip: 1);
+        var right = Node("right", "cells", "Game.NCrystalSphereCell", 157, 100, 57, 57, clip: 1);
+        var outside = Node("outside", "cells", "Game.NCrystalSphereCell", 214, 100, 57, 57, clip: 1);
+        left.MouseFilter = right.MouseFilter = 0;
+        outside.MouseFilter = 2;
+        var (state, index) = Build(
+            Node("cells", null, "Godot.Control"),
+            left,
+            Node("leftIcon", "left", "Godot.TextureRect", -11, -12, 79, 80, texture: true, name: "Icon"),
+            right,
+            Node("rightHover", "right", "Godot.ColorRect", -11, -12, 79, 80, fill: true, name: "HoveredFg"),
+            outside,
+            Node("outsideIcon", "outside", "Godot.TextureRect", -11, -12, 79, 80, texture: true, name: "Icon"),
+            Node("size", null, "Game.NDivinationButton", 400, 100, 395, 128, texture: true));
+
+        Check.SequenceEqual(TouchTargetScan.TargetsAt(state, index, 156, 125), new[] { "left" },
+            "the left cell owns its edge even when the right cell's hover art overlaps");
+        Check.SequenceEqual(TouchTargetScan.TargetsAt(state, index, 158, 125), new[] { "right" },
+            "the right cell owns its edge independently");
+        Check.SequenceEqual(TouchTargetScan.TargetsAt(state, index, 215, 125), Array.Empty<string>(),
+            "an ignored cell and its art do not own the touch");
+        Check.Equal(TouchTargetScan.ComputeTouchInfo(state, "leftIcon").Kind, TouchInfoKind.None,
+            "cell art is not a touch target");
+        Check.Equal(TouchTargetScan.ComputeTouchInfo(state, "rightHover").Kind, TouchInfoKind.None,
+            "hover art is not a touch target");
+        Check.Equal(TouchTargetScan.ComputeTouchInfo(state, "size").Kind, TouchInfoKind.Block,
+            "the size control stays immediate");
+        var events = new List<string>();
+        var machine = new GestureMachine(new GestureOptions(), new GestureCallbacks
+        {
+            TargetsAt = (x, y) => TouchTargetScan.TargetsAt(state, index, x, y),
+            Send = m => events.Add(m.Kind)
+        });
+        void Tap(double down, double up, double time)
+        {
+            events.Clear();
+            machine.PointerDown(1, PointerKind.Touch, 0, down, 125, time);
+            machine.PointerUp(1, PointerKind.Touch, 0, up, 125, time + 30);
+        }
+        Tap(156, 156, 0);
+        Tap(156, 158, 300);
+        Check.That(events.All(k => k == "hover"), "rolling across a cell edge previews the new cell");
+        Tap(158, 158, 600);
+        Check.That(events.Any(k => k != "hover"), "retap activates the previewed cell");
+        Tap(215, 213, 900);
+        Check.That(events.All(k => k == "hover"), "entering a cell on release only previews");
+        machine.PointerDown(0, PointerKind.Mouse, 0, 410, 125, 1000);
+        machine.PointerUp(0, PointerKind.Mouse, 0, 410, 125, 1030);
+        Tap(158, 158, 1300);
+        Check.That(events.All(k => k == "hover"), "mouse size switch clears the arm");
+        events.Clear();
+        machine.PointerDown(1, PointerKind.Touch, 0, 158, 125, 1600);
+        right.MouseFilter = 2;
+        machine.PointerUp(1, PointerKind.Touch, 0, 158, 125, 1630);
+        Check.That(events.All(k => k == "hover"), "a stationary retap cannot activate a removed cell");
+        Check.That(!TouchTargetScan.IsCard(state, "left"), "cells have no card gestures");
     }
 
     // The end-of-event "Proceed" option reuses the SAME NEventOptionButton node type as a regular option (so

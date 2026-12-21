@@ -1148,6 +1148,9 @@ internal static class RenderStreamPairingTests
             "the treasure relic holder is tagged");
         Assert(groups(F("Option", "NEventOptionButton")).Contains(RenderStreamItemTagger.EventOptionGroup),
             "an event option button is tagged");
+        Assert(groups(F("ScryMask", "NCrystalSphereMask")).Contains(RenderStreamItemTagger.OpaqueShaderFallbackGroup)
+            && !groups(F("ScryMask", "ColorRect")).Contains(RenderStreamItemTagger.OpaqueShaderFallbackGroup),
+            "only the reveal mask requests opaque shader fallback");
         Assert(groups(F("Rest", "NRestSiteButton")).Contains(RenderStreamItemTagger.RestSiteGroup),
             "a rest-site choice is tagged");
         foreach (var shop in new[] { "NMerchantRelic", "NMerchantPotion", "NMerchantCard", "NMerchantCardRemoval", "NBlitzMerchantSlot" })
@@ -1175,7 +1178,7 @@ internal static class RenderStreamPairingTests
             .Where(field => field.IsLiteral && field.FieldType == typeof(string) && field.Name.EndsWith("Group", StringComparison.Ordinal))
             .ToDictionary(field => RoleKey(field.Name[..^"Group".Length]), field => (string)field.GetRawConstantValue()!);
 
-        Assert(table.Count == 16, $"the shared table lists the 16 groups (got {table.Count})");
+        Assert(table.Count == 17, $"the shared table lists the 17 groups (got {table.Count})");
         Assert(consts.Count == table.Count && consts.All(entry => table.TryGetValue(entry.Key, out var name) && name == entry.Value),
             "the tagger's group consts equal the shared table: "
             + string.Join(", ", consts.OrderBy(entry => entry.Key).Select(entry => $"{entry.Key}={entry.Value}")));

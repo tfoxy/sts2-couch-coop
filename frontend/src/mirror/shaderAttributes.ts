@@ -1,10 +1,6 @@
 // Bridges a mirror shader node into gsw's renderers. From the producer-streamed shader params it synthesizes a
-// gsw ShaderMaterial doc, then:
-//   - HSV-adjust shaders (the one exception) → a feColorMatrix the node applies as `filter` (no WebGL).
-//   - every other shader → gsw `assignMaterialAttributes` stamps `data-godot-shader-*` so the WebGL runtime
-//     runs the real shader (gsw falls back gracefully for shaders it can't transpile).
-// Reuses gsw's material logic wholesale (param formatting, sampler urls, modulate, hsv math) — no per-shader
-// special-casing beyond the HSV family.
+// gsw ShaderMaterial doc. HSV-adjust shaders use a CSS feColorMatrix. Other supported shaders use gsw's
+// shader attributes and runtime. Couch supplies the presentation policy for effects with gameplay meaning.
 
 import { ref } from "vue";
 
@@ -18,6 +14,7 @@ import {
 
 import { effectiveMirrorQuality } from "@/mirror/mirrorSettings";
 import { bakedStillCoversNode } from "@/mirror/bakedEffects";
+import { crystalSphereCover, isCrystalSphereCover, isCrystalSphereShader } from "@/mirror/crystalSphereCover";
 import type { MirrorColor, MirrorNode, MirrorShaderParam } from "@/mirror/sceneTree";
 import {
   CARD_RIPPLE_SHADER_IDS,
@@ -153,7 +150,7 @@ function lowHpBorderEffectivelyOff(node: MirrorNode): boolean {
 
 // Map one streamed param to a gsw shader_parameter variant; sampler textures become ExtResource refs added to
 // the doc's ext-resource table (so gsw's samplerImageUrls resolves them via resolveResource).
-function paramVariant(p: MirrorShaderParam, extResources: GodotExtResource[]): GodotVariant | undefined {
+function paramVariant(p: MirrorShaderParam, extResources: GodotExtResource[], shaderId: string | null): GodotVariant | undefined {
   switch (p.kind) {
     case "number":
       return p.number ?? undefined;
@@ -165,6 +162,13 @@ function paramVariant(p: MirrorShaderParam, extResources: GodotExtResource[]): G
       return p.color ? { type: "Color", args: [p.color.r, p.color.g, p.color.b, p.color.a] } : undefined;
     case "vector2":
       return p.vector2 ? { type: "Vector2", args: [p.vector2.x, p.vector2.y] } : undefined;
+    case "vector3Array":
+      return arrayVariant(p.numberArray, 3, "PackedVector3Array");
+    case "vector4Array":
+      // The Crystal Sphere palette travels in the same wire kind as ordinary vec4 arrays. The
+      // shader runtime uses the packed variant to strip alpha when uploading this vec3 uniform.
+      return arrayVariant(p.numberArray, 4,
+        p.name === "colors" && isCrystalSphereShader(shaderId) ? "PackedColorArray" : "PackedVector4Array");
     case "resource": {
       if (!p.resourcePath) {
         return undefined; // inline procedural sampler (no path) → gsw uses defaults
@@ -178,7 +182,18 @@ function paramVariant(p: MirrorShaderParam, extResources: GodotExtResource[]): G
   }
 }
 
-// Synthesize a gsw ShaderMaterial doc from the node's shader path + streamed uniform params.
+function arrayVariant(values: number[] | null, stride: number, type: string): GodotVariant | undefined {
+  if (!values?.length || values.length % stride !== 0 || !values.every(Number.isFinite)) return undefined;
+  return { type, args: values };
+}
+
+// Static shader time pins TIME, but an explicit time uniform still changes on each host update.
+function displayParam(node: MirrorNode, param: MirrorShaderParam): MirrorShaderParam {
+  if (param.name !== "time" || param.kind !== "number" || effectiveShaderMode.value !== "static") return param;
+  const time = crystalSphereCover(node)?.settledTime;
+  return time === undefined ? param : { ...param, number: time };
+}
+
 /**
  * Build the exact transient ShaderMaterial document consumed by both mirror
  * render paths.  Canvas callers use the document to preserve the existing
@@ -188,7 +203,7 @@ export function synthesizeMirrorShaderMaterial(node: MirrorNode): GodotResource 
   const extResources: GodotExtResource[] = [{ id: "shader", path: node.shaderId ?? undefined, attributes: {}, properties: {} }];
   const properties: Record<string, GodotVariant> = { shader: { type: "ExtResource", id: "shader" } };
   for (const param of node.shaderParams ?? []) {
-    const variant = paramVariant(param, extResources);
+    const variant = paramVariant(displayParam(node, param), extResources, node.shaderId);
     if (variant !== undefined) {
       properties[`shader_parameter/${param.name}`] = variant;
     }
@@ -264,16 +279,17 @@ export function isWebglShaderNode(node: MirrorNode): boolean {
     // (see isShaderInputNode, used by nodeStyles' paintsTexture gate). The HSV feColorMatrix path in
     // nodeShaderAttributes is BEFORE this gate and unaffected — cheap CSS tint stays on.
   }
+  if (isCrystalSphereCover(node)) {
+    return effectiveShaderMode.value !== "off" && !stageOwnsEffectPixelsNow() &&
+      crystalSphereCover(node)?.shaderReady === true && isWebglEligible(node);
+  }
   return isWebglEligible(node);
 }
 
 // True when a node's painted texture is shader INPUT (e.g. an SDF), meaningful only with the shader running.
-// Generic (no per-shader id): it's exactly an isWebglEligible node. When shaders are OFF, nodeStyles uses this
-// to paint NOTHING for such a node rather than its raw pre-shader texture (the gray blob). This is the generic
-// replacement for the old per-shader card_ripple CSS glow — the normal low-end path is the `static` tier, which
-// shows the REAL frozen glow; only the true `off` floor (WebGL unavailable / `?debug`) loses the cue.
+// Crystal Sphere item textures are usable artwork. The separate cover controls their visibility.
 export function isShaderInputNode(node: MirrorNode): boolean {
-  return isWebglEligible(node);
+  return node.shaderId !== "res://shaders/crystal_sphere_item.gdshader" && isWebglEligible(node);
 }
 
 // True when every element in the color matrix is near zero — the texture would map to near-black.
@@ -347,6 +363,9 @@ function paramKey(p: MirrorShaderParam): string {
       return `${p.name}=c${colorKey(p.color)}`;
     case "vector2":
       return `${p.name}=v${p.vector2 ? `${p.vector2.x},${p.vector2.y}` : ""}`;
+    case "vector3Array":
+    case "vector4Array":
+      return `${p.name}=${p.kind}:${p.numberArray?.join(",") ?? ""}`;
     case "resource":
       return `${p.name}=r${p.resourcePath ?? ""}`;
     default:
@@ -359,7 +378,7 @@ function paramKey(p: MirrorShaderParam): string {
 function shaderContentKey(node: MirrorNode, energyAncestor: boolean): string {
   let params = "";
   for (const p of node.shaderParams ?? []) {
-    params += `${paramKey(p)};`;
+    params += `${paramKey(displayParam(node, p))};`;
   }
   const region = node.textureRegion;
   return (
@@ -374,6 +393,8 @@ function shaderContentKey(node: MirrorNode, energyAncestor: boolean): string {
     `|${node.nodeType === TRANSITION_NODE_TYPE ? 1 : 0}` +
     // The low-HP vignette gate keys exactly the same way (its `alpha_multiplier` is already in `params`).
     `|${node.nodeType === LOW_HP_BORDER_NODE_TYPE ? 1 : 0}` +
+    // The Crystal Sphere board mask also requires valid current grid inputs before mounting its shader.
+    `|${isCrystalSphereCover(node) ? 1 : 0}` +
     // THE BAKED-STILL GATE'S TWO INPUTS, and they are the reason this whole key exists to be exhaustive. The
     // `shadersEnabled` term above is the TIER flag, which does NOT move when the settings panel does — so without
     // the EFFECTIVE MODE here, a viewer flipping Static → Dynamic would be served the cached `null` this key

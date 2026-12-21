@@ -15,5 +15,6 @@
   "event_option": "couchcoop_rs_event_option",
   "shop_item": "couchcoop_rs_shop_item",
   "hover_tip": "couchcoop_rs_hover_tip",
+  "opaque_shader_fallback": "scenewire_opaque_shader_fallback",
   "rest_site": "couchcoop_rs_rest_site"
 }

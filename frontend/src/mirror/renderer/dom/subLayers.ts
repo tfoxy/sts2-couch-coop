@@ -12,6 +12,7 @@ import {
 } from "@/mirror/atlasBaker";
 import { bakedStillFor } from "@/mirror/bakedEffects";
 import { isCardTrailNode, trailProfile } from "@/mirror/cardTrail";
+import { CRYSTAL_SPHERE_COVER_COLOR, crystalSphereCover } from "@/mirror/crystalSphereCover";
 import {
   atlasCanvasPlacement,
   isNinePatchAtlas,
@@ -774,6 +775,8 @@ export function createDomSubLayers(ports: DomSubLayerPorts): DomSubLayers {
     // paints over it; text last.
     // The node's OWN mirror-rendered paint, in back-to-front order.
     const paintEls: HTMLElement[] = [];
+    const sphereCover = crystalSphereCoverLayer(record, node);
+    if (sphereCover) paintEls.push(sphereCover);
     // The intent STRIP viewport stands exactly where the single-frame atlas canvas stands (they are mutually
     // exclusive — see `stepsIntent`), so it takes the same slot in paint order.
     if (record.intentView) {
@@ -921,4 +924,40 @@ export function createDomSubLayers(ports: DomSubLayerPorts): DomSubLayers {
   }
 
   return { update: updateSubLayers };
+}
+
+// The essential cover lives below the optional shader canvas. Its paint needs no image decode or
+// GPU draw, so a delayed, failed, or discarded shader cannot uncover a hidden cell.
+function crystalSphereCoverLayer(record: RenderRecord, node: MirrorNode): HTMLDivElement | null {
+  const cover = crystalSphereCover(node);
+  if (!cover) {
+    record.crystalSphereCover?.layer.remove();
+    record.crystalSphereCover = null;
+    return null;
+  }
+  if (!record.crystalSphereCover) {
+    const layer = document.createElement("div");
+    layer.dataset.mirrorCrystalSphereCover = "";
+    Object.assign(layer.style, { position: "absolute", inset: "0", pointerEvents: "none" });
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("width", "100%");
+    svg.setAttribute("height", "100%");
+    svg.setAttribute("viewBox", "0 0 1 1");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("fill", CRYSTAL_SPHERE_COVER_COLOR.html);
+    svg.appendChild(path);
+    layer.appendChild(svg);
+    record.crystalSphereCover = { layer, path, geometry: "" };
+  }
+  const { layer, path, geometry } = record.crystalSphereCover;
+  const next = cover.rects.map(({ x, y, width, height }) =>
+    `M${x} ${y}H${x + width}V${y + height}H${x}Z`
+  ).join("");
+  if (next !== geometry) {
+    path.setAttribute("d", next);
+    record.crystalSphereCover.geometry = next;
+  }
+  return layer;
 }

@@ -1,5 +1,6 @@
 import type { RenderStreamWorkerSetup, SplitExtension } from "@scenewire/render-stream-client/worker-entry";
 
+import { RS_GROUP_OPAQUE_SHADER_FALLBACK } from "@/stream-ext/groups";
 import { createLatProbeExtension } from "@/stream-ext/latProbeExtension";
 import { createConfirmTapExtension, type ConfirmTapController, type StreamConfirmState } from "@/stream-ext/confirmTap";
 import { createHeldCardExtension, type HeldCardController } from "@/stream-ext/heldCard";
@@ -124,6 +125,8 @@ export function buildReceiverExtensions(options: ReceiverExtensionsOptions): Str
     extensions.push(pointerTargets.extension);
     if (options.onHandPresent || options.publishHandPresence) extensions.push(createHandPresenceExtension(options.onHandPresent));
   }
+  // Request the renderer's cover policy for spectators too, independently of input and cosmetic settings.
+  extensions.push({ id: "couchcoop.opaqueCover", wants: { groups: [RS_GROUP_OPAQUE_SHADER_FALLBACK] } });
   return { extensions, heldCard, confirmTap, pointerTargets, dragReturn: dragReturn?.source ?? null };
 }
 

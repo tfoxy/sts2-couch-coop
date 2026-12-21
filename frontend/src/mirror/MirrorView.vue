@@ -41,6 +41,8 @@ import { sceneCheckpoint } from "@/lifecycleTelemetry";
 import { emitWarmAckTrace, warmAckTraceEnabled } from "@/mirror/warmAckTrace";
 import type { MirrorInputMessage, MirrorScrollAck } from "@/mirror/mirrorClient";
 import type { FullWalkCause, MirrorRenderer } from "@/mirror/renderer/contracts";
+import { nodeTypeLeaf } from "@/mirror/sceneIdentity";
+import { CRYSTAL_SPHERE_CELL_TYPE, isTouchReadyFromGameFocus } from "@/mirror/renderer/interactionPolicy";
 import {
   setStaticStillCountersGauge,
   setStaticStillGauge,
@@ -690,7 +692,8 @@ function attachInput(): void {
         raiseHeldCard: () => mirrorSettings.raiseHeldCard,
         unfocusOnRelease: () => mirrorSettings.unfocusOnRelease,
         tapToFocus: () => mirrorSettings.tapToFocus,
-        isFocused: (id) => props.state.nodes.get(id)?.focused === true,
+        isCrystalSphereCell: (id) => nodeTypeLeaf(props.state.nodes.get(id)?.nodeType ?? "") === CRYSTAL_SPHERE_CELL_TYPE,
+        isFocused: (id) => isTouchReadyFromGameFocus(props.state.nodes.get(id)),
         noteTouchTarget: (id) => rewardFocusCoordinator?.noteTouchTarget(id),
         isCard: (id) => renderer?.isCardTouchTarget(id) ?? false,
         isHandCard: (id) => renderer?.isHandCard(id) ?? false,

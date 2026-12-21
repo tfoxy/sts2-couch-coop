@@ -110,6 +110,35 @@ describe("nodeShaderAttributes", () => {
     expect(nodeShaderAttributes(shaderNode({ shaderId: null }))).toBeNull();
   });
 
+  it("passes Crystal Sphere grid and palette arrays through the shader binding cache by value", () => {
+    const grid = [1, 0, 2, 1, 1, 2];
+    const palette = [0.2, 0.4, 0.6, 1, 0.8, 0.6, 0.4, 0.5];
+    const shaderParams: MirrorShaderParam[] = [
+      { ...numberParam("gridFadeParams", 0), kind: "vector3Array", numberArray: grid },
+      { ...numberParam("colors", 0), kind: "vector4Array", numberArray: palette },
+      { ...numberParam("circleData", 0), kind: "vector4Array", numberArray: [0.1, 0.2, 0.3, 0.4] }
+    ];
+    const shaderId = "res://shaders/scry_reveal.gdshader";
+    const bind = (params: MirrorShaderParam[], path = shaderId) =>
+      nodeShaderAttributes(shaderNode({ shaderId: path, shaderParams: params }))!;
+    const original = bind(shaderParams);
+    expect(JSON.parse(original.attributes["data-godot-shader-params"])).toEqual({
+      gridFadeParams: grid, colors: palette, circleData: [0.1, 0.2, 0.3, 0.4]
+    });
+    expect(JSON.parse(original.attributes["data-godot-shader-param-kinds"])).toEqual({
+      gridFadeParams: "PackedVector3Array", colors: "PackedColorArray", circleData: "PackedVector4Array"
+    });
+    expect(bind(shaderParams.map(p => ({ ...p, numberArray: [...p.numberArray!] })))).toBe(original);
+
+    const changedGrid = bind([{ ...shaderParams[0], numberArray: [1, 0, 2, 1, 0, 3] }, ...shaderParams.slice(1)]);
+    const changedPalette = bind(shaderParams.map(p => p.name === "colors"
+      ? { ...p, numberArray: [0.9, ...palette.slice(1)] } : p));
+    expect(JSON.parse(changedGrid.attributes["data-godot-shader-params"]).gridFadeParams).toEqual([1, 0, 2, 1, 0, 3]);
+    expect(JSON.parse(changedPalette.attributes["data-godot-shader-params"]).colors).toEqual([0.9, ...palette.slice(1)]);
+    expect(JSON.parse(bind(shaderParams, "res://shaders/example.gdshader").attributes["data-godot-shader-param-kinds"]).colors)
+      .toBe("PackedVector4Array");
+  });
+
   it("stamps WebGL attributes for a non-HSV shader (inline material, params from the delta)", () => {
     const binding = nodeShaderAttributes(shaderNode({ shaderParams: [numberParam("strength", 0.5)] }));
     expect(binding).not.toBeNull();
@@ -663,4 +692,10 @@ describe("isShaderInputNode", () => {
     __setRenderQualityForTest(undefined);
     expect(isShaderInputNode(node)).toBe(true);
   });
+});
+
+it("keeps the Crystal Sphere reward artwork under the cover with effects off", () => {
+  const item = shaderNode({ shaderId: "res://shaders/crystal_sphere_item.gdshader", textureUrl: "/reward.png" });
+  expect(isShaderInputNode(item)).toBe(false);
+  expect(isShaderInputNode(shaderNode({ textureUrl: "/mask.png" }))).toBe(true);
 });

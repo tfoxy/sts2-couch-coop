@@ -59,6 +59,13 @@ public static class TouchTargetScan
     // simple selectors: those retain the ordinary arm-first card rule.
     private const string DeckCardSelectScreenType = "NDeckCardSelectScreen";
     private const string MultiplayerPlayerStateSceneFile = "res://scenes/ui/multiplayer_player_state.tscn";
+    // Carry cell ownership with the hit so release can distinguish a boundary from normal widget motion.
+    internal sealed class Hits : List<string>
+    {
+        public bool TopIsCell { get; set; }
+    }
+
+    private const string CrystalSphereCellType = "NCrystalSphereCell";
 
     // HAND-card ancestor types (mirrorRenderer HAND_CARD_ANCESTOR_TYPES). Verified live combat ancestry:
     // NCard → NHandCardHolder → CardHolderContainer → Hand(NPlayerHand). Only a card under one of these gets the
@@ -86,7 +93,7 @@ public static class TouchTargetScan
         double y,
         Func<string, SpreadRecord?>? record = null)
     {
-        var result = new List<string>();
+        var result = new Hits();
         foreach (var id in HittableIdsAt(state, transforms, x, y, record))
         {
             var info = ComputeTouchInfo(state, id);
@@ -97,6 +104,8 @@ public static class TouchTargetScan
 
             if (info.Kind == TouchInfoKind.Target && info.Id is { } targetId && !result.Contains(targetId))
             {
+                if (result.Count == 0)
+                    result.TopIsCell = NodeTypeLeaf(state.Nodes[targetId].NodeType) == CrystalSphereCellType;
                 result.Add(targetId);
             }
         }
@@ -171,7 +180,17 @@ public static class TouchTargetScan
                 // visible decision-card grid is the deliberate NCard exception finalized after this full ancestry
                 // walk; browse grids retain the normal arm-first target. The HAND-card distinction (IsHandCard) is
                 // still only for peek / drag-lift / tap-unselect semantics.
-                if (TouchTargetTypes.Contains(leaf))
+                if (leaf == CrystalSphereCellType)
+                {
+                    // The cell's own Control box owns the touch. Its art may extend beyond that box.
+                    if (cur.Id != id || cur.MouseFilter is not (0 or 1))
+                    {
+                        return new TouchInfo(TouchInfoKind.None, null);
+                    }
+
+                    targetId = cur.Id;
+                }
+                else if (TouchTargetTypes.Contains(leaf))
                 {
                     // EXCEPT the end-of-event Proceed option — same leaf, but its owning SCENE stays
                     // proceed_button.tscn (see ProceedButtonSceneFileSuffix) — press it immediately (Block), never
@@ -298,7 +317,8 @@ public static class TouchTargetScan
         }
 
         // (c) NOT a pure container: a node with children but no own paint is a layout group, not a hittable box.
-        if (parents.Contains(node.Id) && !HasOwnPaint(node))
+        if (parents.Contains(node.Id) && !HasOwnPaint(node)
+            && !(NodeTypeLeaf(node.NodeType) == CrystalSphereCellType && node.MouseFilter is 0 or 1))
         {
             return false;
         }

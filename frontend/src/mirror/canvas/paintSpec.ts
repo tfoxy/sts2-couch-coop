@@ -42,6 +42,7 @@ import {
   type RenderItem
 } from "@/mirror/nodeStyles";
 import { isLineEraser } from "@/mirror/renderer/sharedFlightPolicy";
+import { CRYSTAL_SPHERE_COVER_COLOR, crystalSphereCover, isCrystalSphereCover } from "@/mirror/crystalSphereCover";
 import {
   hsvFilterDefs,
   isShaderInputNode,
@@ -325,6 +326,7 @@ function hasRangeBar(node: MirrorNode): boolean {
  * to exactly one kind.
  */
 export function overlayKindOf(node: MirrorNode): OverlayKind | null {
+  if (isCrystalSphereCover(node)) return null;
   if (node.text != null) {
     return "text";
   }
@@ -575,6 +577,22 @@ export function emitNodePaint(
   const sizeOf = options.textureSize ?? naturalSize;
   const boxW = input.renderWidthOverride && input.renderWidthOverride > 0 ? input.renderWidthOverride : lr.width;
   const boxM = nodeMatrix(input.global, lr);
+  const cover = crystalSphereCover(node);
+  if (cover) {
+    // Stage draws each quad independently, so applying the screen fade to the cover would let
+    // underlying icons show through its hidden cells during entry.
+    const opaque = { ...input, ownOpacity: 1, tintR: 1, tintG: 1, tintB: 1 };
+    const m: Affine = [...boxM];
+    for (const rect of cover.rects) {
+      const x = rect.x * boxW;
+      const y = rect.y * lr.height;
+      m[4] = boxM[4] + boxM[0] * x + boxM[2] * y;
+      m[5] = boxM[5] + boxM[1] * x + boxM[3] * y;
+      fillQuad(scratch.quad, m, rect.width * boxW, rect.height * lr.height, CRYSTAL_SPHERE_COVER_COLOR, opaque, 0, null);
+      sink.quad(scratch.quad, null);
+    }
+    return cover.rects.length;
+  }
   const blend = canvasBlend(node);
   const colorMatrix = hsvColorMatrix(node, input.nodes);
   let pushed = 0;

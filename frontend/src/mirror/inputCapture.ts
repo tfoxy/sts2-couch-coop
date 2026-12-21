@@ -214,6 +214,7 @@ export function createInputCapture(
     tapToFocus?: () => boolean;
     // Authoritative clickable focus from the streamed scene. Read once on touch-down, before the down-hover can
     // change it, so a previously-unfocused target keeps the ordinary arm-first behavior for that whole press.
+    isCrystalSphereCell?: (id: string) => boolean;
     isFocused?: (id: string) => boolean;
     // A real primary touch supersedes a still-settling programmatic reward focus when it lands elsewhere.
     noteTouchTarget?: (id: string | null) => void;
@@ -347,6 +348,7 @@ export function createInputCapture(
     startY: number;
     lastX: number; // latest client X (updated every move) — the live finger for the two-finger scroll centroid
     lastY: number; // latest client Y
+    crystalSphereCell: boolean;
     ids: string[]; // hover-first widget ids under the finger at touchdown, topmost first (empty = none)
     blocked: boolean; // a data-touch-block widget covered the press point (see touchTargetsAt's tri-state)
     // The same probe's two scrollbar facts, frozen with `ids`/`blocked` (same walk, same instant) — the eager
@@ -906,6 +908,8 @@ export function createInputCapture(
     if (!button) {
       return;
     }
+    // A pointer press can change the scene or its active tool while a prior touch is still armed.
+    armedRootId = null;
     // Stop the browser from starting a text selection / native drag on a held pointer.
     event.preventDefault();
     try {
@@ -1000,6 +1004,7 @@ export function createInputCapture(
       lastX: event.clientX,
       lastY: event.clientY,
       ids,
+      crystalSphereCell: top !== undefined && touch.isCrystalSphereCell?.(top) === true,
       // §3: whether a data-touch-block widget covered the press point — frozen with `ids` (same probe, same
       // instant), and read at drag classification to decide whether an eager pan may be armed at all.
       blocked: hits.blocked,
@@ -1448,6 +1453,20 @@ export function createInputCapture(
     if (confirmHit !== null) {
       armConfirmAt(confirmHit.id, confirmHit.kind, releaseCoord);
       return;
+    }
+    // A finger can roll across a cell edge within tap slop. The click would land at release.
+    if (touch.isCrystalSphereCell && touch.tapToFocus?.() !== false &&
+        (p.crystalSphereCell || event.clientX !== p.startX || event.clientY !== p.startY)) {
+      const lift = touchTargetsAt(event.clientX, event.clientY).ids[0];
+      const liftCell = lift && touch.isCrystalSphereCell(lift);
+      if (lift !== top && (liftCell || p.crystalSphereCell)) {
+        armedRootId = liftCell ? lift : null;
+        armedAtMs = nowMs();
+        pressedRootId = null;
+        clearConfirm();
+        send({ kind: "hover", ...releaseCoord });
+        return;
+      }
     }
     // `p.ids[0]` is the TOPMOST hover-first widget under the finger (the one the game would target). Note the
     // z-stack is NOT filtered by CSS: `.mirror-node` is `pointer-events: auto` and nothing maps Godot's

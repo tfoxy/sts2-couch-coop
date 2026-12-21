@@ -321,6 +321,121 @@ it("uses the receiver setup's climb and live settings on the Scenewire fallback"
   expect(reader.confirmTap?.classify(2)).toBeNull();
 });
 
+it("arms the picked Crystal Sphere cell and routes only the retap to that instance", () => {
+  const scene = "res://scenes/events/custom/crystal_sphere/crystal_sphere_cell.tscn";
+  const items = new Map<number, ItemMeta>([
+    [10, { id: 10, node: true, groups: [], meta: {}, scene, path: ".", instanceId: "100",
+      script: "res://events/NCrystalSphereCell.cs", mouseFilter: "stop" }],
+    [20, { id: 20, node: true, groups: [], meta: {}, scene, path: ".", instanceId: "200",
+      script: "res://events/NCrystalSphereCell.cs", mouseFilter: "stop" }],
+    [21, { id: 21, node: true, groups: [], meta: {}, scene, path: "HoveredFg", mouseFilter: "ignore" }],
+    [30, { id: 30, node: true, groups: [], meta: {}, instanceId: "300",
+      script: "res://events/NDivinationButton.cs", mouseFilter: "stop" }],
+    [40, { id: 40, node: true, groups: [], meta: {}, instanceId: "400",
+      script: "res://ui/NBackButton.cs", mouseFilter: "stop" }]
+  ]);
+  const boxes = new Map([
+    [10, { x: 100, y: 100, w: 57, h: 57 }],
+    [20, { x: 157, y: 100, w: 57, h: 57 }],
+    [21, { x: 146, y: 88, w: 79, h: 80 }],
+    [30, { x: 400, y: 100, w: 395, h: 128 }],
+    [40, { x: 100, y: 100, w: 114, h: 57 }]
+  ]);
+  const identity = [1, 0, 0, 1, 0, 0] as const;
+  let overlay = false;
+  let active = true;
+  const visible = (id: number) => id === 40 ? overlay : active && items.has(id);
+  const hitTest = (x: number, y: number) => [...boxes].reverse().find(([id, box]) =>
+    visible(id) && items.get(id)?.mouseFilter === "stop" &&
+    x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h
+  )?.[0] ?? null;
+  const query: ItemQuery = {
+    meta: (id) => items.get(id) ?? null,
+    parent: (id) => id === 21 ? 20 : null,
+    children: (id) => id === 20 ? Uint32Array.of(21) : new Uint32Array(),
+    transform: () => identity,
+    rect: (id) => id === 21 ? boxes.get(id)! : null,
+    controlRect: (id) => boxes.get(id) ?? null,
+    subtreeRect: () => null,
+    visible,
+    hitTest
+  };
+  const policy = createPointerTargetModule();
+  const confirm = createConfirmTapExtension();
+  const { client, present } = fallbackClient(query, () => ({
+    extensions: [policy.extension, confirm.extension],
+    pointerTargets: { climb: policy.climb }
+  }), null);
+  const reader = createClientStreamInputReader(client);
+  disposeReader = () => { reader.dispose(); client.dispose(); };
+  let seq = 0;
+  function draw() {
+    const frame = { seq: ++seq, now: 0, query, overrides: { effective: () => identity } } as unknown as ExtensionFrame;
+    policy.extension.beforeDraw?.(frame);
+    confirm.extension.beforeDraw?.(frame);
+    present(seq);
+  }
+  draw();
+  let clock = 0;
+  let enabled = true;
+  const inputClient = stubClient((x, y) => ({ x, y, item: query.hitTest(x, y) }));
+  capture = createStreamInput({
+    stage, getClient: () => inputClient, send: (message) => { sent.push(message); return null; },
+    reader, tapToFocus: () => enabled, now: () => clock, confirmTapEnabled: () => true
+  });
+
+  function tap(x: number, pointerType = "touch") {
+    clock += 250;
+    sent.length = 0;
+    for (const type of ["pointerdown", "pointerup"]) {
+      stage.dispatchEvent(pointerEvent(type, { clientX: x, clientY: 125, pointerType }));
+    }
+    return sent.filter((message) => message.kind === "click");
+  }
+  const click = (x: number, targetInstance?: string) => expect.objectContaining({
+    kind: "click", button: "left", coordX: x, coordY: 125,
+    ...(targetInstance ? { targetInstance } : {})
+  });
+
+  expect(reader.resolveTarget?.(156, 125)?.identity.instanceId).toBe("100");
+  expect(reader.resolveTarget?.(158, 125)?.identity.instanceId).toBe("200");
+  stage.dispatchEvent(pointerEvent("pointermove", { clientX: 156, clientY: 125 }));
+  flushFrames();
+  expect(tap(156)).toEqual([]);
+  expect(sent).toEqual([expect.objectContaining({ kind: "hover", targetInstance: "100" })]);
+  expect(tap(158)).toEqual([]);
+  expect(reader.confirmTap?.state.targetId).toBeNull();
+  expect(tap(158)).toEqual([click(158, "200")]);
+
+  expect(tap(410)).toEqual([click(410, "300")]);
+  expect(tap(158)).toEqual([]);
+  expect(tap(410, "mouse")).toEqual([
+    expect.objectContaining({ pressed: true, targetInstance: "300" }),
+    expect.objectContaining({ pressed: false, targetInstance: "300" })
+  ]);
+  expect(tap(158)).toEqual([]);
+  overlay = true;
+  draw();
+  expect(tap(158)).toEqual([click(158, "400")]);
+  overlay = false;
+  draw();
+  expect(tap(158)).toEqual([]);
+
+  items.set(20, { ...items.get(20)!, mouseFilter: "ignore" });
+  draw();
+  expect(reader.resolveTarget?.(158, 125)).toBeNull();
+  expect(tap(158)).toEqual([{ kind: "click", button: "left", coordX: 158, coordY: 125 }]);
+  expect(tap(156)).toEqual([]);
+  active = false;
+  draw();
+  capture.resetCardInput();
+  active = true;
+  draw();
+  expect(tap(156)).toEqual([]);
+  enabled = false;
+  expect(tap(156)).toEqual([click(156, "100")]);
+});
+
 it("restores the confirm button when a shop item is hidden and shown again before the next draw", () => {
   const item: ItemMeta = { id: 7, node: true, groups: [RS_GROUP_SHOP_ITEM], meta: {} };
   const rect = { x: 10, y: 20, w: 30, h: 40 };

@@ -20,6 +20,7 @@ export const RS_GROUP_TREASURE_RELIC = "couchcoop_rs_treasure_relic";
 // tag in RenderStreamItemTagger (reward and treasure reuse the groups above).
 export const RS_GROUP_EVENT_OPTION = "couchcoop_rs_event_option";
 export const RS_GROUP_SHOP_ITEM = "couchcoop_rs_shop_item";
+export const RS_GROUP_OPAQUE_SHADER_FALLBACK = "scenewire_opaque_shader_fallback";
 export const RS_GROUP_REST_SITE = "couchcoop_rs_rest_site";
 
 /** The groups the raised-hand module reads. */

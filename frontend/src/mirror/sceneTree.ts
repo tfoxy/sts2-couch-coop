@@ -120,8 +120,7 @@ export interface MirrorShaderParam {
   name: string;
   // "number" | "bool" | "string" | "color" | "vector2" | "resource" — plus the Godot-native-first extended
   // kinds "vector3" | "vector4" | "rect2" | "transform2d" | "vector3Array" | "vector4Array" | "vector2Array" |
-  // "floatArray" | "intArray". The web renderer only maps the base kinds; the extended kinds ride through as
-  // pass-through data (a raw Godot client consumes them) and are ignored by gsw's param mapping.
+  // "floatArray" | "intArray". The web adapter also maps vec3 and vec4 arrays into packed Godot variants.
   kind: string;
   number: number | null;
   bool: boolean | null;
@@ -1534,7 +1533,7 @@ function normalizeShaderParams(raw: unknown): MirrorShaderParam[] | null {
     params.push({
       name,
       kind: asString(record.kind),
-      number: record.number == null ? null : asNumber(record.number),
+      number: typeof record.number === "number" && Number.isFinite(record.number) ? record.number : null,
       bool: typeof record.bool === "boolean" ? record.bool : null,
       string: record.string == null ? null : asString(record.string),
       color: normalizeColor(record.color),
@@ -1840,7 +1839,7 @@ function normalizeNumber6(raw: unknown): number[] | null {
     : null;
 }
 
-// Flattened numeric array uniform → number[] (element stride implied by kind; web pass-through).
+// Flattened numeric array uniform → number[] (element stride implied by kind).
 function normalizeNumberArray(raw: unknown): number[] | null {
   if (
     !Array.isArray(raw) ||

@@ -208,15 +208,15 @@ describe("viewScale — extension glue", () => {
   });
 });
 
-describe("extensions — off is an empty list", () => {
-  it("runs no module for a viewer with every saved setting off", () => {
+describe("extensions — disabled view scaling", () => {
+  it("keeps cover metadata independent of optional layout and input modules", () => {
     const settings = createMirrorSettings(undefined, "", { storage: null });
     settings.raiseHandCards = false;
     settings.uiScaling = false;
     settings.raiseHeldCard = false;
     settings.confirmTap = false;
     const built = buildStreamExtensions({ settings, presentationWidth: 1920 });
-    expect(built.extensions.map((e) => e.id)).toEqual(["couchcoop.decor"]);
+    expect(built.extensions.map((e) => e.id)).toEqual(["couchcoop.decor", "couchcoop.opaqueCover"]);
     expect(built.heldCard).toBeNull();
     expect(built.confirmTap).toBeNull();
   });
@@ -228,6 +228,6 @@ describe("extensions — off is an empty list", () => {
     settings.raiseHeldCard = false;
     settings.confirmTap = false;
     const list = buildStreamExtensions({ settings, presentationWidth: 2520 }).extensions;
-    expect(list.map((e) => e.id)).toEqual(["couchcoop.raisedHand", "couchcoop.decor"]);
+    expect(list.map((e) => e.id)).toEqual(["couchcoop.raisedHand", "couchcoop.decor", "couchcoop.opaqueCover"]);
   });
 });
