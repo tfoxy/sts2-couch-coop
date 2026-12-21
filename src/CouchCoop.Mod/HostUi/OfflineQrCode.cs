@@ -95,8 +95,22 @@ public sealed class OfflineQrCode
         {
             Path = string.IsNullOrEmpty(joinBaseUri.AbsolutePath) ? "/" : joinBaseUri.AbsolutePath,
             Query = PreservedQuery(joinBaseUri),
-            Fragment = string.Empty
+            Fragment = ClientHostFragment(joinBaseUri)
         }.Uri.ToString();
+
+    // Only a bare HTTPS authority can be carried to the installed web shell.
+    private static string ClientHostFragment(Uri link)
+    {
+        const string prefix = "#host=";
+        if (!link.Fragment.StartsWith(prefix, StringComparison.Ordinal) || link.Query.Length != 0
+            || link.GetLeftPart(UriPartial.Path) != Server.CouchCoopWebOrigin.ClientOrigin() + "/")
+            return string.Empty;
+        var value = link.Fragment[prefix.Length..];
+        return Uri.TryCreate(value, UriKind.Absolute, out var host) && host.Scheme == Uri.UriSchemeHttps
+            && host.UserInfo.Length == 0 && host.Port > 0 && value == host.GetLeftPart(UriPartial.Authority)
+            && value != link.GetLeftPart(UriPartial.Authority)
+            ? "host=" + value : string.Empty;
+    }
 
     private static string PreservedQuery(Uri joinBaseUri)
     {

@@ -637,6 +637,24 @@ already gone when `OpenProcess` runs. It cannot cover a seat that stalls before 
 host handle that Windows refuses to open; those exceptional cases need manual process cleanup. Linux
 and macOS retain their existing host-watchdog behavior.
 
+## Dedicated HTTPS client
+
+Leave `COUCHCOOP_CLIENT_ORIGIN` unset until a separate client site is ready. For a staged site, set
+it to the site's canonical HTTPS origin, for example `https://client.example`, before starting
+the host. Use a dedicated origin with no path, credentials, query or fragment. It must differ
+from the legacy Website origin and the game host. The setting allows the site to request
+session offers, control and seat resources. Native connections use the HTTPS game address directly.
+
+Choose the **Domain name** HTTPS method in the QR dialog. After certificate setup the code and copy
+action open the configured client with the selected game address in a fragment, for example
+`https://client.example/#host=https://192-168-1-5.local-ip.co:13337`. The browser keeps the
+fragment out of its HTTP request to the site. Check the address and choose **Check host**.
+The player can choose prediction, extra controls or live view when available.
+
+Direct LAN, direct-IP HTTPS and Website links keep their existing behavior. Unset the variable
+and restart the host to restore the original hostname HTTPS links and stop allowing the site.
+Existing browser sessions should leave before switching configurations.
+
 ## Diagnostic switches
 
 These environment variables are for development and QA. Set them in the game's environment before launch;

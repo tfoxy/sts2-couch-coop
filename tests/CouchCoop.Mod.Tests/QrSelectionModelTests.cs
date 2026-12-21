@@ -1,10 +1,28 @@
 using System.Net;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Localization;
+using CouchCoop.Mod.Server;
 
 internal static class QrSelectionModelTests
 {
     public static void Run()
+    {
+        var client = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable);
+        var website = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.EnvironmentVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.EnvironmentVariable, "https://website.example");
+            CheckSelection();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, client);
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.EnvironmentVariable, website);
+        }
+    }
+
+    private static void CheckSelection()
     {
         CouchCoopLocalization.SetLanguageForTests("eng");
         var adapter = new QrAdapterInfo("Ethernet", QrAdapterKind.Ethernet, IPAddress.Parse("192.168.1.5"));
@@ -53,6 +71,29 @@ internal static class QrSelectionModelTests
         model.Refresh([direct, web, ready, mdns], model.Memory);
         Expect(model.Url?.Scheme == "https", "a readiness event restores the selected domain without another pick");
         Expect(model.PreviewUrlFor("secure") == model.Url, "ready HTTPS preview and QR payload agree");
+        const string client = "https://client.example";
+        const string destination = client + "/#host=https://192-168-1-5.local-ip.co:13337";
+        Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, client + "/");
+        Expect(model.Url?.AbsoluteUri == destination && model.DisplayUrl?.AbsoluteUri == destination
+            && model.PreviewUrlFor("secure")?.AbsoluteUri == destination, "secure QR, copy and preview agree");
+        Expect(OfflineQrCode.EncodeJoinUrl(model.Url!).Payload == destination, "client QR carries only the HTTPS authority");
+        foreach (var fragment in new[] { "https://user@host", "https://host/path", "http://host", "https://host&name=Alice", "https://host?key=value" })
+            Expect(OfflineQrCode.EncodeJoinUrl(new Uri(client + "/#host=" + fragment)).Payload == client + "/",
+                "client QR strips non-authorities");
+        Expect(model.PreviewUrlFor("web") == web.ToUri() && model.PreviewUrlFor("ipv4") == direct.ToUri(),
+            "other methods retain legacy links");
+        model.Refresh(options, model.Memory);
+        Expect(model.Url is null && model.DisplayUrl is null && model.PreviewUrlFor("secure")?.AbsoluteUri == destination,
+            "pending certificate remains preview only");
+        model.Refresh([direct, web, ready, mdns], model.Memory);
+        foreach (var invalid in new[] { null, "http://client.example", "https://client.example/path",
+                     "https://user@client.example", ready.ToUri().GetLeftPart(UriPartial.Authority),
+                     CouchCoopWebOrigin.Resolve(), CouchCoopWebOrigin.DefaultOrigin })
+        {
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, invalid);
+            Expect(model.Url?.AbsoluteUri == ready.ToUri().AbsoluteUri, "unavailable client origin keeps original HTTPS QR");
+        }
+        Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
         model.Refresh(options, new QrSelectionMemory("web", "10.1.2.3"));
         Expect(model.Network == direct && model.Method == "web", "missing adapter falls back while retaining method");
         model.Refresh(options, new QrSelectionMemory("mdns", null));

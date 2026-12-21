@@ -33,15 +33,19 @@ public static class CouchCoopWebOrigin
     /// <summary>Dedicated HTTPS shell origin, distinct from the legacy bootstrap.</summary>
     public const string ClientOriginVariable = "COUCHCOOP_CLIENT_ORIGIN";
 
-    public static bool AllowsClient(string? origin)
+    public static string? ClientOrigin()
     {
-        if (origin is null) return true; // Native clients do not send a browser Origin.
         var configured = Environment.GetEnvironmentVariable(ClientOriginVariable)?.Trim().TrimEnd('/');
         return configured is not null && configured.StartsWith("https://", StringComparison.Ordinal)
-            && Normalize(configured) == configured
+            && Uri.TryCreate(configured, UriKind.Absolute, out var client)
+            && client.UserInfo.Length == 0 && client.Port > 0 && Normalize(configured) == configured
             && !string.Equals(configured, Resolve(), StringComparison.OrdinalIgnoreCase)
-            && string.Equals(origin, configured, StringComparison.Ordinal);
+            && !string.Equals(configured, DefaultOrigin, StringComparison.OrdinalIgnoreCase)
+            ? configured : null;
     }
+
+    public static bool AllowsClient(string? origin)
+        => origin is null || string.Equals(origin, ClientOrigin(), StringComparison.Ordinal);
 
     /// <summary>Where the published bootstrap lives.</summary>
     public const string DefaultOrigin = "https://sts2-couch.pages.dev";

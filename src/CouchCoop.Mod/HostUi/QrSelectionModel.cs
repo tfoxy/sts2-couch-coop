@@ -12,22 +12,33 @@ public sealed class QrSelectionModel
     public QrHostOption? Network { get; private set; }
     public string Method { get; private set; } = "ipv4";
     public QrHostOption? Selected => Resolve(Method);
-    public Uri? Url => Selected is { Enabled: true, Port: > 0 } option ? option.ToUri() : null;
-    public Uri? DisplayUrl => Selected is { Enabled: true, Port: > 0 } option ? option.ToDisplayUri() : null;
+    public Uri? Url => Selected is { Enabled: true, Port: > 0 } option ? Destination(option) : null;
+    public Uri? DisplayUrl => Selected is { Enabled: true, Port: > 0 } option ? Destination(option, display: true) : null;
     public QrSelectionMemory Memory => new(Method, Network?.Adapter?.Address.ToString(), Network?.SelectionKey);
+
+    private static Uri Destination(QrHostOption option, bool display = false)
+    {
+        var host = display ? option.ToDisplayUri() : option.ToUri();
+        if (option.Kind != QrHostOptionKind.Secure || CouchCoopWebOrigin.ClientOrigin() is not { } client
+            || host.GetLeftPart(UriPartial.Authority) == client)
+            return host;
+
+        // Keep the LAN address out of the dedicated site's HTTP request and access logs.
+        return new Uri($"{client}/#host={host.GetLeftPart(UriPartial.Authority)}");
+    }
 
     /// <summary>The method row's destination; a pending HTTPS preview is not yet a usable QR URL.</summary>
     public Uri? PreviewUrlFor(string method)
     {
         var option = Resolve(method);
-        if (option is { Enabled: true, Port: > 0 }) return option.ToUri();
+        if (option is { Enabled: true, Port: > 0 }) return Destination(option);
 
         // HTTPS shares the browser listener's actual port, even before certificate setup completes.
         // Only preview a real per-interface option, never the synthetic unsupported pair.
         if (option is { Kind: QrHostOptionKind.Secure, Adapter: { } adapter }
             && Network is { Port: > 0 } && _options.Contains(option)
             && SecureOriginHost.IsSecureOriginEligible(adapter.Address))
-            return (option with { Port = Network.Port }).ToUri();
+            return Destination(option with { Port = Network.Port });
 
         return null;
     }
