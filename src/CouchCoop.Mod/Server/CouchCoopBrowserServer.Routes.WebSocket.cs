@@ -2,6 +2,7 @@ using System.Net;
 using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
+using CouchCoop.MirrorProtocol.Envelopes;
 
 namespace CouchCoop.Mod.Server;
 
@@ -58,6 +59,23 @@ public sealed partial class CouchCoopBrowserServer
             return;
         }
 
+        await AcceptGameSocketAsync(stream, request, isSecure, remoteAddress, cancellationToken).ConfigureAwait(false);
+    }
+
+    private bool CanAssignSession()
+    {
+        if (envelopeFactory is null) return false;
+        if (_isHeadlessClient) return true;
+        var context = new Session.CouchCoopLobbyParticipation(envelopeFactory.RuntimeHost).DescribeMirrorJoinContext();
+        if (_headlessManager is null || context.IsSingleplayerRun || context.IsSingleplayerLobby || context.IsMainMenu)
+            return CouchCoopWebSocketConnection.DirectOnlyHostView(context) != false
+                && rendererSwapHost is IHotSelfRenderStreamHost { SupportsSelfRenderStream: true };
+        return _headlessManager.SupportsSessionRelay && (context.SpawnAllowed || context.SeatNetIds?.Any(MirrorSeatNetIds.IsMirrorSeat) == true);
+    }
+
+    private async Task AcceptGameSocketAsync(Stream stream, CouchCoopHttpRequest request, bool isSecure,
+        IPAddress remoteAddress, CancellationToken cancellationToken)
+    {
         if (envelopeFactory is null)
         {
             RecordWebSocketArrival(request, remoteAddress, ConnectionArrivalOutcome.RuntimeUnavailable);
@@ -104,7 +122,8 @@ public sealed partial class CouchCoopBrowserServer
                     _onSceneAck,
                     cancellationToken,
                     HostBrowserAccess,
-                    PrepareDirectIpSeatAsync, RegisterHostWatch, rendererSwapHost).ConfigureAwait(false);
+                    PrepareDirectIpSeatAsync, request.Path == SessionWire.Control ? RegisterSessionWatch : RegisterHostWatch,
+                    rendererSwapHost).ConfigureAwait(false);
         }
         catch
         {

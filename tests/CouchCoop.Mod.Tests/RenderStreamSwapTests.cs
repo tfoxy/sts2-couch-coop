@@ -8,6 +8,7 @@ internal static class RenderStreamSwapTests
     {
         Action[] tests =
         [
+            ParametersOnlyArm,
             ForcedTrimBypassesIdleAndIntervalGates,
             IdleTrimRetainsItsGates,
             MissingTrimSymbolLatchesOffBothPaths,
@@ -1332,6 +1333,43 @@ internal static class RenderStreamSwapTests
         Assert(!f.Swap.MirrorRestoreComplete && !f.Swap.PresentationReady, "refused disarm cannot claim a restored presentation");
     }
 
+    private static void ParametersOnlyArm()
+    {
+        using var missing = new Fixture();
+        missing.Swap.Request(SessionRenderer.PagePrefix + "x", true);
+        Assert(missing.Capture.ArmCalls == 0 && missing.Swap.State == "failed", "missing capability refuses before arm");
+        foreach (var mode in new string?[] { null, "source", "parametersOnly" })
+        {
+            using var f = new Fixture();
+            f.Capture.SupportsParametersOnly = true;
+            f.Swap.Request(SessionRenderer.PagePrefix + "x", true);
+            Assert(f.Capture.Options?["GRC_SHADER_POLICY"] == "parametersOnly", "session arm requests parameters only");
+            f.Capture.EmitArmed(Snapshot("first") with { ShaderMode = mode });
+            Assert((f.Swap.Snapshot is not null) == (mode == "parametersOnly"), "only a confirmed arm can publish");
+        }
+        foreach (bool strict in new[] { false, true })
+        {
+            using var f = new Fixture();
+            f.Capture.SupportsParametersOnly = true;
+            var first = strict ? "session:first" : "legacy";
+            var second = strict ? "legacy" : "session:second";
+            f.Swap.Request(first, true);
+            f.Capture.EmitArmed(Snapshot("first") with { ShaderMode = strict ? "parametersOnly" : null });
+            f.Swap.Request(second, true);
+            Assert(f.Capture.DisarmCalls == 0, "a competing viewer cannot interrupt the current policy");
+            f.Swap.Release(second);
+            f.Swap.Release(first);
+            f.Swap.Request(second, true);
+            Assert(f.Capture.DisarmCalls == 1, "incompatible retained capture disarms");
+            f.Capture.EmitDisarmed();
+            Assert(f.Capture.ArmCalls == 2 && f.Capture.Options!.ContainsKey("GRC_SHADER_POLICY") != strict,
+                "new arm uses the new viewer policy");
+        }
+        using var legacy = new Fixture();
+        legacy.Arm();
+        Assert(!legacy.Capture.Options!.ContainsKey("GRC_SHADER_POLICY"), "legacy arm keeps its defaults");
+    }
+
     private static RenderStreamSnapshot Snapshot(string arm) => new(
         "127.0.0.1:19849", $"test-token-{arm}", $"test-certificate-{arm}", "2340x1080", 16);
 
@@ -1447,6 +1485,7 @@ internal static class RenderStreamSwapTests
 
     internal sealed class FakeCapture(List<string> events) : IRenderStreamCapture
     {
+        public bool SupportsParametersOnly { get; set; }
         internal bool Available = true;
         internal int Discoveries, StateReads, ClientReads, ArmCalls, DisarmCalls, Subscriptions, Unsubscriptions;
         internal int ArmResult, DisarmResult, ClientCount;

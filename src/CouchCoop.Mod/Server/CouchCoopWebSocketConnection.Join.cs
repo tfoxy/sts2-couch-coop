@@ -308,7 +308,7 @@ public sealed partial class CouchCoopWebSocketConnection
             // and accurate, since a retry moments later usually succeeds once the certificate has
             // landed. An unrecognised code would render as "That name is not from a session
             // player", which would be a lie.
-            if (ShouldRequestSecureOriginForSeat(_isSecure, headlessPath, headlessPort, joinRejection)
+            if (!_layered && ShouldRequestSecureOriginForSeat(_isSecure, headlessPath, headlessPort, joinRejection)
                 && headlessPort is int insecurePort)
             {
                 int? securePort;
@@ -391,6 +391,11 @@ public sealed partial class CouchCoopWebSocketConnection
             _ = ConnectionRegistry.Shared.NoticeSlowViewWhenDueAsync(session.Id, expectedAttempt, cancellationToken);
         }
 
+        if (_layered)
+        {
+            _sessionJoin = new(connectionAttemptId, directView == true, headlessPath, joinRejection);
+            return;
+        }
         await SendEnvelopeAsync(await _envelopeFactory.CreateSessionEnvelope(
             join.Name,
             requestId,
@@ -404,7 +409,7 @@ public sealed partial class CouchCoopWebSocketConnection
             headlessMirrorPath: headlessPath).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
-    private static bool? DirectOnlyHostView(CouchCoopLobbyParticipation.MirrorJoinContext context)
+    internal static bool? DirectOnlyHostView(CouchCoopLobbyParticipation.MirrorJoinContext context)
         => context.IsSingleplayerRun || context.IsSingleplayerLobby || context.IsMainMenu
             ? CouchPlayModeStore.Current switch
             {

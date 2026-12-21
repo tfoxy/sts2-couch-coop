@@ -8,6 +8,7 @@ namespace CouchCoop.Mod.Session;
 internal interface IRenderStreamCapture
 {
     bool HasSingleton { get; }
+    bool SupportsParametersOnly => false;
     string State();
     string AttachmentState { get; }
     int Clients { get; }
@@ -22,7 +23,7 @@ internal interface IRenderStreamCapture
 
 /// <summary>Facts from this arm's signal, never from the capture's on-disk evidence.</summary>
 internal sealed record RenderStreamSnapshot(
-    string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion, string? SessionId = null)
+    string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion, string? SessionId = null, string? ShaderMode = null)
 {
     public override string ToString() => $"RenderStreamSnapshot {{ RootSize = {RootSize}, StreamVersion = {StreamVersion} }}";
 }
@@ -77,6 +78,9 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
     private const string SingletonName = "RenderStreamCapture";
 
     public bool HasSingleton => CouchCoopMod.EngineAvailable && Engine.HasSingleton(SingletonName);
+
+    public bool SupportsParametersOnly => Singleton().Call("state").AsGodotDictionary()
+        .TryGetValue("supports_parameters_only", out var value) && value.VariantType == Variant.Type.Bool && value.AsBool();
 
     public string State() => Singleton().Call("state").AsGodotDictionary()["state"].AsString();
 
@@ -217,7 +221,8 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
                 signals.Armed(new RenderStreamSnapshot(
                     values["listen"].AsString(), values["token"].AsString(), values["wt_cert_hash"].AsString(),
                     values["root_size"].AsString(), values["stream_version"].AsInt32(),
-                    values.ContainsKey("session_id") ? values["session_id"].AsString() : null));
+                    values.ContainsKey("session_id") ? values["session_id"].AsString() : null,
+                    values.ContainsKey("shader_mode") ? values["shader_mode"].AsString() : null));
             }));
             if (capture.HasSignal("presentation_changed"))
                 subscription.Add("presentation_changed", Callable.From<Variant>(info =>

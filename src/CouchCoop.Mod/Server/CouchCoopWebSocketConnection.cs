@@ -351,6 +351,15 @@ public sealed partial class CouchCoopWebSocketConnection
         Action<bool>? onHostWatchChanged = null,
         IHotRendererSwapHost? rendererSwapHost = null)
     {
+        if (request.Path == SessionWire.Control)
+        {
+            var connection = new CouchCoopWebSocketConnection(envelopeFactory, connections, getSceneObserver,
+                onConnectionOpened, onConnectionClosed, onSceneStreamingChanged, onStaticBgChanged, headlessManager,
+                isHeadlessClient, false, false, isSecure, arrivals ?? ConnectionArrivalLog.Shared, onSceneAck,
+                hostAccess, prepareDirectIpSeat, onHostWatchChanged, rendererSwapHost) { _layered = true };
+            await connection.AcceptCoreAsync(stream, request, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         if (request.QueryValues.ContainsKey("view"))
         {
             await HttpResponseWriter.WriteJsonErrorAsync(
@@ -408,7 +417,7 @@ public sealed partial class CouchCoopWebSocketConnection
         _directIpAddress = DirectIpAddressFromRequest(_isSecure, request.Header("Host"));
         // The page's Origin, which decides whether this connection is handed the streaming seat's descriptor.
         _requestOrigin = request.Header("Origin");
-        if (!string.Equals(request.Path, "/ws", StringComparison.Ordinal))
+        if (!_layered && !string.Equals(request.Path, "/ws", StringComparison.Ordinal))
         {
             await HttpResponseWriter.WriteJsonErrorAsync(
                 stream,
@@ -456,7 +465,8 @@ public sealed partial class CouchCoopWebSocketConnection
         var rendererPage = request.QueryValues.GetValueOrDefault("rendererPage");
         _presentationPageId = rendererPage is { Length: 32 } && rendererPage.All(Uri.IsHexDigit)
             ? rendererPage.ToLowerInvariant() : _id.ToString("N");
-        SyncPresentationPage();
+        if (_layered) _presentationPageId = SessionRenderer.PagePrefix + _id.ToString("N");
+        else SyncPresentationPage();
         _connections[_id] = this;
         // A publication can reach us as soon as the connection is registered.
         var previousRevision = Interlocked.Read(ref _pointerPresentationRevision);
@@ -464,6 +474,11 @@ public sealed partial class CouchCoopWebSocketConnection
         try
         {
             _onConnectionOpened();
+            if (_layered)
+            {
+                await RunSessionAsync(socket, session, cancellationToken).ConfigureAwait(false);
+                return;
+            }
             SetWatchRequested(_watchRequested);
             // `/ws` carries no `?name=`: the client connects anonymously and joins explicitly. Send a
             // one-time `session` reply (identity + capabilities/notices). Roster / run-status changes arrive
@@ -550,6 +565,7 @@ public sealed partial class CouchCoopWebSocketConnection
             // has left both the run and any lobby (the roster observer's reap), or with the game.
             if (_headlessManager is not null)
             {
+                if (_layered) _headlessManager.EndSessionClaim(session.Id);
                 BrowserDisconnectSeat.Apply(
                     _headlessManager, session.Id, _lobby.IsRunInProgress,
                     netId => _lobby.DisconnectClient(netId, requireSuccess: true), _lobby.ClearClientName);
@@ -654,7 +670,7 @@ public sealed partial class CouchCoopWebSocketConnection
 
     private void SyncPresentationPage()
     {
-        if (!HasSelfRenderStream || _closing) return;
+        if (_layered || !HasSelfRenderStream || _closing) return;
         if (!IsSelfRenderStreamPage)
         {
             if (_presentationClaimed)
@@ -799,7 +815,8 @@ public sealed partial class CouchCoopWebSocketConnection
     // One join-progress frame, serialized exactly like the pong above (BrowserJson: web camelCase, nulls omitted)
     // and pushed through the same send gate, so it interleaves safely with the join's own reply.
     private Task SendJoinProgressAsync(BrowserJoinProgressEnvelope progress)
-        => SendBytesAsync(Encoding.UTF8.GetBytes(BrowserJson.Serialize(progress)));
+        => _layered ? SendSessionAsync(new { type = "progress", viewGeneration = _generation, text = progress.Stage }, _sessionToken)
+            : SendBytesAsync(Encoding.UTF8.GetBytes(BrowserJson.Serialize(progress)));
 
     // SeatNoticeHub's delivery callback. Called on the seat monitor's 250 ms loop, which must not block on a
     // socket and whose own exception handler tears the seat down — so this returns immediately and the send it
@@ -841,7 +858,7 @@ public sealed partial class CouchCoopWebSocketConnection
     public async Task ResendSessionAsync(SessionFacts? facts, CancellationToken cancellationToken, string? requestId = null)
     {
         var session = _session;
-        if (session is null || _socket is not { State: WebSocketState.Open })
+        if (_layered || session is null || _socket is not { State: WebSocketState.Open })
         {
             return;
         }

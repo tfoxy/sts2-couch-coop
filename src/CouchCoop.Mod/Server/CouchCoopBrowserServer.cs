@@ -347,6 +347,15 @@ public sealed partial class CouchCoopBrowserServer(
 
     // Requested watch demand survives permission blocks; coordination sockets never start the policy.
     // Connections attach their listener before acquiring demand and detach before releasing it.
+    private void RegisterSessionWatch(bool requested)
+    {
+        RegisterHostWatch(requested);
+        // Stop cancels input for the last watcher. If a legacy watcher remains, the session
+        // must still balance its held controls before its controller lease can be handed on.
+        if (!requested && HostBrowserAccess is HostBrowserAccessMonitor { State.Allowed: true })
+            envelopeFactory?.RuntimeHost.CancelInjectedInput();
+    }
+
     private void RegisterHostWatch(bool requested)
     {
         if (_isHeadlessClient) return;
@@ -505,7 +514,7 @@ public sealed partial class CouchCoopBrowserServer(
                     return;
                 }
                 await HandleRequestAsync(requestStream, request, isSecure, remoteAddress, cancellationToken,
-                    bodyEndsAtEof).ConfigureAwait(false);
+                    bodyEndsAtEof, stream is System.IO.Pipes.NamedPipeServerStream).ConfigureAwait(false);
             }
         }
         catch (HttpHeaderLimitException)
@@ -632,7 +641,7 @@ public sealed partial class CouchCoopBrowserServer(
         bool isSecure,
         IPAddress remoteAddress,
         CancellationToken cancellationToken,
-        bool tunnelBody = false)
+        bool tunnelBody, bool fromSeatPipe)
     {
         if (request is null)
         {
@@ -643,7 +652,9 @@ public sealed partial class CouchCoopBrowserServer(
         if (request.Path.StartsWith("/client/session/", StringComparison.Ordinal))
         {
             var origin = request.Header("Origin");
-            var allowed = isSecure && CouchCoopWebOrigin.AllowsClient(origin);
+            // A previously launched seat may still listen for legacy viewers. Only the
+            // authenticated pipe from the allocating host can start its session control.
+            var allowed = isSecure && (!_isHeadlessClient || fromSeatPipe) && CouchCoopWebOrigin.AllowsClient(origin);
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["Access-Control-Allow-Origin"] = allowed ? origin ?? "" : "",
@@ -655,6 +666,12 @@ public sealed partial class CouchCoopBrowserServer(
                 return HttpResponseWriter.WriteBytesAsync(stream, 403, "Forbidden", [], "text/plain", headers, cancellationToken);
             if (request.Method == "OPTIONS")
                 return HttpResponseWriter.WriteBytesAsync(stream, 204, "No Content", [], "text/plain", headers, cancellationToken);
+            if (request.Method == "GET" && request.Path == "/client/session/offer.json")
+                return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK",
+                    SessionWire.Offer(CanAssignSession(), Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR")),
+                    "application/json", headers, cancellationToken);
+            if (request.Method == "GET" && request.Path == SessionWire.Control && request.IsWebSocketUpgrade)
+                return AcceptGameSocketAsync(stream, request, isSecure, remoteAddress, cancellationToken);
             return HttpResponseWriter.WriteBytesAsync(stream, 404, "Not Found", [], "text/plain", headers, cancellationToken);
         }
 

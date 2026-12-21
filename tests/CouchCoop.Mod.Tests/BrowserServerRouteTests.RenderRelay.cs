@@ -59,6 +59,13 @@ internal sealed partial class BrowserServerRouteTests
                     .StartsWith("HTTP/1.1 403"), "foreign control upgrade is refused");
                 RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync("/client/session/offer.json", origin: client))
                     .StartsWith("HTTP/1.1 403"), "session routes require HTTPS");
+                RelayExpect(Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/control", null,
+                    upgrade: true, directSeat: true)).StartsWith("HTTP/1.1 403"), "direct native seat control requires the host pipe");
+                var offer = Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/offer.json", client));
+                RelayExpect(offer.StartsWith("HTTP/1.1 200") && offer.Contains("Access-Control-Allow-Origin: " + client)
+                    && offer.Contains("application/json") && offer.Contains("\"sessionVersion\":1"), "session offer is readable JSON");
+                var missing = Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/missing.json", client));
+                RelayExpect(missing.StartsWith("HTTP/1.1 404") && !missing.Contains("spa-index"), "missing session JSON never returns HTML");
                 var preflight = Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/offer.json", client, "OPTIONS"));
                 RelayExpect(preflight.StartsWith("HTTP/1.1 204") && preflight.Contains("Access-Control-Allow-Origin: " + client + "\r\n"),
                     "preflight reflects the dedicated client origin");
@@ -703,9 +710,10 @@ internal sealed partial class BrowserServerRouteTests
             }
         }
 
-        internal async Task<byte[]> SecureGetAsync(string path, string origin, string method = "GET", bool upgrade = false)
+        internal async Task<byte[]> SecureGetAsync(string path, string? origin, string method = "GET", bool upgrade = false, bool directSeat = false)
         {
-            var request = $"{method} {path} HTTP/1.1\r\nHost: relay.test:13337\r\nOrigin: {origin}\r\nAuthorization: Bearer test-token\r\n"
+            var request = $"{method} {path} HTTP/1.1\r\nHost: relay.test:13337\r\nAuthorization: Bearer test-token\r\n"
+                + (origin is null ? "" : $"Origin: {origin}\r\n")
                 + (upgrade ? "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" : "Connection: close\r\n") + "\r\n";
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -714,7 +722,7 @@ internal sealed partial class BrowserServerRouteTests
             await peer.ConnectAsync((IPEndPoint)listener.LocalEndpoint, deadline.Token);
             using var accepted = await listener.AcceptTcpClientAsync(deadline.Token);
             await peer.GetStream().WriteAsync(Encoding.ASCII.GetBytes(request), deadline.Token);
-            await _public.ServeAsync(accepted.GetStream(), true, IPAddress.Loopback, deadline.Token);
+            await (directSeat ? Server : _public).ServeAsync(accepted.GetStream(), true, IPAddress.Loopback, deadline.Token);
             accepted.Close();
             using var output = new MemoryStream();
             await peer.GetStream().CopyToAsync(output, deadline.Token);

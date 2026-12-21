@@ -1,0 +1,142 @@
+using System.Net.WebSockets;
+using System.Text.Json;
+using System.Threading.Channels;
+using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.Server;
+using CouchCoop.Mod.Session;
+using CouchCoop.Mod.Tests;
+using static TestAssert.InvalidOperation;
+
+internal sealed partial class BrowserServerRouteTests
+{
+    // Only the game processes are stand-ins. The viewer always talks to the public host, which
+    // allocates each seat, connects its private pipe and retains the first-frame receipt.
+    private static async Task SessionSeatsAsync(CancellationToken token)
+    {
+        var facts = new CouchCoopGameFactsTests.FakeFacts
+        {
+            RunRead = () => false,
+            CapRead = () => 4,
+            RosterRead = () => PlayerNameRosterTests.Lobby(
+                new("p:1002", "Alex", null, true), new("p:1003", "Bea", null, true)),
+        };
+        await CouchCoopGameFactsTests.WithSourceAsync(facts, async () =>
+        {
+            using var root = new TempStaticRoot();
+            var launched = Channel.CreateUnbounded<int>();
+            using var manager = new HeadlessClientManager(slot =>
+            {
+                launched.Writer.TryWrite(slot);
+                return new HeadlessConnectionLifecycleTests.FakeProcess(41000 + slot);
+            }, readinessProbe: null, sharedRelay: true, registerProcessExit: false);
+            manager.ConfigureConnectionMonitoring(_ => true, () => 12345);
+            var host = new SessionHost();
+            var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
+            using var access = new TestHostBrowserAccess();
+            await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
+                new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(), preferredPort: 0,
+                isHeadlessClient: false, headlessManager: manager, hostBrowserAccess: access, rendererSwapHost: host);
+            await server.StartAsync();
+
+            async Task<(SeatBrowserPipe Pipe, Guid Id)> StartPipeAsync(SessionHost renderer, CouchCoopBrowserServer seat)
+            {
+                var slot = await launched.Reader.ReadAsync(token);
+                var port = HeadlessClientManager.SlotToPort(slot);
+                var route = manager.SharedMirrorPathForPort(port)?.Split('=').Last() ?? "";
+                Expect(manager.TryResolveSeatRelay(route, out var endpoint, out var credential), "manager owns the session relay");
+                renderer.RenderStreamSeatRoute = route;
+                var control = HeadlessConnectionControl.Shared.Snapshot().Single(entry => entry.Slot == slot);
+                var pipe = SeatBrowserPipe.Start(endpoint, credential, seat.ServeAsync);
+                try
+                {
+                    var status = new HeadlessConnectionStatus(1, "Connecting", null, null, 1, port,
+                        CloudSaveIsolated: true, RelayReady: true);
+                    Expect(HeadlessConnectionControl.Shared.Observe(credential, control.Generation, status).Accepted,
+                        "manager accepts the launched seat's heartbeat");
+                    return (pipe, control.SourceSessionId);
+                }
+                catch
+                {
+                    await pipe.DisposeAsync();
+                    throw;
+                }
+            }
+
+            async Task PresentAsync(ClientWebSocket socket, Guid id, SessionHost renderer)
+            {
+                using var stream = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "stream"));
+                Expect(stream.RootElement.GetProperty("descriptor").GetProperty("resourceBase").GetString()
+                    == "/render-stream/" + renderer.RenderStreamSeatRoute, "public stream is bound to the assigned seat");
+                using var attempt = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "attempt"));
+                var attemptId = attempt.RootElement.GetProperty("attemptId").GetString();
+                Expect(attemptId == ConnectionRegistry.Shared.AttemptId(id), "public host owns the relayed attempt");
+                var receipt = JsonSerializer.Serialize(new { type = "firstFrame", viewGeneration = 1, attemptId });
+                await SendControlAsync(socket, receipt);
+                await SendControlAsync(socket, receipt);
+                // A round trip through the same ordered socket fences both receipts.
+                await SendControlAsync(socket, """{"type":"settings","viewGeneration":1,"values":{"refreshRate":30}}""");
+                _ = await ReadNextWsMessageOfTypeAsync(socket, "settings");
+                Expect(ConnectionRegistry.Shared.Snapshot().Rows.Single(row => row.Id == id).Stage == ConnectionStage.Complete,
+                    "the public host completed the matching attempt");
+            }
+
+            CouchCoopBrowserServer Seat(SessionHost renderer, RecordingSpirectlRuntime sink) =>
+                new(new StaticSpaFileProvider(root.Path), new CapturingAssetAdapter(), sink.NewEnvelopeFactory(),
+                    preferredPort: 0, isHeadlessClient: true, rendererSwapHost: renderer);
+            var first = new SessionHost();
+            var second = new SessionHost();
+            var firstSink = new RecordingSpirectlRuntime { ActionSucceeds = true };
+            var secondSink = new RecordingSpirectlRuntime { ActionSucceeds = true };
+            await using var seatA = Seat(first, firstSink);
+            await using var seatB = Seat(second, secondSink);
+            await seatA.StartAsync();
+            await seatB.StartAsync();
+            var a = await ConnectSessionAsync(server, token);
+            using var viewerA = a.Socket;
+            await SendControlAsync(viewerA, SessionJoinText);
+            var launchA = await StartPipeAsync(first, seatA);
+            await using var pipeA = launchA.Pipe;
+            await PresentAsync(viewerA, launchA.Id, first);
+
+            var b = await ConnectSessionAsync(server, token);
+            using var viewerB = b.Socket;
+            await SendControlAsync(viewerB, SessionJoinText.Replace("Alex", "Bea"));
+            var launchB = await StartPipeAsync(second, seatB);
+            await using var pipeB = launchB.Pipe;
+            await PresentAsync(viewerB, launchB.Id, second);
+            Expect(host.Receipts == 2 && first.Receipts == 0 && second.Receipts == 0,
+                "only the public host records one receipt per seat");
+            Expect(manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute)
+                && manager.OwnsSessionRoute(launchB.Id, second.RenderStreamSeatRoute)
+                && !manager.OwnsSessionRoute(launchA.Id, second.RenderStreamSeatRoute)
+                && !manager.OwnsSessionRoute(launchB.Id, first.RenderStreamSeatRoute), "seat routes are not interchangeable");
+
+            var duplicate = await ConnectSessionAsync(server, token);
+            using var rival = duplicate.Socket;
+            await SendControlAsync(rival, SessionJoinText);
+            _ = await ReadNextWsMessageOfTypeAsync(rival, "denied");
+            await duplicate.Done.WaitAsync(token);
+            Expect(manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute) && !launched.Reader.TryPeek(out _),
+                "a competing claim cannot replace the owner or launch another seat");
+
+            const string leave = """{"type":"leave","viewGeneration":1}""";
+            await SendControlAsync(viewerA, leave);
+            await Task.WhenAll(a.Done, first.Released.Task).WaitAsync(token);
+            Expect(!manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute) && first.Releases == 1
+                && manager.OwnsSessionRoute(launchB.Id, second.RenderStreamSeatRoute) && second.Releases == 0,
+                "leave releases only the departing seat");
+            await SendControlAsync(viewerB, """
+                {"type":"input","viewGeneration":1,"requestId":1,"sequence":1,"displayedRevision":5,
+                 "action":{"kind":"key","key":"Space","pressed":true}}
+                """);
+            using var result = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(viewerB, "result"));
+            Expect(result.RootElement.GetProperty("outcome").GetString() == "ok"
+                && secondSink.LastActionRequest?.RequestId == "1" && firstSink.LastActionRequest is null,
+                "the remaining seat still receives its own input");
+            await SendControlAsync(viewerB, leave);
+            await Task.WhenAll(b.Done, second.Released.Task).WaitAsync(token);
+            Expect(!manager.OwnsSessionRoute(launchB.Id, second.RenderStreamSeatRoute) && second.Releases == 1,
+                "the second seat releases once");
+        });
+    }
+}

@@ -497,7 +497,9 @@ public sealed partial class HeadlessClientManager
             hostPort, Environment.GetEnvironmentVariable(StreamingSeatLaunch.ExtraOriginsEnvironmentVariable));
         StreamingSeatLaunch.LanLaunch? lan = null;
         var lanTls = "none";
-        if (Environment.GetEnvironmentVariable(Protocol.StreamingSeatDescriptor.DirectEnvironmentVariable) == "1")
+        // A session needs the loopback relay even on a host configured for direct legacy viewers.
+        if (!_sessionToSlot.Any(pair => pair.Value == slot && _sessionClaims.Contains(pair.Key))
+            && Environment.GetEnvironmentVariable(Protocol.StreamingSeatDescriptor.DirectEnvironmentVariable) == "1")
             (lan, lanTls) = PrepareStreamingSeatLanLocked(hostPort, ref origins);
         var textures = new StreamingSeatLaunch.TextureLaunch(Server.CouchCoopCacheRoot.DefaultWritableTextureRoot,
             Environment.GetEnvironmentVariable(StreamingSeatLaunch.TextureDeliveryEnvironmentVariable),

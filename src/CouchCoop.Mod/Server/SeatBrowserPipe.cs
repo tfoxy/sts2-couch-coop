@@ -248,20 +248,27 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
         }
     }
 
-    internal static async Task<WebSocket> ConnectAudioLinkAsync(string name, string token, CancellationToken cancellationToken)
+    internal static Task<WebSocket> ConnectAudioLinkAsync(string name, string token, CancellationToken cancellationToken)
+        => ConnectLinkAsync(name, token, false, false, cancellationToken);
+
+    internal static Task<WebSocket> ConnectSessionAsync(string name, string token, bool isSecure, CancellationToken cancellationToken)
+        => ConnectLinkAsync(name, token, true, isSecure, cancellationToken);
+
+    private static async Task<WebSocket> ConnectLinkAsync(string name, string token, bool session, bool isSecure, CancellationToken cancellationToken)
     {
         var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         try
         {
             await pipe.ConnectAsync(2000, cancellationToken).ConfigureAwait(false);
-            var prelude = JsonSerializer.SerializeToUtf8Bytes(new Prelude(token, IPAddress.Loopback.ToString(), false));
+            var prelude = JsonSerializer.SerializeToUtf8Bytes(new Prelude(token, IPAddress.Loopback.ToString(), isSecure));
             var size = new byte[4];
             BinaryPrimitives.WriteInt32BigEndian(size, prelude.Length);
             await pipe.WriteAsync(size, cancellationToken).ConfigureAwait(false);
             await pipe.WriteAsync(prelude, cancellationToken).ConfigureAwait(false);
             var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
-            var request = Encoding.ASCII.GetBytes("GET /internal/audio-link HTTP/1.1\r\nHost: localhost\r\n"
+            var path = session ? Protocol.SessionWire.Control : "/internal/audio-link";
+            var request = Encoding.ASCII.GetBytes($"GET {path} HTTP/1.1\r\nHost: localhost\r\n"
                 + "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
                 + $"Sec-WebSocket-Key: {key}\r\nX-CouchCoop-Pipe-Token: {token}\r\n\r\n");
             await pipe.WriteAsync(request, cancellationToken).ConfigureAwait(false);
@@ -277,7 +284,7 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
             var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
             if (!response.StartsWith("HTTP/1.1 101 ", StringComparison.Ordinal)
                 || !response.Split("\r\n").Any(line => line.Equals("Sec-WebSocket-Accept: " + accept, StringComparison.OrdinalIgnoreCase)))
-                throw new IOException("Seat refused audio link upgrade");
+                throw new IOException("Seat refused link upgrade");
             return WebSocket.CreateFromStream(pipe, false, null, TimeSpan.FromSeconds(30));
         }
         catch { pipe.Dispose(); throw; }

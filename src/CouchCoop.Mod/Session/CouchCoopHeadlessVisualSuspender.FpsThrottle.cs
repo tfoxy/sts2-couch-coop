@@ -75,18 +75,21 @@ public static partial class CouchCoopHeadlessVisualSuspender
     public static void SetBaselineMaxFps(int fps)
     {
         if (fps <= 0) return;
-        GameDeferred.Post(() =>
+        GameDeferred.Post(() => ApplyBaselineMaxFps(fps));
+    }
+
+    // The session executor already holds the game thread and checks its lease immediately before applying.
+    public static void ApplyBaselineMaxFps(int fps)
+    {
+        // Mark captured so the first Tick doesn't overwrite our chosen baseline with the engine default.
+        _baselineCaptured = true;
+        _baselineMaxFps = fps;
+        // Apply now unless we're currently idle-throttled (RestoreFps will apply this baseline on the next
+        // activity). Setting Engine.MaxFps directly here would fight the throttle.
+        if (!_fpsThrottled)
         {
-            // Mark captured so the first Tick doesn't overwrite our chosen baseline with the engine default.
-            _baselineCaptured = true;
-            _baselineMaxFps = fps;
-            // Apply now unless we're currently idle-throttled (RestoreFps will apply this baseline on the next
-            // activity). Setting Engine.MaxFps directly here would fight the throttle.
-            if (!_fpsThrottled)
-            {
-                Engine.MaxFps = fps;
-            }
-        });
+            Engine.MaxFps = fps;
+        }
     }
 
     /// <summary>

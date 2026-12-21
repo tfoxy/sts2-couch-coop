@@ -1,0 +1,355 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using CouchCoop.Mod.Contracts;
+using CouchCoop.Mod.Protocol;
+using CouchCoop.Mod.Runtime;
+using CouchCoop.Mod.Server;
+using CouchCoop.Mod.Session;
+using static TestAssert.InvalidOperation;
+
+internal sealed partial class BrowserServerRouteTests
+{
+    // Only the game's renderer publication and the action sink are synthetic. Both the hermetic checks and
+    // the standalone fixture enter through ServeAsync, including the public session routes and relay.
+    private sealed class SessionHost : IHotRendererSwapHost, IHotRenderStreamRelayHost, IHotSelfRenderStreamHost,
+        IHotPresentationHost, ISessionRenderer, ISessionFixture
+    {
+        internal int Port = 13366;
+        internal string Token = new('a', 64);
+        internal int Width = 1920, Height = 1080;
+        internal long Revision = 5;
+        internal string Mode = "parametersOnly";
+        internal int Receipts, Releases;
+        internal string? Owner;
+        internal bool Requested;
+        internal TaskCompletionSource Attempt = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Queued = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Full = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void QueueFull() => Full.TrySetResult();
+        internal TaskCompletionSource? Resume;
+        public Task BeforeExecutionAsync(CancellationToken token)
+        {
+            if (Resume is not { } gate) return Task.CompletedTask;
+            Queued.TrySetResult();
+            return gate.Task.WaitAsync(token);
+        }
+        public bool DelayAttempt { get; set; }
+        public Task WaitForAttemptAsync(CancellationToken token) => Attempt.Task.WaitAsync(token);
+        public void Presented() => Console.WriteLine($"session receipt {Interlocked.Increment(ref Receipts)}");
+        public bool SupportsSelfRenderStream => true;
+        public bool SupportsRenderStreamRelay { get; set; } = true;
+        public string RenderStreamSeatRoute { get; set; } = Guid.NewGuid().ToString("N");
+        public SessionRenderer SessionRenderer { get; } = new();
+        public SessionPublication SessionPublication =>
+            new("armed", true, Width, Height, 1, Revision, "arm", Mode, RendererStatus.Snapshot);
+        public (string State, string? Reason,
+            (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? Snapshot) RendererStatus
+            => ("armed", null, ($"127.0.0.1:{Port}", Token, "", $"{Width}x{Height}", 24));
+        public long PresentationRevision => Revision;
+        public (long Epoch, bool Ready, int Width, int Height) PresentationStatus => (1, true, Width, Height);
+        private event Action? Changed;
+        public IDisposable SubscribeRendererChanged(Action handler)
+        {
+            Changed += handler;
+            return new CallbackCancellation(() => Changed -= handler);
+        }
+        internal void Replace() { Interlocked.Increment(ref Revision); Changed?.Invoke(); }
+        public void ClaimPresentationPage(string pageId, string owner) => Owner = owner;
+        public bool IsPresentationPageOwner(string pageId, string owner) => Owner == owner;
+        public void UpdatePresentationPage(string pageId, string owner, bool watch, bool? stream, double? aspect)
+            => Requested = Owner == owner && watch && stream == true;
+        public void ReleasePresentationPage(string pageId, string owner)
+        {
+            Expect(Owner == owner, "only the current session releases its page");
+            Requested = false;
+            Owner = null;
+            Console.WriteLine($"session release {Interlocked.Increment(ref Releases)}");
+            Released.TrySetResult();
+        }
+        public bool WantsRenderStream(string pageId) => Requested;
+        public void RequestRenderer(string pageId, bool wantsStream, double? aspect) => throw new InvalidOperationException();
+        public void ReleaseRenderer(string pageId) => throw new InvalidOperationException();
+    }
+
+    private static async Task WithSessionServerAsync(SessionHost host,
+        Func<CouchCoopBrowserServer, RecordingSpirectlRuntime, TestHostBrowserAccess, Task> body)
+    {
+        using var root = new TempStaticRoot();
+        var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
+        using var main = new HopCountingMainThread();
+        var prior = GameMainThread.Source;
+        GameMainThread.Source = main;
+        try
+        {
+            await CouchCoopGameFactsTests.WithSourceAsync(new CouchCoopGameFactsTests.FakeFacts(), async () =>
+            {
+                using var access = new TestHostBrowserAccess();
+                await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
+                    new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(), preferredPort: 0, headlessManagerFactory: () => null,
+                    isHeadlessClient: false, rendererSwapHost: host, hostBrowserAccess: access,
+                    clientPackRoot: Path.Combine(root.Path, "absent"));
+                await server.StartAsync();
+                await body(server, runtime, access);
+            });
+        }
+        finally { GameMainThread.Source = prior; }
+    }
+
+    // session-host <certificate.pem> <key.pem> <hub-port> <hub-token-file> <width> <height> [late]
+    // The runner owns the HTTPS certificate, the parameters-only hub and the allowed client origin.
+    internal static Task RunSessionHostAsync(string[] args)
+    {
+        var host = new SessionHost
+        {
+            Port = int.Parse(args[3]), Token = File.ReadAllText(args[4]).Trim(),
+            Width = int.Parse(args[5]), Height = int.Parse(args[6]), DelayAttempt = args.ElementAtOrDefault(7) == "late",
+        };
+        return WithSessionServerAsync(host, async (server, runtime, access) =>
+        {
+            using var certificate = X509Certificate2.CreateFromPemFile(args[1], args[2]);
+            Expect(server.TryStartSecureListener(certificate), "session fixture HTTPS listener");
+            Console.WriteLine($"session ready {server.SecurePort}");
+            while (await Console.In.ReadLineAsync() is { } command)
+            {
+                switch (command)
+                {
+                    case "attempt": host.Attempt.TrySetResult(); break;
+                    case "revoke": access.Set(false); break;
+                    case "grant": access.Set(true); break;
+                    case "replace": host.Replace(); break;
+                    case "deny": host.SupportsRenderStreamRelay = false; break;
+                    case "allow": host.SupportsRenderStreamRelay = true; break;
+                    case "stop": return;
+                    default: throw new ArgumentException("Unknown fixture command.");
+                }
+                Console.WriteLine($"session {command} receipts={host.Receipts} releases={host.Releases} cancellations={runtime.InputCancellations}");
+            }
+        });
+    }
+
+    private static async Task<(ClientWebSocket Socket, Task Done)> ConnectSessionAsync(CouchCoopBrowserServer server,
+        CancellationToken token)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("Origin", "https://client.example");
+        var connecting = socket.ConnectAsync(new Uri($"ws://{listener.LocalEndpoint}{SessionWire.Control}"), token);
+        var peer = await listener.AcceptTcpClientAsync(token);
+        async Task Serve()
+        {
+            using (peer) await server.ServeAsync(peer.GetStream(), true, IPAddress.Loopback, token);
+        }
+        var serving = Serve();
+        await connecting;
+        return (socket, serving);
+    }
+
+    private const string SessionJoinText = """{"type":"join","name":"Alex","layer":"C","viewGeneration":1,"sessionVersion":1,"streamVersion":24,"shaderMode":"parametersOnly"}""";
+
+    internal static async Task RunSessionRoutesAsync(string? vectors)
+    {
+        int checks = 0;
+        void Check(bool ok, string label) { Expect(ok, label); checks++; }
+        void Invalid(Action action)
+        {
+            try { action(); }
+            catch (JsonException) { checks++; return; }
+            throw new InvalidOperationException("Expected a rejected session message.");
+        }
+        foreach (var anchor in new[] { "top-center", "bottom-left" })
+        {
+            using var offer = JsonDocument.Parse(SessionWire.Offer(true, anchor == "top-center" ? null : anchor));
+            Check(offer.RootElement.GetProperty("settingsAnchor").GetString() == anchor, "per-game anchor");
+        }
+        var exact = SessionJoinText.PadRight(SessionWire.Limit);
+        JsonElement Parse(string text) => SessionWire.Parse(Encoding.UTF8.GetBytes(text));
+        Check(SessionWire.Join(Parse(exact)) == "Alex", "16 KiB inclusive");
+        Invalid(() => Parse(exact + " "));
+        Invalid(() => Parse(SessionJoinText.Replace("\"name\"", "\"name\":1,\"name\"")));
+        Invalid(() => SessionWire.Join(Parse(SessionJoinText.Replace("parametersOnly", "source"))));
+        Invalid(() => SessionWire.Join(Parse(SessionJoinText.Replace("Alex", new string('x', 257)))));
+        Invalid(() => Parse(SessionJoinText + "{}"));
+        string Extra(string value) => SessionJoinText[..^1] + ",\"extra\":" + value + "}";
+        foreach (int n in new[] { 64, 65 })
+        {
+            var array = "[" + string.Join(",", Enumerable.Repeat("0", n)) + "]";
+            var obj = "{" + string.Join(",", Enumerable.Range(0, n).Select(i => $"\"{i}\":0")) + "}";
+            foreach (var value in new[] { array, obj })
+            {
+                if (n == 64) Check(Parse(Extra(value)).TryGetProperty("extra", out _), "container at limit");
+                else Invalid(() => Parse(Extra(value)));
+            }
+        }
+        Check(Parse(Extra("[[[[[[[0]]]]]]]")).TryGetProperty("extra", out _), "eight containers");
+        Invalid(() => Parse(Extra("[[[[[[[[0]]]]]]]]")));
+        Invalid(() => SessionWire.Join(Parse(SessionJoinText.Replace("Alex", "A\\u0000B"))));
+        string Sample(uint index) => JsonSerializer.Serialize(new { type = "input", viewGeneration = 1, sequence = index,
+            requestId = index, displayedRevision = 5, action = new { kind = "wheel", x = 5, y = 7, ticks = -1 } });
+        Check(SessionWire.Input(Parse(Sample(1)), 0, false).Button == "wheel-down", "wheel direction");
+        Invalid(() => SessionWire.Input(Parse(Sample(1)), 1, false));
+        Invalid(() => SessionWire.Input(Parse(Sample(3)), 1, false));
+        Invalid(() => SessionWire.Input(Parse(Sample(0)), uint.MaxValue, false));
+        if (vectors is not null) Check(ReplaySessionVectors(vectors) > 64, "C0 control sends replayed");
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = deadline.Token;
+        async Task SeatPipeAsync()
+        {
+            using var root = new TempStaticRoot();
+            var renderer = new SessionHost();
+            var runtime = new RecordingSpirectlRuntime();
+            await using var seat = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
+                new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(), preferredPort: 0,
+                isHeadlessClient: true, rendererSwapHost: renderer);
+            await seat.StartAsync();
+            var endpoint = SeatBrowserPipe.EndpointFor(Guid.NewGuid().ToString("N"));
+            var credential = new string('b', 64);
+            await using var pipe = SeatBrowserPipe.Start(endpoint, credential, seat.ServeAsync);
+            using var link = await SeatBrowserPipe.ConnectSessionAsync(endpoint, credential, true, token);
+            await link.SendAsync(Encoding.UTF8.GetBytes(SessionJoinText).AsMemory(), WebSocketMessageType.Text, true, token);
+            JsonElement? message;
+            do { message = await SessionWire.ReadAsync(link, token); }
+            while (message is { } update && update.GetProperty("type").GetString() is "progress" or "seat" or "access");
+            Expect(message is { } stream && stream.GetProperty("descriptor").GetProperty("resourceBase").GetString()
+                == "/render-stream/" + renderer.RenderStreamSeatRoute, "independent seat control through the private pipe");
+            await link.SendAsync(Encoding.UTF8.GetBytes("""{"type":"leave","viewGeneration":1}""").AsMemory(),
+                WebSocketMessageType.Text, true, token);
+            await renderer.Released.Task.WaitAsync(token);
+        }
+
+        var previousOrigin = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable);
+        var previousDirect = Environment.GetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable);
+        Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "https://client.example");
+        Environment.SetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable, "1");
+        try
+        {
+            var host = new SessionHost { DelayAttempt = true };
+            await WithSessionServerAsync(host, async (server, runtime, access) =>
+            {
+                var first = await ConnectSessionAsync(server, token);
+                var second = await ConnectSessionAsync(server, token);
+                using var a = first.Socket;
+                using var b = second.Socket;
+                await Task.WhenAll(SendControlAsync(a, SessionJoinText), SendControlAsync(b, SessionJoinText));
+                async Task<JsonElement> Reply(ClientWebSocket socket)
+                {
+                    while (true)
+                    {
+                        var record = Parse(await ReadWsMessageAsync(socket, token));
+                        if (record.GetProperty("type").GetString() != "progress") return record;
+                    }
+                }
+                var replies = await Task.WhenAll(Reply(a), Reply(b));
+                int winner = replies[0].GetProperty("type").GetString() == "seat" ? 0 : 1;
+                var active = winner == 0 ? a : b;
+                Check(replies[1 - winner].GetProperty("type").GetString() == "denied", "simultaneous claim denied");
+                Check((await Reply(active)).GetProperty("allowed").GetBoolean(), "seat has access");
+                var stream = await Reply(active);
+                Check(stream.GetProperty("presentationRevision").GetInt32() == 5
+                    && stream.GetProperty("descriptor").GetProperty("url").GetString() == $"/render-stream/{host.RenderStreamSeatRoute}/ws",
+                    "same ready revision and relay despite legacy direct flag");
+                string Input(int n, int rev) => JsonSerializer.Serialize(new { type = "input", viewGeneration = 1,
+                    requestId = n, sequence = n, displayedRevision = rev, action = new { kind = "key", key = "Space", pressed = true } });
+                await SendControlAsync(active, Input(1, 4));
+                Check((await Reply(active)).GetProperty("outcome").GetString() == "accessDenied" && runtime.LastActionRequest is null,
+                    "stale revision never executes");
+                await SendControlAsync(active, Input(2, 5));
+                Check((await Reply(active)).GetProperty("outcome").GetString() == "ok"
+                    && runtime.LastActionRequest?.RequestId == "2", "current input executes");
+                await SendControlAsync(active, """{"type":"settings","viewGeneration":1,"values":{"refreshRate":30}}""");
+                Check((await Reply(active)).GetProperty("values").GetProperty("refreshRate").GetInt32() == 30, "settings round trip");
+                host.Attempt.TrySetResult();
+                var id = (await Reply(active)).GetProperty("attemptId").GetString();
+                var receipt = JsonSerializer.Serialize(new { type = "firstFrame", viewGeneration = 1, attemptId = id });
+                await SendControlAsync(active, receipt);
+                await SendControlAsync(active, receipt);
+                host.Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                await SendControlAsync(active, Input(3, 5));
+                await host.Queued.Task.WaitAsync(token);
+                for (int i = 4; i <= 66; i++) await SendControlAsync(active, Input(i, 5));
+                // A stale sample would itself count against the limit. Use the fixture's queue signal instead.
+                await host.Full.Task.WaitAsync(token);
+                access.Set(false);
+                Check(!(await Reply(active)).GetProperty("allowed").GetBoolean(), "revocation retires queued input");
+                Check(host.Receipts == 1, "delayed attempt accepts exactly one receipt");
+                access.Set(true);
+                Check((await Reply(active)).GetProperty("allowed").GetBoolean(), "viewer remains connected");
+                await SendControlAsync(active, Input(67, 5));
+                host.Resume.TrySetResult();
+                var fresh = await Reply(active);
+                Check(fresh.GetProperty("outcome").GetString() == "ok" && fresh.GetProperty("requestId").GetInt32() == 67
+                    && runtime.LastActionRequest?.RequestId == "67", "full revoked queue retires before fresh input");
+                await SendControlAsync(active, """{"type":"leave","viewGeneration":1}""");
+                await Task.WhenAll(first.Done, second.Done).WaitAsync(token);
+                Check(host.Releases == 1 && runtime.InputCancellations == 2, "one release each on access loss and leave");
+                host.Attempt = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                foreach (var replace in new[] { false, true })
+                {
+                    var link = await ConnectSessionAsync(server, token);
+                    using var socket = link.Socket;
+                    await SendControlAsync(socket, SessionJoinText);
+                    _ = await ReadNextWsMessageOfTypeAsync(socket, "stream");
+                    if (replace) host.Replace();
+                    else socket.Abort();
+                    await link.Done.WaitAsync(token);
+                }
+                Check(host.Releases == 3 && runtime.InputCancellations == 4, "link loss and equal-size replacement release once");
+                await Task.WhenAll(SeatPipeAsync(), SeatPipeAsync());
+                await SessionSeatsAsync(token);
+                checks += 2;
+                host.SupportsRenderStreamRelay = false;
+                var unavailable = await ConnectSessionAsync(server, token);
+                using var denied = unavailable.Socket;
+                await SendControlAsync(denied, SessionJoinText);
+                Check((await Reply(denied)).GetProperty("type").GetString() == "denied", "no direct fallback");
+                await unavailable.Done.WaitAsync(token);
+            });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, previousOrigin);
+            Environment.SetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable, previousDirect);
+        }
+        Console.WriteLine($"Session v1: {checks} assertions");
+    }
+
+    private static int ReplaySessionVectors(string path)
+    {
+        using var vectors = JsonDocument.Parse(File.ReadAllBytes(path));
+        var count = 0;
+        foreach (var scenario in vectors.RootElement.EnumerateObject())
+        {
+            uint last = 0;
+            foreach (var step in scenario.Value.EnumerateArray())
+            {
+                if (!step.GetProperty("expected").TryGetProperty("effects", out var effects)) continue;
+                foreach (var effect in effects.EnumerateArray())
+                {
+                    if (!effect.TryGetProperty("message", out var message)) continue;
+                    var wire = SessionWire.Parse(Encoding.UTF8.GetBytes(message.GetRawText()));
+                    var type = wire.GetProperty("type").GetString();
+                    if (type == "join" && wire.GetProperty("layer").GetString() == "C")
+                    {
+                        _ = SessionWire.Join(wire);
+                        last = 0;
+                        count++;
+                    }
+                    if (type == "input")
+                    {
+                        var input = SessionWire.Input(wire, last++, true);
+                        Expect(input.Ack == true && input.RequestId == last.ToString(), "ordered golden input");
+                        count++;
+                    }
+                }
+            }
+        }
+        Console.WriteLine($"Session v1 golden joins and inputs: {count}");
+        return count;
+    }
+}

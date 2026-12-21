@@ -1,0 +1,179 @@
+using System.Globalization;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using CouchCoop.MirrorProtocol.Envelopes;
+
+namespace CouchCoop.Mod.Protocol;
+
+internal static class SessionWire
+{
+    internal const string Control = "/client/session/control";
+    internal const int Limit = 16384;
+
+    internal static byte[] Offer(bool autoSeat, string? anchor) => JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        sessionVersion = 1, gameId = "sts2", streamVersions = new[] { 24 }, autoSeat, hostLobby = false,
+        settingsAnchor = anchor switch
+        {
+            "top-left" or "top-right" or "bottom-left" or "bottom-center" or "bottom-right" => anchor,
+            _ => "top-center",
+        },
+        layers = new[] { new { layer = "C", features = new[] { new { id = "stream", label = "Live view" } },
+            fallback = "Live view required", requires = new[] { "stream" } } },
+    });
+
+    internal static async Task<JsonElement?> ReadAsync(WebSocket socket, CancellationToken token)
+    {
+        var buffer = new byte[Limit + 1];
+        int length = 0;
+        while (true)
+        {
+            var part = await socket.ReceiveAsync(buffer.AsMemory(length), token).ConfigureAwait(false);
+            if (part.MessageType == WebSocketMessageType.Close) return null;
+            length += part.Count;
+            Require(part.MessageType == WebSocketMessageType.Text && length <= Limit);
+            if (part.EndOfMessage) return Parse(buffer.AsMemory(0, length));
+        }
+    }
+
+    internal static JsonElement Parse(ReadOnlyMemory<byte> bytes)
+    {
+        Require(bytes.Length <= Limit);
+        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8 });
+        var root = doc.RootElement;
+        Check(root);
+        Require(root.ValueKind == JsonValueKind.Object && Counter(root, "viewGeneration") > 0);
+        Id(root.GetProperty("type"));
+        return root.Clone();
+    }
+
+    private static void Check(JsonElement value)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var keys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var item in value.EnumerateObject())
+                {
+                    Require(keys.Add(item.Name) && keys.Count <= 64);
+                    Check(item.Value);
+                }
+                break;
+            case JsonValueKind.Array:
+                Require(value.GetArrayLength() <= 64);
+                foreach (var item in value.EnumerateArray()) Check(item);
+                break;
+            case JsonValueKind.Number: Require(double.IsFinite(value.GetDouble())); break;
+            case JsonValueKind.String: _ = value.GetString(); break;
+        }
+    }
+
+    internal static void Require(bool condition)
+    {
+        if (!condition) throw new JsonException("Invalid session record.");
+    }
+
+    internal static uint Counter(JsonElement obj, string key)
+    {
+        var number = obj.GetProperty(key).GetDouble();
+        Require(number is >= 0 and <= uint.MaxValue && number == Math.Truncate(number));
+        return (uint)number;
+    }
+
+    private static string Id(JsonElement value)
+    {
+        var id = value.GetString()!;
+        Require(id is { Length: > 0 and <= 64 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or ':' or '-'));
+        return id;
+    }
+
+    internal static void Exact(JsonElement obj, params string[] fields)
+        => Require(obj.EnumerateObject().Count() == fields.Length && fields.All(f => obj.TryGetProperty(f, out _)));
+
+    internal static string Join(JsonElement obj)
+    {
+        Exact(obj, "type", "viewGeneration", "sessionVersion", "streamVersion", "shaderMode", "layer", "name");
+        Require(obj.GetProperty("type").GetString() == "join" && obj.GetProperty("layer").GetString() == "C"
+            && Counter(obj, "sessionVersion") == 1 && Counter(obj, "streamVersion") == 24
+            && obj.GetProperty("shaderMode").GetString() == "parametersOnly");
+        var name = obj.GetProperty("name").GetString()!;
+        Require(!string.IsNullOrWhiteSpace(name) && Encoding.UTF8.GetByteCount(name) <= 256 && !name.Any(char.IsControl));
+        return name;
+    }
+
+    internal static BrowserSettingsRequestEnvelope Settings(JsonElement obj)
+    {
+        Exact(obj, "type", "viewGeneration", "values");
+        var values = obj.GetProperty("values");
+        int? rate = null;
+        bool? freeze = null;
+        foreach (var item in values.EnumerateObject())
+        {
+            switch (item.Name)
+            {
+                case "refreshRate":
+                    var fps = Counter(values, item.Name);
+                    Require(fps is >= 4 and <= 60);
+                    rate = (int)fps;
+                    break;
+                case "streamFreezeSpines": freeze = item.Value.GetBoolean(); break;
+                default: throw new JsonException();
+            }
+        }
+        return new("settings", RefreshRate: rate, StreamFreezeSpines: freeze);
+    }
+
+    internal static BrowserInputRequestEnvelope Input(JsonElement obj, uint last, bool echo)
+    {
+        var tagged = obj.TryGetProperty("inputEcho", out var tag);
+        Require(obj.EnumerateObject().Count() == (tagged ? 7 : 6));
+        var sequence = Counter(obj, "sequence");
+        Require(last != uint.MaxValue && sequence == last + 1 && Counter(obj, "requestId") == sequence);
+        var revision = Counter(obj, "displayedRevision");
+        var a = obj.GetProperty("action");
+        var kind = a.GetProperty("kind").GetString();
+        var id = sequence.ToString(CultureInfo.InvariantCulture);
+        if (kind is "pad" or "key")
+        {
+            var key = kind == "pad" ? "input" : "key";
+            Exact(a, "kind", key, "pressed");
+            var code = Id(a.GetProperty(key));
+            return new("input", id, kind, Key: kind == "key" ? code : null, Input: kind == "pad" ? code : null,
+                Pressed: a.GetProperty("pressed").GetBoolean(), Ack: true, PresentationRevision: revision);
+        }
+        var x = a.GetProperty("x").GetDouble();
+        var y = a.GetProperty("y").GetDouble();
+        string? button = null;
+        bool? pressed = null;
+        InputEchoTag? inputEcho = null;
+        switch (kind)
+        {
+            case "move": Exact(a, "kind", "x", "y"); break;
+            case "wheel":
+                Exact(a, "kind", "x", "y", "ticks");
+                button = a.GetProperty("ticks").GetDouble() switch
+                {
+                    1 => "wheel-up", -1 => "wheel-down", _ => throw new JsonException(),
+                };
+                break;
+            case "button":
+                Exact(a, "kind", "x", "y", "button", "pressed");
+                button = a.GetProperty("button").GetString();
+                Require(button is "left" or "middle" or "right");
+                pressed = a.GetProperty("pressed").GetBoolean();
+                if (echo && tagged && pressed == false && tag.ValueKind == JsonValueKind.Object
+                    && tag.EnumerateObject().Count() == 3)
+                {
+                    var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(tag.GetRawText()));
+                    reader.Read();
+                    inputEcho = new InputEchoTagConverter().Read(ref reader, typeof(InputEchoTag), BrowserJson.Options);
+                }
+                break;
+            default: throw new JsonException();
+        }
+        return new("input", id, kind == "move" ? BrowserInputKinds.Hover : BrowserInputKinds.Click,
+            Button: button, CoordX: x, CoordY: y, Pressed: pressed, Ack: true,
+            PresentationRevision: revision, InputEcho: inputEcho);
+    }
+}

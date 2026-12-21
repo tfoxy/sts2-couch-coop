@@ -72,6 +72,7 @@ public sealed partial class CouchCoopWebSocketConnection
         long? sceneGeneration = null, long? sceneWatchEpoch = null, BrowserEnvelope? sessionEnvelope = null, bool accessUpdate = false, bool sceneFull = false,
         long scenePresentationEpoch = 0, long scenePresentationRevision = 0, HandTargetDelivery? handTargets = null)
     {
+        if (_layered) return;
         var socket = _socket;
         if (socket is null || socket.State != WebSocketState.Open)
         {

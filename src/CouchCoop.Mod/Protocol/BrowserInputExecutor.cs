@@ -24,7 +24,8 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
     private static readonly RateLimitedDiagnosticLog TargetLog = new(CouchCoopLog.Stderr, TimeSpan.FromSeconds(10));
     private static readonly RateLimitedDiagnosticLog HostOnlyLog = new(CouchCoopLog.Stderr, TimeSpan.Zero);
     private readonly ISemanticActionSource _actions = actions ?? throw new ArgumentNullException(nameof(actions));
-    private readonly Func<long> _frameSource = static () => (long)Godot.Engine.GetProcessFrames();
+    private readonly Func<long> _frameSource = static () => CouchCoopMod.EngineAvailable
+        ? (long)Godot.Engine.GetProcessFrames() : uint.MaxValue;
     private readonly Action<InputEchoTag, bool> _markInputApplied = RenderStreamInputEcho.MarkInputApplied;
     // This connection's pointer-target placement and press binding. Built on the first pointer message.
     private PointerTargetPlacement? _placement;

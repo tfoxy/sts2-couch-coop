@@ -5,6 +5,25 @@ namespace CouchCoop.Mod.Session;
 
 public sealed partial class HeadlessClientManager
 {
+    private readonly HashSet<Guid> _sessionClaims = [];
+    public bool SupportsSessionRelay => _supportsSharedRelay;
+
+    public void BeginSessionClaim(Guid sessionId)
+    {
+        lock (_lock) _sessionClaims.Add(sessionId);
+    }
+
+    public void EndSessionClaim(Guid sessionId)
+    {
+        lock (_lock) _sessionClaims.Remove(sessionId);
+    }
+
+    public bool OwnsSessionRoute(Guid sessionId, string route)
+    {
+        lock (_lock) return _sessionClaims.Contains(sessionId) && _sessionToSlot.TryGetValue(sessionId, out var slot)
+            && _ownedConnections.TryGetValue(slot, out var owned) && !owned.Quarantined && owned.RouteId == route;
+    }
+
     /// <summary>
     /// Surveys candidate ports concurrently before locked allocation so a slow probe cannot block
     /// the main thread. Allocation reuses live seats before acting on their port results.
@@ -192,6 +211,13 @@ public sealed partial class HeadlessClientManager
                 if (_runFinishedCleanup.ContainsKey(seatSlot)) return null;
                 boundSlot = seatSlot;
             }
+
+            // A stream session owns one controller until its control link drains. Keep legacy tab sharing
+            // between legacy viewers, but never transfer a live session underneath queued game work.
+            var claimed = boundSlot ?? (name is not null && _nameToSlot.TryGetValue(name, out var named) ? named : -1);
+            if (_sessionClaims.Contains(sessionId) && !_supportsSharedRelay) return null;
+            if (!_browserReconnectPending.ContainsKey(claimed) && _sessionToSlot.Any(pair => pair.Value == claimed
+                && pair.Key != sessionId && (_sessionClaims.Contains(sessionId) || _sessionClaims.Contains(pair.Key)))) return null;
 
             // Same display name → reuse that player's claimed slot (→ same netId). Take over this session.
             var reusingClaim = false;

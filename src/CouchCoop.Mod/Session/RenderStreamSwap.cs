@@ -132,6 +132,15 @@ internal sealed class RenderStreamSwap : IDisposable
             var width = TargetWidth;
             if (HasStream)
             {
+                // A capture retained for reconnect can outlive its last viewer. Re-arm only
+                // once no connected page still relies on the previous policy.
+                if (RequiresParametersOnly != _parametersOnly && !_pages.Any(pair =>
+                    pair.Value is { Connected: true, Stream: true }
+                    && pair.Key.StartsWith(SessionRenderer.PagePrefix, StringComparison.Ordinal) == _parametersOnly))
+                {
+                    Disarm("shader-policy");
+                    return;
+                }
                 if (_phase == Phase.Armed && _pendingResizeWidth is null && width != _armedWidth) Resize(width);
                 else _onChanged();
             }
@@ -206,6 +215,10 @@ internal sealed class RenderStreamSwap : IDisposable
         });
     }
 
+    private bool RequiresParametersOnly => _pages.Any(pair => pair.Value is { Connected: true, Stream: true }
+        && pair.Key.StartsWith(SessionRenderer.PagePrefix, StringComparison.Ordinal));
+    private bool _parametersOnly;
+
     private void Arm()
     {
         if (_disposed) return;
@@ -238,6 +251,12 @@ internal sealed class RenderStreamSwap : IDisposable
                 return;
             }
         }
+        _parametersOnly = RequiresParametersOnly;
+        if (_parametersOnly && !_capture.SupportsParametersOnly)
+        {
+            ArmFailed("parameters-only-unavailable");
+            return;
+        }
         _signals ??= _capture.Subscribe(new RenderStreamCaptureSignals(
             Armed, (size, sessionId) => DeferSignal(() => PresentationChanged(size, sessionId)),
             () => DeferSignal(Disarmed), reason => DeferSignal(() => ArmFailed(reason)),
@@ -252,17 +271,25 @@ internal sealed class RenderStreamSwap : IDisposable
             return;
         }
         Settle(_armedWidth);
-        var result = _capture.Arm(new Dictionary<string, string>
+        var options = new Dictionary<string, string>
         {
             ["GRC_ROOT_SIZE"] = _windowedHost ? "observe"
                 : $"presentation:{_armedWidth.ToString(CultureInfo.InvariantCulture)}x1080",
-        });
+        };
+        if (_parametersOnly) options["GRC_SHADER_POLICY"] = "parametersOnly";
+        var result = _capture.Arm(options);
         if (result != 0) ArmFailed($"arm-refused:{result.ToString(CultureInfo.InvariantCulture)}");
     }
 
     private void Armed(RenderStreamSnapshot snapshot)
     {
         if (_disposed || _phase != Phase.Arming) return;
+        if (_parametersOnly && snapshot.ShaderMode != "parametersOnly")
+        {
+            StreamEnded("parameters-only-unconfirmed");
+            return;
+        }
+        if (!_parametersOnly && snapshot.ShaderMode is not null) snapshot = snapshot with { ShaderMode = null };
         _phase = Phase.Armed;
         _setStreamSpinesArmed(true);
         Snapshot = snapshot;

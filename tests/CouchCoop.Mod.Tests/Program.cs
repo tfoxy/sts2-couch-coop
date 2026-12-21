@@ -346,10 +346,23 @@ if (args is ["hand-targets", ..])
     return;
 }
 
+if (args is ["session-host", ..])
+{
+    await BrowserServerRouteTests.RunSessionHostAsync(args);
+    return;
+}
+
+if (args is ["session-v1", ..])
+{
+    await BrowserServerRouteTests.RunSessionRoutesAsync(args.ElementAtOrDefault(1));
+    return;
+}
+
 if (args is [RenderStreamPairingTests.Verb, ..])
 {
     await RenderStreamPairingTests.RunAsync();
     await BrowserServerRouteTests.RunRenderRelayRoutesAsync();
+    await BrowserServerRouteTests.RunSessionRoutesAsync(null);
     await BrowserServerRouteTests.RunRenderStreamDescriptorRoutesAsync();
     Console.WriteLine("render-stream pairing: ok");
     return;
@@ -1325,6 +1338,7 @@ RunGroup(StreamingSeatRoleTests.Run);
 RunGroup(RenderCaptureAvailabilityTests.Run);
 RunGroup(StreamTextureLaunchTests.Run);
 await RunGroupAsync(RenderStreamPairingTests.RunAsync);
+await RunGroupAsync(() => BrowserServerRouteTests.RunSessionRoutesAsync(null));
 RunGroup(HandTargetEnvelopeTests.Run);
 RunGroup(HandTargetReporterTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunRenderStreamDescriptorRoutesAsync);

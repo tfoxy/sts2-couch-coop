@@ -8,7 +8,7 @@ using CouchCoop.Mod.Session;
 
 namespace CouchCoop.Mod.Server;
 
-public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowserDemandHost, IHotDirectIpHttpsHost, IHotRendererSwapHost, IHotRenderStreamRelayHost, IHotSelfRenderStreamHost, IHotPresentationHost, IAsyncDisposable
+public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowserDemandHost, IHotDirectIpHttpsHost, IHotRendererSwapHost, IHotRenderStreamRelayHost, IHotSelfRenderStreamHost, IHotPresentationHost, ISessionRenderer, IAsyncDisposable
 {
     private readonly CouchCoopRuntimeHost _runtime;
     private readonly IPAddress _bindAddress;
@@ -86,6 +86,20 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
             var snapshot = published.Snapshot;
             return (published.State, published.Reason, snapshot is null ? null
                 : (snapshot.Listen, snapshot.Token, snapshot.CertificateHash, snapshot.RootSize, snapshot.StreamVersion));
+        }
+    }
+
+    private readonly SessionRenderer _sessionRenderer = new();
+    public SessionRenderer SessionRenderer => _sessionRenderer;
+
+    public SessionPublication SessionPublication
+    {
+        get
+        {
+            var p = Volatile.Read(ref _rendererPublication);
+            var s = p.Snapshot;
+            return new(p.State, p.Ready, p.Width, 1080, p.Epoch, p.Revision, s?.SessionId, s?.ShaderMode,
+                s is null ? null : (s.Listen, s.Token, s.CertificateHash, s.RootSize, s.StreamVersion));
         }
     }
 
