@@ -12,6 +12,7 @@ export COUCHCLIENT_ROOT="${COUCHCLIENT_ROOT:-$repo/../godot-couch-client}"
 cmp "$out" "$evidence/repeat.wasm"
 (
   cd "$repo/frontend"
-  mise exec -- npm test -- src/stream-ext/__tests__/clientCards.spec.ts
+  # Worktrees can share a read-only node_modules directory.
+  mise exec -- npm test -- --configLoader runner --no-cache src/stream-ext/__tests__/clientCards.spec.ts
 )
 mise exec -- node "$repo/client-guest/replay.mjs" "$out" "$COUCH_PREDICTION_TRACE"

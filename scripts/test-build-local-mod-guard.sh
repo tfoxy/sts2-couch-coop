@@ -44,6 +44,7 @@ cat > "$stubbin/dotnet" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >> "$BUILD_GUARD_LOG/$1"
 if [[ "$1" == publish ]]; then
+  if [[ ${CLANG:-} == /missing/clang && ${CouchClientPredictor:-true} != false ]]; then exit 1; fi
   while [[ $# -gt 0 ]]; do
     if [[ "$1" == -o ]]; then
       printf '{"version":"0.0.0"}\n' > "$2/couchcoop.json"
@@ -51,6 +52,8 @@ if [[ "$1" == publish ]]; then
     fi
     shift
   done
+elif [[ "$1" == build && ${FAIL_HOT_RELOAD:-} == 1 ]]; then
+  exit 1
 elif [[ "$1" == msbuild ]]; then
   printf '%s\n' "${STS2_ASSEMBLIES_DIR:-}" "${CouchCoopLocalConfigPath:-}" > "$BUILD_GUARD_LOG/probe-env"
 fi
@@ -98,7 +101,7 @@ ok 'diagnostic suggests listing branches' grep -qF 'scripts/with-game-branch.sh 
 echo '== missing jq refuses before publishing or cleaning the existing deploy =='
 no_jq_bin="$tmp/no-jq-bin"
 mkdir -p "$no_jq_bin"
-for tool in bash dirname sed head find rm mkdir mv date cat; do
+for tool in bash dirname sed head cp mktemp find rm mkdir mv date cat; do
   ln -s "$(command -v "$tool")" "$no_jq_bin/$tool"
 done
 for tool in sts2 dotnet npm; do
@@ -112,6 +115,27 @@ ok 'missing jq never publishes' test ! -e "$log/publish"
 ok 'missing jq never builds hot-reload' test ! -e "$log/build"
 ok 'missing jq preserves top-level deploy files' test -f "$output/keep.dll"
 ok 'missing jq preserves release lanes' test -f "$output/lanes/old/keep.dll"
+
+echo '== predictor compiler failure leaves the previous install intact =='
+resolve_config "$beta/assemblies" "$fixture" "$beta"
+echo previous > "$output/couchcoop.json"
+run CLANG=/missing/clang CouchClientPredictor=true bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+eq 'missing compiler fails publish' 1 "$?"
+ok 'compiler failure preserves assembly' test -f "$output/keep.dll"
+ok 'compiler failure preserves lanes' test -f "$output/lanes/old/keep.dll"
+eq 'compiler failure preserves manifest' previous "$(cat "$output/couchcoop.json")"
+echo stamp > "$output/build-info.txt"
+mkdir -p "$output/hot-reload"
+echo previous > "$output/hot-reload/previous.dll"
+run FAIL_HOT_RELOAD=1 bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+eq 'second compilation failure stops deployment' 1 "$?"
+ok 'hot-reload failure preserves assembly' test -f "$output/keep.dll"
+ok 'hot-reload failure preserves lanes' test -f "$output/lanes/old/keep.dll"
+eq 'hot-reload failure preserves manifest' previous "$(cat "$output/couchcoop.json")"
+eq 'hot-reload failure preserves stamp' stamp "$(cat "$output/build-info.txt")"
+eq "hot-reload failure preserves previous hot-reload assembly" previous "$(cat "$output/hot-reload/previous.dll")"
+run CLANG=/missing/clang CouchClientPredictor=false bash "$fixture/scripts/build-local-mod.sh" --output "$tmp/disabled"
+eq 'predictor opt-out needs no compiler' 0 "$?"
 
 echo '== matching resolved paths feed both builds, with exactly one resolve =='
 resolve_config "$beta/assemblies" "$fixture" "$beta"
@@ -187,7 +211,7 @@ ok 'malformed release info reports guard skipped' grep -qi 'guard skipped.*targe
 echo '== no CLI: the local YAML still supplies assemblies =='
 barebin="$tmp/no-cli-bin"
 mkdir -p "$barebin"
-for tool in bash dirname sed head find rm mkdir jq mv date cat; do
+for tool in bash dirname sed head cp mktemp find rm mkdir jq mv date cat; do
   ln -s "$(command -v "$tool")" "$barebin/$tool"
 done
 ln -s "$stubbin/dotnet" "$barebin/dotnet"

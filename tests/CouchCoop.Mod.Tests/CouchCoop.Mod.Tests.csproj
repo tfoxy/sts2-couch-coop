@@ -8,6 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RollForward>Major</RollForward>
     <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    <DefineConstants Condition="'$(CouchClientPredictor)' == '' or '$(CouchClientPredictor)' == 'true'">$(DefineConstants);EXPECT_CLIENT_PREDICTOR</DefineConstants>
     <!-- The staged reference-SDK gate needs only PE metadata. This alternate entry point intentionally has no
          project, Godot, Harmony, STS2, Steam, or spirectl reference, so it can run where those DLLs must never
          be loaded. -->

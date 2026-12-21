@@ -197,6 +197,23 @@ if [[ -n "$client_pack_skip" && "${COUCHCOOP_REQUIRE_CLIENT_PACK:-}" == 1 ]]; th
   exit 1
 fi
 
+# Finish compilation (including the predictor) before touching an existing install.
+mkdir -p "$repo_root/.local"
+staging="$(mktemp -d "$repo_root/.local/publish.XXXXXXXX")"
+trap 'rm -rf "$staging"' EXIT
+dotnet publish "$repo_root/src/CouchCoop.Mod.Loader/CouchCoop.Mod.Loader.csproj" \
+  -c "$configuration" \
+  "${msbuild_args[@]}" \
+  -p:CouchCoopBuildToLocalMods=false \
+  -p:CouchCoopEnableHotReload=true \
+  -o "$staging"
+
+dotnet build "$repo_root/src/CouchCoop.Mod.HotReload/CouchCoop.Mod.HotReload.csproj" \
+  -c "$configuration" \
+  "${msbuild_args[@]}" \
+  -p:CouchCoopEnableHotReload=true \
+  -p:HotReloadDeployDir="$staging/hot-reload"
+
 mkdir -p "$output_dir"
 
 # Remove stale top-level managed assemblies from a previous deploy before publishing. `dotnet publish`
@@ -226,24 +243,13 @@ find "$output_dir" -maxdepth 1 -type f \
 # already loaded.
 rm -rf "$output_dir/lanes"
 
-dotnet publish "$repo_root/src/CouchCoop.Mod.Loader/CouchCoop.Mod.Loader.csproj" \
-  -c "$configuration" \
-  "${msbuild_args[@]}" \
-  -p:CouchCoopBuildToLocalMods=false \
-  -p:CouchCoopEnableHotReload=true \
-  -o "$output_dir"
+cp -R "$staging/." "$output_dir/"
 
 # Drop stray JSON a previous deploy left in hot-reload/. `dotnet build` overwrites but never deletes, so a
 # .deps.json / .runtimeconfig.json from before those were disabled would linger — and STS2's ModManager
 # scans every non-dot-dir *.json under the mod as a manifest and logs an [ERROR] for each one missing 'id'.
 rm -f "$output_dir/hot-reload/CouchCoop.Mod.HotReload.deps.json" \
       "$output_dir/hot-reload/CouchCoop.Mod.HotReload.runtimeconfig.json"
-
-dotnet build "$repo_root/src/CouchCoop.Mod.HotReload/CouchCoop.Mod.HotReload.csproj" \
-  -c "$configuration" \
-  "${msbuild_args[@]}" \
-  -p:CouchCoopEnableHotReload=true \
-  -p:HotReloadDeployDir="$output_dir/hot-reload"
 
 "$repo_root/scripts/build-msdf-generator.sh"
 # "Use new renderer (Beta)": the client core, the streaming seat's capture and its net module, each rebuilt only

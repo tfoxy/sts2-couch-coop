@@ -80,6 +80,12 @@ jobs:
         working-directory: sources/couchcoop
         run: python3 scripts/check-public-tree.py
 
+      - name: Set up the client predictor compiler
+        timeout-minutes: 10
+        run: |
+          sdkmanager "ndk;27.2.12479018"
+          echo "CLANG=$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" >> "$GITHUB_ENV"
+
       - name: Set up .NET
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:

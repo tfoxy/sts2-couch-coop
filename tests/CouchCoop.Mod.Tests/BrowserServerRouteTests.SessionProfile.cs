@@ -16,6 +16,19 @@ internal sealed partial class BrowserServerRouteTests
         var prediction = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_A");
         try
         {
+            using var resource = typeof(SessionHandCapture).Assembly.GetManifestResourceStream("CouchCoop.Predictor");
+#if EXPECT_CLIENT_PREDICTOR
+            const bool expectPredictor = true;
+#else
+            const bool expectPredictor = false;
+#endif
+            Expect((resource is not null) == expectPredictor, "build profile controls embedded predictor presence");
+            using var contents = new MemoryStream();
+            resource?.CopyTo(contents);
+            var module = contents.ToArray();
+            if (resource is not null)
+                Expect(module.AsSpan().StartsWith("\0asm\x01\0\0\0"u8), "embedded predictor is a Wasm module");
+
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "1");
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", "0");
             void Invalid(Action action)
@@ -25,21 +38,27 @@ internal sealed partial class BrowserServerRouteTests
                 throw new InvalidOperationException("Expected a rejected profile record.");
             }
             JsonElement Parse(string raw) => SessionWire.Parse(Encoding.UTF8.GetBytes(raw));
+            string[] OfferedLayers()
+            {
+                using var offer = JsonDocument.Parse(SessionWire.Offer(true, null));
+                return offer.RootElement.GetProperty("layers").EnumerateArray()
+                    .Select(layer => layer.GetProperty("layer").GetString()!).ToArray();
+            }
+            var predictJoin = ProfileJoinText.Replace("\"B\"", "\"A\"");
             Invalid(() => SessionWire.Join(Parse(ProfileJoinText)));
-            using var baseOffer = JsonDocument.Parse(SessionWire.Offer(true, null));
-            Expect(baseOffer.RootElement.GetProperty("layers").GetArrayLength() == 1, "disabled profile is absent");
+            Invalid(() => SessionWire.Join(Parse(predictJoin)));
+            Expect(OfferedLayers().SequenceEqual(["C"]), "disabling B suppresses B and A even with A forced on");
             Expect(SessionWire.Join(Parse(SessionJoinText)) == "Alex", "C works with profiles disabled");
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", null);
-            var predictJoin = ProfileJoinText.Replace("\"B\"", "\"A\"");
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", null);
-            using var defaults = JsonDocument.Parse(SessionWire.Offer(true, null));
-            var layers = defaults.RootElement.GetProperty("layers");
-            Expect(layers.GetArrayLength() == 2 && layers[0].GetProperty("layer").GetString() == "C"
-                && layers[1].GetProperty("layer").GetString() == "B"
-                && SessionWire.Join(Parse(ProfileJoinText)) == "Alex", "default offer supports C and B");
-            Invalid(() => SessionWire.Join(Parse(predictJoin)));
+            string[] expectedLayers = expectPredictor ? ["C", "B", "A"] : ["C", "B"];
+            Expect(OfferedLayers().SequenceEqual(expectedLayers), "default offer includes A when the guest is built");
+            Expect(SessionWire.Join(Parse(ProfileJoinText)) == "Alex", "default offer supports B");
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "1");
-            if (SessionProfile.Predictor is { } module)
+            Expect(OfferedLayers().SequenceEqual(expectedLayers), "forcing A requires an embedded guest");
+            if (resource is null) Invalid(() => SessionWire.Join(Parse(predictJoin)));
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", null);
+            if (resource is not null)
             {
                 using var enabled = JsonDocument.Parse(SessionWire.Offer(true, null));
                 var spec = enabled.RootElement.GetProperty("layers")[2];
@@ -64,6 +83,8 @@ internal sealed partial class BrowserServerRouteTests
             }
             else Invalid(() => SessionWire.Join(Parse(predictJoin)));
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "0");
+            Expect(OfferedLayers().SequenceEqual(["C", "B"]), "disabling A preserves B");
+            Invalid(() => SessionWire.Join(Parse(predictJoin)));
             using var offer = JsonDocument.Parse(SessionWire.Offer(true, null));
             var layer = offer.RootElement.GetProperty("layers")[1];
             using var profile = JsonDocument.Parse(SessionProfile.Bytes);

@@ -7,11 +7,26 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableSts2LiveHost>true</EnableSts2LiveHost>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <CouchClientPredictor Condition="'$(CouchClientPredictor)' == ''">true</CouchClientPredictor>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(CouchClientPredictor)' == 'true'">
-    <EmbeddedResource Include="../../client-guest/build/predictor.wasm" LogicalName="CouchCoop.Predictor" />
-  </ItemGroup>
+  <!-- Build from source before resource processing. Identical bytes keep the existing file timestamp. -->
+  <Target Name="BuildClientPredictor" BeforeTargets="AssignTargetPaths"
+          Condition="'$(CouchClientPredictor)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <PredictorWasmPath>$(IntermediateOutputPath.Replace('\', '/'))predictor.wasm</PredictorWasmPath>
+    </PropertyGroup>
+    <Exec Command="bash ../../scripts/build-client-guest.sh &quot;$(PredictorWasmPath)&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)" StandardOutputImportance="low" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="PredictorBuildExitCode" />
+    </Exec>
+    <Error Condition="'$(PredictorBuildExitCode)' != '0'"
+           Text="Predictor build failed. Install Bash, LLVM Clang and wasm-ld or pass -p:CouchClientPredictor=false." />
+    <ItemGroup>
+      <EmbeddedResource Include="$(PredictorWasmPath)" LogicalName="CouchCoop.Predictor" WithCulture="false" />
+      <FileWrites Include="$(PredictorWasmPath)" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="DeviceDetector.NET" Version="6.5.2" />

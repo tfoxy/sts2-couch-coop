@@ -16,6 +16,13 @@ game:
 
 Local developer builds default to `game.modsDir/couchcoop` when `game.modsDir` is set, otherwise `game.path/mods/couchcoop`. This deploy output includes the C# loader/mod assemblies and the hosted SPA at `frontend` inside the mod directory. Use `scripts/build-local-mod.sh --output <dir>`, `COUCHCOOP_FRONTEND_OUT_DIR=<dir>`, or `-p:CouchCoopBuildToLocalMods=false -o <dir>` when staging somewhere else.
 
+Ordinary mod builds and release publishes compile the WebAssembly predictor from `client-guest/` and embed it in
+`CouchCoop.Mod.dll`. The build needs Bash (Git Bash on Windows) and LLVM Clang with the WebAssembly linker
+`wasm-ld`. Set `CLANG` to a compiler that can find that linker, install Android NDK `27.2.12479018` under
+`ANDROID_SDK_ROOT` or `ANDROID_HOME` (on Linux, `~/.local/android-sdk` also works), or put `clang` and `wasm-ld`
+on `PATH`. Use `-p:CouchClientPredictor=false` to build without the predictor or its toolchain.
+For the local build wrapper, run `CouchClientPredictor=false scripts/build-local-mod.sh`.
+
 `scripts/build-local-mod.sh` also builds what "Use new renderer (Beta)" needs, from the sibling godot-scenewire checkout: the browser client's wasm core, the streaming seat's capture extension and its WebTransport net module. Each is rebuilt only when its sources changed (`scripts/build-render-stream.sh`; a first build takes about two minutes and needs cargo, wasm-bindgen 0.2.129 and cmake, a fresh one about 0.1 s), and the capture is deployed as `render-capture/` beside the assemblies, as a release lays it out. Set `COUCHCOOP_SKIP_RENDER_STREAM=1` to skip that step; the deploy then has no new renderer, and its settings panel says so.
 
 Keep `spirectl`, `godot-scenewire` and `godot-scene-web` beside your CouchCoop checkout. `COUCHCOOP_SCENEWIRE_ROOT` selects the stream sources and defaults to `../godot-scenewire`. `COUCHCOOP_SCENE_WEB_ROOT` selects the scene sources and defaults to `../godot-scene-web`. `COUCHCOOP_SPIRECTL_ROOT` selects the spirectl presentation sources the dev server aliases and defaults to `../spirectl`. Frontend typechecking resolves these sibling paths from `frontend/tsconfig.json`.
@@ -635,6 +642,9 @@ and macOS retain their existing host-watchdog behavior.
 These environment variables are for development and QA. Set them in the game's environment before launch;
 players never need them, and each is off (or at its default) when unset.
 
+- `COUCHCOOP_SESSION_A=0` turns off local aiming and hand layout (layer A) while keeping the extra controls and
+  immediate card movement (layer B). The host offers A by default when the build includes the predictor and B is
+  enabled. `COUCHCOOP_SESSION_B=0` disables both layers and keeps the live view (layer C).
 - `COUCHCOOP_ROSTER_TRACE=1` logs the change signature of every read the roster observer makes to `godot.log`, so
   a live session can compare the last one with the real roster at a settled moment. Default: off.
 - `COUCHCOOP_AUDIO_DIAG=1` writes `[audio-diag]` lines (per-stage audio timings, losses and a final seal line) to

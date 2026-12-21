@@ -44,7 +44,6 @@ internal static partial class SessionProfile
     });
 
     // Use the same game assembly for ordinary and hot-reloaded session servers.
-    // Only builds that explicitly embed the compiled guest can offer it.
     private static readonly Lazy<byte[]?> Module = new(() =>
     {
         using var stream = typeof(SessionHandCapture).Assembly.GetManifestResourceStream("CouchCoop.Predictor");
@@ -54,7 +53,7 @@ internal static partial class SessionProfile
         return bytes;
     });
 
-    internal static byte[]? Predictor => Enabled && Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_A") == "1"
+    internal static byte[]? Predictor => Enabled && Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_A") != "0"
         ? Module.Value : null;
 
     internal static object[] Layers()
