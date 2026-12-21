@@ -13,6 +13,7 @@ internal sealed partial class BrowserServerRouteTests
     private static async Task ProfileRoutesAsync(CancellationToken token)
     {
         var prior = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_B");
+        var prediction = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_A");
         try
         {
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", "0");
@@ -27,6 +28,35 @@ internal sealed partial class BrowserServerRouteTests
             using var baseOffer = JsonDocument.Parse(SessionWire.Offer(true, null));
             Expect(baseOffer.RootElement.GetProperty("layers").GetArrayLength() == 1, "disabled profile is absent");
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", "1");
+            var predictJoin = ProfileJoinText.Replace("\"B\"", "\"A\"");
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "0");
+            Invalid(() => SessionWire.Join(Parse(predictJoin)));
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "1");
+            if (SessionProfile.Predictor is { } module)
+            {
+                using var enabled = JsonDocument.Parse(SessionWire.Offer(true, null));
+                var spec = enabled.RootElement.GetProperty("layers")[2];
+                Expect(spec.GetProperty("layer").GetString() == "A" && spec.GetProperty("abi").GetInt32() == 1
+                    && spec.GetProperty("sha256").GetString() == SessionProfile.Digest(module)
+                    && spec.GetProperty("bytes").GetInt32() == module.Length
+                    && SessionWire.Join(Parse(predictJoin)) == "Alex", "predictor identity and negotiation");
+                await WithSessionServerAsync(new SessionHost(), async (server, runtime, access) =>
+                {
+                    var link = await ConnectSessionAsync(server, token);
+                    using var socket = link.Socket;
+                    await SendControlAsync(socket, predictJoin);
+                    _ = await ReadNextWsMessageOfTypeAsync(socket, "stream");
+                    await SendControlAsync(socket, """{"type":"fallback","viewGeneration":1,"layer":"B"}""");
+                    await SendControlAsync(socket, """{"type":"settings","viewGeneration":1,"values":{"refresh_rate":24}}""");
+                    using var reply = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "settings"));
+                    Expect(reply.RootElement.GetProperty("values").GetProperty("refresh_rate").GetInt32() == 24,
+                        "prediction downgrade preserves controls on the same socket");
+                    await SendControlAsync(socket, """{"type":"leave","viewGeneration":1}""");
+                    await link.Done.WaitAsync(token);
+                });
+            }
+            else Invalid(() => SessionWire.Join(Parse(predictJoin)));
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "0");
             using var offer = JsonDocument.Parse(SessionWire.Offer(true, null));
             var layer = offer.RootElement.GetProperty("layers")[1];
             using var profile = JsonDocument.Parse(SessionProfile.Bytes);
@@ -101,7 +131,11 @@ internal sealed partial class BrowserServerRouteTests
 
             await SessionSeatsAsync(token, profile: true);
         }
-        finally { Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", prior); }
+        finally
+        {
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", prediction);
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", prior);
+        }
     }
 
     private static void ProfilePresentation()
@@ -146,6 +180,13 @@ internal sealed partial class BrowserServerRouteTests
         Expect(identities.Sample([holder]).Single().Generation == 4, "same-tick remove and reentry");
         Expect(identities.Sample([]).Length == 0 && identities.Sample([holder]).Single().Generation == 5,
             "occlusion clears grants before the next visible hand");
+        var markers = new HandIdentityTable();
+        var marker = holder with { Bits = 32, Evidence = true, Enabled = false };
+        var hidden = markers.Sample([marker]).Single();
+        var shown = markers.Sample([marker with { Enabled = true }]).Single();
+        Expect(hidden.Flags == 0 && shown.Flags == 1 && shown.Group is null
+            && hidden.Generation == shown.Generation && hidden.Handle == shown.Handle,
+            "hidden and visible target markers never gain interaction flags");
         var pictures = new SessionFrameHistory();
         pictures.Connected(12);
         var old = new SessionPicture(5, [initial]);

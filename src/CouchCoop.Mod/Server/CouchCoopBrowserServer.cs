@@ -673,6 +673,10 @@ public sealed partial class CouchCoopBrowserServer(
             if (SessionProfile.Enabled && request.Method == "GET" && request.Path == "/client/session/profile.json")
                 return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", SessionProfile.Bytes,
                     "application/json", headers, cancellationToken);
+            if (request.Method == "GET" && request.Path == "/client/session/predictor.wasm"
+                && SessionProfile.Predictor is { } guest)
+                return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", guest,
+                    "application/wasm", headers, cancellationToken);
             if (request.Method == "GET" && request.Path == SessionWire.Control && request.IsWebSocketUpgrade)
                 return AcceptGameSocketAsync(stream, request, isSecure, remoteAddress, cancellationToken);
             return HttpResponseWriter.WriteBytesAsync(stream, 404, "Not Found", [], "text/plain", headers, cancellationToken);

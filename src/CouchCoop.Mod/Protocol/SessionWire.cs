@@ -95,7 +95,8 @@ internal static class SessionWire
 
     internal static string Join(JsonElement obj)
     {
-        var profile = SessionProfile.Enabled && obj.GetProperty("layer").GetString() == "B";
+        var layer = obj.GetProperty("layer").GetString();
+        var profile = (layer == "B" && SessionProfile.Enabled) || (layer == "A" && SessionProfile.Predictor is not null);
         if (profile && obj.TryGetProperty("seatId", out var seat))
         {
             Exact(obj, "type", "viewGeneration", "sessionVersion", "streamVersion", "shaderMode", "layer", "name", "seatId");

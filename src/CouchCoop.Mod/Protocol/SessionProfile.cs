@@ -44,16 +44,35 @@ internal static partial class SessionProfile
         gestures = new { peek = true, drag = true, scroll = true },
     });
 
+    // Use the same game assembly for ordinary and hot-reloaded session servers.
+    // Only builds that explicitly embed the compiled guest can offer it.
+    private static readonly Lazy<byte[]?> Module = new(() =>
+    {
+        using var stream = typeof(SessionHandCapture).Assembly.GetManifestResourceStream("CouchCoop.Predictor");
+        if (stream is null || stream.Length is < 8 or > 524288) return null;
+        var bytes = new byte[(int)stream.Length];
+        stream.ReadExactly(bytes);
+        return bytes;
+    });
+
+    internal static byte[]? Predictor => Enabled && Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_A") == "1"
+        ? Module.Value : null;
+
     internal static object[] Layers()
     {
         object stream = new { layer = "C", features = new[] { new { id = "stream", label = "Live view" } },
             fallback = "Live view required", requires = new[] { "stream" } };
         if (!Enabled) return [stream];
-        return [stream, new { layer = "B", schema = 1, bytes = Bytes.Length, sha256 = Digest(Bytes),
+        object controls = new { layer = "B", schema = 1, bytes = Bytes.Length, sha256 = Digest(Bytes),
             features = new[] { new { id = "controls", label = "Seat and game controls" },
                 new { id = "movement", label = "Immediate card movement" } },
             fallback = "Use live view without local card movement or added controls",
-            requires = new[] { "profile", "movement" } }];
+            requires = new[] { "profile", "movement" } };
+        if (Predictor is not { } guest) return [stream, controls];
+        return [stream, controls, new { layer = "A", abi = 1, bytes = guest.Length, sha256 = Digest(guest),
+            features = new[] { new { id = "prediction", label = "Local aiming and hand layout" } },
+            fallback = "Keep extra controls and immediate card movement",
+            requires = new[] { "profile", "movement", "prediction" } }];
     }
 }
 

@@ -9,11 +9,11 @@ namespace CouchCoop.Mod.Session;
 // Keep these DTOs and the capture owner in the game assembly across browser server reloads.
 // A sample is immutable after publication. No Godot reference crosses to a network writer.
 public sealed record SessionObject(string Handle, uint Generation, string InstanceId, string? Parent,
-    string Group, uint Order, int Flags, uint Bits, float[] Bounds, float[] Pose, float[] Focus, float[] Lift);
+    string? Group, uint Order, int Flags, uint Bits, float[] Bounds, float[] Pose, float[] Focus, float[] Lift);
 public sealed record SessionPicture(uint Frame, SessionObject[] Objects);
 
 internal sealed record HandVisual(ulong Id, object Card, ulong Parent, int Z, int Index,
-    bool Enabled, uint Bits, float[] Bounds, float[] Pose);
+    bool Enabled, uint Bits, float[] Bounds, float[] Pose, bool Evidence = false);
 
 public sealed class HandIdentityTable
 {
@@ -38,7 +38,7 @@ public sealed class HandIdentityTable
             if (!active.Contains(_slots[i].Id)) _slots[i] = (0, null, 0, _slots[i].Generation);
 
         var result = new List<SessionObject>(hand.Count);
-        foreach (var h in hand.OrderBy(h => h.Z).ThenBy(h => h.Index))
+        foreach (var h in hand.OrderBy(h => h.Evidence).ThenBy(h => h.Z).ThenBy(h => h.Index))
         {
             var i = Array.FindIndex(_slots, slot => slot.Id == h.Id);
             if (i < 0) i = Array.FindIndex(_slots, slot => slot.Id == 0);
@@ -48,8 +48,9 @@ public sealed class HandIdentityTable
                 generation = checked(generation + 1);
             _slots[i] = (h.Id, h.Card, h.Parent, generation);
             result.Add(new("h" + i.ToString(CultureInfo.InvariantCulture), generation,
-                h.Id.ToString(CultureInfo.InvariantCulture), null, "hand", (uint)result.Count,
-                h.Enabled ? 15 : 1, h.Bits, h.Bounds, h.Pose, [0, 0], [0, -119]));
+                h.Id.ToString(CultureInfo.InvariantCulture), null, h.Evidence ? null : "hand", (uint)result.Count,
+                h.Evidence ? (h.Enabled ? 1 : 0) : (h.Enabled ? 15 : 1), h.Bits, h.Bounds, h.Pose,
+                [0, 0], [0, h.Evidence ? 0 : -119]));
         }
         return result.ToArray();
     }
@@ -107,11 +108,12 @@ public static class SessionHandCapture
 
     // The renderer grants only one controlling page. Disposing a stale subscription cannot
     // detach a newer page. A fresh subscription owns new generation and selection tables.
-    private sealed class Viewer(Action selected, HandIdentityTable identities) : IDisposable
+    private sealed class Viewer(Action selected, HandIdentityTable identities, Func<bool>? prediction) : IDisposable
     {
         internal readonly SessionFrameHistory History = new();
         internal readonly HandIdentityTable Identities = identities;
         internal SessionPicture? Latest;
+        internal bool Prediction => prediction?.Invoke() == true;
         internal void Notify() => selected();
 
         public void Dispose() => Interlocked.CompareExchange(ref _viewer, null, this);
@@ -119,12 +121,13 @@ public static class SessionHandCapture
 
     public static bool Ready(string? arm) => arm is not null && Volatile.Read(ref _arm) == arm;
 
-    public static IDisposable Subscribe(string arm, Action selected, HandIdentityTable identities, out Func<SessionPicture?> read)
+    public static IDisposable Subscribe(string arm, Action selected, HandIdentityTable identities, out Func<SessionPicture?> read,
+        Func<bool>? prediction = null)
     {
         // Called through GameMainThread to take a consistent initial connection set.
         if (!Ready(arm)) throw new InvalidOperationException("Capture changed.");
         identities.Sample([]);
-        var viewer = new Viewer(selected, identities);
+        var viewer = new Viewer(selected, identities, prediction);
         foreach (var connection in Connections) viewer.History.Connected(connection);
         Volatile.Write(ref _viewer, viewer);
         read = () => Volatile.Read(ref _viewer) == viewer ? Volatile.Read(ref viewer.Latest) : null;
@@ -164,7 +167,8 @@ public static class SessionHandCapture
 
     internal static void TreeChanged(Node node)
     {
-        if (_viewer is { } viewer && node is NHandCardHolder && GodotObject.IsInstanceValid(node))
+        if (_viewer is { } viewer && GodotObject.IsInstanceValid(node)
+            && (node is NHandCardHolder || (viewer.Prediction && node.IsInGroup(RenderStreamItemTagger.CreatureReticleGroup))))
             viewer.Identities.Remove(node.GetInstanceId());
     }
 
@@ -175,7 +179,7 @@ public static class SessionHandCapture
         if (frame is < 0 or >= uint.MaxValue) return;
         try
         {
-            viewer.History.Sample(new((uint)frame, viewer.Identities.Sample(ReadHand())));
+            viewer.History.Sample(new((uint)frame, viewer.Identities.Sample(ReadHand(viewer.Prediction))));
         }
         catch (Exception)
         {
@@ -197,7 +201,7 @@ public static class SessionHandCapture
         viewer.Notify();
     }
 
-    private static IReadOnlyList<HandVisual> ReadHand()
+    private static IReadOnlyList<HandVisual> ReadHand(bool prediction)
     {
         if (NPlayerHand.Instance is not { } hand || !GodotObject.IsInstanceValid(hand)
             || !hand.IsInsideTree() || !hand.IsVisibleInTree()) return [];
@@ -224,11 +228,25 @@ public static class SessionHandCapture
             var parent = holder.GetParent();
             var inFan = parent == hand.CardHolderContainer;
             var bits = (HandTargetReporter.IsSingleTarget(card.TargetType) ? 1u : 0u)
-                | (inFan ? 2u : 4u) | (arrow ? 8u : 0u) | (reticle ? 16u : 0u);
+                | (inFan ? 2u : parent == hand ? 4u : 0u) | (arrow ? 8u : 0u) | (reticle ? 16u : 0u);
             result.Add(new(holder.GetInstanceId(), card, parent.GetInstanceId(), holder.ZIndex, holder.GetIndex(),
                 hit.IsEnabled && hit.MouseFilter != Control.MouseFilterEnum.Ignore, bits,
                 [box.Position.X, box.Position.Y, box.Size.X, box.Size.Y],
                 [pose.X.X, pose.X.Y, pose.Y.X, pose.Y.Y, pose.Origin.X, pose.Origin.Y]));
+        }
+        if (prediction && result.Count != 0)
+        {
+            // The receiver measures the commands at the applied picture, even if the
+            // root is hidden. The unit square identifies a local basis and is never hit-tested.
+            foreach (var target in tree.GetNodesInGroup(RenderStreamItemTagger.CreatureReticleGroup).OfType<CanvasItem>())
+            {
+                if (!target.IsInsideTree() || target.IsQueuedForDeletion() || target.GetParent() is not { } parent) continue;
+                var pose = target.GetViewportTransform() * target.GetGlobalTransform();
+                if (!pose.IsFinite() || pose.Determinant() == 0 || !pose.AffineInverse().IsFinite()) continue;
+                result.Add(new(target.GetInstanceId(), target, parent.GetInstanceId(), target.ZIndex,
+                    target.GetIndex(), target.IsVisibleInTree(), 32, [0, 0, 1, 1],
+                    [pose.X.X, pose.X.Y, pose.Y.X, pose.Y.Y, pose.Origin.X, pose.Origin.Y], Evidence: true));
+            }
         }
         return result;
     }

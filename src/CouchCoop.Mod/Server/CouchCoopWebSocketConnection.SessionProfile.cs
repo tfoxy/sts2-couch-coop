@@ -10,12 +10,16 @@ namespace CouchCoop.Mod.Server;
 public sealed partial class CouchCoopWebSocketConnection
 {
     private volatile bool _profile;
+    private volatile bool _prediction;
     private readonly SessionChoices _choices = new();
 
     private void Downgrade(JsonElement record)
     {
         Exact(record, "type", "viewGeneration", "layer");
-        Require(_profile && record.GetProperty("layer").GetString() == "C");
+        var next = record.GetProperty("layer").GetString();
+        Require(_profile && (next == "C" || (_prediction && next == "B")));
+        _prediction = false;
+        if (next == "B") return;
         _profile = false;
         _choices.Clear();
     }
@@ -73,7 +77,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     if (_rendererSwapHost is ISessionFixture fixture)
                         read = () => fixture.Picture;
                     else if (SessionHandCapture.Ready(view.SessionId))
-                        subscription = GameMainThread.Invoke(() => SessionHandCapture.Subscribe(view.SessionId!, Wake, identities, out read));
+                        subscription = GameMainThread.Invoke(() => SessionHandCapture.Subscribe(view.SessionId!, Wake, identities, out read, () => _prediction));
                 }
                 bool Granted() => _profile && current() && AccessState is { Allowed: true } now
                     && now.Generation == grant && !token.IsCancellationRequested;
@@ -92,6 +96,9 @@ public sealed partial class CouchCoopWebSocketConnection
                 var wait = lastObjects < 0 ? 0 : 17 - (Environment.TickCount64 - lastObjects);
                 if (wait > 0) await Task.Delay((int)wait, token).ConfigureAwait(false);
                 if (!Granted() || read() is not { } latest) continue;
+                // A held picture can predate a downgrade. Never renew its read-only rows.
+                if (!_prediction && latest.Objects.Any(o => o.Group is null))
+                    latest = latest with { Objects = latest.Objects.Where(o => o.Group is not null).ToArray() };
                 var bytes = limit.Encode(_generation, latest);
                 await SendSessionBytesAsync(bytes, ObjectLimit, token, Granted).ConfigureAwait(false);
                 last = latest;

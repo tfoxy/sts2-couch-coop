@@ -9,6 +9,10 @@
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
+  <ItemGroup Condition="'$(CouchClientPredictor)' == 'true'">
+    <EmbeddedResource Include="../../client-guest/build/predictor.wasm" LogicalName="CouchCoop.Predictor" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="DeviceDetector.NET" Version="6.5.2" />
     <PackageReference Include="QRCoder" Version="1.6.0" />

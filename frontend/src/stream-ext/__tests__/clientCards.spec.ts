@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { recordPredictionTraces } from "./predictionTraces";
 import {
   invertAffine, mulAffine, type Affine2D, type ItemMeta, type ItemQuery, type OverrideTable, type OverrideValues,
   type Rect
@@ -2278,4 +2279,10 @@ describe("client card geometry", () => {
     f.draw(null, 180);
     expect(reaction.mock.calls).toEqual([["first", 18], ["second", 170]]);
   });
+});
+
+export type CardFixtureFactory = typeof fixture;
+
+it("records hand prediction oracle traces", () => {
+  recordPredictionTraces(fixture);
 });

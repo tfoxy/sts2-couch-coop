@@ -89,7 +89,8 @@ public sealed partial class CouchCoopWebSocketConnection
             if (await ReadAsync(socket, stop.Token).ConfigureAwait(false) is not { } join) return;
             _generation = Counter(join, "viewGeneration");
             var name = Join(join);
-            _profile = join.GetProperty("layer").GetString() == "B";
+            _prediction = join.GetProperty("layer").GetString() == "A";
+            _profile = _prediction || join.GetProperty("layer").GetString() == "B";
             if (_profile) _presentationPageId = SessionRenderer.ProfilePagePrefix + _id.ToString("N");
             await SendSessionAsync(new { type = "progress", viewGeneration = _generation, text = "Joining" }, stop.Token)
                 .ConfigureAwait(false);
