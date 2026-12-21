@@ -8,6 +8,9 @@ internal static class RenderStreamItemTaggerTests
     {
         Action[] tests =
         [
+            StrictCardGlowRegistration,
+            CardGlowFollowsTreeAndArm,
+            CardGlowRetriesOnSlotRelease,
             PooledCardGroupsFollowItsParentContext,
             CreatureGroupsAreRemovedOutsideTheirContext,
             ReplacementClearsOnlyOwnedGroups,
@@ -21,6 +24,121 @@ internal static class RenderStreamItemTaggerTests
         ];
         foreach (var test in tests) test();
         Console.WriteLine($"RenderStreamItemTaggerTests: {tests.Length} passed.");
+    }
+
+    private static void StrictCardGlowRegistration()
+    {
+        var queries = 0;
+        bool Supported() { queries++; return true; }
+        Assert(!RenderStreamCardGlow.Enabled(null, Supported)
+            && !RenderStreamCardGlow.Enabled("legacy", Supported) && queries == 0,
+            "legacy capture never probes the static texture API");
+        Assert(!RenderStreamCardGlow.Enabled("parametersOnly", () => false)
+            && RenderStreamCardGlow.Enabled("parametersOnly", Supported),
+            "only a strict capture with host support gets the still");
+
+        const string path = "res://shaders/card_ripple.gdshader";
+        const string type = "NCardHighlight";
+        Assert(RenderStreamCardGlow.Registration("TextureRect", path, 1, 2, 3) is null
+            && RenderStreamCardGlow.Registration(type, null, 1, 2, 3) is null
+            && RenderStreamCardGlow.Registration(type, "res://other/card_ripple.gdshader", 1, 2, 3) is null,
+            "both the highlight node type and the authored shader must match");
+        foreach (var shader in new[] { path, "uid://bikvsfwlbp43n" })
+        {
+            var row = RenderStreamCardGlow.Registration(type, shader, 1, ulong.MaxValue, 3)!;
+            Assert((ulong)row["object_id"] == 1 && (ulong)row["material_id"] == ulong.MaxValue
+                && (ulong)row["texture_id"] == 3, "instance IDs stay integral");
+            Assert((int)row["x"] == 0 && (int)row["y"] == 0
+                && (int)row["width"] == 759 && (int)row["height"] == 951,
+                "the still covers the node-local box");
+            Assert((string)row["opacity_param"] == "width" && (double)row["opacity_min"] == 0.005f
+                && (double)row["opacity_full"] == 0.075f && row.Count == 10,
+                "mirror width controls opacity and no tint overrides cyan, gold or red");
+        }
+        var omit = RenderStreamCardGlow.Registration(type, path, 1, 2, null)!;
+        Assert((ulong)omit["texture_id"] == 0, "a missing still suppresses the raw distance field");
+
+        using var stream = typeof(RenderStreamCardGlow).Assembly.GetManifestResourceStream(RenderStreamCardGlow.Resource);
+        Assert(stream is not null, "the mod embeds the existing still");
+        Span<byte> header = stackalloc byte[26];
+        stream!.ReadExactly(header);
+        Assert(header[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })
+            && System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[16..]) == 759
+            && System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[20..]) == 951
+            && header[24] == 8 && header[25] == 6, "the embedded still is a 759x951 RGBA PNG");
+    }
+
+    private static void CardGlowRetriesOnSlotRelease()
+    {
+        var work = new Queue<Action>();
+        var bindings = new CardGlowBindings(work.Enqueue);
+        var attempts = new List<ulong>();
+        var occupied = false;
+        bindings.Start(id =>
+        {
+            attempts.Add(id);
+            if (id == 2) return GlowRegistration.Rejected;
+            if (occupied) return GlowRegistration.Full;
+            occupied = true;
+            return GlowRegistration.Accepted;
+        }, _ => occupied = false);
+        bindings.Enter(1);
+        work.Dequeue()();
+        bindings.Enter(2);
+        bindings.Enter(3);
+        bindings.Enter(4);
+        work.Dequeue()();
+        Assert(work.Count == 0, "a full registry does not poll");
+        attempts.Clear();
+        bindings.Exit(3);
+        bindings.Exit(1);
+        work.Dequeue()();
+        Assert(attempts.SequenceEqual(new ulong[] { 4 }), "retry only still-present capacity failures");
+        bindings.Enter(5);
+        work.Dequeue()();
+        bindings.Exit(4);
+        bindings.Stop();
+        attempts.Clear();
+        work.Dequeue()();
+        Assert(attempts.Count == 0, "disarm cancels a scheduled capacity retry");
+    }
+
+    private static void CardGlowFollowsTreeAndArm()
+    {
+        var work = new Queue<Action>();
+        var bound = new List<ulong>();
+        var removed = new List<ulong>();
+        var bindings = new CardGlowBindings(work.Enqueue);
+        void Start() => bindings.Start(id => { bound.Add(id); return id == 9 ? GlowRegistration.Rejected : GlowRegistration.Accepted; }, removed.Add);
+        bindings.Enter(1);
+        Assert(work.Count == 0, "no material work before strict arm");
+        Start();
+        bindings.Enter(2);
+        bindings.Exit(2);
+        bindings.Enter(9);
+        Assert(work.Count == 1, "initial scan and additions share one deferred batch");
+        work.Dequeue()();
+        Assert(bound.Count == 2 && bound.Contains(1) && bound.Contains(9), "removed candidates are skipped");
+        bindings.Exit(9);
+        bindings.Exit(1);
+        bindings.Enter(1);
+        work.Dequeue()();
+        Assert(removed.SequenceEqual(new ulong[] { 1 }) && bound.Last() == 1,
+            "only accepted registrations are removed, pooled nodes resolve again");
+        bindings.Enter(3);
+        bindings.Stop(captureCleared: true);
+        Assert(removed.Count == 1, "disarmed never re-enters capture");
+        Start();
+        bound.Clear();
+        work.Dequeue()();
+        Assert(bound.Count == 0, "an earlier arm's deferred work cannot bind a reused ID");
+        work.Dequeue()();
+        Assert(bound.Count == 2 && bound.Contains(1) && bound.Contains(3),
+            "a headless rearm uses all live candidates");
+        bindings.Stop();
+        bindings.Clear();
+        Start();
+        Assert(work.Count == 0, "detachment forgets the previous tree");
     }
 
     private static void WindowedHostNeverStreamingInstallsNoObservers()

@@ -158,7 +158,7 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
         return result;
     }
 
-    private static Godot.Collections.Dictionary ToGodotDictionary(IReadOnlyDictionary<string, object> source)
+    internal static Godot.Collections.Dictionary ToGodotDictionary(IReadOnlyDictionary<string, object> source)
     {
         var result = new Godot.Collections.Dictionary();
         foreach (var (key, value) in source)
@@ -218,11 +218,13 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
             {
                 var values = info.AsGodotDictionary();
                 Audio.Seat.GrcAudioCue.Armed(values["token"].AsString());
+                var shaderMode = values.ContainsKey("shader_mode") ? values["shader_mode"].AsString() : null;
+                RenderStreamCardGlow.Arm(capture, shaderMode);
                 signals.Armed(new RenderStreamSnapshot(
                     values["listen"].AsString(), values["token"].AsString(), values["wt_cert_hash"].AsString(),
                     values["root_size"].AsString(), values["stream_version"].AsInt32(),
                     values.ContainsKey("session_id") ? values["session_id"].AsString() : null,
-                    values.ContainsKey("shader_mode") ? values["shader_mode"].AsString() : null));
+                    shaderMode));
             }));
             if (capture.HasSignal("presentation_changed"))
                 subscription.Add("presentation_changed", Callable.From<Variant>(info =>
@@ -233,16 +235,19 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
                 }));
             subscription.Add("disarmed", Callable.From<Variant>(_ =>
             {
+                RenderStreamCardGlow.Disarm(captureCleared: true);
                 Audio.Seat.GrcAudioCue.Disarmed();
                 signals.Disarmed();
             }));
             subscription.Add("arm_failed", Callable.From<string>(reason =>
             {
+                RenderStreamCardGlow.Disarm(captureCleared: true);
                 Audio.Seat.GrcAudioCue.Disarmed();
                 signals.ArmFailed(reason);
             }));
             subscription.Add("stream_ended", Callable.From<string>(reason =>
             {
+                RenderStreamCardGlow.Disarm(captureCleared: true);
                 Audio.Seat.GrcAudioCue.Disarmed();
                 signals.StreamEnded(reason);
             }));
@@ -280,6 +285,7 @@ internal sealed class GodotRenderStreamCapture : IRenderStreamCapture, IRenderSt
 
         public void Dispose()
         {
+            RenderStreamCardGlow.Disarm();
             foreach (var (signal, callback) in _connections)
             {
                 if (GodotObject.IsInstanceValid(singleton) && singleton.IsConnected(signal, callback))

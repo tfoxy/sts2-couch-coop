@@ -34,6 +34,9 @@
     <EmbeddedResource Include="Localization/Catalogs/couchcoop.tha.json" LogicalName="CouchCoop.Mod.Localization.Catalogs.couchcoop.tha.json" WithCulture="false" />
     <EmbeddedResource Include="Localization/Catalogs/couchcoop.tur.json" LogicalName="CouchCoop.Mod.Localization.Catalogs.couchcoop.tur.json" WithCulture="false" />
 
+    <EmbeddedResource Include="../../frontend/src/assets/effects/card-ripple.png"
+                      LogicalName="CouchCoop.Mod.CardRipple.png" WithCulture="false" />
+
     <EmbeddedResource Include="HostUi/Resources/PlatformIcons/*.svg"
                       LogicalName="CouchCoop.Mod.HostUi.PlatformIcons.%(Filename)%(Extension)"
                       WithCulture="false" />

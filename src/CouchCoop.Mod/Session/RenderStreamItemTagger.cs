@@ -113,7 +113,9 @@ internal static class RenderStreamItemTagger
         {
             tree.NodeAdded -= OnNodeAdded;
             tree.NodeRemoved -= HandTargetReporter.Record;
+            tree.NodeRemoved -= RenderStreamCardGlow.Exit;
         }
+        RenderStreamCardGlow.Detach();
         _tree = null;
         _installed = false;
     }
@@ -128,6 +130,7 @@ internal static class RenderStreamItemTagger
         _tree = tree;
         tree.NodeAdded += OnNodeAdded;
         tree.NodeRemoved += HandTargetReporter.Record;
+        tree.NodeRemoved += RenderStreamCardGlow.Exit;
         // The capture's GRC_ADOPT=arm covers anything pre-existing; walking here keeps a node added between the
         // mod's very early Init and the SceneTree's existence tagged too.
         TagRecursive(root);
@@ -158,7 +161,9 @@ internal static class RenderStreamItemTagger
             return;
         }
 
-        ReplaceGroups(BuildFacts(node), node.GetGroups().Select(group => group.ToString()),
+        var facts = BuildFacts(node);
+        if (facts.TypeLeaf == RenderStreamCardGlow.NodeType) RenderStreamCardGlow.Enter(node.GetInstanceId());
+        ReplaceGroups(facts, node.GetGroups().Select(group => group.ToString()),
             group => node.AddToGroup(group), group => node.RemoveFromGroup(group));
     }
 
