@@ -6,8 +6,7 @@ namespace CouchCoop.Mod.Protocol;
 
 internal static partial class SessionProfile
 {
-    // Keep the capability off until both installed receivers support the same movement contract.
-    internal static bool Enabled => Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_B") == "1";
+    internal static bool Enabled => Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_B") != "0";
 
     internal static readonly IReadOnlyDictionary<string, ulong> Seats = Enumerable.Range(2, 32)
         .ToDictionary(slot => "seat-" + slot.ToString(CultureInfo.InvariantCulture), HeadlessClientManager.SlotToNetId);

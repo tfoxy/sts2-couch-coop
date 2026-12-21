@@ -16,6 +16,7 @@ internal sealed partial class BrowserServerRouteTests
         var prediction = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_A");
         try
         {
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "1");
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", "0");
             void Invalid(Action action)
             {
@@ -27,9 +28,15 @@ internal sealed partial class BrowserServerRouteTests
             Invalid(() => SessionWire.Join(Parse(ProfileJoinText)));
             using var baseOffer = JsonDocument.Parse(SessionWire.Offer(true, null));
             Expect(baseOffer.RootElement.GetProperty("layers").GetArrayLength() == 1, "disabled profile is absent");
-            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", "1");
+            Expect(SessionWire.Join(Parse(SessionJoinText)) == "Alex", "C works with profiles disabled");
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", null);
             var predictJoin = ProfileJoinText.Replace("\"B\"", "\"A\"");
-            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "0");
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", null);
+            using var defaults = JsonDocument.Parse(SessionWire.Offer(true, null));
+            var layers = defaults.RootElement.GetProperty("layers");
+            Expect(layers.GetArrayLength() == 2 && layers[0].GetProperty("layer").GetString() == "C"
+                && layers[1].GetProperty("layer").GetString() == "B"
+                && SessionWire.Join(Parse(ProfileJoinText)) == "Alex", "default offer supports C and B");
             Invalid(() => SessionWire.Join(Parse(predictJoin)));
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "1");
             if (SessionProfile.Predictor is { } module)
