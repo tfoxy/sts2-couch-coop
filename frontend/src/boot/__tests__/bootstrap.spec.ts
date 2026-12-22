@@ -192,6 +192,14 @@ describe("candidatesForPage", () => {
   it("has nothing to offer on a first visit with no QR", () => {
     expect(candidatesForPage("https://sts2-couch.pages.dev/")).toEqual([]);
   });
+
+  it("ignores the dedicated host fragment even when the Website has a remembered host", () => {
+    const href = "https://sts2-couch.pages.dev/#host=https://192-168-1-9.local-ip.co:14444";
+    expect(candidatesForPage(href)).toEqual([]);
+    rememberHost("http://192.168.1.5:13337", 1);
+    expect(candidatesForPage(href)).toEqual(["http://192.168.1.5:13337"]);
+    expect(stripHostParam(href)).toBeNull();
+  });
 });
 
 describe("webKitPlatform", () => {
@@ -520,6 +528,30 @@ describe("Website tunnel boot", () => {
     await bootWebsite([origin], "https://pages.example/", seams);
     expect(seams.openDirectPeer).toHaveBeenCalledOnce();
     expect(seams.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { source: "a copied Website link", pinned: false, returnAgent: CHROMIUM },
+    { source: "a Website QR with a tunnel pin", pinned: true, returnAgent: IPHONE }
+  ])("reopens a host saved from $source", async ({ pinned, returnAgent }) => {
+    const link = pinned ? href : "https://pages.example/?h=192.168.1.5:13337";
+    const { bootWebsite } = await import("@/boot/websiteBoot");
+    const first = rig(CHROMIUM);
+    const directOrder = ["direct", "inject"];
+    const tunnelOrder = ["worker", "peer", "bridge", "/app-boot.json", "inject"];
+    expect(await bootWebsite(candidatesForPage(link), link, {
+      ...first.seams,
+      beforeInject: ({ origin }) => rememberResolvedHost(origin, 1, link)
+    })).toMatchObject({ ok: true, origin });
+    expect(first.order).toEqual(pinned ? tunnelOrder : directOrder);
+    expect(readHosts()).toEqual([pinned ? { origin, lastSeenMs: 1, fingerprint } : { origin, lastSeenMs: 1 }]);
+    expect(stripHostParam(link)).toBe(returnHref);
+
+    delete globalThis.__couchCoopTunnel;
+    const reopened = rig(returnAgent);
+    expect(await bootWebsite(candidatesForPage(returnHref), returnHref, reopened.seams))
+      .toMatchObject({ ok: true, origin });
+    expect(reopened.order).toEqual(pinned ? tunnelOrder : directOrder);
   });
 
   it("falls back when the peer times out", async () => {

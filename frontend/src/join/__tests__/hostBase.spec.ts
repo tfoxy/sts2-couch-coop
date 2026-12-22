@@ -200,6 +200,17 @@ describe("hostStore", () => {
     expect(hostFromUrl("nonsense")).toBeNull();
   });
 
+  it("reads the Website host and pin only from the query, even beside a domain fragment", () => {
+    const fragment = `#host=https://192-168-1-9.local-ip.co:14444&f=${fingerprint}`;
+    const website = "https://sts2-couch.pages.dev/";
+    expect(hostFromUrl(website + fragment)).toBeNull();
+    const link = website + "?h=192.168.1.5:13337";
+    expect(hostFromUrl(link + fragment)).toBe("http://192.168.1.5:13337");
+    expect(fingerprintFromUrl(link + fragment)).toBeNull();
+    const queryPin = "_".repeat(43);
+    expect(fingerprintFromUrl(`${link}&f=${queryPin}${fragment}`)).toBe(queryPin);
+  });
+
   it("orders candidates scanned-first, then remembered, then the .local name, without duplicates", () => {
     expect(hostCandidates({
       fromUrl: "192.168.1.9:13337",

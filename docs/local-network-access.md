@@ -133,6 +133,29 @@ The bootstrap document's `<body>` must stay layout-neutral: the app mounts into 
 letterboxes a 1920x1080 stage against the viewport, so any layout on `<body>` (a centring flexbox, say) moves the
 stage off screen and shows a black page with no error. All boot layout lives on `#boot`, removed once the app mounts.
 
+## Switching the Domain name link to a dedicated client
+
+Set `COUCHCOOP_CLIENT_ORIGIN` before starting the host to use a separate HTTPS client site. Use its canonical
+origin, with no path, credentials, query or fragment. It must differ from both the Website origin and the game
+host. Leave the setting unset until the separate site is ready. See [Dedicated HTTPS client](configuration.md#dedicated-https-client).
+
+| Method | QR and copied link with the setting unset | Effect of setting it |
+| --- | --- | --- |
+| LAN address | `http://192.168.1.5:13337/` | Same link |
+| Direct address (HTTPS) | `https://192.168.1.5:13337/` when the host's certificate is ready. Devices must trust its CA. | Same link |
+| Website | `https://sts2-couch.pages.dev/?h=192.168.1.5:13337`. If the tunnel is available, the QR also carries `f`. | Same links and browser requirements |
+| Domain name | `https://192-168-1-5.local-ip.co:13337/` once hostname HTTPS is ready | QR and copy use `https://client.example/#host=https://192-168-1-5.local-ip.co:13337` |
+
+The Domain name method still requires working DNS and hostname HTTPS on the game host. Its `#host=` fragment
+contains the game's HTTPS origin and stays out of the HTTP request to the client site. A saved link that already
+points directly to the game's hostname still opens the game host. The Website bootstrap still reads `h` and `f`
+from its query. Website bookmarks and remembered hosts keep working through the same direct HTTP and tunnel paths,
+subject to the browser requirements above. Browser storage is scoped to each site's origin.
+
+End active sessions before switching. Unset `COUCHCOOP_CLIENT_ORIGIN` and restart the host to restore Domain name
+links that open the game host directly. A previously saved dedicated-client link needs a new Domain name QR or
+copied link after that change.
+
 ## Rehearsing without deploying
 
 ```bash

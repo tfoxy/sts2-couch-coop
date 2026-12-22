@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Localization;
 using CouchCoop.Mod.Server;
@@ -129,7 +130,60 @@ internal static class QrSelectionModelTests
         DirectIpSelectionAndCopy();
         PresentationSeparatesSetupFromAvailability();
         WebsiteDisplayOmitsFingerprint();
+        DedicatedClientOriginTransition();
         Console.WriteLine("QrSelectionModelTests: ok");
+    }
+
+    private static void DedicatedClientOriginTransition()
+    {
+        const string address = "192.168.1.5";
+        const int port = 14444;
+        const string client = "https://client.example";
+        const string domain = "https://192-168-1-5.local-ip.co:14444";
+        const string fragment = "#host=" + domain;
+        const string website = "https://website.example/?h=192.168.1.5:14444";
+        var fingerprint = new string('a', 43);
+        var candidate = new LanAddressCandidate("Ethernet", NetworkInterfaceType.Ethernet, OperationalStatus.Up,
+            false, IPAddress.Parse(address), PrefixOrigin.Manual, true);
+
+        foreach (var tunnel in new[] { false, true })
+        {
+            IReadOnlyList<QrHostOption> Options() => QrHostOptions.Build(null, null, [candidate], port, CouchCoopWebOrigin.Resolve(),
+                "local-ip.co", port, null, directIpHttps: new DirectIpHttpsState(port, [address]),
+                lanRtcAvailable: tunnel, lanRtcFingerprint: fingerprint);
+            var websiteQr = tunnel ? website + "&f=" + fingerprint : website;
+            var model = new QrSelectionModel();
+            model.Refresh(Options(), null);
+            foreach (var method in QrSelectionModel.Methods)
+            {
+                Expect(model.ChooseMethod(method), $"{method} can be saved before switching the client origin");
+                var saved = model.Memory;
+                foreach (var origin in new[] { null, client, null })
+                {
+                    Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, origin);
+                    model.Refresh(Options(), saved);
+                    var expectedQr = method switch
+                    {
+                        "ipv4" => "http://192.168.1.5:14444/",
+                        "direct-https" => "https://192.168.1.5:14444/",
+                        "web" => websiteQr,
+                        "secure" => origin is null ? domain + "/" : client + "/" + fragment,
+                        _ => throw new InvalidOperationException("Unexpected QR method " + method),
+                    };
+                    var expectedCopy = method == "web" ? website : expectedQr;
+                    var context = $"{method}, client origin {origin ?? "unset"}, tunnel {tunnel}";
+                    Expect(model.Memory == saved && model.Url?.AbsoluteUri == expectedQr
+                        && model.PreviewUrlFor(method)?.AbsoluteUri == expectedQr, $"restored selection and preview: {context}");
+                    Expect(model.DisplayUrl?.AbsoluteUri == expectedCopy, $"copied link: {context}");
+                    Expect(OfflineQrCode.EncodeJoinUrl(model.Url!).Payload == expectedQr, $"encoded link: {context}");
+                    Expect(OfflineQrCode.EncodeJoinUrl(new Uri(websiteQr + fragment)).Payload == websiteQr,
+                        $"the legacy Website QR keeps its query and drops the domain fragment: {context}");
+                }
+            }
+        }
+
+        Expect(OfflineQrCode.EncodeJoinUrl(new Uri(client + "/" + fragment)).Payload == client + "/",
+            "the dedicated client fragment is dropped when the origin is unset");
     }
 
     private static void WebsiteDisplayOmitsFingerprint()
