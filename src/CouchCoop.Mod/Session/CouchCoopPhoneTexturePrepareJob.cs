@@ -135,15 +135,11 @@ internal sealed class CouchCoopPhoneTexturePrepareJob
             ["GRC_HOOK_LOG"] = "off",
             ["GRC_UNKNOWN_ITEM"] = "skip",
             ["GRC_TEXTURE_DECODE"] = "engine",
-            ["GRC_TEXTURE_CACHE_DIR"] = request.CacheDirectory,
-            ["GRC_TEXTURE_CACHE_MAX_BYTES"] = StreamingSeatLaunch.TextureCacheMaxBytes.ToString(CultureInfo.InvariantCulture),
-            ["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc,opacity",
-            ["GRC_TEXTURE_DELIVERY"] = "basis-uastc",
             ["GRC_TEXTURE_ENCODE_DRAIN"] = "1",
-            ["GRC_TEXTURE_ENCODE_WORKERS"] = workers.ToString(CultureInfo.InvariantCulture),
             // Capture allows up to 16 workers for decoding and hashing.
             ["GRC_TEXTURE_WORKERS"] = Math.Min(16, workers).ToString(CultureInfo.InvariantCulture),
         };
+        StreamingSeatLaunch.ConfigureTextureDelivery(environment, null, () => request.CacheDirectory, workers);
         if (config.AbiTable is null) environment["GRC_CALIBRATION"] = config.Calibration;
         else environment["GRC_ABI_TABLE"] = config.AbiTable;
         StreamingSeatLaunch.Apply(start, environment);

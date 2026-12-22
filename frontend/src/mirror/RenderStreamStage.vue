@@ -32,8 +32,7 @@ import {
   type RenderStreamCore,
   type RenderStreamEndpoint,
   type RenderStreamStats,
-  type RenderStreamStatus,
-  type TextureTranscoderOptions
+  type RenderStreamStatus
 } from "@scenewire/render-stream-client";
 import type { RenderStreamWorkerClientOptions, WorkerRenderStreamClient } from "@scenewire/render-stream-client/worker";
 
@@ -68,7 +67,6 @@ type WorkerFactory = (options: WorkerOptions) => WorkerRenderStreamClient;
 const props = withDefaults(defineProps<{
   endpoint: RenderStreamEndpoint;
   core: RenderStreamCore;
-  textureTranscoder?: TextureTranscoderOptions;
   /** Injectable for specs; return a worker client when passed worker options. */
   createClient?: (options: RenderStreamClientOptions | WorkerOptions) => RenderStreamClient;
   /** The upstream input sender (the seat socket's `input` message); absent ⇒ the stage stays view-only. */
@@ -395,12 +393,10 @@ function useWorkerClient(): boolean {
   return mirrorSettings.streamReceiverWorker && !clientCardsAck && !mirrorSettings.streamLowLatencyCanvas;
 }
 
-const textureTranscoder = computed(() => mirrorSettings.streamCompressedTextures ? props.textureTranscoder : undefined);
-
 // Tweens and texture encodings need a fresh hello, and context attributes need a fresh canvas.
 function extensionsKey(): string {
   return [props.presentationEpoch, props.sendInput !== undefined,
-    mirrorSettings.streamClientTweens, textureTranscoder.value?.wasmUrl, useWorkerClient(),
+    mirrorSettings.streamClientTweens, mirrorSettings.streamCompressedTextures, useWorkerClient(),
     mirrorSettings.streamLowLatencyCanvas, mirrorSettings.streamLowLatencyFloatBuffer].join("|");
 }
 
@@ -510,7 +506,8 @@ function connectClient(canvas: HTMLCanvasElement, epoch: number, createWorker?: 
       endpoint: clientEndpoint,
       ...(recorder ? { recorder } : {}),
       ...(mirrorSettings.streamClientTweens ? { clientTweens: true } : {}),
-      ...(textureTranscoder.value ? { textureTranscoder: textureTranscoder.value } : {}),
+      // Always explicit: the client offers ASTC by default, and off must mean the game's own blocks or decoded pixels.
+      directAstc: mirrorSettings.streamCompressedTextures,
       clientFlipbooks: true,
       // Size the budget to fit the host's curated list (12 atlas pages are about 250 MB raw RGBA, less when
       // block-compressed). Keep pages staged until a draw uses them to trade phone memory for faster first

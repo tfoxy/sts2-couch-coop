@@ -15,6 +15,7 @@ import {
 // sources' tree: a stale core paired with newer TS is a silent protocol mismatch, so it must never mount.
 
 const dirs: string[] = [];
+// Scenewire's build writes these beside the core; the page never loads them.
 const transcoderFiles = ["basis_transcoder.wasm", "basis-worker.js"];
 function buildDir(tree: string | null, files: readonly string[] = RENDER_STREAM_CORE_FILES): string {
   const dir = mkdtempSync(join(tmpdir(), "couch-rs-core-"));
@@ -48,29 +49,20 @@ describe("renderStreamCoreStatus", () => {
     const load = plugin.load as (id: string) => string | undefined;
     const id = resolveId("virtual:couch-render-stream-core");
     expect(id).toBeDefined();
-    expect(load(id!)).toBe('export default {"expectedTree":"abc","problem":null,"textureTranscoderAvailable":false};\n');
+    expect(load(id!)).toBe('export default {"expectedTree":"abc","problem":null};\n');
     expect(resolveId("@/mirror/renderStreamCore")).toBeUndefined();
   });
 
-  it.each([{ files: [] }, { files: ["basis_transcoder.wasm"] }, { files: ["basis-worker.js"] }, { files: transcoderFiles }])(
-    "reports and emits the transcoder only as a complete pair ($files)", ({ files }) => {
-      const plugin = renderStreamClientAssets({
-        dir: buildDir("abc", [...RENDER_STREAM_CORE_FILES, ...files]), scenewireRoot: "/scenewire", coreTree: () => "abc"
-      });
-      const load = plugin.load as (id: string) => string | undefined;
-      const available = files.length === transcoderFiles.length;
-      expect(load("\0virtual:couch-render-stream-core")).toBe(
-        `export default {"expectedTree":"abc","problem":null,"textureTranscoderAvailable":${available}};\n`
-      );
-      const emitted: string[] = [];
-      const generateBundle = plugin.generateBundle as (this: unknown) => void;
-      generateBundle.call({ emitFile: (file: { fileName: string }) => { emitted.push(file.fileName); }, warn: () => {} });
-      expect(emitted.filter((name) => name.includes("/basis"))).toEqual(
-        available ? transcoderFiles.map((name) => `app/render-stream/${name}`) : []
-      );
-      expect(emitted).toHaveLength(RENDER_STREAM_CORE_FILES.length + (available ? transcoderFiles.length : 0));
-    }
-  );
+  it("emits only the core from a build that also holds the Basis transcoder", () => {
+    const plugin = renderStreamClientAssets({
+      dir: buildDir("abc", [...RENDER_STREAM_CORE_FILES, ...transcoderFiles]), scenewireRoot: "/scenewire", coreTree: () => "abc"
+    });
+    const emitted: string[] = [];
+    const generateBundle = plugin.generateBundle as (this: unknown) => void;
+    generateBundle.call({ emitFile: (file: { fileName: string }) => { emitted.push(file.fileName); }, warn: () => {} });
+    expect(emitted).toHaveLength(RENDER_STREAM_CORE_FILES.length);
+    expect(emitted.filter((name) => name.includes("basis"))).toEqual([]);
+  });
 
   it("emits the build record without a .json extension, so the game never reads it as a mod manifest", () => {
     const plugin = renderStreamClientAssets({ dir: buildDir("abc"), scenewireRoot: "/scenewire", coreTree: () => "abc" });
@@ -82,7 +74,7 @@ describe("renderStreamCoreStatus", () => {
     expect(emitted.some((name) => name.endsWith(".json"))).toBe(false);
   });
 
-  it("serves the build record and transcoder assets without caching in dev", () => {
+  it("serves the core without caching in dev, and never the Basis transcoder", () => {
     const dir = buildDir("abc", [...RENDER_STREAM_CORE_FILES, ...transcoderFiles]);
     const plugin = renderStreamClientAssets({ dir, scenewireRoot: "/scenewire", coreTree: () => "abc" });
     let middleware: ((req: { url: string }, res: Record<string, unknown>, next: () => void) => void) | null = null;
@@ -95,7 +87,7 @@ describe("renderStreamCoreStatus", () => {
     expect(passed).toBe(false);
     expect(headers["Content-Type"]).toBe("application/json");
     expect(JSON.parse(String(body))).toEqual({ rs_core_tree: "abc" });
-    for (const [name, mime] of [["basis_transcoder.wasm", "application/wasm"], ["basis-worker.js", "text/javascript"]]) {
+    for (const [name, mime] of [["rs_gsw_wasm_bg.wasm", "application/wasm"], ["rs_gsw_wasm_client.js", "text/javascript"]]) {
       delete headers["Cache-Control"];
       middleware!({ url: `/app/render-stream/${name}` }, res, () => { passed = true; });
       expect(passed).toBe(false);
@@ -103,8 +95,14 @@ describe("renderStreamCoreStatus", () => {
       expect(headers["Cache-Control"]).toBe("no-store");
       expect(String(body)).toBe("x");
     }
-    rmSync(join(dir, "basis-worker.js"));
-    middleware!({ url: "/app/render-stream/basis-worker.js" }, res, () => { passed = true; });
+    for (const name of transcoderFiles) {
+      passed = false;
+      middleware!({ url: `/app/render-stream/${name}` }, res, () => { passed = true; });
+      expect(passed).toBe(true);
+    }
+    passed = false;
+    rmSync(join(dir, "rs_gsw_wasm_client.js"));
+    middleware!({ url: "/app/render-stream/rs_gsw_wasm_client.js" }, res, () => { passed = true; });
     expect(passed).toBe(false);
     expect(res.statusCode).toBe(404);
     middleware!({ url: "/app/render-stream/build.json" }, res, () => { passed = true; });

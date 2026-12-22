@@ -84,7 +84,7 @@ printf 'crate\tversion\tchosen_spdx\tlicense_filename\nexample\t1.0.0\tMIT\texam
 # Keep this synthetic payload valid under the release gate's renderer requirements.
 mkdir -p "$payload/frontend/app/render-stream" "$payload/render-capture/linux" \
   "$payload/render-capture/windows" "$payload/licenses/render-capture/windows" "$payload/licenses/render-capture/net"
-for file in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm core-build basis_transcoder.wasm basis-worker.js; do
+for file in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm core-build; do
   printf 'fixture\n' > "$payload/frontend/app/render-stream/$file"
 done
 for file in librender_stream_capture.so librender_stream_net.so libgrc_fmod.so; do
@@ -112,7 +112,7 @@ printf 'fixture notice\n' > "$payload/licenses/render-capture/net/THIRD_PARTY_NO
 printf 'crate\tversion\tchosen_spdx\tlicense_filename\nring\t0.17.14\tApache-2.0 AND ISC\tring-0.17.14.txt\n' \
   > "$payload/licenses/render-capture/net/manifest.tsv"
 printf 'fixture license\n' > "$payload/licenses/render-capture/net/ring-0.17.14.txt"
-for file in Godot-gdextension-LICENSE.txt zlib-LICENSE zstd-LICENSE basis_universal-LICENSE grc_fmod-NOTICE.txt; do
+for file in Godot-gdextension-LICENSE.txt zlib-LICENSE zstd-LICENSE basis_universal-LICENSE astcenc-LICENSE.txt grc_fmod-NOTICE.txt; do
   printf 'fixture\n' > "$payload/licenses/render-capture/$file"
 done
 

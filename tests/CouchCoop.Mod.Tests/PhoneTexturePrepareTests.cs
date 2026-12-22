@@ -104,7 +104,8 @@ internal static class PhoneTexturePrepareTests
         sweep.Start();
         Check(capture.Loaded.SequenceEqual(paths.Take(4)), "two outstanding requests per worker");
         Check(capture.Live == 4 && capture.DrainCalls == 0, "accepted textures stay alive");
-        Check(reports is [{ Total: 10, Completed: 0, Finished: false }], "initial progress counts textures only");
+        Check(reports is [{ Total: 10, Completed: 0, Finished: false, Codec: "astc" }],
+            "initial progress counts textures only and identifies the codec");
 
         var order = new long[] { 3, 1, 2, 4, 5, 6, 7, 8, 9, 10 };
         for (var index = 0; index < order.Length; index++)
@@ -247,8 +248,9 @@ internal static class PhoneTexturePrepareTests
                 ["GRC_TEXTURE_DECODE"] = "engine",
                 ["GRC_TEXTURE_CACHE_DIR"] = request.CacheDirectory,
                 ["GRC_TEXTURE_CACHE_MAX_BYTES"] = "1073741824",
-                ["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc,opacity",
-                ["GRC_TEXTURE_DELIVERY"] = "basis-uastc",
+                ["GRC_TEXTURE_CACHE_ENCODINGS"] = "astc,opacity",
+                ["GRC_TEXTURE_DELIVERY"] = "astc",
+                ["GRC_OPACITY_MAPS"] = "on",
                 ["GRC_TEXTURE_ENCODE_DRAIN"] = "1",
                 ["GRC_TEXTURE_ENCODE_WORKERS"] = "3",
                 ["GRC_TEXTURE_WORKERS"] = "3",
@@ -287,12 +289,13 @@ internal static class PhoneTexturePrepareTests
         Check(path == Path.Combine(root, "versions", $"v0.111.0+{hash}.json"), "version and modset locate the manifest");
         var timestamp = new DateTimeOffset(2026, 12, 6, 13, 30, 0, TimeSpan.Zero);
         var completedStatuses = new[] { "encoded", "cache-hit", "declined-updated", "declined-format", "declined-small", "unavailable" };
-        var finished = new CouchCoopPhoneTextureManifest(6, completedStatuses.ToDictionary(status => status, _ => 1), true, timestamp);
+        var finished = new CouchCoopPhoneTextureManifest(6, completedStatuses.ToDictionary(status => status, _ => 1), true, timestamp, "astc");
         finished.Write(path);
         using var json = JsonDocument.Parse(File.ReadAllText(path));
         Check(json.RootElement.GetProperty("finished").GetBoolean()
             && json.RootElement.GetProperty("total").GetInt32() == 6
-            && json.RootElement.GetProperty("timestamp").GetDateTimeOffset() == timestamp, "manifest schema and timestamp");
+            && json.RootElement.GetProperty("timestamp").GetDateTimeOffset() == timestamp
+            && json.RootElement.GetProperty("codec").GetString() == "astc", "manifest schema, codec and timestamp");
         Check(CouchCoopPhoneTextureManifest.Read(path) is { Finished: true, Completed: 6 } read
             && completedStatuses.All(status => read.Counts[status] == 1), "manifest keeps every result");
         (finished with { Finished = false, Counts = new() { ["cache-hit"] = 1 } }).Write(path);
@@ -301,6 +304,18 @@ internal static class PhoneTexturePrepareTests
         var legacy = finished with { Total = 1, Counts = new() { ["failed"] = 1 } };
         Check(CouchCoopPhoneTextureManifest.Decode(legacy.Encode()) is { Finished: false },
             "an earlier manifest marked finished despite a failure cannot advertise readiness");
+
+        const string oldJson = """{"total":1,"counts":{"cache-hit":1},"finished":true,"timestamp":"2026-12-06T13:30:00Z"}""";
+        File.WriteAllText(path, oldJson);
+        Check(CouchCoopPhoneTextureManifest.Read(path) is null, "a manifest without a codec cannot establish ASTC readiness");
+        Check(File.ReadAllText(path) == oldJson, "reading a legacy manifest leaves it on disk");
+        var priorCodec = (finished with { Codec = "uastc" }).Encode();
+        File.WriteAllText(path, priorCodec);
+        Check(CouchCoopPhoneTextureManifest.Read(path) is null, "a different codec cannot establish ASTC readiness");
+        Check(File.ReadAllText(path) == priorCodec, "reading a different codec leaves it on disk");
+        (finished with { Finished = false, Counts = new() { ["cache-hit"] = 1 } }).Write(path);
+        Check(CouchCoopPhoneTextureManifest.Read(path) is { Codec: "astc", Finished: false, Completed: 1 },
+            "partial ASTC preparation can replace a prior codec's finished manifest");
     }
 
     private static ProcessStartInfo FakeChildStart(string mode, string path)
@@ -411,15 +426,15 @@ internal static class PhoneTexturePrepareTests
         if (mode == "slow-discovery")
         {
             await Task.Delay(TimeSpan.FromSeconds(3));
-            CouchCoopPhoneTexturePrepareJob.ReportChildProgress(new(1, new(), false, DateTimeOffset.UtcNow));
-            var final = new CouchCoopPhoneTextureManifest(1, new() { ["cache-hit"] = 1 }, true, DateTimeOffset.UtcNow);
+            CouchCoopPhoneTexturePrepareJob.ReportChildProgress(new(1, new(), false, DateTimeOffset.UtcNow, "astc"));
+            var final = new CouchCoopPhoneTextureManifest(1, new() { ["cache-hit"] = 1 }, true, DateTimeOffset.UtcNow, "astc");
             final.Write(path);
             CouchCoopPhoneTexturePrepareJob.ReportChildCompletion(final);
             return;
         }
         if (mode == "store-failed")
         {
-            var final = new CouchCoopPhoneTextureManifest(1, new() { ["store-failed"] = 1 }, false, DateTimeOffset.UtcNow);
+            var final = new CouchCoopPhoneTextureManifest(1, new() { ["store-failed"] = 1 }, false, DateTimeOffset.UtcNow, "astc");
             final.Write(path);
             CouchCoopPhoneTexturePrepareJob.ReportChildCompletion(final);
             return;
@@ -430,7 +445,7 @@ internal static class PhoneTexturePrepareTests
             return;
         }
         File.WriteAllText(path, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        CouchCoopPhoneTexturePrepareJob.ReportChildProgress(new(3, new() { ["encoded"] = 1 }, false, DateTimeOffset.UtcNow));
+        CouchCoopPhoneTexturePrepareJob.ReportChildProgress(new(3, new() { ["encoded"] = 1 }, false, DateTimeOffset.UtcNow, "astc"));
         await Task.Delay(Timeout.InfiniteTimeSpan);
     }
 

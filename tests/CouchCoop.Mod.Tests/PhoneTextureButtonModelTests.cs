@@ -10,7 +10,7 @@ internal static class PhoneTextureButtonModelTests
     {
         _checks = 0;
         var timestamp = DateTimeOffset.UtcNow;
-        var partial = new CouchCoopPhoneTextureManifest(2950, new() { ["cache-hit"] = 812 }, false, timestamp);
+        var partial = new CouchCoopPhoneTextureManifest(2950, new() { ["cache-hit"] = 812 }, false, timestamp, "astc");
         var ready = partial with { Total = 812, Finished = true };
         var failed = partial with { Counts = new() { ["store-failed"] = 1 } };
         var active = new PhoneTexturePrepareActivity(false, partial);
@@ -54,6 +54,15 @@ internal static class PhoneTextureButtonModelTests
         try
         {
             Check(!CouchCoopPhoneTextureManifest.HasOtherFinished(current), "a missing cache has no prior preparation");
+            Directory.CreateDirectory(Path.GetDirectoryName(older)!);
+            const string legacy = """{"total":1,"counts":{"cache-hit":1},"finished":true,"timestamp":"2026-12-06T13:30:00Z"}""";
+            File.WriteAllText(current, legacy);
+            File.WriteAllText(older, legacy);
+            Check(!CouchCoopPhoneTextureManifest.HasOtherFinished(current), "legacy preparation does not supply the new state");
+            Show(PhoneTextureButtonModel.For(true, null, CouchCoopPhoneTextureManifest.Read(current), false, false),
+                null, "Prepare phone textures");
+            (ready with { Codec = "uastc" }).Write(older);
+            Check(!CouchCoopPhoneTextureManifest.HasOtherFinished(current), "a finished different-codec manifest does not supply the new state");
             ready.Write(current);
             partial.Write(older);
             Check(!CouchCoopPhoneTextureManifest.HasOtherFinished(current), "current or incomplete manifests cannot supply the new state");

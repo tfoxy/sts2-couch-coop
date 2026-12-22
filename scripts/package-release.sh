@@ -346,12 +346,6 @@ for manifest in render-stream/web/gsw-rs/Cargo.toml render-stream/rs-net/Cargo.t
   cargo fetch --locked --manifest-path "$COUCHCOOP_SCENEWIRE_ROOT/$manifest"
 done
 "$repo_root/scripts/build-render-stream-client.sh"
-for name in basis_transcoder.wasm basis-worker.js; do
-  [[ -s "$repo_root/.sts2/render-stream-client-web/$name" ]] || {
-    echo "package-release: render-stream texture transcoder build is missing $name" >&2
-    exit 1
-  }
-done
 capture_targets=(linux windows)
 # The release workflows build the optional host module into the macOS bundle whenever the Scenewire checkout ships
 # its builder, so from then on a bundle without it is an error rather than a legacy-audio fallback.
@@ -559,7 +553,7 @@ mkdir -p "$license_dir/msdf-generator"
 cp "$msdf_license_source/THIRD_PARTY_NOTICES.md" "$license_dir/msdf-generator/THIRD_PARTY_NOTICES.md"
 cp "$msdf_license_source/licenses/"* "$license_dir/msdf-generator/"
 # The capture library statically links these (Scenewire render-stream/capture): zstd, zlib,
-# Godot's own gdextension header and basis_universal.
+# Godot's own gdextension header, basis_universal and astcenc.
 capture_license_source="$COUCHCOOP_SCENEWIRE_ROOT/render-stream"
 mkdir -p "$license_dir/render-capture"
 # The host module's licence paragraph is sourced from the same checkout as its binary. Older Scenewire
@@ -576,6 +570,7 @@ cp "$capture_license_source/capture/vendor/LICENSE.txt" "$license_dir/render-cap
 cp "$capture_license_source/capture/vendor/zlib/LICENSE" "$license_dir/render-capture/zlib-LICENSE"
 cp "$capture_license_source/capture/vendor/zstd/LICENSE" "$license_dir/render-capture/zstd-LICENSE"
 cp "$capture_license_source/third_party/basis_universal/LICENSE" "$license_dir/render-capture/basis_universal-LICENSE"
+cp "$capture_license_source/third_party/astcenc/LICENSE.txt" "$license_dir/render-capture/astcenc-LICENSE.txt"
 mkdir -p "$license_dir/render-capture/windows"
 cp "$repo_root/.sts2/render-capture/windows/llvm-mingw-LICENSE.txt" "$license_dir/render-capture/windows/"
 cp "$repo_root/licenses/render-capture/mingw-w64-runtime-COPYING.txt" "$license_dir/render-capture/windows/"

@@ -1026,7 +1026,7 @@ const joinMode = computed(() =>
 );
 
 const {
-  RenderStreamStage, renderStreamCore, renderStreamEndpoint, textureTranscoder, rendererSession, viewRendererState,
+  RenderStreamStage, renderStreamCore, renderStreamEndpoint, rendererSession, viewRendererState,
   mirrorView, mirrorSurface, streamRendererOn, seatRendererDemand, holdMirrorForStream, streamCallbacks,
   streamStageReady, streamStaticBgSourceFor, mountMirrorScene, mirrorSceneReady, showScene, showStream, surfaceCovered,
   wantsHostStream, hostAccess, hostAccessBlocked, showFixedChrome, showStageChrome, showStreamChrome,
@@ -1699,7 +1699,6 @@ onBeforeUnmount(() => {
       <RenderStreamStage
         :endpoint="renderStreamEndpoint"
         :core="renderStreamCore"
-        :texture-transcoder="textureTranscoder"
         :send-input="viewControls.sendInput"
         :on-input-result="viewControls.onInputResult"
         :hand-targets="viewControls.handTargets"

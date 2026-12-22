@@ -100,5 +100,6 @@ internal sealed class PhoneTexturePrepareSweep(
     }
 
     private CouchCoopPhoneTextureManifest Snapshot()
-        => new(paths.Count, new(_counts, StringComparer.Ordinal), false, DateTimeOffset.UtcNow);
+        => new(paths.Count, new(_counts, StringComparer.Ordinal), false, DateTimeOffset.UtcNow,
+            StreamingSeatLaunch.DefaultTextureDelivery);
 }

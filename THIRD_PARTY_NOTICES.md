@@ -26,6 +26,7 @@ file.
 | Emscripten runtime portions (embedded WASM) | version recorded by godot-scene-web | MIT and University of Illinois/NCSA |
 | Open Sans Semibold (embedded font) | artifact recorded by godot-scene-web | Apache-2.0 |
 | MSDF generator Rust dependencies (runtime WASM) | versions pinned in godot-scene-web `packages/canvas/msdf-generator/Cargo.lock` | per-crate terms in `licenses/msdf-generator/manifest.tsv`; full texts and notices beside it |
+| Arm astcenc (statically linked in the capture library) | 5.3.0, revision `bf32abd05eccaf3042170b2a85cebdf0bfee5873`, with one local patch | Apache-2.0; full text in `licenses/render-capture/astcenc-LICENSE.txt` |
 | Windows capture libc++, libc++abi, libunwind and compiler-rt (statically linked) | LLVM 20.1.8, revision `87f0227cb60147a26a1eeb4fb06e3b505e9c7261`, in llvm-mingw `20250709` | Apache-2.0 WITH LLVM-exception; full text in `licenses/render-capture/windows/llvm-mingw-LICENSE.txt` |
 | Windows capture and net module mingw-w64 CRT headers, startup objects and static runtime libraries | mingw-w64 14.0.0 alpha, distributed in llvm-mingw `20250709` | notices and individual terms in `licenses/render-capture/windows/mingw-w64-runtime-COPYING.txt` |
 | Windows net module Rust standard library (statically linked) | Rust 1.95.0, revision `59807616e`, target `x86_64-pc-windows-gnullvm` | MIT OR Apache-2.0 (MIT selected); full text in `licenses/render-capture/windows/rust-std-MIT.txt` |

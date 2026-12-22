@@ -254,7 +254,7 @@ export default defineConfig({
   plugins: [
     vue(),
     msdfGeneratorAssets(),
-    // Static render-stream assets and `virtual:couch-render-stream-core` report core and transcoder availability.
+    // Static render-stream assets and `virtual:couch-render-stream-core` report core availability.
     renderStreamClientAssets({ dir: fromHere("../.sts2/render-stream-client-web"), scenewireRoot }),
     couchCoopBootManifest(),
     // Opt-in only; when set it TAKES PRECEDENCE over the `/bg` proxy entry below (which is omitted in that case).

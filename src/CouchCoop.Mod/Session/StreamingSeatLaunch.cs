@@ -37,6 +37,7 @@ internal static class StreamingSeatLaunch
     internal const string PreloadEnvironmentVariable = "COUCHCOOP_RENDER_STREAM_PRELOAD";
 
     internal const string TextureDeliveryEnvironmentVariable = "COUCHCOOP_RENDER_STREAM_TEXTURES";
+    internal const string DefaultTextureDelivery = "astc";
     internal const long TextureCacheMaxBytes = 1024L * 1024 * 1024;
 
     internal sealed record TextureLaunch(Func<string?> WritableCacheDirectory, string? DeliveryOverride, int ProcessorCount, int SeatCount);
@@ -400,25 +401,9 @@ internal static class StreamingSeatLaunch
         };
         if (textures is not null)
         {
-            var delivery = textures.DeliveryOverride?.Trim().ToLowerInvariant() switch
-            {
-                "passthrough" => "passthrough",
-                "rgba" => "rgba",
-                _ => "basis-uastc",
-            };
-            if (delivery != "basis-uastc") environment["GRC_TEXTURE_DELIVERY"] = delivery;
-            else if (textures.WritableCacheDirectory() is { } cacheDirectory)
-            {
-                environment["GRC_TEXTURE_DELIVERY"] = delivery;
-                environment["GRC_TEXTURE_CACHE_DIR"] = cacheDirectory;
-                environment["GRC_TEXTURE_CACHE_MAX_BYTES"] = TextureCacheMaxBytes.ToString(CultureInfo.InvariantCulture);
-                // Keep each UASTC variant's opacity proof beside it: without it a phone cannot skip what opaque
-                // compressed backgrounds hide, and draws those layers again.
-                environment["GRC_TEXTURE_CACHE_ENCODINGS"] = "uastc,opacity";
-                environment["GRC_OPACITY_MAPS"] = "on";
-                // Reserve one thread for the host and one per seat, including the new seat.
-                environment["GRC_TEXTURE_ENCODE_WORKERS"] = textures.ProcessorCount > 1 + textures.SeatCount ? "1" : "0";
-            }
+            // Reserve one thread for the host and one per seat, including the new seat.
+            var workers = textures.ProcessorCount > 1 + textures.SeatCount ? 1 : 0;
+            ConfigureTextureDelivery(environment, textures.DeliveryOverride, textures.WritableCacheDirectory, workers);
         }
         // Hint only the curated list so the browser can stage it in the lobby. Plain hints cost host CPU
         // and frame rate without shortening the cold-scene wait.
@@ -459,6 +444,28 @@ internal static class StreamingSeatLaunch
         }
 
         return environment;
+    }
+
+    internal static void ConfigureTextureDelivery(
+        Dictionary<string, string> environment, string? deliveryOverride, Func<string?> writableCacheDirectory, int workers)
+    {
+        var delivery = deliveryOverride?.Trim().ToLowerInvariant() switch
+        {
+            "passthrough" => "passthrough",
+            "rgba" => "rgba",
+            _ => DefaultTextureDelivery,
+        };
+        environment["GRC_TEXTURE_DELIVERY"] = delivery;
+        if (delivery != DefaultTextureDelivery) return;
+
+        environment["GRC_TEXTURE_ENCODE_WORKERS"] = workers.ToString(CultureInfo.InvariantCulture);
+        environment["GRC_OPACITY_MAPS"] = "on";
+        if (writableCacheDirectory() is not { } cacheDirectory) return;
+
+        environment["GRC_TEXTURE_CACHE_DIR"] = cacheDirectory;
+        environment["GRC_TEXTURE_CACHE_MAX_BYTES"] = TextureCacheMaxBytes.ToString(CultureInfo.InvariantCulture);
+        // Keep each compressed variant's opacity proof beside it so phones can skip covered layers.
+        environment["GRC_TEXTURE_CACHE_ENCODINGS"] = $"{DefaultTextureDelivery},opacity";
     }
 
     /// <summary>The host's private capture keeps texture pixels available to the mirror's asset routes.</summary>

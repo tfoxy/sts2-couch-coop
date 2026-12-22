@@ -181,6 +181,21 @@ else
   echo "ok   a changed library is replaced by rename, never rewritten in place"
 fi
 
+# The vendored ASTC encoder: absent from the checkout above, then added, edited and committed on its own.
+astcenc="$gsw/render-stream/third_party/astcenc"
+mkdir -p "$astcenc"
+printf 'encoder\n' > "$astcenc/astcenc_entry.cpp"
+expect "an added astcenc tree rebuilds the capture" skipped built 3
+git -C "$gsw" add -A
+git -C "$gsw" -c user.email=t@t -c user.name=t commit -qm astcenc
+expect "committing astcenc rebuilds the capture" skipped built 3
+expect "then fresh with astcenc" skipped skipped 0
+printf 'edit\n' >> "$astcenc/astcenc_entry.cpp"
+expect "an uncommitted astcenc-only edit rebuilds the capture only" skipped built 3
+git -C "$gsw" -c user.email=t@t -c user.name=t commit -qam "astcenc edit"
+expect "a committed astcenc-only edit rebuilds the capture only" skipped built 3
+expect "then fresh again" skipped skipped 0
+
 mkdir -p "$gsw/render-stream/scripts/lib"
 printf 'pin\n' > "$gsw/render-stream/scripts/lib/llvm-mingw.sh"
 printf 'imports\n' > "$gsw/render-stream/scripts/w-imports.py"
@@ -237,8 +252,7 @@ expect_client_build() {
   fi
 }
 expect_client_build "" 0 ""
-expect_client_build basis_transcoder.wasm 0 'warning: compressed textures unavailable'
-expect_client_build basis-worker.js 0 'warning: compressed textures unavailable'
+expect_client_build basis_transcoder.wasm 0 ""
 expect_client_build rs_gsw_wasm_bg.wasm 1 'client build did not produce'
 
 if (( failures > 0 )); then

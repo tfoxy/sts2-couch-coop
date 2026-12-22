@@ -5,8 +5,9 @@
 #
 # Inputs, in order:
 #   - the target platform and development-path mode;
-#   - the git tree ids at HEAD of Scenewire's capture sources (capture/, third_party/basis_universal/ it
-#     compiles in), the net module (rs-net/, its vendored wtransport included) and build-rs-net.sh;
+#   - the git tree ids at HEAD of Scenewire's capture sources (capture/, with the third_party/basis_universal/
+#     and third_party/astcenc/ it compiles in), the net module (rs-net/, its vendored wtransport included) and
+#     build-rs-net.sh;
 #   - a hash of their uncommitted state (`git diff HEAD --binary`, then every untracked, unignored file), so a
 #     dirty GSW checkout is stamped by its content rather than by HEAD alone;
 #   - this repo's build-render-capture.sh and the calibration records it stages.
@@ -19,10 +20,11 @@ render_capture_gsw_paths=(
   render-stream/scripts/build-rs-net.sh
 )
 
-# The Godot ABI tables the capture can derive a calibration from when no record matches the executable
-# (render_capture_stage_abi_tables). Optional: an older Scenewire checkout has none, and the stamp
-# then records the path as absent instead of failing.
+# The vendored ASTC encoder, and the Godot ABI tables the capture can derive a calibration from when no
+# record matches the executable (render_capture_stage_abi_tables). Optional: an older Scenewire checkout
+# may lack either, and the stamp then records the path as absent instead of failing.
 render_capture_gsw_optional_paths=(
+  render-stream/third_party/astcenc
   render-stream/calibration/abi
 )
 

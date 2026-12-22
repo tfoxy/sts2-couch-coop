@@ -7,7 +7,8 @@ internal static class StreamTextureLaunchTests
 {
     private static int _checks;
     private static readonly string[] CacheKeys =
-        ["GRC_TEXTURE_CACHE_DIR", "GRC_TEXTURE_CACHE_MAX_BYTES", "GRC_TEXTURE_CACHE_ENCODINGS", "GRC_TEXTURE_ENCODE_WORKERS", "GRC_OPACITY_MAPS"];
+        ["GRC_TEXTURE_CACHE_DIR", "GRC_TEXTURE_CACHE_MAX_BYTES", "GRC_TEXTURE_CACHE_ENCODINGS"];
+    private static readonly string[] GeneratedTextureKeys = [.. CacheKeys, "GRC_TEXTURE_ENCODE_WORKERS", "GRC_OPACITY_MAPS"];
 
     internal static void Run()
     {
@@ -24,11 +25,12 @@ internal static class StreamTextureLaunchTests
         var cacheDirectory = Path.GetFullPath(Path.Combine("cache", "textures"));
         var cases = new (string? Override, string Delivery)[]
         {
-            (null, "basis-uastc"),
-            ("uastc", "basis-uastc"),
+            (null, "astc"),
+            ("astc", "astc"),
+            ("uastc", "astc"),
             ("passthrough", "passthrough"),
             ("rgba", "rgba"),
-            ("unknown", "basis-uastc"),
+            ("unknown", "astc"),
         };
         foreach (var (deliveryOverride, delivery) in cases)
         {
@@ -37,7 +39,7 @@ internal static class StreamTextureLaunchTests
                 deliveryOverride, ProcessorCount: 4, SeatCount: 3);
             var launch = StreamingSeatLaunch.Environment(config, 13366, "evidence", [], textures: textures);
             var seat = new ProcessStartInfo();
-            foreach (var key in CacheKeys) seat.Environment[key] = "inherited";
+            foreach (var key in GeneratedTextureKeys) seat.Environment[key] = "inherited";
             seat.Environment["GRC_TEXTURE_ENCODE_DRAIN"] = "1";
             seat.Environment["GRC_TEXTURE_PREPARE_ONLY"] = "1";
             StreamingSeatLaunch.Apply(seat, launch);
@@ -45,18 +47,18 @@ internal static class StreamTextureLaunchTests
             Check(!seat.Environment.ContainsKey("GRC_TEXTURE_ENCODE_DRAIN") && !seat.Environment.ContainsKey("GRC_TEXTURE_PREPARE_ONLY"),
                 "the seat never inherits preparation settings");
             Check(seat.Environment["GRC_RESOURCE_MAX_PAYLOAD_BYTES"] == "268435456", "each seat keeps its 256 MiB payload limit");
-            if (delivery != "basis-uastc")
+            if (delivery != "astc")
             {
-                Check(probes == 0 && CacheKeys.All(key => !seat.Environment.ContainsKey(key)),
+                Check(probes == 0 && GeneratedTextureKeys.All(key => !seat.Environment.ContainsKey(key)),
                     $"{delivery} bypasses the cache and clears inherited settings");
                 continue;
             }
 
-            Check(probes == 1, "UASTC checks that the cache is writable");
+            Check(probes == 1, "ASTC checks that the cache is writable");
             Check(seat.Environment["GRC_TEXTURE_CACHE_DIR"] == cacheDirectory, "the shared cache replaces an inherited path");
             Check(seat.Environment["GRC_TEXTURE_CACHE_MAX_BYTES"] == "1073741824", "the capture gets a 1 GiB budget");
-            Check(seat.Environment["GRC_TEXTURE_CACHE_ENCODINGS"] == "uastc,opacity", "seats persist UASTC variants and their opacity proofs");
-            Check(seat.Environment["GRC_OPACITY_MAPS"] == "on", "UASTC seats send opacity proofs");
+            Check(seat.Environment["GRC_TEXTURE_CACHE_ENCODINGS"] == "astc,opacity", "seats persist ASTC variants and their opacity proofs");
+            Check(seat.Environment["GRC_OPACITY_MAPS"] == "on", "ASTC seats send opacity proofs");
             Check(seat.Environment["GRC_TEXTURE_ENCODE_WORKERS"] == "0", "the seat only looks up textures when all processors are occupied");
 
             var spare = StreamingSeatLaunch.Environment(config, 13366, "evidence", [], textures: textures with { ProcessorCount = 5 });
@@ -64,7 +66,7 @@ internal static class StreamTextureLaunchTests
         }
 
         var host = StreamingSeatLaunch.HostEnvironment(config, "evidence", []);
-        Check(!host.ContainsKey("GRC_TEXTURE_DELIVERY") && CacheKeys.All(key => !host.ContainsKey(key)),
+        Check(!host.ContainsKey("GRC_TEXTURE_DELIVERY") && GeneratedTextureKeys.All(key => !host.ContainsKey(key)),
             "the host capture does not receive seat texture settings");
     }
 
@@ -86,15 +88,19 @@ internal static class StreamTextureLaunchTests
 
             var config = new StreamingSeatLaunch.Config("extension", "calibration");
             var textures = new StreamingSeatLaunch.TextureLaunch(CouchCoopCacheRoot.DefaultWritableTextureRoot,
-                "uastc", ProcessorCount: 5, SeatCount: 3);
-            var launch = StreamingSeatLaunch.Environment(config, 13366, "evidence", [], textures: textures);
-            Check(launch.SequenceEqual(StreamingSeatLaunch.Environment(config, 13366, "evidence", [])),
-                "an unusable shared cache leaves the base streaming environment intact");
-            var seat = new ProcessStartInfo();
-            foreach (var key in CacheKeys.Append("GRC_TEXTURE_DELIVERY")) seat.Environment[key] = "inherited";
-            StreamingSeatLaunch.Apply(seat, launch);
-            Check(CacheKeys.Append("GRC_TEXTURE_DELIVERY").All(key => !seat.Environment.ContainsKey(key)),
-                "fallback also clears inherited shared cache settings");
+                null, ProcessorCount: 5, SeatCount: 3);
+            foreach (var (processors, workers) in new[] { (5, "1"), (4, "0") })
+            {
+                var launch = StreamingSeatLaunch.Environment(config, 13366, "evidence", [],
+                    textures: textures with { ProcessorCount = processors });
+                var seat = new ProcessStartInfo();
+                foreach (var key in GeneratedTextureKeys.Append("GRC_TEXTURE_DELIVERY")) seat.Environment[key] = "inherited";
+                StreamingSeatLaunch.Apply(seat, launch);
+                Check(seat.Environment["GRC_TEXTURE_DELIVERY"] == "astc", "an unusable cache still allows ASTC delivery");
+                Check(CacheKeys.All(key => !seat.Environment.ContainsKey(key)), "an unusable cache clears inherited cache settings");
+                Check(seat.Environment["GRC_TEXTURE_ENCODE_WORKERS"] == workers, "worker reserve also applies without a cache");
+                Check(seat.Environment["GRC_OPACITY_MAPS"] == "on", "uncached ASTC seats still send opacity proofs");
+            }
         }
         finally
         {

@@ -19,8 +19,6 @@ declare module "virtual:couch-render-stream-core" {
     readonly expectedTree: string | null;
     /** Why the served build is unusable, or null when it matches `expectedTree`. */
     readonly problem: "missing" | "stale" | "unverified" | null;
-    /** Whether both optional texture transcoder files are served beside the usable core. */
-    readonly textureTranscoderAvailable: boolean;
   };
   export default status;
 }

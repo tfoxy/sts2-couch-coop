@@ -135,7 +135,7 @@ export function useMirrorRenderer(options: {
   });
   watch(() => renderStreamContext.stopped, (stopped) => { if (stopped === null) stageAttempt.value += 1; });
   // The stream's endpoint and core, while it is available. `core` is the served wasm (renderStreamCore.ts).
-  const { core: renderStreamCore, textureTranscoder } = renderStreamCoreConfig();
+  const { core: renderStreamCore } = renderStreamCoreConfig();
   const renderStreamEndpoint = computed(() => {
     const availability = renderStreamAvailability.value;
     return availability.available ? availability.endpoint : null;
@@ -473,7 +473,7 @@ export function useMirrorRenderer(options: {
   }
 
   return {
-    RenderStreamStage, renderStreamCore, renderStreamEndpoint, textureTranscoder, rendererSession, viewRendererState,
+    RenderStreamStage, renderStreamCore, renderStreamEndpoint, rendererSession, viewRendererState,
     mirrorView, mirrorSurface, streamRendererOn, seatRendererDemand, holdMirrorForStream, streamCallbacks,
     streamStageReady, streamStaticBgSourceFor, mountMirrorScene, mirrorSceneReady, showScene, showStream, surfaceCovered,
     wantsHostStream, hostAccess, hostAccessBlocked, showFixedChrome, showStageChrome, showStreamChrome,

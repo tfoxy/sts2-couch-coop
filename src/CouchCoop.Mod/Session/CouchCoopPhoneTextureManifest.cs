@@ -7,7 +7,7 @@ using CouchCoop.Mod.Server;
 namespace CouchCoop.Mod.Session;
 
 internal sealed record CouchCoopPhoneTextureManifest(
-    int Total, Dictionary<string, int> Counts, bool Finished, DateTimeOffset Timestamp)
+    int Total, Dictionary<string, int> Counts, bool Finished, DateTimeOffset Timestamp, string Codec)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -53,7 +53,8 @@ internal sealed record CouchCoopPhoneTextureManifest(
         try
         {
             var manifest = JsonSerializer.Deserialize<CouchCoopPhoneTextureManifest>(json, Json);
-            if (manifest is null || manifest.Counts is null || manifest.Total < 0
+            if (manifest is null || manifest.Codec != StreamingSeatLaunch.DefaultTextureDelivery
+                || manifest.Counts is null || manifest.Total < 0
                 || manifest.Timestamp == default || manifest.Counts.Values.Any(count => count < 0))
                 return null;
             var completed = manifest.Counts.Values.Sum(count => (long)count);

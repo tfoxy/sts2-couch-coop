@@ -347,13 +347,15 @@ user://couch-coop/cache/
   executable, which is what makes a Steam Workshop install work.
 - `COUCHCOOP_CACHE_ROOT` moves the whole cache.
 
-The new renderer's browser seats default to UASTC textures. The shared `textures/` cache stores UASTC variants,
-with a 1 GiB budget and least recently used eviction. The QR dialog can prepare these variants ahead of play.
-A new seat encodes textures only when the host has more logical processors than running game instances,
-including the new seat. Otherwise it reuses cached variants. Set
+The new renderer's browser seats default to ASTC textures, which supported devices can upload directly to the GPU.
+The shared `textures/` cache stores ASTC variants and their opacity maps, with a 1 GiB budget and least recently
+used eviction. The QR dialog can prepare these variants ahead of play. Preparation done with an earlier codec
+must be run again. A new seat encodes textures only when the host has more logical processors than running game
+instances, including the new seat. Otherwise it reuses cached variants and falls back to ordinary texture delivery
+on a cache miss. Set
 `COUCHCOOP_RENDER_STREAM_TEXTURES=passthrough` or `COUCHCOOP_RENDER_STREAM_TEXTURES=rgba` before launching the
-host to switch delivery modes and bypass the shared texture cache, or use `uastc` to select the default explicitly.
-If the host cannot write to `textures/`, UASTC seats fall back to the capture's default delivery and the
+host to switch delivery modes and bypass the shared texture cache, or use `astc` to select the default explicitly.
+If the host cannot write to `textures/`, ASTC delivery remains available within the same processor budget and the
 preparation button is hidden.
 
 ## Local network name (mDNS responder)

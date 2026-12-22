@@ -181,7 +181,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
   done
   # The new renderer: the client core the frontend build emits and the streaming seat's capture.
   mkdir -p "$root/frontend/app/render-stream" "$root/render-capture" "$root/licenses/render-capture"
-  for file in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm core-build basis_transcoder.wasm basis-worker.js; do
+  for file in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm core-build; do
     printf 'fixture\n' > "$root/frontend/app/render-stream/$file"
   done
   mkdir -p "$root/render-capture/linux" "$root/render-capture/windows" "$root/licenses/render-capture/windows"
@@ -219,7 +219,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
   printf 'crate\tversion\tchosen_spdx\tlicense_filename\nring\t0.17.14\tApache-2.0 AND ISC\tring-0.17.14.txt\n' \
     > "$root/licenses/render-capture/net/manifest.tsv"
   printf 'fixture license\n' > "$root/licenses/render-capture/net/ring-0.17.14.txt"
-  for file in Godot-gdextension-LICENSE.txt zlib-LICENSE zstd-LICENSE basis_universal-LICENSE grc_fmod-NOTICE.txt; do
+  for file in Godot-gdextension-LICENSE.txt zlib-LICENSE zstd-LICENSE basis_universal-LICENSE astcenc-LICENSE.txt grc_fmod-NOTICE.txt; do
     printf 'fixture\n' > "$root/licenses/render-capture/$file"
   done
   for file in \
@@ -641,7 +641,7 @@ with zipfile.ZipFile(sys.argv[1]) as source, zipfile.ZipFile(sys.argv[2], "w") a
 PY
 expect_reject empty-hot-reload-archive "$verifier" --archive "$empty_hot_reload_archive"
 
-for file in build-info.txt frontend/app/render-stream/{basis_transcoder.wasm,basis-worker.js}; do
+for file in build-info.txt licenses/render-capture/{basis_universal-LICENSE,astcenc-LICENSE.txt}; do
   label="missing-$(basename "$file")-archive"
   incomplete_archive="$fixture_root/$label.zip"
   python3 - "$valid_archive" "$incomplete_archive" "$file" <<'PY'
@@ -708,6 +708,13 @@ for path in render-capture/librender_stream_capture.so render-capture/linux/cali
   mkdir -p "$(dirname "$bad/$path")"
   printf 'fixture\n' > "$bad/$path"
   expect_reject "forbidden-${path//\//-}" "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+done
+# Scenewire's client build also writes a Basis transcoder; the app never loads it, so a release must not carry it.
+for file in basis_transcoder.wasm basis-worker.js; do
+  bad="$(clone_payload "basis-$file")"
+  printf 'fixture\n' > "$bad/frontend/app/render-stream/$file"
+  expect_reject_saying "basis-$file" "release path is not allowlisted: frontend/app/render-stream/$file" \
+    "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
 done
 bad="$(clone_payload missing-linux-records)"
 rm "$bad"/render-capture/linux/calibration.*
