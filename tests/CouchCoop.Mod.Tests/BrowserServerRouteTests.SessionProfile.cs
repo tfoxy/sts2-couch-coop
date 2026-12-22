@@ -44,7 +44,10 @@ internal sealed partial class BrowserServerRouteTests
                 return offer.RootElement.GetProperty("layers").EnumerateArray()
                     .Select(layer => layer.GetProperty("layer").GetString()!).ToArray();
             }
+            static string Continuity(string join, string value = "true") =>
+                join[..^1] + ",\"dragContinuity\":" + value + "}";
             var predictJoin = ProfileJoinText.Replace("\"B\"", "\"A\"");
+            Invalid(() => SessionWire.Join(Parse(Continuity(ProfileJoinText))));
             Invalid(() => SessionWire.Join(Parse(ProfileJoinText)));
             Invalid(() => SessionWire.Join(Parse(predictJoin)));
             Expect(OfferedLayers().SequenceEqual(["C"]), "disabling B suppresses B and A even with A forced on");
@@ -54,6 +57,10 @@ internal sealed partial class BrowserServerRouteTests
             string[] expectedLayers = expectPredictor ? ["C", "B", "A"] : ["C", "B"];
             Expect(OfferedLayers().SequenceEqual(expectedLayers), "default offer includes A when the guest is built");
             Expect(SessionWire.Join(Parse(ProfileJoinText)) == "Alex", "default offer supports B");
+            Invalid(() => SessionWire.Join(Parse(Continuity(SessionJoinText))));
+            Invalid(() => SessionWire.Join(Parse(Continuity(ProfileJoinText, "false"))));
+            Invalid(() => SessionWire.Join(Parse(Continuity(ProfileJoinText, "\"true\""))));
+            Expect(SessionWire.Join(Parse(Continuity(ProfileJoinText))) == "Alex", "B opts in to drag continuity");
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "1");
             Expect(OfferedLayers().SequenceEqual(expectedLayers), "forcing A requires an embedded guest");
             if (resource is null) Invalid(() => SessionWire.Join(Parse(predictJoin)));
@@ -65,6 +72,7 @@ internal sealed partial class BrowserServerRouteTests
                 Expect(spec.GetProperty("layer").GetString() == "A" && spec.GetProperty("abi").GetInt32() == 1
                     && spec.GetProperty("sha256").GetString() == SessionProfile.Digest(module)
                     && spec.GetProperty("bytes").GetInt32() == module.Length
+                    && SessionWire.Join(Parse(Continuity(predictJoin))) == "Alex"
                     && SessionWire.Join(Parse(predictJoin)) == "Alex", "predictor identity and negotiation");
                 await WithSessionServerAsync(new SessionHost(), async (server, runtime, access) =>
                 {
@@ -87,6 +95,8 @@ internal sealed partial class BrowserServerRouteTests
             Invalid(() => SessionWire.Join(Parse(predictJoin)));
             using var offer = JsonDocument.Parse(SessionWire.Offer(true, null));
             var layer = offer.RootElement.GetProperty("layers")[1];
+            Expect(layer.GetProperty("features").EnumerateArray().Count(f =>
+                f.GetProperty("id").GetString() == "dragContinuity") == 1, "B advertises optional continuity");
             using var profile = JsonDocument.Parse(SessionProfile.Bytes);
             Expect(layer.GetProperty("layer").GetString() == "B" && layer.GetProperty("schema").GetInt32() == 1
                 && layer.GetProperty("bytes").GetInt32() == SessionProfile.Bytes.Length
@@ -98,6 +108,8 @@ internal sealed partial class BrowserServerRouteTests
             Invalid(() => SessionWire.Join(Parse(Pick(SessionJoinText, "seat-2"))));
             Invalid(() => SessionWire.Join(Parse(Pick(ProfileJoinText, "seat-1"))));
             Expect(SessionWire.Join(Parse(Pick(ProfileJoinText, "seat-2"))) == "Alex", "seat selection preserves name");
+            Expect(SessionWire.Join(Parse(Continuity(Pick(ProfileJoinText, "seat-2")))) == "Alex",
+                "continuity permits an explicit eligible seat");
             var choices = new SessionChoices();
             var seat = new SessionSelection("seat", "seat-3", 1);
             choices.Publish(9, ["seat-3"], 0);
@@ -116,6 +128,7 @@ internal sealed partial class BrowserServerRouteTests
             Invalid(() => SessionWire.Parse(new byte[SessionWire.ObjectLimit + 1], true));
             Invalid(() => SessionWire.Parse(Encoding.UTF8.GetBytes(ProfileJoinText.PadRight(SessionWire.Limit + 1)), true));
             ProfilePictures();
+            ProfileDragContinuity();
             ProfilePresentation();
 
             var host = new SessionHost();
@@ -186,6 +199,75 @@ internal sealed partial class BrowserServerRouteTests
             Expect(read() is null, "new stream waits for its own selected picture");
         }
         finally { SessionHandCapture.Arm(null); }
+    }
+
+    private static void ProfileDragContinuity()
+    {
+        var fan = new HandVisual(123, new object(), 21, 0, 0, true, 2, [0, 0, 30, 40], [1, 0, 0, 1, 0, 0],
+            Hand: 20, InFan: true);
+        var held = fan with { Parent = fan.Hand, InFan = false, Enabled = false, Play = 71, Bits = 4 };
+        var table = new HandIdentityTable { DragContinuity = true };
+        var first = table.Sample([fan]).Single();
+        Expect(first.Drag is { Held: false } && first.Flags == 15 && table.Sample([fan]).Single().Drag == first.Drag,
+            "a refresh keeps the fan identity");
+        table.Remove(fan.Id);
+        table.Added(held.Id, held.Parent);
+        var active = table.Sample([held]).Single();
+        Expect(active.Drag is { Held: true } && active.Drag.Id == first.Drag!.Id && active.Flags == 1
+            && active.Handle == first.Handle && active.Generation == first.Generation + 1
+            && table.Sample([held]).Single().Drag == active.Drag, "only the fresh visual generation can continue");
+
+        var marker = first with { Group = null, Flags = 1, Drag = null, Handle = "marker", InstanceId = "124" };
+        var picture = new SessionPicture(1, [active, marker]);
+        JsonElement Rows(bool enabled) => SessionWire.Parse(new SessionObjectWriter(enabled).Encode(1, picture), true)
+            .GetProperty("objects");
+        var legacy = Rows(false);
+        Expect(!legacy[0].TryGetProperty("drag", out _) && legacy[0].GetProperty("parent").ValueKind == JsonValueKind.Null
+            && legacy[1].GetProperty("group").ValueKind == JsonValueKind.Null, "legacy rows omit drag but retain nulls");
+        var opted = Rows(true);
+        var grant = opted[0].GetProperty("drag");
+        Expect(grant.GetProperty("held").GetBoolean() && grant.GetProperty("id").GetString() == first.Drag!.Id
+            && !opted[1].TryGetProperty("drag", out _), "drag is present only on authorized rows");
+        Expect(new HandIdentityTable().Sample([fan]).Single().Drag is null, "legacy capture never issues a drag ID");
+
+        var other = fan with { Id = 125, Card = new object() };
+        var next = table.Sample([held, other])[1];
+        table.Remove(other.Id);
+        table.Added(other.Id, other.Hand);
+        ulong Awaiting(HandVisual holder) => SessionHandCapture.HeldPlay(72, other.Id, holder.Id,
+            underHand: true, awaiting: true, enabled: true);
+        var queued = held with { Play = Awaiting(held) };
+        var otherHeld = other with { Parent = other.Hand, InFan = false, Enabled = false, Play = Awaiting(other), Bits = 4 };
+        Expect(queued.Play == 0 && otherHeld.Play == 72, "only the live owner qualifies among awaiting holders");
+        var pair = table.Sample([queued, otherHeld]);
+        Expect(pair[0].Drag is null && pair[1].Drag is { Held: true } && pair[1].Drag!.Id == next.Drag!.Id
+            && next.Drag.Id != first.Drag!.Id, "the queued holder cannot inherit the live play of another holder");
+        Expect(table.Sample([otherHeld with { Play = 73 }]).Single().Drag is null,
+            "changing the active play retires continuity");
+        var returned = table.Sample([fan]).Single();
+        Expect(returned.Drag is { Held: false } && returned.Drag.Id != first.Drag!.Id, "return allocates a fresh ID");
+
+        foreach (var reason in new[] { "absent", "disabled", "replaced", "twice", "hand", "play", "wrong parent", "unpaired" })
+        {
+            table.Sample([fan]);
+            if (reason == "absent") table.Sample([]);
+            if (reason == "disabled") table.Sample([fan with { Enabled = false }]);
+            table.Remove(fan.Id);
+            if (reason != "unpaired") table.Added(fan.Id, reason == "wrong parent" ? 22UL : fan.Hand);
+            if (reason == "twice")
+            {
+                table.Remove(fan.Id);
+                table.Added(fan.Id, fan.Hand);
+            }
+            var pickup = reason switch
+            {
+                "replaced" => held with { Card = new object() },
+                "hand" => held with { Hand = 99, Parent = 99 },
+                "play" => held with { Play = 0 },
+                _ => held,
+            };
+            Expect(table.Sample([pickup]).Single().Drag is null, $"no drag continuation after {reason}");
+        }
     }
 
     private static void ProfilePictures()

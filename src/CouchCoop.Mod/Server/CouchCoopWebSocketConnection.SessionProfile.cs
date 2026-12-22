@@ -9,6 +9,7 @@ namespace CouchCoop.Mod.Server;
 
 public sealed partial class CouchCoopWebSocketConnection
 {
+    private bool _dragContinuity;
     private volatile bool _profile;
     private volatile bool _prediction;
     private readonly SessionChoices _choices = new();
@@ -50,8 +51,8 @@ public sealed partial class CouchCoopWebSocketConnection
     {
         var signal = Channel.CreateBounded<bool>(1);
         void Wake() => signal.Writer.TryWrite(true);
-        var limit = new SessionObjectWriter();
-        var identities = new HandIdentityTable();
+        var limit = new SessionObjectWriter(_dragContinuity);
+        var identities = new HandIdentityTable { DragContinuity = _dragContinuity };
         using var timer = new Timer(_ => Wake(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(100));
         Func<SessionPicture?> read = () => null;
         IDisposable? subscription = null;
@@ -113,7 +114,7 @@ public sealed partial class CouchCoopWebSocketConnection
     }
 }
 
-internal sealed class SessionObjectWriter
+internal sealed class SessionObjectWriter(bool dragContinuity = false)
 {
     private uint _sequence;
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -123,7 +124,10 @@ internal sealed class SessionObjectWriter
         var sequence = checked(++_sequence);
         byte[] Body(SessionObject[] objects) => JsonSerializer.SerializeToUtf8Bytes(
             new { type = "objects", viewGeneration = view, sequence, frame = picture.Frame, objects }, Json);
-        var bytes = Body(picture.Objects);
+        var rows = picture.Objects;
+        if (!dragContinuity && rows.Any(o => o.Drag is not null))
+            rows = rows.Select(o => o with { Drag = null }).ToArray();
+        var bytes = Body(rows);
         return bytes.Length <= ObjectLimit ? bytes : Body([]);
     }
 }

@@ -113,7 +113,7 @@ internal static class RenderStreamItemTagger
         if (_tree is { } tree && GodotObject.IsInstanceValid(tree))
         {
             tree.NodeAdded -= OnNodeAdded;
-            tree.NodeRemoved -= HandTargetReporter.Record;
+            tree.NodeRemoved -= HandTargetReporter.Removed;
             tree.NodeRemoved -= RenderStreamCardGlow.Exit;
         }
         RenderStreamCardGlow.Detach();
@@ -130,7 +130,7 @@ internal static class RenderStreamItemTagger
 
         _tree = tree;
         tree.NodeAdded += OnNodeAdded;
-        tree.NodeRemoved += HandTargetReporter.Record;
+        tree.NodeRemoved += HandTargetReporter.Removed;
         tree.NodeRemoved += RenderStreamCardGlow.Exit;
         // The capture's GRC_ADOPT=arm covers anything pre-existing; walking here keeps a node added between the
         // mod's very early Init and the SceneTree's existence tagged too.
@@ -141,7 +141,7 @@ internal static class RenderStreamItemTagger
 
     private static void OnNodeAdded(Node node)
     {
-        HandTargetReporter.Record(node);
+        HandTargetReporter.Record(node, added: true);
         Tag(node);
     }
 

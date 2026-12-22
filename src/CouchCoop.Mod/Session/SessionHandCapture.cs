@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
@@ -8,22 +9,70 @@ namespace CouchCoop.Mod.Session;
 
 // Keep these DTOs and the capture owner in the game assembly across browser server reloads.
 // A sample is immutable after publication. No Godot reference crosses to a network writer.
+public sealed record SessionDrag(string Id, bool Held);
 public sealed record SessionObject(string Handle, uint Generation, string InstanceId, string? Parent,
-    string? Group, uint Order, int Flags, uint Bits, float[] Bounds, float[] Pose, float[] Focus, float[] Lift);
+    string? Group, uint Order, int Flags, uint Bits, float[] Bounds, float[] Pose, float[] Focus, float[] Lift)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SessionDrag? Drag { get; init; }
+}
 public sealed record SessionPicture(uint Frame, SessionObject[] Objects);
 
 internal sealed record HandVisual(ulong Id, object Card, ulong Parent, int Z, int Index,
-    bool Enabled, uint Bits, float[] Bounds, float[] Pose, bool Evidence = false);
+    bool Enabled, uint Bits, float[] Bounds, float[] Pose, bool Evidence = false,
+    ulong Hand = 0, bool InFan = false, ulong Play = 0);
 
 public sealed class HandIdentityTable
 {
-    private readonly (ulong Id, object? Card, ulong Parent, uint Generation)[] _slots =
-        new (ulong, object?, ulong, uint)[64];
+    private enum Change { None, Removed, Reattached }
 
+    private readonly record struct Slot(ulong Id, object? Card, ulong Parent, uint Generation,
+        ulong Hand, ulong Play, SessionDrag? Drag, Change Change)
+    {
+        internal Slot Retired => new() { Generation = Generation };
+    }
+
+    private readonly Slot[] _slots = new Slot[64];
+    private ulong _nextDrag;
+    public bool DragContinuity { get; init; }
+
+    // Reparent emits removal and addition before the game creates its live play.
+    // Retain a fan candidate through exactly that pair until the next sample.
     internal void Remove(ulong id)
     {
         for (var i = 0; i < _slots.Length; i++)
-            if (_slots[i].Id == id) _slots[i] = (0, null, 0, _slots[i].Generation);
+        {
+            var slot = _slots[i];
+            if (slot.Id != id) continue;
+            _slots[i] = slot is { Drag.Held: false, Change: Change.None }
+                ? slot with { Change = Change.Removed } : slot.Retired;
+        }
+    }
+
+    internal void Added(ulong id, ulong parent)
+    {
+        for (var i = 0; i < _slots.Length; i++)
+        {
+            var slot = _slots[i];
+            if (slot.Id != id) continue;
+            _slots[i] = slot.Change == Change.Removed && slot.Hand == parent
+                ? slot with { Change = Change.Reattached } : slot.Retired;
+        }
+    }
+
+    private SessionDrag? DragFor(HandVisual h, Slot previous, bool sameCard)
+    {
+        if (!DragContinuity || h.Evidence || h.Hand == 0) return null;
+        var sameHand = sameCard && previous.Hand == h.Hand;
+        if (h.InFan && h.Enabled)
+        {
+            if (sameHand && previous.Change == Change.None && previous.Parent == h.Parent
+                && previous.Drag is { Held: false } source) return source;
+            return new("d" + checked(++_nextDrag).ToString(CultureInfo.InvariantCulture), false);
+        }
+        if (!sameHand || h.Play == 0 || h.Parent != h.Hand || previous.Drag is not { } drag) return null;
+        if (drag.Held) return previous.Play == h.Play && previous.Change == Change.None ? drag : null;
+        return previous.Change == Change.Reattached && previous.Parent != h.Parent ? drag with { Held = true } : null;
     }
 
     internal SessionObject[] Sample(IReadOnlyList<HandVisual> hand)
@@ -35,7 +84,7 @@ public sealed class HandIdentityTable
             active.Clear();
         }
         for (var i = 0; i < _slots.Length; i++)
-            if (!active.Contains(_slots[i].Id)) _slots[i] = (0, null, 0, _slots[i].Generation);
+            if (!active.Contains(_slots[i].Id)) _slots[i] = _slots[i].Retired;
 
         var result = new List<SessionObject>(hand.Count);
         foreach (var h in hand.OrderBy(h => h.Evidence).ThenBy(h => h.Z).ThenBy(h => h.Index))
@@ -44,13 +93,15 @@ public sealed class HandIdentityTable
             if (i < 0) i = Array.FindIndex(_slots, slot => slot.Id == 0);
             var previous = _slots[i];
             var generation = previous.Generation;
-            if (!ReferenceEquals(previous.Card, h.Card) || previous.Parent != h.Parent || previous.Id != h.Id)
+            var sameCard = previous.Id == h.Id && ReferenceEquals(previous.Card, h.Card);
+            if (!sameCard || previous.Parent != h.Parent || previous.Change != Change.None)
                 generation = checked(generation + 1);
-            _slots[i] = (h.Id, h.Card, h.Parent, generation);
+            var drag = DragFor(h, previous, sameCard);
+            _slots[i] = new(h.Id, h.Card, h.Parent, generation, h.Hand, h.Play, drag, Change.None);
             result.Add(new("h" + i.ToString(CultureInfo.InvariantCulture), generation,
                 h.Id.ToString(CultureInfo.InvariantCulture), null, h.Evidence ? null : "hand", (uint)result.Count,
-                h.Evidence ? (h.Enabled ? 1 : 0) : (h.Enabled ? 15 : 1), h.Bits, h.Bounds, h.Pose,
-                [0, 0], [0, h.Evidence ? 0 : -119]));
+                h.Evidence ? (h.Enabled ? 1 : 0) : (h.Enabled && h.Play == 0 ? 15 : 1), h.Bits, h.Bounds, h.Pose,
+                [0, 0], [0, h.Evidence ? 0 : -119]) { Drag = drag });
         }
         return result.ToArray();
     }
@@ -165,11 +216,14 @@ public static class SessionHandCapture
         Volatile.Write(ref viewer.Latest, null);
     }
 
-    internal static void TreeChanged(Node node)
+    internal static void TreeChanged(Node node, bool added)
     {
         if (_viewer is { } viewer && GodotObject.IsInstanceValid(node)
             && (node is NHandCardHolder || (viewer.Prediction && node.IsInGroup(RenderStreamItemTagger.CreatureReticleGroup))))
-            viewer.Identities.Remove(node.GetInstanceId());
+        {
+            if (added) viewer.Identities.Added(node.GetInstanceId(), node.GetParent()?.GetInstanceId() ?? 0);
+            else viewer.Identities.Remove(node.GetInstanceId());
+        }
     }
 
     internal static void Sample(Godot.Collections.Dictionary info)
@@ -179,7 +233,7 @@ public static class SessionHandCapture
         if (frame is < 0 or >= uint.MaxValue) return;
         try
         {
-            viewer.History.Sample(new((uint)frame, viewer.Identities.Sample(ReadHand(viewer.Prediction))));
+            viewer.History.Sample(new((uint)frame, viewer.Identities.Sample(ReadHand(viewer.Prediction, viewer.Identities.DragContinuity))));
         }
         catch (Exception)
         {
@@ -201,7 +255,26 @@ public static class SessionHandCapture
         viewer.Notify();
     }
 
-    private static IReadOnlyList<HandVisual> ReadHand(bool prediction)
+    // A previously queued card can still be a child of the hand. Only the
+    // active mouse play can authorize its own holder to keep a contact.
+    private static NMouseCardPlay? MousePlay(NPlayerHand hand)
+    {
+        if (!hand.InCardPlay) return null;
+        NMouseCardPlay? active = null;
+        foreach (var child in hand.GetChildren())
+        {
+            if (child is not NCardPlay play || !GodotObject.IsInstanceValid(play)
+                || play.IsQueuedForDeletion() || !play.IsInsideTree()) continue;
+            if (active is not null || play is not NMouseCardPlay mouse) return null;
+            active = mouse;
+        }
+        return active;
+    }
+
+    internal static ulong HeldPlay(ulong play, ulong owner, ulong holder, bool underHand, bool awaiting, bool enabled)
+        => owner == holder && underHand && awaiting && enabled ? play : 0;
+
+    private static IReadOnlyList<HandVisual> ReadHand(bool prediction, bool continuity)
     {
         if (NPlayerHand.Instance is not { } hand || !GodotObject.IsInstanceValid(hand)
             || !hand.IsInsideTree() || !hand.IsVisibleInTree()) return [];
@@ -211,6 +284,9 @@ public static class SessionHandCapture
         var arrow = Visible(RenderStreamItemTagger.TargetingArrowGroup);
         var reticle = Visible(RenderStreamItemTagger.CreatureReticleGroup);
         var result = new List<HandVisual>();
+        var play = continuity ? MousePlay(hand) : null;
+        var owner = play?.Holder is { } current && GodotObject.IsInstanceValid(current) ? current.GetInstanceId() : 0;
+        var handId = continuity ? hand.GetInstanceId() : 0;
         // Tagging already indexed the tree. Visit only holders, including a held card
         // reparented to the hand root, instead of traversing every animated descendant.
         foreach (var holder in tree.GetNodesInGroup(RenderStreamItemTagger.HandHolderGroup).OfType<NHandCardHolder>())
@@ -227,12 +303,16 @@ public static class SessionHandCapture
             if (!box.Position.IsFinite() || !box.Size.IsFinite() || !box.HasArea()) continue;
             var parent = holder.GetParent();
             var inFan = parent == hand.CardHolderContainer;
+            var id = holder.GetInstanceId();
+            var heldPlay = play is null ? 0 : HeldPlay(play.GetInstanceId(), owner, id, parent == hand,
+                hand.IsAwaitingPlay(holder), hit.IsEnabled);
             var bits = (HandTargetReporter.IsSingleTarget(card.TargetType) ? 1u : 0u)
                 | (inFan ? 2u : parent == hand ? 4u : 0u) | (arrow ? 8u : 0u) | (reticle ? 16u : 0u);
-            result.Add(new(holder.GetInstanceId(), card, parent.GetInstanceId(), holder.ZIndex, holder.GetIndex(),
+            result.Add(new(id, card, parent.GetInstanceId(), holder.ZIndex, holder.GetIndex(),
                 hit.IsEnabled && hit.MouseFilter != Control.MouseFilterEnum.Ignore, bits,
                 [box.Position.X, box.Position.Y, box.Size.X, box.Size.Y],
-                [pose.X.X, pose.X.Y, pose.Y.X, pose.Y.Y, pose.Origin.X, pose.Origin.Y]));
+                [pose.X.X, pose.X.Y, pose.Y.X, pose.Y.Y, pose.Origin.X, pose.Origin.Y],
+                Hand: handId, InFan: inFan, Play: heldPlay));
         }
         if (prediction && result.Count != 0)
         {

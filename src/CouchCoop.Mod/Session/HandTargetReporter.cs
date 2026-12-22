@@ -17,9 +17,11 @@ public static class HandTargetReporter
     // The browser server can run in a hot-reloaded assembly. Keep the producer and its viewer count in the game assembly.
     public static IDisposable Subscribe(Action<byte[]> send, Func<bool> allowed) => Snapshots.Subscribe(send, allowed);
 
-    internal static void Record(Node node)
+    internal static void Removed(Node node) => Record(node, added: false);
+
+    internal static void Record(Node node, bool added)
     {
-        SessionHandCapture.TreeChanged(node);
+        SessionHandCapture.TreeChanged(node, added);
         if (Snapshots.HasViewers && node is NHandCardHolder holder) Snapshots.Record(holder);
     }
 

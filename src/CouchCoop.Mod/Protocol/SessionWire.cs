@@ -97,12 +97,18 @@ internal static class SessionWire
     {
         var layer = obj.GetProperty("layer").GetString();
         var profile = (layer == "B" && SessionProfile.Enabled) || (layer == "A" && SessionProfile.Predictor is not null);
+        string[] fields = ["type", "viewGeneration", "sessionVersion", "streamVersion", "shaderMode", "layer", "name"];
         if (profile && obj.TryGetProperty("seatId", out var seat))
         {
-            Exact(obj, "type", "viewGeneration", "sessionVersion", "streamVersion", "shaderMode", "layer", "name", "seatId");
+            fields = [.. fields, "seatId"];
             Require(SessionProfile.Seats.ContainsKey(Id(seat)));
         }
-        else Exact(obj, "type", "viewGeneration", "sessionVersion", "streamVersion", "shaderMode", "layer", "name");
+        if (profile && obj.TryGetProperty("dragContinuity", out var continuity))
+        {
+            fields = [.. fields, "dragContinuity"];
+            Require(continuity.ValueKind == JsonValueKind.True);
+        }
+        Exact(obj, fields);
         Require(obj.GetProperty("type").GetString() == "join" && (profile || obj.GetProperty("layer").GetString() == "C")
             && Counter(obj, "sessionVersion") == 1 && Counter(obj, "streamVersion") == 24
             && obj.GetProperty("shaderMode").GetString() == "parametersOnly");

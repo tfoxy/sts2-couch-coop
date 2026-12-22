@@ -63,7 +63,8 @@ internal static partial class SessionProfile
         if (!Enabled) return [stream];
         object controls = new { layer = "B", schema = 1, bytes = Bytes.Length, sha256 = Digest(Bytes),
             features = new[] { new { id = "controls", label = "Seat and game controls" },
-                new { id = "movement", label = "Immediate card movement" } },
+                new { id = "movement", label = "Immediate card movement" },
+                new { id = "dragContinuity", label = "Keep dragging after pickup" } },
             fallback = "Use live view without local card movement or added controls",
             requires = new[] { "profile", "movement" } };
         if (Predictor is not { } guest) return [stream, controls];
