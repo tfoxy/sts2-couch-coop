@@ -98,7 +98,7 @@ public sealed class OfflineQrCode
             Fragment = ClientHostFragment(joinBaseUri)
         }.Uri.ToString();
 
-    // Only a bare HTTPS authority can be carried to the installed web shell.
+    // Only a bare HTTPS or local HTTP authority can be carried to the dedicated client.
     private static string ClientHostFragment(Uri link)
     {
         const string prefix = "#host=";
@@ -106,6 +106,9 @@ public sealed class OfflineQrCode
             || link.GetLeftPart(UriPartial.Path) != Server.CouchCoopWebOrigin.ClientOrigin() + "/")
             return string.Empty;
         var value = link.Fragment[prefix.Length..];
+        const string http = "http://";
+        if (value.StartsWith(http, StringComparison.Ordinal))
+            return Server.LocalSessionHttp.AllowsAuthority(value[http.Length..]) ? "host=" + value : string.Empty;
         return Uri.TryCreate(value, UriKind.Absolute, out var host) && host.Scheme == Uri.UriSchemeHttps
             && host.UserInfo.Length == 0 && host.Port > 0 && value == host.GetLeftPart(UriPartial.Authority)
             && value != link.GetLeftPart(UriPartial.Authority)
@@ -114,6 +117,8 @@ public sealed class OfflineQrCode
 
     private static string PreservedQuery(Uri joinBaseUri)
     {
+        if (joinBaseUri.GetLeftPart(UriPartial.Authority) == Server.CouchCoopWebOrigin.ClientOrigin())
+            return string.Empty;
         var query = joinBaseUri.Query.TrimStart('?');
         if (query.Length == 0)
         {

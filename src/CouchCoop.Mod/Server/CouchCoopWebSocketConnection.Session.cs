@@ -17,6 +17,7 @@ internal interface ISessionFixture
     void Presented();
     void QueueFull();
     void PackRequested();
+    void RequestArrived(string path);
     SessionPicture? Picture => null;
     void Delivered(JsonElement action) { }
 }
@@ -88,6 +89,12 @@ public sealed partial class CouchCoopWebSocketConnection
         {
             if (await ReadAsync(socket, stop.Token).ConfigureAwait(false) is not { } join) return;
             _generation = Counter(join, "viewGeneration");
+            if (!_isSecure && join.GetProperty("layer").GetString() == "A")
+            {
+                _ = ReadControlAsync();
+                await DenyAsync("Prediction requires HTTPS.").ConfigureAwait(false);
+                return;
+            }
             var name = Join(join);
             _dragContinuity = join.TryGetProperty("dragContinuity", out _);
             _prediction = join.GetProperty("layer").GetString() == "A";

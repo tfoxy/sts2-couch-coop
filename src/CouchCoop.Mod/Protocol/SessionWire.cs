@@ -12,7 +12,7 @@ internal static class SessionWire
     internal const int Limit = 16384;
     internal const int ObjectLimit = 32768;
 
-    internal static byte[] Offer(bool autoSeat, string? anchor) => JsonSerializer.SerializeToUtf8Bytes(new
+    internal static byte[] Offer(bool autoSeat, string? anchor, bool isSecure) => JsonSerializer.SerializeToUtf8Bytes(new
     {
         sessionVersion = 1, gameId = "sts2", streamVersions = new[] { 24 }, autoSeat, hostLobby = false,
         settingsAnchor = anchor switch
@@ -20,7 +20,7 @@ internal static class SessionWire
             "top-left" or "top-right" or "bottom-left" or "bottom-center" or "bottom-right" => anchor,
             _ => "top-center",
         },
-        layers = SessionProfile.Layers(),
+        layers = SessionProfile.Layers(isSecure),
     });
 
     internal static async Task<JsonElement?> ReadAsync(WebSocket socket, CancellationToken token, bool fromProfileSeat = false)

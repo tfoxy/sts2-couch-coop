@@ -56,7 +56,7 @@ internal static partial class SessionProfile
     internal static byte[]? Predictor => Enabled && Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_A") != "0"
         ? Module.Value : null;
 
-    internal static object[] Layers()
+    internal static object[] Layers(bool isSecure)
     {
         object stream = new { layer = "C", features = new[] { new { id = "stream", label = "Live view" } },
             fallback = "Live view required", requires = new[] { "stream" } };
@@ -67,7 +67,7 @@ internal static partial class SessionProfile
                 new { id = "dragContinuity", label = "Keep dragging after pickup" } },
             fallback = "Use live view without local card movement or added controls",
             requires = new[] { "profile", "movement" } };
-        if (Predictor is not { } guest) return [stream, controls];
+        if (!isSecure || Predictor is not { } guest) return [stream, controls];
         return [stream, controls, new { layer = "A", abi = 1, bytes = guest.Length, sha256 = Digest(guest),
             features = new[] { new { id = "prediction", label = "Local aiming and hand layout" } },
             fallback = "Keep extra controls and immediate card movement",

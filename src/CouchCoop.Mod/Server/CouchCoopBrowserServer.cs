@@ -483,6 +483,8 @@ public sealed partial class CouchCoopBrowserServer(
                     || candidate.Path.StartsWith("/render-stream/", StringComparison.Ordinal),
                 cancellationToken).ConfigureAwait(false);
             request = requestRead?.Request;
+            if (request is not null) (rendererSwapHost as ISessionFixture)?.RequestArrived(request.Path);
+            var fromSeatPipe = stream is System.IO.Pipes.NamedPipeServerStream;
             var requestStream = requestRead?.Stream ?? stream;
             NetworkAdmissionLimiter.Lease? webSocketLease = null;
             if (request?.IsWebSocketUpgrade == true)
@@ -503,7 +505,7 @@ public sealed partial class CouchCoopBrowserServer(
                 if (request?.Path.StartsWith("/render-stream/", StringComparison.Ordinal) == true)
                 {
                     await HandleRenderStreamAsync(requestStream, request, requestRead!.RawHeader,
-                        isSecure, remoteAddress, cancellationToken).ConfigureAwait(false);
+                        isSecure, fromSeatPipe, remoteAddress, cancellationToken).ConfigureAwait(false);
                     return;
                 }
                 if (_headlessManager is not null && request?.Path == "/ws"
@@ -514,7 +516,7 @@ public sealed partial class CouchCoopBrowserServer(
                     return;
                 }
                 await HandleRequestAsync(requestStream, request, isSecure, remoteAddress, cancellationToken,
-                    bodyEndsAtEof, stream is System.IO.Pipes.NamedPipeServerStream).ConfigureAwait(false);
+                    bodyEndsAtEof, fromSeatPipe).ConfigureAwait(false);
             }
         }
         catch (HttpHeaderLimitException)
@@ -654,7 +656,8 @@ public sealed partial class CouchCoopBrowserServer(
             var origin = request.Header("Origin");
             // A previously launched seat may still listen for legacy viewers. Only the
             // authenticated pipe from the allocating host can start its session control.
-            var allowed = isSecure && (!_isHeadlessClient || fromSeatPipe) && CouchCoopWebOrigin.AllowsClient(origin);
+            var allowed = (!_isHeadlessClient || fromSeatPipe)
+                && CouchCoopWebOrigin.AllowsSession(request, remoteAddress, isSecure, fromSeatPipe);
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["Access-Control-Allow-Origin"] = allowed ? origin ?? "" : "",
@@ -668,12 +671,12 @@ public sealed partial class CouchCoopBrowserServer(
                 return HttpResponseWriter.WriteBytesAsync(stream, 204, "No Content", [], "text/plain", headers, cancellationToken);
             if (request.Method == "GET" && request.Path == "/client/session/offer.json")
                 return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK",
-                    SessionWire.Offer(CanAssignSession(), Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR")),
+                    SessionWire.Offer(CanAssignSession(), Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"), isSecure),
                     "application/json", headers, cancellationToken);
             if (SessionProfile.Enabled && request.Method == "GET" && request.Path == "/client/session/profile.json")
                 return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", SessionProfile.Bytes,
                     "application/json", headers, cancellationToken);
-            if (request.Method == "GET" && request.Path == "/client/session/predictor.wasm"
+            if (isSecure && request.Method == "GET" && request.Path == "/client/session/predictor.wasm"
                 && SessionProfile.Predictor is { } guest)
                 return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", guest,
                     "application/wasm", headers, cancellationToken);

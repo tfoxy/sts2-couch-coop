@@ -10,7 +10,7 @@ internal sealed partial class BrowserServerRouteTests
 {
     private static readonly string ProfileJoinText = SessionJoinText.Replace("\"C\"", "\"B\"");
 
-    private static async Task ProfileRoutesAsync(CancellationToken token)
+    private static async Task ProfileRoutesAsync(CancellationToken token, Action<bool, string> check)
     {
         var prior = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_B");
         var prediction = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_A");
@@ -40,7 +40,7 @@ internal sealed partial class BrowserServerRouteTests
             JsonElement Parse(string raw) => SessionWire.Parse(Encoding.UTF8.GetBytes(raw));
             string[] OfferedLayers()
             {
-                using var offer = JsonDocument.Parse(SessionWire.Offer(true, null));
+                using var offer = JsonDocument.Parse(SessionWire.Offer(true, null, isSecure: true));
                 return offer.RootElement.GetProperty("layers").EnumerateArray()
                     .Select(layer => layer.GetProperty("layer").GetString()!).ToArray();
             }
@@ -54,6 +54,8 @@ internal sealed partial class BrowserServerRouteTests
             Expect(SessionWire.Join(Parse(SessionJoinText)) == "Alex", "C works with profiles disabled");
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", null);
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", null);
+            await SessionHttpAsync(token, check);
+            await SessionSeatsAsync(token, profile: true, secure: false);
             string[] expectedLayers = expectPredictor ? ["C", "B", "A"] : ["C", "B"];
             Expect(OfferedLayers().SequenceEqual(expectedLayers), "default offer includes A when the guest is built");
             Expect(SessionWire.Join(Parse(ProfileJoinText)) == "Alex", "default offer supports B");
@@ -67,7 +69,7 @@ internal sealed partial class BrowserServerRouteTests
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", null);
             if (resource is not null)
             {
-                using var enabled = JsonDocument.Parse(SessionWire.Offer(true, null));
+                using var enabled = JsonDocument.Parse(SessionWire.Offer(true, null, isSecure: true));
                 var spec = enabled.RootElement.GetProperty("layers")[2];
                 Expect(spec.GetProperty("layer").GetString() == "A" && spec.GetProperty("abi").GetInt32() == 1
                     && spec.GetProperty("sha256").GetString() == SessionProfile.Digest(module)
@@ -93,7 +95,7 @@ internal sealed partial class BrowserServerRouteTests
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", "0");
             Expect(OfferedLayers().SequenceEqual(["C", "B"]), "disabling A preserves B");
             Invalid(() => SessionWire.Join(Parse(predictJoin)));
-            using var offer = JsonDocument.Parse(SessionWire.Offer(true, null));
+            using var offer = JsonDocument.Parse(SessionWire.Offer(true, null, isSecure: true));
             var layer = offer.RootElement.GetProperty("layers")[1];
             Expect(layer.GetProperty("features").EnumerateArray().Count(f =>
                 f.GetProperty("id").GetString() == "dragContinuity") == 1, "B advertises optional continuity");

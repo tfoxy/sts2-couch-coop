@@ -24,6 +24,21 @@ internal sealed partial class BrowserServerRouteTests
         internal long Revision = 5;
         internal string Mode = "parametersOnly";
         internal int Receipts, Releases, PackRequests;
+        private int _offers, _profiles, _predictors, _controls, _relays;
+        public void RequestArrived(string path)
+        {
+            switch (path)
+            {
+                case "/client/session/offer.json": Interlocked.Increment(ref _offers); break;
+                case "/client/session/profile.json": Interlocked.Increment(ref _profiles); break;
+                case "/client/session/predictor.wasm": Interlocked.Increment(ref _predictors); break;
+                case SessionWire.Control: Interlocked.Increment(ref _controls); break;
+                case var relay when relay.StartsWith("/render-stream/", StringComparison.Ordinal):
+                    Interlocked.Increment(ref _relays);
+                    break;
+            }
+        }
+        internal string Requests => $"session requests offer={_offers} profile={_profiles} predictor={_predictors} control={_controls} relay={_relays}";
         internal SessionPicture? Selected;
         public SessionPicture? Picture => Volatile.Read(ref Selected);
         public void Delivered(JsonElement action)
@@ -84,7 +99,7 @@ internal sealed partial class BrowserServerRouteTests
     }
 
     private static async Task WithSessionServerAsync(SessionHost host,
-        Func<CouchCoopBrowserServer, RecordingSpirectlRuntime, TestHostBrowserAccess, Task> body)
+        Func<CouchCoopBrowserServer, RecordingSpirectlRuntime, TestHostBrowserAccess, Task> body, IPAddress? bindAddress = null)
     {
         using var root = new TempStaticRoot();
         var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
@@ -99,7 +114,7 @@ internal sealed partial class BrowserServerRouteTests
                 await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
                     new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(), preferredPort: 0, headlessManagerFactory: () => null,
                     isHeadlessClient: false, rendererSwapHost: host, hostBrowserAccess: access,
-                    clientPackRoot: Path.Combine(root.Path, "absent"));
+                    bindAddress: bindAddress, clientPackRoot: Path.Combine(root.Path, "absent"));
                 await server.StartAsync();
                 await body(server, runtime, access);
             });
@@ -116,6 +131,7 @@ internal sealed partial class BrowserServerRouteTests
             Port = int.Parse(args[3]), Token = File.ReadAllText(args[4]).Trim(),
             Width = int.Parse(args[5]), Height = int.Parse(args[6]), DelayAttempt = args.ElementAtOrDefault(7) == "late",
         };
+        var bind = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_HOST_BIND");
         return WithSessionServerAsync(host, async (server, runtime, access) =>
         {
             using var certificate = X509Certificate2.CreateFromPemFile(args[1], args[2]);
@@ -134,6 +150,7 @@ internal sealed partial class BrowserServerRouteTests
                 }
                 switch (command)
                 {
+                    case "requests": Console.WriteLine(host.Requests); continue;
                     case "attempt": host.Attempt.TrySetResult(); break;
                     case "revoke": access.Set(false); break;
                     case "grant": access.Set(true); break;
@@ -147,21 +164,21 @@ internal sealed partial class BrowserServerRouteTests
                 }
                 Console.WriteLine($"session {command} receipts={host.Receipts} releases={host.Releases} cancellations={runtime.InputCancellations}");
             }
-        });
+        }, string.IsNullOrEmpty(bind) ? null : IPAddress.Parse(bind));
     }
 
     private static async Task<(ClientWebSocket Socket, Task Done)> ConnectSessionAsync(CouchCoopBrowserServer server,
-        CancellationToken token)
+        CancellationToken token, bool secure = true, string? origin = "https://client.example")
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var socket = new ClientWebSocket();
-        socket.Options.SetRequestHeader("Origin", "https://client.example");
+        if (origin is not null) socket.Options.SetRequestHeader("Origin", origin);
         var connecting = socket.ConnectAsync(new Uri($"ws://{listener.LocalEndpoint}{SessionWire.Control}"), token);
         var peer = await listener.AcceptTcpClientAsync(token);
         async Task Serve()
         {
-            using (peer) await server.ServeAsync(peer.GetStream(), true, IPAddress.Loopback, token);
+            using (peer) await server.ServeAsync(peer.GetStream(), secure, IPAddress.Loopback, token);
         }
         var serving = Serve();
         await connecting;
@@ -182,7 +199,7 @@ internal sealed partial class BrowserServerRouteTests
         }
         foreach (var anchor in new[] { "top-center", "bottom-left" })
         {
-            using var offer = JsonDocument.Parse(SessionWire.Offer(true, anchor == "top-center" ? null : anchor));
+            using var offer = JsonDocument.Parse(SessionWire.Offer(true, anchor == "top-center" ? null : anchor, isSecure: true));
             Check(offer.RootElement.GetProperty("settingsAnchor").GetString() == anchor, "per-game anchor");
         }
         var exact = SessionJoinText.PadRight(SessionWire.Limit);
@@ -229,6 +246,11 @@ internal sealed partial class BrowserServerRouteTests
             var endpoint = SeatBrowserPipe.EndpointFor(Guid.NewGuid().ToString("N"));
             var credential = new string('b', 64);
             await using var pipe = SeatBrowserPipe.Start(endpoint, credential, seat.ServeAsync);
+            using (var insecure = await SeatBrowserPipe.ConnectSessionAsync(endpoint, credential, false, token))
+            {
+                await AssertHttpPredictionDeniedAsync(insecure, token);
+                Expect(renderer.Owner is null && renderer.Releases == 0, "HTTP A join never takes the seat presentation");
+            }
             using var link = await SeatBrowserPipe.ConnectSessionAsync(endpoint, credential, true, token);
             await link.SendAsync(Encoding.UTF8.GetBytes(SessionJoinText).AsMemory(), WebSocketMessageType.Text, true, token);
             JsonElement? message;
@@ -320,7 +342,7 @@ internal sealed partial class BrowserServerRouteTests
                 Check(host.Releases == 3 && runtime.InputCancellations == 4, "link loss and equal-size replacement release once");
                 await Task.WhenAll(SeatPipeAsync(), SeatPipeAsync());
                 await SessionSeatsAsync(token);
-                await ProfileRoutesAsync(token);
+                await ProfileRoutesAsync(token, Check);
                 checks += 2;
                 host.SupportsRenderStreamRelay = false;
                 var unavailable = await ConnectSessionAsync(server, token);

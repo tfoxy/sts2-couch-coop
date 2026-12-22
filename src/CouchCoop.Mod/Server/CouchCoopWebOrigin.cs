@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Net;
 
 namespace CouchCoop.Mod.Server;
 
@@ -46,6 +47,10 @@ public static class CouchCoopWebOrigin
 
     public static bool AllowsClient(string? origin)
         => origin is null || string.Equals(origin, ClientOrigin(), StringComparison.Ordinal);
+
+    internal static bool AllowsSession(CouchCoopHttpRequest request, IPAddress peer, bool secure, bool fromSeatPipe)
+        => AllowsClient(request.Header("Origin"))
+            && (secure || fromSeatPipe || LocalSessionHttp.Allows(peer, request.Header("Host")));
 
     /// <summary>Where the published bootstrap lives.</summary>
     public const string DefaultOrigin = "https://sts2-couch.pages.dev";

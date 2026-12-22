@@ -11,7 +11,7 @@ internal sealed partial class BrowserServerRouteTests
 {
     // Only the game processes are stand-ins. The viewer always talks to the public host, which
     // allocates each seat, connects its private pipe and retains the first-frame receipt.
-    private static async Task SessionSeatsAsync(CancellationToken token, bool profile = false)
+    private static async Task SessionSeatsAsync(CancellationToken token, bool profile = false, bool secure = true)
     {
         var join = profile ? ProfileJoinText : SessionJoinText;
         var facts = new CouchCoopGameFactsTests.FakeFacts
@@ -94,14 +94,22 @@ internal sealed partial class BrowserServerRouteTests
             await using var seatB = Seat(second, secondSink);
             await seatA.StartAsync();
             await seatB.StartAsync();
-            var a = await ConnectSessionAsync(server, token);
+            if (!secure)
+            {
+                var attempt = await ConnectSessionAsync(server, token, secure);
+                using var socket = attempt.Socket;
+                await AssertHttpPredictionDeniedAsync(socket, token);
+                await attempt.Done.WaitAsync(token);
+                Expect(!launched.Reader.TryPeek(out _), "HTTP A join is refused before launching a seat");
+            }
+            var a = await ConnectSessionAsync(server, token, secure);
             using var viewerA = a.Socket;
             await SendControlAsync(viewerA, join);
             var launchA = await StartPipeAsync(first, seatA);
             await using var pipeA = launchA.Pipe;
             await PresentAsync(viewerA, launchA.Id, first);
 
-            var b = await ConnectSessionAsync(server, token);
+            var b = await ConnectSessionAsync(server, token, secure);
             using var viewerB = b.Socket;
             await SendControlAsync(viewerB, (profile ? join[..^1] + ",\"seatId\":\"seat-3\"}" : join).Replace("Alex", "Bea"));
             var launchB = await StartPipeAsync(second, seatB);
@@ -121,7 +129,7 @@ internal sealed partial class BrowserServerRouteTests
                 Expect(options.Contains("seat-4") && !options.Contains("seat-2") && !options.Contains("seat-3"),
                     "the allocating host excludes both occupied seats");
             }
-            var duplicate = await ConnectSessionAsync(server, token);
+            var duplicate = await ConnectSessionAsync(server, token, secure);
             using var rival = duplicate.Socket;
             await SendControlAsync(rival, join);
             _ = await ReadNextWsMessageOfTypeAsync(rival, "denied");

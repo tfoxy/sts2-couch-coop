@@ -78,11 +78,19 @@ internal static class QrSelectionModelTests
         Expect(model.Url?.AbsoluteUri == destination && model.DisplayUrl?.AbsoluteUri == destination
             && model.PreviewUrlFor("secure")?.AbsoluteUri == destination, "secure QR, copy and preview agree");
         Expect(OfflineQrCode.EncodeJoinUrl(model.Url!).Payload == destination, "client QR carries only the HTTPS authority");
-        foreach (var fragment in new[] { "https://user@host", "https://host/path", "http://host", "https://host&name=Alice", "https://host?key=value" })
+        foreach (var fragment in new[] { "https://user@host", "https://host/path", "http://host", "https://host&name=Alice",
+            "https://host?key=value", "http://203.0.113.9", "http://127.0.0.2", "http://192.168.01.5", "http://[::1]",
+            "http://192.168.1.5:0", "http://user@192.168.1.5", "http://192.168.1.5/", "http://192.168.1.5/path",
+            "http://192.168.1.5?name=Alice", "http://192.168.1.5:13337&f=abc", "http://192.168.1.5#x" })
             Expect(OfflineQrCode.EncodeJoinUrl(new Uri(client + "/#host=" + fragment)).Payload == client + "/",
                 "client QR strips non-authorities");
-        Expect(model.PreviewUrlFor("web") == web.ToUri() && model.PreviewUrlFor("ipv4") == direct.ToUri(),
-            "other methods retain legacy links");
+        Expect(model.PreviewUrlFor("ipv4") == direct.ToUri(), "LAN address remains direct");
+        const string local = client + "/#host=http://192.168.1.5:13337";
+        Expect(OfflineQrCode.EncodeJoinUrl(new Uri(local)).Payload == local, "client QR keeps a bare local HTTP authority");
+        Expect(OfflineQrCode.EncodeJoinUrl(new Uri(local.Replace(client, "https://other.example"))).Payload
+            == "https://other.example/", "only the configured client keeps the fragment");
+        Expect(OfflineQrCode.EncodeJoinUrl(new Uri(client + "/?f=abc#host=http://192.168.1.5")).Payload == client + "/",
+            "a dedicated QR never carries a fingerprint or a mixed query and fragment");
         model.Refresh(options, model.Memory);
         Expect(model.Url is null && model.DisplayUrl is null && model.PreviewUrlFor("secure")?.AbsoluteUri == destination,
             "pending certificate remains preview only");
@@ -166,15 +174,19 @@ internal static class QrSelectionModelTests
                     {
                         "ipv4" => "http://192.168.1.5:14444/",
                         "direct-https" => "https://192.168.1.5:14444/",
+                        "web" when origin is not null && !tunnel => client + "/#host=http://192.168.1.5:14444",
                         "web" => websiteQr,
                         "secure" => origin is null ? domain + "/" : client + "/" + fragment,
                         _ => throw new InvalidOperationException("Unexpected QR method " + method),
                     };
-                    var expectedCopy = method == "web" ? website : expectedQr;
+                    var expectedCopy = method == "web" && tunnel ? website : expectedQr;
                     var context = $"{method}, client origin {origin ?? "unset"}, tunnel {tunnel}";
                     Expect(model.Memory == saved && model.Url?.AbsoluteUri == expectedQr
                         && model.PreviewUrlFor(method)?.AbsoluteUri == expectedQr, $"restored selection and preview: {context}");
                     Expect(model.DisplayUrl?.AbsoluteUri == expectedCopy, $"copied link: {context}");
+                    if (method == "web")
+                        Expect(QrMethodPresentation.For(model.Selected, previewUrl: model.PreviewUrlFor(method)).Subtitle.Resolve()
+                            == expectedCopy, $"Website subtitle: {context}");
                     Expect(OfflineQrCode.EncodeJoinUrl(model.Url!).Payload == expectedQr, $"encoded link: {context}");
                     Expect(OfflineQrCode.EncodeJoinUrl(new Uri(websiteQr + fragment)).Payload == websiteQr,
                         $"the legacy Website QR keeps its query and drops the domain fragment: {context}");
@@ -182,6 +194,8 @@ internal static class QrSelectionModelTests
             }
         }
 
+        Expect(OfflineQrCode.EncodeJoinUrl(new Uri(client + "/#host=http://192.168.1.5:14444")).Payload == client + "/",
+            "HTTP fragment is dropped when the client origin is unset");
         Expect(OfflineQrCode.EncodeJoinUrl(new Uri(client + "/" + fragment)).Payload == client + "/",
             "the dedicated client fragment is dropped when the origin is unset");
     }

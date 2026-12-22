@@ -14,11 +14,11 @@ public sealed partial class CouchCoopBrowserServer
     private static readonly Regex PrivateOrigin = new(@"^http://(127\.0\.0\.1|localhost|\[::1\]):([1-9][0-9]{0,4})$", RegexOptions.CultureInvariant);
 
     private async Task HandleRenderStreamAsync(Stream browser, CouchCoopHttpRequest request, ReadOnlyMemory<byte> rawHeader,
-        bool secure, IPAddress remoteAddress, CancellationToken token)
+        bool secure, bool fromSeatPipe, IPAddress remoteAddress, CancellationToken token)
     {
         // Validate the browser's public origin before translating it to the private hub's allow-list.
         if (request.Header("Origin") is { } publicOrigin && CouchCoopWebOrigin.Normalize(publicOrigin) != publicOrigin
-            || !(secure && CouchCoopWebOrigin.AllowsClient(request.Header("Origin")))
+            || !CouchCoopWebOrigin.AllowsSession(request, remoteAddress, secure, fromSeatPipe)
                 && !CouchCoopWebOrigin.IsAllowedWebSocketOrigin(request.Header("Origin"), request.Header("Host")))
         {
             await RenderStreamRelay.ErrorAsync(browser, 403, null, token).ConfigureAwait(false);

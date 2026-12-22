@@ -53,14 +53,23 @@ internal sealed partial class BrowserServerRouteTests
                     "layered entry accepts native and the dedicated browser origin only");
                 RelayExpect(!CouchCoopWebOrigin.IsAllowedWebSocketOrigin(client, "relay.test:13337"),
                     "the dedicated client origin does not authorize the legacy socket");
+                var local = await fixture.GetAsync(resource, origin: client, host: "192.168.1.5:13337");
+                var localText = Encoding.ASCII.GetString(local);
+                RelayExpect(localText.StartsWith("HTTP/1.1 200") && local.AsSpan(local.Length - body.Length).SequenceEqual(body)
+                    && localText.Contains("Access-Control-Allow-Origin: " + client + "\r\n"), "HTTP client resource through the seat pipe");
+                RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync(resource, origin: client))
+                    .StartsWith("HTTP/1.1 403"), "HTTP client relay requires a local literal Host");
                 RelayExpect(Encoding.ASCII.GetString(await fixture.SecureGetAsync(resource, client))
                     .Contains("Access-Control-Allow-Origin: " + client + "\r\n"), "dedicated origin gets resource CORS");
                 RelayExpect(Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/control", "https://foreign.invalid", upgrade: true))
                     .StartsWith("HTTP/1.1 403"), "foreign control upgrade is refused");
                 RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync("/client/session/offer.json", origin: client))
-                    .StartsWith("HTTP/1.1 403"), "session routes require HTTPS");
+                    .StartsWith("HTTP/1.1 403"), "HTTP session routes reject a hostname");
                 RelayExpect(Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/control", null,
                     upgrade: true, directSeat: true)).StartsWith("HTTP/1.1 403"), "direct native seat control requires the host pipe");
+                RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync(SessionWire.Control, origin: client,
+                    host: "127.0.0.1", upgrade: true, directSeat: true)).StartsWith("HTTP/1.1 403"),
+                    "HTTP clients cannot enter a seat directly");
                 var offer = Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/offer.json", client));
                 RelayExpect(offer.StartsWith("HTTP/1.1 200") && offer.Contains("Access-Control-Allow-Origin: " + client)
                     && offer.Contains("application/json") && offer.Contains("\"sessionVersion\":1"), "session offer is readable JSON");
@@ -117,7 +126,8 @@ internal sealed partial class BrowserServerRouteTests
                 RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync(resource)).StartsWith("HTTP/1.1 502"), "arm replacement fences a pending response");
                 fixture.OnRequest = null;
                 RelayExpect(fixture.SeatAlive, "render refusals and upstream failures never retire the managed seat");
-                await fixture.AssertWebSocketAsync();
+                await fixture.AssertWebSocketAsync(CouchCoopWebOrigin.DefaultOrigin);
+                await fixture.AssertWebSocketAsync(client);
                 await AssertRenderRelayDeadlineAndEofAsync();
                 await AssertRendererNegotiationAsync(fixture);
                 await AssertHostSelfRelayAsync(fixture);
@@ -729,12 +739,13 @@ internal sealed partial class BrowserServerRouteTests
             return output.ToArray();
         }
 
-        internal async Task<byte[]> GetAsync(string path, string method = "GET", string? origin = null, bool upgrade = false, bool directSeat = false)
+        internal async Task<byte[]> GetAsync(string path, string method = "GET", string? origin = null, bool upgrade = false,
+            bool directSeat = false, string host = "relay.test:13337")
         {
             using var peer = new TcpClient();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             await peer.ConnectAsync(IPAddress.Loopback, (directSeat ? Server : _public).BaseUri!.Port, deadline.Token);
-            var request = $"{method} {path} HTTP/1.1\r\nHost: relay.test:13337\r\nOrigin: {origin ?? CouchCoopWebOrigin.DefaultOrigin}\r\nAuthorization: Bearer test-token\r\n"
+            var request = $"{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin ?? CouchCoopWebOrigin.DefaultOrigin}\r\nAuthorization: Bearer test-token\r\n"
                 + (upgrade ? "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" : "Connection: close\r\n") + "\r\n";
             await peer.GetStream().WriteAsync(Encoding.ASCII.GetBytes(request), deadline.Token);
             using var output = new MemoryStream();
@@ -742,11 +753,11 @@ internal sealed partial class BrowserServerRouteTests
             return output.ToArray();
         }
 
-        internal async Task AssertWebSocketAsync()
+        internal async Task AssertWebSocketAsync(string origin)
         {
             Response = "websocket";
             using var ws = new ClientWebSocket();
-            ws.Options.SetRequestHeader("Origin", CouchCoopWebOrigin.DefaultOrigin);
+            ws.Options.SetRequestHeader("Origin", origin);
             const string protocol = "render-stream.24";
             ws.Options.AddSubProtocol(protocol);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));

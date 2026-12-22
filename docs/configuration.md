@@ -641,21 +641,32 @@ and macOS retain their existing host-watchdog behavior.
 
 ## Dedicated HTTPS client
 
-Leave `COUCHCOOP_CLIENT_ORIGIN` unset until a separate client site is ready. For a staged site, set
-it to the site's canonical HTTPS origin, for example `https://client.example`, before starting
-the host. Use a dedicated origin with no path, credentials, query or fragment. It must differ
-from the legacy Website origin and the game host. The setting allows the site to request
-session offers, control and seat resources. Native connections use the HTTPS game address directly.
+Native clients can join the game host directly over local HTTP or trusted HTTPS. To use a separate
+web client, set `COUCHCOOP_CLIENT_ORIGIN` to its exact HTTPS origin, for example
+`https://client.example`, before starting the host. Use a dedicated origin with no path,
+credentials, query or fragment. It must differ from the Website origin and the game host.
+There is no default. Leaving it unset keeps the original links and allows native clients to join.
 
-Choose the **Domain name** HTTPS method in the QR dialog. After certificate setup the code and copy
-action open the configured client with the selected game address in a fragment, for example
-`https://client.example/#host=https://192-168-1-5.local-ip.co:13337`. The browser keeps the
-fragment out of its HTTP request to the site. Check the address and choose **Check host**.
-The player can choose prediction, extra controls or live view when available.
+Choose the host and check the game address before joining. Both QR and copy keep the address
+in a fragment, which the browser leaves out of its request to the client site.
 
-Direct LAN, direct-IP HTTPS and Website links keep their existing behavior. Unset the variable
-and restart the host to restore the original hostname HTTPS links and stop allowing the site.
-Existing browser sessions should leave before switching configurations.
+- **Website** opens a link such as `https://client.example/#host=http://192.168.1.5:13337`
+  when the address qualifies for local HTTP and the QR has no tunnel fingerprint. Other Website
+  links keep their original destination. Chromium requires local network permission. Use HTTPS,
+  the native client or **LAN address** if the browser blocks local HTTP.
+- **Domain name** opens a link such as
+  `https://client.example/#host=https://192-168-1-5.local-ip.co:13337` after certificate setup.
+  HTTPS and HTTP share the listener port. A failed HTTPS connection never switches to HTTP.
+
+Local HTTP accepts only a private or loopback peer and a dotted IPv4 address in `10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` or exactly `127.0.0.1`. Host names and
+other addresses require HTTPS. **HTTP is unencrypted.** Others on the network can read or
+change player data and input. Use it only on a trusted network. Live view and extra controls
+work over HTTP. Prediction runs code supplied by the host and requires HTTPS.
+
+**LAN address** and **Direct address (HTTPS)** stay unchanged. End active sessions before
+switching configurations. Unset the variable and restart the host to restore the original
+links and stop allowing the separate site.
 
 ## Diagnostic switches
 

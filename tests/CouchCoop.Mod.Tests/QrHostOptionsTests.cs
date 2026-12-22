@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using CouchCoop.Mod.HostUi;
+using CouchCoop.Mod.Server;
 
 // The option list the in-game QR dialog offers — the cross product of adapter ×
 // method, mdns always last, first ENABLED entry the default. Everything here is pure — no Godot, no
@@ -18,6 +19,20 @@ using CouchCoop.Mod.HostUi;
 internal static class QrHostOptionsTests
 {
     public static void Run()
+    {
+        var previous = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
+            CheckOptions();
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "https://client.example");
+            DedicatedWebsiteDestinations();
+        }
+        finally { Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, previous); }
+        Console.WriteLine("QrHostOptionsTests: ok");
+    }
+
+    private static void CheckOptions()
     {
         OverrideTakesTheDefaultSlot();
         PlainIpv4OfTheBestAdapterIsTheDefault();
@@ -62,8 +77,6 @@ internal static class QrHostOptionsTests
         EmptyMachineAndNoNicsStillDegradesCleanly();
         DirectIpHttpsRequiresMatchingCertificateAndPort();
         AllAdapterMethodsSurviveTheOptionCap();
-
-        Console.WriteLine("QrHostOptionsTests: ok");
     }
 
     // ---- builders -------------------------------------------------------------------------------------------
@@ -88,6 +101,22 @@ internal static class QrHostOptionsTests
     private const int Port = 13337;
     private const int SecurePort = Port;
     private const string Origin = "https://sts2-couch.pages.dev";
+
+    private static void DedicatedWebsiteDestinations()
+    {
+        const string client = "https://client.example";
+        foreach (var address in new[] { "10.1.2.3", "172.16.1.1", "192.168.0.1", "169.254.1.2" })
+        {
+            var adapter = new QrAdapterInfo("Wi-Fi", QrAdapterKind.Wifi, IPAddress.Parse(address));
+            var web = QrHostOptions.DescribeWebFor(adapter, Port, Origin, lanRtcAvailable: true)!;
+            Expect(web.Enabled && web.ToUri().AbsoluteUri == $"{client}/#host=http://{address}:{Port}"
+                && web.ToDisplayUri() == web.ToUri(), "Website uses the local address without a fingerprint");
+        }
+        var outside = new QrAdapterInfo("Wi-Fi", QrAdapterKind.Wifi, IPAddress.Parse("100.64.1.2"));
+        var legacy = QrHostOptions.DescribeWebFor(outside, Port, Origin, lanRtcAvailable: false)!;
+        Expect(legacy.ToUri().AbsoluteUri == Origin + "/?h=100.64.1.2:13337" && legacy.ToDisplayUri() == legacy.ToUri(),
+            "an ineligible address retains the Website link");
+    }
 
     private static void WebFingerprintRequiresLanRtcAvailability()
     {

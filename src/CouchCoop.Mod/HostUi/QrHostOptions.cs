@@ -260,17 +260,10 @@ public static class QrHostOptions
     }
 
     /// <summary>
-    /// The "web link" row for one adapter: the public HTTPS origin carrying THAT adapter's IPv4 in
-    /// <c>?h=</c>. Null when there is no usable origin configured; disabled-with-reason when the origin
-    /// exists but this adapter (or the listener) cannot serve it right now.
+    /// The Website row carries the selected adapter's plain HTTP authority. A dedicated
+    /// client receives it in a fragment. The original Website reads it from the query
+    /// and is the only destination that handles a tunnel fingerprint.
     /// </summary>
-    /// <remarks>
-    /// The address in <c>?h=</c> is the row's own adapter address — each adapter's web row is a
-    /// different QR. The port is the PLAIN listener's: the phone loads the client from the public
-    /// origin over HTTPS and then talks to THIS server over plain HTTP by IP, so no certificate is
-    /// involved on the LAN leg at all, which is precisely what makes this work where the
-    /// <c>local-ip.co</c> option fails on routers with DNS-rebinding protection.
-    /// </remarks>
     public static QrHostOption? DescribeWebFor(QrAdapterInfo adapter, int port, string? webOrigin,
         bool? lanRtcAvailable = null, string? lanRtcFingerprint = null)
     {
@@ -288,21 +281,27 @@ public static class QrHostOptions
                 Enabled: false, DisabledReason: ServerNotListeningText);
         }
 
-        if (!SecureOriginHost.IsSecureOriginEligible(adapter.Address))
-        {
-            return new QrHostOption(originUri.Host, originUri.Port, QrHostOptionKind.Web, adapter,
-                Enabled: false, DisabledReason: AddressNotEligibleText);
-        }
-
         var authority = $"{adapter.Address}:{port.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
-        var joinUrl = CouchCoopWebOrigin.BuildJoinUrl(origin, authority);
         if (lanRtcAvailable is null)
-        {
             lanRtcFingerprint = Server.LanRtc.LanRtcAvailability.FingerprintFor(adapter.Address, port);
-            lanRtcAvailable = lanRtcFingerprint is not null;
+        else if (!lanRtcAvailable.Value)
+            lanRtcFingerprint = null;
+
+        string joinUrl;
+        if (string.IsNullOrEmpty(lanRtcFingerprint) && CouchCoopWebOrigin.ClientOrigin() is { } client
+            && LocalSessionHttp.AllowsAuthority(authority))
+        {
+            joinUrl = $"{client}/#host=http://{authority}";
         }
-        if (lanRtcAvailable == true && !string.IsNullOrEmpty(lanRtcFingerprint))
-            joinUrl += "&f=" + Uri.EscapeDataString(lanRtcFingerprint);
+        else
+        {
+            if (!SecureOriginHost.IsSecureOriginEligible(adapter.Address))
+                return new QrHostOption(originUri.Host, originUri.Port, QrHostOptionKind.Web, adapter,
+                    Enabled: false, DisabledReason: AddressNotEligibleText);
+            joinUrl = CouchCoopWebOrigin.BuildJoinUrl(origin, authority);
+            if (!string.IsNullOrEmpty(lanRtcFingerprint))
+                joinUrl += "&f=" + Uri.EscapeDataString(lanRtcFingerprint);
+        }
         var uri = new Uri(joinUrl);
         return new QrHostOption(uri.Host, uri.Port, QrHostOptionKind.Web, adapter, AbsoluteUri: uri.ToString());
     }
