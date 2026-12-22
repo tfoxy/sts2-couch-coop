@@ -45,7 +45,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A watching browser no longer keeps access after the host turns couch play off, and with every screen shared the host view no longer flashes a notice on screen changes.
 - The static background setting matches the shop again, and interface art is preloaded in the lobby again, on current game versions.
 - Streaming seats no longer create files outside the game's mod storage.
-- The Linux installer finds Steam through either `~/.steam/root` or `~/.steam/steam`.
+- The Linux installer checks both the `root` and `steam` links in the Steam configuration directory.
 
 ## [0.7.3] - 2026-12-02
 
