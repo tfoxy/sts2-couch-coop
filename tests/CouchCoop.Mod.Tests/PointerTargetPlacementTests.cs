@@ -384,7 +384,12 @@ internal static class PointerTargetPlacementTests
         var card = FakeNode.Control(origin: new(900, 950), size: new(250, 300));
         var probe = new Probe();
         var bounds = Viewport;
-        var executor = new BrowserInputExecutor(probe, () => new Finder { ["Card"] = [card] }, viewportBounds: () => bounds);
+        var viewportReads = 0;
+        var executor = new BrowserInputExecutor(probe, () => new Finder { ["Card"] = [card] }, viewportBounds: () =>
+        {
+            viewportReads++;
+            return bounds;
+        });
         var hover = Hover(950, 1100) with { TargetScene = Scene, TargetPath = "Card", LocalX = 50, LocalY = 150 };
         var click = hover with { Kind = BrowserInputKinds.Click };
 
@@ -394,6 +399,7 @@ internal static class PointerTargetPlacementTests
         executor.Execute(click with { Button = "wheel-up" });
         Assert(probe.Last is { Kind: SemanticActionKind.MouseClick, MouseX: 950, MouseY: 1100,
             MouseButton: RawMouseButtonKind.WheelUp, MousePressed: null }, "a wheel tick goes as sent");
+        Assert(viewportReads == 0, "the viewport is read only when a hover can clamp");
         executor.Execute(hover);
         Assert(probe.Last is { Kind: SemanticActionKind.HoverElement, MouseX: 950, MouseY: 1079 },
             "an off-viewport hover clamps before the executor injects it");
@@ -404,6 +410,10 @@ internal static class PointerTargetPlacementTests
         executor.Execute(hover with { CoordY = 1078.50001, LocalY = 128.5 });
         Assert(probe.Last is { Kind: SemanticActionKind.HoverElement, MouseX: 950, MouseY: 1078 },
             "the clamp uses the double that the executor will round");
+
+        var withoutBounds = new BrowserInputExecutor(probe, () => new Finder { ["Card"] = [card] }, viewportBounds: null);
+        Assert(ReferenceEquals(withoutBounds.PlaceTarget(hover), hover),
+            "an injected null viewport provider leaves off-viewport hovers as sent");
     }
 
     private static PointerTargetRef Target(string path, float x, float y) => new(Scene, path, new Vector2(x, y));

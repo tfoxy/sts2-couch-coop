@@ -29,8 +29,7 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
     private readonly Action<InputEchoTag, bool> _markInputApplied = RenderStreamInputEcho.MarkInputApplied;
     // This connection's pointer-target placement and press binding. Built on the first pointer message.
     private PointerTargetPlacement? _placement;
-    private readonly Func<IPointerTargetFinder> _finder = () => new GodotPointerTargetFinder();
-    private readonly Func<Godot.Rect2?>? _viewportBounds = GetViewportBounds;
+    private readonly Func<PointerTargetPlacement> _createPlacement = CreatePlacement;
     private readonly Func<BrowserInputRequestEnvelope, bool> _hostOnly = request => HostOnlyInputGuard.Refuses(
         request.Kind, request.CoordX, request.CoordY, request.ElementId, request.Key, request.Input);
 
@@ -38,10 +37,9 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
         Func<BrowserInputRequestEnvelope, bool>? hostOnly = null, Func<long>? frameSource = null,
         Func<Godot.Rect2?>? viewportBounds = null, Action<InputEchoTag, bool>? markInputApplied = null) : this(actions)
     {
-        _finder = finder;
+        _createPlacement = () => new PointerTargetPlacement(finder(), viewportBounds: viewportBounds);
         _hostOnly = hostOnly ?? _hostOnly;
         _frameSource = frameSource ?? _frameSource;
-        _viewportBounds = viewportBounds;
         _markInputApplied = markInputApplied ?? _markInputApplied;
     }
 
@@ -146,7 +144,7 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
             return request; // the old coordinate path: nothing named, nothing ever bound
         }
 
-        _placement ??= new PointerTargetPlacement(_finder(), viewportBounds: _viewportBounds);
+        _placement ??= _createPlacement();
         var pressed = request.Kind == BrowserInputKinds.Click ? request.Pressed : null;
         var placed = _placement.Place(new Godot.Vector2((float)x, (float)y), target, pressed, request.Button,
             isHover: request.Kind == BrowserInputKinds.Hover, requestPoint: (x, y));
@@ -159,6 +157,10 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
             ? request
             : request with { CoordX = placed.X, CoordY = placed.Y };
     }
+
+    // Creating the viewport delegate resolves GodotSharp, so defer it until pointer placement is needed.
+    private static PointerTargetPlacement CreatePlacement()
+        => new(new GodotPointerTargetFinder(), viewportBounds: GetViewportBounds);
 
     private static Godot.Rect2? GetViewportBounds()
         => Godot.Engine.GetMainLoop() is Godot.SceneTree { Root: { } root } && Godot.GodotObject.IsInstanceValid(root)
