@@ -179,6 +179,7 @@ internal static class RenderStreamPairingTests
 #endif
             ["GRC_LIVE_ALLOWED_ORIGINS"] = "http://127.0.0.1:13337,http://localhost:13337",
             ["GRC_LIVE_MAX_CONNECTIONS"] = "2",
+            ["GRC_LIVE_HELLO_TIMEOUT_MS"] = "30000",
             ["GRC_LIVE_CODING"] = "zstd-base",
             ["GRC_HOOK_LOG"] = "off",
             ["GRC_ADOPT"] = "arm",

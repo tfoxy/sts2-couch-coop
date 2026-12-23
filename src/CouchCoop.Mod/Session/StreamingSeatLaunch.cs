@@ -375,6 +375,9 @@ internal static class StreamingSeatLaunch
                 ? $"http://127.0.0.1:{hostBrowserPort.ToString(CultureInfo.InvariantCulture)}" : "",
             // One viewer, plus a second tab of the same viewer.
             ["GRC_LIVE_MAX_CONNECTIONS"] = "2",
+            // A page that freezes while joining cannot send its hello until it runs again. The default, 5 s, ended
+            // such a join. A silent connection holds one of the two places for this long.
+            ["GRC_LIVE_HELLO_TIMEOUT_MS"] = "30000",
             ["GRC_LIVE_CODING"] = "zstd-base",
             // MANDATORY on a real seat: on by default, and its resources.jsonl grows by ~38 GB in 22 minutes.
             ["GRC_HOOK_LOG"] = "off",
