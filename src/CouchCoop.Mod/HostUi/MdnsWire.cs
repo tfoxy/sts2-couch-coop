@@ -489,12 +489,9 @@ public sealed record MdnsQuestion(string Name, ushort Type, ushort Class, bool U
     /// An A query, or an ANY query (which asks for the A record too).
     /// </summary>
     /// <remarks>
-    /// An AAAA question is deliberately NOT an address question here. This responder publishes A records
-    /// only, and the browser server it advertises binds <c>IPAddress.Any</c> — AF_INET, no IPv6 listener —
-    /// so an AAAA answer would name an address nothing accepts connections on, and Happy Eyeballs prefers
-    /// IPv6. Answering AAAA needs a dual-stack listener first; until then, silence is the correct answer and
-    /// the querier falls back to the A record it asked for in the same breath. (An Android client asks A and
-    /// AAAA as separate datagrams over the IPv4 group, and resolves fine off the A alone.)
+    /// An AAAA question is deliberately NOT an address question here. This responder selects and
+    /// publishes IPv4 interface addresses only. The browser listener also accepts IPv6, but IPv6
+    /// discovery needs its own interface selection and records; direct IPv6 URLs do not change this contract.
     /// </remarks>
     public bool AsksForAddress => Type is MdnsWire.TypeA or MdnsWire.TypeAny;
 

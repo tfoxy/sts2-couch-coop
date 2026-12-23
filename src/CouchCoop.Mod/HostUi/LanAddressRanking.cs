@@ -144,7 +144,7 @@ public static class LanAddressRanking
     // enumeration and the property read) used to escape all the way out of CouchCoopHostUiServices.StartAsync and
     // surface as `host-ui-startup-failed`, tearing down an ALREADY-LISTENING browser server over a networking
     // hiccup. A gather failure now degrades to "no candidates" instead.
-    public static IReadOnlyList<LanAddressCandidate> GatherFromOs(Action<string>? log = null)
+    public static IReadOnlyList<LanAddressCandidate> GatherFromOs(Action<string>? log = null, bool includeIpv6 = false)
     {
         NetworkInterface[] interfaces;
         try
@@ -167,7 +167,7 @@ public static class LanAddressRanking
         {
             try
             {
-                CollectFrom(networkInterface, candidates);
+                CollectFrom(networkInterface, candidates, includeIpv6);
             }
             catch (Exception exception) when (exception is NetworkInformationException
                 or PlatformNotSupportedException
@@ -183,7 +183,7 @@ public static class LanAddressRanking
         return candidates;
     }
 
-    private static void CollectFrom(NetworkInterface networkInterface, List<LanAddressCandidate> candidates)
+    private static void CollectFrom(NetworkInterface networkInterface, List<LanAddressCandidate> candidates, bool includeIpv6)
     {
         var properties = networkInterface.GetIPProperties();
 
@@ -197,7 +197,8 @@ public static class LanAddressRanking
         VirtualAdapterSignal? virtualSignal = null;
         foreach (var unicast in properties.UnicastAddresses)
         {
-            if (unicast.Address?.AddressFamily != AddressFamily.InterNetwork)
+            if (unicast.Address?.AddressFamily != AddressFamily.InterNetwork
+                && !(includeIpv6 && unicast.Address?.AddressFamily == AddressFamily.InterNetworkV6))
             {
                 continue;
             }

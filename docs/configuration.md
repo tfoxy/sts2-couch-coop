@@ -358,6 +358,23 @@ host to switch delivery modes and bypass the shared texture cache, or use `astc`
 If the host cannot write to `textures/`, ASTC delivery remains available within the same processor budget and the
 preparation button is hidden.
 
+## IPv6 direct connections
+
+Wildcard browser bindings use an IPv4/IPv6 dual-stack listener when the OS supports IPv6; IPv4-only
+systems keep the existing IPv4 listener. Explicit address bindings stay on the requested address.
+The connection dialog keeps its IPv4 options first and adds up to ten direct IPv6 options, one per
+interface, preferring global addresses over unique-local addresses. IPv4 and IPv6 share the existing ten
+network-address slots; on crowded dual-stack hosts each family can use five, borrowing unused slots from
+the other. Loopback, link-local, multicast, site-local, scoped and IPv4-mapped addresses are omitted.
+Direct links and the existing copy button
+use bracketed URLs such as `http://[2001:db8::7]:13337/`.
+
+IPv6 options support direct HTTP connections. The Website, provider-derived HTTPS and direct-IP
+certificate methods remain IPv4-only; mDNS still publishes A records only. IPv6 access depends on
+the client's route to the host and the host's firewall. Listing an address does not make it publicly
+reachable or change admission rules. Follow [the security guidance](security.md) before allowing
+connections outside your local network.
+
 ## Local network name (mDNS responder)
 
 The in-game QR dialog offers `http://<machine>.local:<port>/` as an explicit, manually selectable option after
@@ -368,11 +385,10 @@ byte-identical to the string the dialog renders. It answers with the address of 
 arrived on, sends two announcements at startup and a goodbye (TTL 0) on shutdown, and publishes nothing else
 (no service/PTR/SRV records, IPv4 only).
 
-**A records only, deliberately.** An AAAA question is left unanswered even though clients ask for one: the
-browser server binds `IPAddress.Any`, which is AF_INET, so an AAAA answer would name an address nothing is
-listening on — and browsers prefer IPv6 when both resolve. Answering AAAA needs a dual-stack listener first.
-Measured on an Android client, the phone asks A and AAAA as separate datagrams over the IPv4 group and
-resolves fine from the A alone.
+**A records only, deliberately.** An AAAA question is left unanswered. The browser listener now
+supports IPv6, but the responder still selects and publishes IPv4 interface addresses; IPv6 address
+publication and discovery are outside its current contract. Clients can use the literal IPv6 options
+in the connection dialog instead.
 
 This used to be left to the operating system, which is fine on Linux (avahi) and macOS (Bonjour) but not on
 Windows: a stock Windows install has no `.local` responder at all (it advertises over LLMNR/NetBIOS, which
