@@ -3073,14 +3073,22 @@ describe("MirrorApp — switching renderers with a mirror on screen", () => {
       temporary: httpStatus === 503 ? 1 : 0,
       recent: [expect.objectContaining({ hash: "missing", kind: 0, seq: 1, status: httpStatus, count: 1 })]
     });
-    // Missing payloads and exhausted temporary retries stay suppressed while the core names them.
+    // A missing payload stays suppressed while the core names it. A busy host is asked again, slowly, until it answers.
     lifecycle.transaction(3, ["missing"]);
     lifecycle.frame();
     if (httpStatus === 503) lifecycle.frameAt(lifecycle.now + 10000);
     await settle();
     expect(lifecycle.transport.gets.filter((get) => get.path.endsWith("missing")))
-      .toHaveLength(httpStatus === 503 ? 4 : 1);
+      .toHaveLength(httpStatus === 503 ? 5 : 1);
     expect(lifecycle.client.stats().resources?.recent).toHaveLength(1);
+    if (httpStatus === 503) {
+      lifecycle.complete("missing", 200, 4);
+      await settle();
+      lifecycle.frame();
+      await settle();
+      expect(lifecycle.calls).toContain("stage missing");
+      expect(lifecycle.client.stats().resources).toMatchObject({ unavailable: 0, found: 1, temporary: 1 });
+    }
     expect(lifecycle.transport.acks()).toContain("applied 3");
     expect(seat.ofType("renderer")).toEqual([]);
     expect(seat.ofType("watch")).toEqual([]);
