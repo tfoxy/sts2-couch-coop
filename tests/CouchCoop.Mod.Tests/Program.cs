@@ -1516,7 +1516,7 @@ RunGroup(LanAddressRankingTests.Run);
 // QR dialog: the option list the dialog offers (adapter x method cross product, tier-first grouping,
 // mdns always last, per-adapter link rows, disabled-with-blocker availability, selection restore, .local
 // derivation, payload parity).
-await RunGroupAsync(Ipv6BrowserListenerTests.RunAsync);
+await RunGroupAsync(Ipv6BrowserListenerTests.RunInFreshProcessAsync);
 RunGroup(QrHostOptionsTests.Run);
 RunGroup(QrSelectionModelTests.Run);
 RunGroup(DirectIpSetupFlowTests.Run);

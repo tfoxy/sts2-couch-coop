@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using CouchCoop.Mod.Runtime;
@@ -6,6 +7,24 @@ using CouchCoop.Mod.Session;
 
 internal static class Ipv6BrowserListenerTests
 {
+    // Browser hosts own process-wide subscriptions. Keep this transport fixture separate from
+    // the full runner's assertions about which game observers are currently attached.
+    public static async Task RunInFreshProcessAsync()
+    {
+        var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true };
+        start.ArgumentList.Add("exec");
+        start.ArgumentList.Add(typeof(Ipv6BrowserListenerTests).Assembly.Location);
+        start.ArgumentList.Add("ipv6");
+        using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not start IPv6 tests.");
+        try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45)); }
+        catch
+        {
+            if (!child.HasExited) child.Kill(entireProcessTree: true);
+            throw;
+        }
+        Expect(child.ExitCode == 0, "IPv6 tests pass in a separate managed process");
+    }
+
     public static async Task RunAsync()
     {
         if (!Socket.OSSupportsIPv6)
