@@ -23,6 +23,7 @@
 #
 # Then, and only then, drive the game and run the check. Teardown:
 #   scripts/bring-up-gamescope-instance.sh --instance <name> --teardown
+# which also removes the instance's copied profile and caches (scripts/lib/trim-instance.mjs) unless --keep-profile.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,6 +35,7 @@ HEIGHT=1080
 TEARDOWN=0
 PLAN_ONLY=0
 LOCK_HELD=0
+KEEP_PROFILE=0
 
 die() { echo "bring-up: $*" >&2; exit 1; }
 
@@ -45,9 +47,10 @@ while [ $# -gt 0 ]; do
     --width) WIDTH="$2"; shift 2 ;;
     --height) HEIGHT="$2"; shift 2 ;;
     --teardown) TEARDOWN=1; shift ;;
+    --keep-profile) KEEP_PROFILE=1; shift ;;
     --plan) PLAN_ONLY=1; shift ;;
     --i-hold-the-live-lock) LOCK_HELD=1; shift ;;
-    -h|--help) sed -n '2,32p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,33p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown argument $1" ;;
   esac
 done
@@ -103,6 +106,10 @@ if [ "$TEARDOWN" = "1" ]; then
         && die "gamescope PID $GS_PID survived teardown"
     fi
     rm -f "$GS_PIDFILE" "$GS_STARTFILE"
+  fi
+  # A finished instance keeps its logs and recordings, not its copied profile and caches.
+  if [ "$KEEP_PROFILE" != "1" ] && [ -d "$RUN_DIR/instances/$INSTANCE/user/SlayTheSpire2" ]; then
+    node "$REPO_ROOT/scripts/lib/trim-instance.mjs" "$RUN_DIR/instances/$INSTANCE/user" || echo "bring-up: the instance's profile was left in place" >&2
   fi
   echo "bring-up: torn down $INSTANCE"
   exit 0

@@ -54,6 +54,7 @@ tests=(
   lib/gsw-source-resolver.test.mjs
   lib/presentation-source-resolver.test.mjs
   lib/repo-layout.test.mjs
+  lib/trim-instance.test.mjs
 )
 
 if [ $# -gt 0 ]; then

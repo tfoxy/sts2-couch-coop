@@ -158,11 +158,8 @@ internal static partial class HeadlessUserDirSeeder
 
     // Refresh the slot's settings from the host. Skip symlinks to avoid directory cycles and
     // log per-file failures so a partial seed can still provide isolation.
-    private static void CopySeedTree(string src, string dst, int slot, string relativePath = "")
+    private static void CopySeedTree(string src, string dst, int slot)
     {
-        var inRunHistory = relativePath.Length > 0
-            && (Path.DirectorySeparatorChar + relativePath + Path.DirectorySeparatorChar)
-                .Contains(RunHistoryDirSegment, StringComparison.Ordinal);
         Directory.CreateDirectory(dst);
         foreach (var entry in new DirectoryInfo(src).EnumerateFileSystemInfos())
         {
@@ -174,7 +171,10 @@ internal static partial class HeadlessUserDirSeeder
             var destination = Path.Combine(dst, entry.Name);
             if (entry is DirectoryInfo childDir)
             {
-                CopySeedTree(childDir.FullName, destination, slot, Path.Combine(relativePath, entry.Name));
+                if (!childDir.FullName.EndsWith(RunHistoryDirSuffix, StringComparison.Ordinal))
+                {
+                    CopySeedTree(childDir.FullName, destination, slot);
+                }
                 continue;
             }
 
@@ -184,11 +184,6 @@ internal static partial class HeadlessUserDirSeeder
                 || IsRunSaveFile(entry.Name))
             {
                 continue;
-            }
-
-            if (inRunHistory && File.Exists(destination))
-            {
-                continue; // bulky, append-only, settings-free: seed once, never re-copy
             }
 
             try

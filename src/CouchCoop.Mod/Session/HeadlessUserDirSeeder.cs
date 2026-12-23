@@ -38,10 +38,11 @@ internal static partial class HeadlessUserDirSeeder
     // Steam Cloud from fetching the omitted files at startup.
     private static readonly string[] RunSaveNamePrefixes = ["current_run.", "current_run_mp."];
 
-    // Copy missing run history to seed a complete profile. Existing history is append-only
-    // and carries no settings, so re-copying it on each spawn is unnecessary.
-    private static readonly string RunHistoryDirSegment =
-        Path.DirectorySeparatorChar + Path.Combine("saves", "history") + Path.DirectorySeparatorChar;
+    // Leave past runs out of seat profiles. Only the game's run history screen and its log exports read
+    // them; unlocks and progression are in progress.save. They grow with every run the host finishes, and
+    // each seat would hold another copy. HostProfileBackup keeps them for recovery.
+    private static readonly string RunHistoryDirSuffix =
+        Path.DirectorySeparatorChar + Path.Combine("saves", "history");
 
     private const string UserDataDirName = "SlayTheSpire2";
 

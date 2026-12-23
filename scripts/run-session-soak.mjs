@@ -27,7 +27,8 @@
 //      CDP heap/DOM counters every --viewer-metrics-interval seconds;
 //   6. end-of-session checks: every peer's read-only state through its own bridge must agree with the host's (act,
 //      floor, deck sizes, gold, HP), and no peer log may carry the game's divergence wording;
-//   7. teardown by pid + start ticks only, then a receipt.
+//   7. teardown by pid + start ticks only, then a receipt. A clean teardown removes the instance's copied profile and
+//      caches (scripts/lib/trim-instance.mjs) unless --keep-profile.
 //
 // ROUTES IN A HOSTED RUN. The game replicates its networked console commands to every peer, so a route step is a
 // step for the whole table. Prefer `room MONSTER|ELITE|BOSS` to `fight <id>`: `room` draws the encounter the same way
@@ -62,6 +63,7 @@ import { NdjsonStream, ProcessSampler, parseMeminfo, summarizeForeignLoad } from
 import { LogTail, drain, hostConsoleProof, replicationLedger, scanDesync, waitForConsoleEcho } from "./lib/peer-logs.mjs";
 import { RouteError, parseRoute, planRoute, runRoute } from "./lib/run-route.mjs";
 import { PRIMARY_REPO_ROOT, REPO_ROOT } from "./lib/repo-layout.mjs";
+import { trimInstance } from "./lib/trim-instance.mjs";
 
 export const RECEIPT_SCHEMA = "couchcoop-session-soak-receipt/1";
 export const PLAN_SCHEMA = "couchcoop-session-soak-plan/1";
@@ -89,7 +91,7 @@ const DASH_VALUES = new Set(["--launch-arg", "--gamescope-arg"]);
 const BOOL_FLAGS = {
   "--plan": "plan", [LOCK_FLAG]: "lockHeld", "--seed-exclusive": "seedExclusive", "--no-end-state": "noEndState",
   "--replication-optional": "replicationOptional", "--no-foreign-load": "noForeignLoad",
-  "--keep-background-throttle": "keepBackgroundThrottle", "--help": "help", "-h": "help"
+  "--keep-background-throttle": "keepBackgroundThrottle", "--keep-profile": "keepProfile", "--help": "help", "-h": "help"
 };
 
 const DEFAULTS = Object.freeze({
@@ -118,6 +120,7 @@ export const USAGE = `usage: node scripts/run-session-soak.mjs --instance <name>
          [--guard-cmd CMD] [--guard-timeout-seconds S] [--lease MODE:NAME]... [--enet-port N]
          [--launch-timeout-ms N] [--port-timeout-ms N] [--seat-timeout-ms N] [--embark-timeout-ms N]
          [--lobby-timeout-ms N] [--boot-settle-ms N] [--lobby-settle-ms N] [--seat-concurrency N] [--keep-background-throttle]
+         [--keep-profile]
          [--launch-mode direct|cli]
          (--plan | ${LOCK_FLAG})`;
 
@@ -205,6 +208,7 @@ export function resolveSoakOptions(raw, { liveGamePaths = null, lanHost = null }
   options.replicationRequired = !raw.replicationOptional;
   options.foreignLoad = !raw.noForeignLoad;
   options.disableBackgroundThrottle = !raw.keepBackgroundThrottle;
+  options.keepProfile = Boolean(raw.keepProfile);
   options.plan = Boolean(raw.plan);
   options.lockHeld = Boolean(raw.lockHeld);
 
@@ -513,6 +517,10 @@ export async function runSession(options, route, {
     if (receipt.guard.post && receipt.guard.post.exitCode !== 0) {
       receipt.failure = receipt.failure ?? { code: "guard", message: `--guard-cmd after the session ${guardVerdict(receipt.guard.post)}` };
       if (exitCode === 0) exitCode = 1;
+    }
+    // Last, after every log and guard has read the instance. Its copied profile and caches are not evidence.
+    if (receipt.seed && receipt.teardown.clean && !options.keepProfile) {
+      try { receipt.trim = trimInstance(rig.userDir); } catch (error) { receipt.trim = { trimmed: false, reason: error.message }; }
     }
     receipt.contamination = summarizeForeignLoad(routeForeign, { thresholdPct: options.contaminationThresholdPct });
     receipt.events = rig.events;

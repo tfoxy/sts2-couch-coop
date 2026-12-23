@@ -102,6 +102,7 @@ Five places a better copy may exist, best first:
   There is one `slot-<N>` folder per player seat. Compare the `progress.save` files by **date and size** —
   a bigger file generally means more progress. Note that these snapshots are refreshed each time a player
   joins, so if you played more co-op after noticing the problem they may hold the damaged copy too.
+  Newer versions leave your past-run history out of these snapshots; the backup above has it.
 - **The game's own backups.** Next to each save there is a `.backup` file — `progress.save.backup`.
 - **Quarantined files.** The game renames a save it refuses to `<name>.<numbers>.VAL.corrupt`. That is still
   your save; renaming it back to `current_run_mp.save` (or `current_run.save`) is worth trying.

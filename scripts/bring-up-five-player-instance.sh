@@ -36,12 +36,13 @@
 # The run dir is $XDG_STATE_HOME/couchcoop/bringup/five-player/<name>, not /tmp (see the gamescope script).
 #
 # Teardown (idempotent):
-#   scripts/bring-up-five-player-instance.sh --instance mp5 --teardown
+#   scripts/bring-up-five-player-instance.sh --instance mp5 --teardown [--keep-profile]
+# It also removes the instance's copied profile and caches (scripts/lib/trim-instance.mjs) unless --keep-profile.
 #
 # `--plan` stops before the game launch but still writes the scratch config, brings up the compositor, seeds
 # the instance and applies the loadout — all of which are game-free — so the mod configuration can be proved
-# without holding the live lock. The first seed of a fresh instance copies ~800 MB and takes a while; a
-# re-run against the same instance is free.
+# without holding the live lock. The first seed of a fresh instance copies a few MB; a re-run
+# against the same instance is free.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,6 +54,7 @@ HEIGHT=1080
 TEARDOWN=0
 PLAN_ONLY=0
 LOCK_HELD=0
+KEEP_PROFILE=0
 
 # How long to wait for the mod to publish its bound port. The browser server comes up well after the window
 # does (asset cache warm-up, ENet host), and a cold instance on a cold cache is the slow case.
@@ -68,9 +70,10 @@ while [ $# -gt 0 ]; do
     --width) WIDTH="$2"; shift 2 ;;
     --height) HEIGHT="$2"; shift 2 ;;
     --teardown) TEARDOWN=1; shift ;;
+    --keep-profile) KEEP_PROFILE=1; shift ;;
     --plan) PLAN_ONLY=1; shift ;;
     --i-hold-the-live-lock) LOCK_HELD=1; shift ;;
-    -h|--help) sed -n '2,42p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,44p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown argument $1" ;;
   esac
 done
@@ -131,6 +134,10 @@ if [ "$TEARDOWN" = "1" ]; then
         && die "gamescope PID $GS_PID survived teardown"
     fi
     rm -f "$GS_PIDFILE" "$GS_STARTFILE"
+  fi
+  # A finished instance keeps its logs and recordings, not its copied profile and caches.
+  if [ "$KEEP_PROFILE" != "1" ] && [ -d "$USER_DIR/SlayTheSpire2" ]; then
+    node "$REPO_ROOT/scripts/lib/trim-instance.mjs" "$USER_DIR" || echo "bring-up: the instance's profile was left in place" >&2
   fi
   echo "bring-up: torn down $INSTANCE"
   exit 0
@@ -240,7 +247,7 @@ echo "bring-up: gamescope ready on DISPLAY=$GS_DISPLAY in ${GS_READY_MS} ms (dev
 # pinned BEFORE the first launch, instead of launching once to seed, editing, and restarting. Its exit code
 # is ignored on purpose: the seed happens while it is collecting candidates, so a later failure to pick one
 # does not mean the seed did not happen — the glob below is the real check.
-echo "bring-up: seeding $USER_DIR (first time on a fresh instance copies ~800 MB; re-runs are free)"
+echo "bring-up: seeding $USER_DIR (a fresh instance copies a few MB; re-runs are free)"
 sts2 --config "$CONFIG" --instance "$INSTANCE" --json game mods settings \
   > "$RUN_DIR/mods-settings-seed.json" 2> "$RUN_DIR/mods-settings-seed.err" || true
 

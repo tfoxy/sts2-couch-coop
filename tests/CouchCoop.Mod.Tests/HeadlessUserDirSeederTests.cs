@@ -9,7 +9,7 @@ internal static class HeadlessUserDirSeederTests
         LinuxPolicyUsesXdgDataHome();
         WindowsPolicyUsesAppData();
         SeedingOverwritesProfileFilesFromTheHost();
-        SeedingPreservesLogsAndSeedsRunHistoryOnce();
+        SeedingPreservesLogsAndLeavesRunHistoryBehind();
         RunSavesAreNeitherSeededNorLeftBehind();
         SharedCachesAreLinkedPerLeafWithoutAnAncestorCycle();
         SeedingNeverFollowsDirectorySymlinks();
@@ -136,9 +136,9 @@ internal static class HeadlessUserDirSeederTests
             "quarantined *.VAL.corrupt files are skipped");
     }
 
-    // logs/ is the entire reason per-slot dirs exist, and run history is bulky + settings-free so it is seeded
-    // once and never re-copied.
-    private static void SeedingPreservesLogsAndSeedsRunHistoryOnce()
+    // logs/ is the entire reason per-slot dirs exist. Past runs stay with the host: a seat never reads them, and
+    // every seat would hold another copy. What a slot already has, such as a run it finished itself, is kept.
+    private static void SeedingPreservesLogsAndLeavesRunHistoryBehind()
     {
         using var root = new TempDir();
         var xdg = Path.Combine(root.Path, "xdg");
@@ -168,9 +168,11 @@ internal static class HeadlessUserDirSeederTests
         Assert(File.ReadAllText(Path.Combine(slotUserDir, "logs", "godot.log")) == "previous run",
             "re-seed preserves the slot's logs dir");
         Assert(File.ReadAllText(Path.Combine(slotUserDir, historyDir, "run-1.save")) == "slot-run-1",
-            "existing run-history files are not re-copied");
-        Assert(File.ReadAllText(Path.Combine(slotUserDir, historyDir, "run-2.save")) == "host-run-2",
-            "missing run-history files are still seeded (profile stays complete, no Steam cloud sync)");
+            "run-history files already in the slot are kept");
+        Assert(!File.Exists(Path.Combine(slotUserDir, historyDir, "run-2.save")),
+            "the host's past runs are not copied into a seat");
+        Assert(File.ReadAllText(Path.Combine(hostUserDir, historyDir, "run-2.save")) == "host-run-2",
+            "the host keeps its past runs");
         Assert(File.ReadAllText(Path.Combine(slotUserDir, "steam", "123", "settings.save")) == "host-steam",
             "settings beside history still overwrite");
     }
@@ -179,7 +181,7 @@ internal static class HeadlessUserDirSeederTests
     // inherits the host's copy validates it, rejects it, and quarantines it in the player's profile. So it is
     // never copied — AND it is pruned from a slot an older build of this seeder already put one in, which is the
     // half that actually clears the field (CopySeedTree only ever adds and overwrites). Everything else the
-    // profile carries — settings, prefs, progress, run history — must still seed exactly as before.
+    // profile carries — settings, prefs, progress — must still seed exactly as before.
     private static void RunSavesAreNeitherSeededNorLeftBehind()
     {
         using var root = new TempDir();
@@ -241,8 +243,7 @@ internal static class HeadlessUserDirSeederTests
             "prefs.save still seeds (fast mode)");
         Assert(File.ReadAllText(Path.Combine(slotUserDir, savesDir, "progress.save")) == "host-progress",
             "progress.save still seeds");
-        Assert(File.ReadAllText(Path.Combine(slotUserDir, historyDir, "run-9.save")) == "host-run-9",
-            "saves/history/ still seeds");
+        Assert(!Directory.Exists(Path.Combine(slotUserDir, historyDir)), "saves/history/ does not seed");
 
         // The prefix rule itself, including the two shapes the filesystem leg above does not stage: a `.FUT`
         // quarantine (which the seeder's separate `.VAL.corrupt` marker does NOT match) and the names that must
