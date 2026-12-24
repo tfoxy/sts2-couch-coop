@@ -20,10 +20,11 @@ Ordinary mod builds and release publishes compile the WebAssembly predictor from
 `CouchCoop.Mod.dll`. The build needs Bash (Git Bash on Windows) and LLVM Clang with the WebAssembly linker
 `wasm-ld`. Set `CLANG` to a compiler that can find that linker, install Android NDK `27.2.12479018` under
 `ANDROID_SDK_ROOT` or `ANDROID_HOME` (on Linux, `~/.local/android-sdk` also works), or put `clang` and `wasm-ld`
-on `PATH`. Use `-p:CouchClientPredictor=false` to build without the predictor or its toolchain.
+on `PATH`. It also needs `wasm-opt` 123 (Binaryen), as every WebAssembly build here does: with mise it is
+installed on first use, otherwise put it on `PATH` or set `WASM_OPT`. Use `-p:CouchClientPredictor=false` to build without the predictor or its toolchain.
 For the local build wrapper, run `CouchClientPredictor=false scripts/build-local-mod.sh`.
 
-`scripts/build-local-mod.sh` also builds what "Use new renderer (Beta)" needs, from the sibling godot-scenewire checkout: the browser client's wasm core, the streaming seat's capture extension and its WebTransport net module. Each is rebuilt only when its sources changed (`scripts/build-render-stream.sh`; a first build takes about two minutes and needs cargo, wasm-bindgen 0.2.129 and cmake, a fresh one about 0.1 s), and the capture is deployed as `render-capture/` beside the assemblies, as a release lays it out. Set `COUCHCOOP_SKIP_RENDER_STREAM=1` to skip that step; the deploy then has no new renderer, and its settings panel says so.
+`scripts/build-local-mod.sh` also builds what "Use new renderer (Beta)" needs, from the sibling godot-scenewire checkout: the browser client's wasm core, the streaming seat's capture extension and its WebTransport net module. Each is rebuilt only when its sources changed (`scripts/build-render-stream.sh`; a first build takes about two minutes and needs cargo, wasm-bindgen 0.2.129, wasm-opt 123 and cmake, a fresh one about 0.1 s), and the capture is deployed as `render-capture/` beside the assemblies, as a release lays it out. Set `COUCHCOOP_SKIP_RENDER_STREAM=1` to skip that step; the deploy then has no new renderer, and its settings panel says so.
 
 Keep `spirectl`, `godot-scenewire` and `godot-scene-web` beside your CouchCoop checkout. `COUCHCOOP_SCENEWIRE_ROOT` selects the stream sources and defaults to `../godot-scenewire`. `COUCHCOOP_SCENE_WEB_ROOT` selects the scene sources and defaults to `../godot-scene-web`. `COUCHCOOP_SPIRECTL_ROOT` selects the spirectl presentation sources the dev server aliases and defaults to `../spirectl`. Frontend typechecking resolves these sibling paths from `frontend/tsconfig.json`.
 

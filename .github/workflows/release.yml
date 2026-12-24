@@ -114,6 +114,10 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown x86_64-pc-windows-gnullvm
           cargo install wasm-bindgen-cli --version 0.2.129 --locked
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/binaryen.tar.gz" \
+            https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz
+          echo "e959f2170af4c20c552e9de3a0253704d6a9d2766e8fdb88e4d6ac4bae9388fe  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$HOME/.cargo/bin" --strip-components=2 binaryen-version_123/bin/wasm-opt
 
       - name: Set up Emscripten for the texture transcoder
         run: |

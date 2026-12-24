@@ -74,6 +74,7 @@ for required in \
   "if: \${{ github.event_name == 'push' || inputs.run_arm == true || inputs.run_intel == true }}" \
   'rustup target add wasm32-unknown-unknown x86_64-pc-windows-gnullvm' \
   'cargo install wasm-bindgen-cli --version 0.2.129 --locked' \
+  'binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz' \
   'run: scripts/package-release.sh --snapshot' \
   'name: couchcoop-snapshot-${{ github.run_id }}' \
   'path: sources/sts2-couch-coop/dist/couchcoop-snapshot-*.zip' \

@@ -41,6 +41,7 @@ trap 'rm -f "$tmp"' EXIT
     echo "To build without the predictor, pass -p:CouchClientPredictor=false to dotnet." >&2
     exit "$status"
   }
+"$repo/scripts/wasm-opt.sh" "$tmp" -Oz --enable-bulk-memory
 if ! cmp -s "$tmp" "$out"; then
   mv -f "$tmp" "$out"
 fi
