@@ -24,7 +24,8 @@ EOF
 
 output_path="$tmp_dir/dotnet-build.log"
 set +e
-dotnet build "$repo_root/CouchCoop.sln" -p:CouchCoopLocalConfigPath="$config_path" >"$output_path" 2>&1
+# Directory.Build.props also takes the directory from the environment, which would hide the missing setting.
+env -u STS2_ASSEMBLIES_DIR -u Sts2AssembliesDir dotnet build "$repo_root/CouchCoop.sln" -p:CouchCoopLocalConfigPath="$config_path" >"$output_path" 2>&1
 status=$?
 set -e
 
