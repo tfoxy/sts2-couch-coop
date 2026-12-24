@@ -86,6 +86,9 @@ internal sealed partial class BrowserServerRouteTests
                     using var socket = link.Socket;
                     await SendControlAsync(socket, predictJoin);
                     _ = await ReadNextWsMessageOfTypeAsync(socket, "stream");
+                    using var running = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "settings"));
+                    Expect(running.RootElement.GetProperty("values").GetProperty("refresh_rate").GetInt32() == 60,
+                        "an A join reports the running rate");
                     await SendControlAsync(socket, """{"type":"fallback","viewGeneration":1,"layer":"B"}""");
                     await SendControlAsync(socket, """{"type":"settings","viewGeneration":1,"values":{"refresh_rate":24}}""");
                     using var reply = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "settings"));
@@ -149,6 +152,8 @@ internal sealed partial class BrowserServerRouteTests
                     using var message = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, type));
                     return message.RootElement.Clone();
                 }
+                Expect((await Message("settings")).GetProperty("values").GetRawText()
+                    == """{"refresh_rate":60,"stream_freeze_spines":false}""", "a B join reports the running settings");
                 var revision = (await Message("choices")).GetProperty("revision").GetUInt32();
                 string Select(int id, uint rev) => JsonSerializer.Serialize(new { type = "input", viewGeneration = 1,
                     requestId = id, sequence = id, displayedRevision = 5, action = new { kind = "action", id = "confirm", revision = rev } });

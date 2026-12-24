@@ -49,11 +49,21 @@ internal sealed partial class BrowserServerRouteTests
         }
         public void PackRequested() => Interlocked.Increment(ref PackRequests);
         internal readonly ConcurrentQueue<BrowserSettingsRequestEnvelope> Applied = new();
-        public void SettingsApplied(BrowserSettingsRequestEnvelope settings) => Applied.Enqueue(settings);
+        private volatile BrowserSettingsRequestEnvelope _running = new("settings", RefreshRate: 60, StreamFreezeSpines: false);
+        public BrowserSettingsRequestEnvelope? RunningSettings => _running;
+        public void SettingsApplied(BrowserSettingsRequestEnvelope settings)
+        {
+            _running = _running with
+            {
+                RefreshRate = settings.RefreshRate ?? _running.RefreshRate,
+                StreamFreezeSpines = settings.StreamFreezeSpines ?? _running.StreamFreezeSpines,
+            };
+            Applied.Enqueue(settings);
+        }
         internal string? Owner;
         internal bool Requested;
         internal TaskCompletionSource Attempt = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly TaskCompletionSource Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Queued = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Full = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void QueueFull() => Full.TrySetResult();
@@ -234,6 +244,14 @@ internal sealed partial class BrowserServerRouteTests
         Invalid(() => SessionWire.Input(Parse(Sample(1)), 1, false));
         Invalid(() => SessionWire.Input(Parse(Sample(3)), 1, false));
         Invalid(() => SessionWire.Input(Parse(Sample(0)), uint.MaxValue, false));
+        string? Values(int? rate, bool? freeze, bool profile) => SessionWire.Values(
+            new("settings", RefreshRate: rate, StreamFreezeSpines: freeze), profile) is { } values
+            ? JsonSerializer.Serialize(values, BrowserJson.Options) : null;
+        // A client refuses a whole record for one value outside the setting's range.
+        Check(Values(0, false, true) == """{"stream_freeze_spines":false}"""
+            && Values(120, true, false) == """{"streamFreezeSpines":true}"""
+            && Values(4, null, true) == """{"refresh_rate":4}""" && Values(null, null, true) is null,
+            "only values a setting can hold are reported");
         if (vectors is not null) Check(ReplaySessionVectors(vectors) > 64, "C0 control sends replayed");
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -255,16 +273,36 @@ internal sealed partial class BrowserServerRouteTests
                 await AssertHttpPredictionDeniedAsync(insecure, token);
                 Expect(renderer.Owner is null && renderer.Releases == 0, "HTTP A join never takes the seat presentation");
             }
-            using var link = await SeatBrowserPipe.ConnectSessionAsync(endpoint, credential, true, token);
-            await link.SendAsync(Encoding.UTF8.GetBytes(SessionJoinText).AsMemory(), WebSocketMessageType.Text, true, token);
-            JsonElement? message;
-            do { message = await SessionWire.ReadAsync(link, token); }
-            while (message is { } update && update.GetProperty("type").GetString() is "progress" or "seat" or "access");
-            Expect(message is { } stream && stream.GetProperty("descriptor").GetProperty("resourceBase").GetString()
-                == "/render-stream/" + renderer.RenderStreamSeatRoute, "independent seat control through the private pipe");
-            await link.SendAsync(Encoding.UTF8.GetBytes("""{"type":"leave","viewGeneration":1}""").AsMemory(),
-                WebSocketMessageType.Text, true, token);
-            await renderer.Released.Task.WaitAsync(token);
+            // The seat process outlives its viewer: a rejoin reports what the last one left.
+            foreach (var (values, change) in new[]
+            {
+                ("""{"refreshRate":60,"streamFreezeSpines":false}""", """{"refreshRate":30,"streamFreezeSpines":true}"""),
+                ("""{"refreshRate":30,"streamFreezeSpines":true}""", ""),
+            })
+            {
+                renderer.Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var link = await SeatBrowserPipe.ConnectSessionAsync(endpoint, credential, true, token);
+                Task Send(string text) => link.SendAsync(Encoding.UTF8.GetBytes(text).AsMemory(),
+                    WebSocketMessageType.Text, true, token).AsTask();
+                await Send(SessionJoinText);
+                JsonElement? message;
+                do { message = await SessionWire.ReadAsync(link, token); }
+                while (message is { } update && update.GetProperty("type").GetString() is "progress" or "seat" or "access");
+                Expect(message is { } stream && stream.GetProperty("descriptor").GetProperty("resourceBase").GetString()
+                    == "/render-stream/" + renderer.RenderStreamSeatRoute, "independent seat control through the private pipe");
+                async Task ReportedAsync(string expected)
+                    => Expect(await SessionWire.ReadAsync(link, token) is { } reply
+                        && reply.GetProperty("type").GetString() == "settings"
+                        && reply.GetProperty("values").GetRawText() == expected, "the seat reports " + expected);
+                await ReportedAsync(values);
+                if (change.Length > 0)
+                {
+                    await Send($$"""{"type":"settings","viewGeneration":1,"values":{{change}}}""");
+                    await ReportedAsync(change);
+                }
+                await Send("""{"type":"leave","viewGeneration":1}""");
+                await renderer.Released.Task.WaitAsync(token);
+            }
         }
 
         var previousOrigin = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable);
@@ -298,6 +336,10 @@ internal sealed partial class BrowserServerRouteTests
                 Check(stream.GetProperty("presentationRevision").GetInt32() == 5
                     && stream.GetProperty("descriptor").GetProperty("url").GetString() == $"/render-stream/{host.RenderStreamSeatRoute}/ws",
                     "same ready revision and relay despite legacy direct flag");
+                var running = await Reply(active);
+                Check(running.GetProperty("type").GetString() == "settings"
+                    && running.GetProperty("values").GetRawText() == """{"refreshRate":60,"streamFreezeSpines":false}""",
+                    "a join reports the running settings after the stream");
                 string Input(int n, int rev) => JsonSerializer.Serialize(new { type = "input", viewGeneration = 1,
                     requestId = n, sequence = n, displayedRevision = rev, action = new { kind = "key", key = "Space", pressed = true } });
                 await SendControlAsync(active, Input(1, 4));

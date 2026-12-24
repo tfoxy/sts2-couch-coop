@@ -20,6 +20,7 @@ internal interface ISessionFixture
     void RequestArrived(string path);
     SessionPicture? Picture => null;
     void Delivered(JsonElement action) { }
+    BrowserSettingsRequestEnvelope? RunningSettings => null;
     void SettingsApplied(BrowserSettingsRequestEnvelope settings) { }
 }
 

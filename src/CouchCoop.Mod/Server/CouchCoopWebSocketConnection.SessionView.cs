@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using CouchCoop.Mod.Contracts;
@@ -82,6 +83,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         await DenyAsync("This seat cannot associate controls with captured pictures.").ConfigureAwait(false);
                         return;
                     }
+                    var running = await RunningSettingsAsync().ConfigureAwait(false);
                     if (host.SessionPublication != view) return;
                     var generation = _generation;
                     await SendSessionAsync(new { type = "seat", viewGeneration = generation, seatId = relay.RenderStreamSeatRoute },
@@ -93,6 +95,12 @@ public sealed partial class CouchCoopWebSocketConnection
                         .ConfigureAwait(false);
                     await SendSessionAsync(new { type = "stream", viewGeneration = generation, descriptor,
                         presentationRevision = view.Revision }, stop.Token).ConfigureAwait(false);
+                    // The settings outlive a viewer, so the profile's defaults say nothing about this seat. A client
+                    // applies values only with access and an open view: report them after the stream, and before
+                    // any change can be answered.
+                    if (running is not null && Values(running, _profile) is { } values)
+                        await SendSessionAsync(new { type = "settings", viewGeneration = generation, values }, stop.Token)
+                            .ConfigureAwait(false);
                     await ControlViewAsync(view, descriptor.InputEcho == true, next, changes.Reader, access.Reader,
                         () => Owned() && host.SessionPublication == view && _rendererSwapHost.WantsRenderStream(page), stop.Token)
                         .ConfigureAwait(false);
@@ -293,13 +301,23 @@ public sealed partial class CouchCoopWebSocketConnection
                 }
                 else if (result is null && work.Settings is { } settings && work.Profile == _profile)
                     await SendSessionAsync(new { type = "settings", viewGeneration = generation,
-                        values = work.Profile
-                            ? (object)new { refresh_rate = settings.RefreshRate, stream_freeze_spines = settings.StreamFreezeSpines }
-                            : new { refreshRate = settings.RefreshRate, streamFreezeSpines = settings.StreamFreezeSpines } },
-                        lifetime.Token).ConfigureAwait(false);
+                        values = Values(settings, work.Profile) ?? new { } }, lifetime.Token).ConfigureAwait(false);
             }
         }
     }
+
+    private async Task<BrowserSettingsRequestEnvelope?> RunningSettingsAsync()
+    {
+        if (_rendererSwapHost is ISessionFixture fixture) return fixture.RunningSettings;
+        return CouchCoopMod.EngineAvailable ? await RunningSettingsInGodotAsync().ConfigureAwait(false) : null;
+    }
+
+    // Its own body, so a process without GodotSharp never resolves the suspender.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<BrowserSettingsRequestEnvelope> RunningSettingsInGodotAsync()
+        => new("settings",
+            RefreshRate: await CouchCoopHeadlessVisualSuspender.GetEffectiveBaselineMaxFpsAsync().ConfigureAwait(false),
+            StreamFreezeSpines: CouchCoopHeadlessVisualSuspender.StreamFreezeSpines);
 
     private static void ApplySessionSettings(BrowserSettingsRequestEnvelope settings)
     {

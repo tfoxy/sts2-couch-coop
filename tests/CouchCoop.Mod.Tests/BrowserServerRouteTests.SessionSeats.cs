@@ -72,6 +72,11 @@ internal sealed partial class BrowserServerRouteTests
                 Expect(stream.RootElement.GetProperty("descriptor").GetProperty("resourceBase").GetString()
                     == "/render-stream/" + renderer.RenderStreamSeatRoute, "public stream is bound to the assigned seat");
                 using var attempt = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "attempt"));
+                using var running = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "settings"));
+                Expect(running.RootElement.GetProperty("values").GetRawText() == (profile
+                        ? """{"refresh_rate":60,"stream_freeze_spines":false}"""
+                        : """{"refreshRate":60,"streamFreezeSpines":false}"""),
+                    "a joining viewer is told what its seat runs at");
                 var attemptId = attempt.RootElement.GetProperty("attemptId").GetString();
                 Expect(attemptId == ConnectionRegistry.Shared.AttemptId(id), "public host owns the relayed attempt");
                 var receipt = JsonSerializer.Serialize(new { type = "firstFrame", viewGeneration = 1, attemptId });

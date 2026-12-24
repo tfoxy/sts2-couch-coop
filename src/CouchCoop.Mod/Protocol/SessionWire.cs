@@ -151,6 +151,16 @@ internal static class SessionWire
         return new("settings", RefreshRate: rate, StreamFreezeSpines: freeze);
     }
 
+    /// <summary>The values of a `settings` record to a viewer, or null when none can be reported.</summary>
+    internal static object? Values(BrowserSettingsRequestEnvelope settings, bool profile)
+    {
+        // A view with no cap, or one above the setting's range, has no rate a client accepts.
+        int? rate = settings.RefreshRate is >= 4 and <= 60 ? settings.RefreshRate : null;
+        if (rate is null && settings.StreamFreezeSpines is null) return null;
+        return profile ? new { refresh_rate = rate, stream_freeze_spines = settings.StreamFreezeSpines }
+            : new { refreshRate = rate, streamFreezeSpines = settings.StreamFreezeSpines };
+    }
+
     internal static SessionSelection? Selection(JsonElement obj)
     {
         var action = obj.GetProperty("action");
