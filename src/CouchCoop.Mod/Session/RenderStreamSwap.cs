@@ -504,6 +504,7 @@ internal sealed class RenderStreamSwap : IDisposable
                 CouchCoopStreamStaticParticles.SetArmed(armed);
                 CouchCoopStreamDecorFreeze.SetArmed(armed);
                 CouchCoopStreamTweenAnnouncer.SetArmed(armed);
+                StreamParticleReport.SetArmed(armed);
             },
             tryRestorePresentation: HeadlessViewportConfigurator.TryRestoreMirrorPresentation,
             windowedHost: HeadlessViewportConfigurator.WindowedHostPresentation,

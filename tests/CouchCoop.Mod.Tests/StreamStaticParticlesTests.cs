@@ -68,7 +68,56 @@ internal static class StreamStaticParticlesTests
         FreezeRequiresNativeProcessing();
         StopReleasesFrozenAndPendingEmitters();
         RestartInvalidatesADeferredStop();
+        ReportNamesTheReasonParticlesAreMissing();
+        ReportRunsOnlyWhileArmed();
         Console.WriteLine($"stream static particles: {_assertions} pure cases passed");
+    }
+
+    private static void ReportNamesTheReasonParticlesAreMissing()
+    {
+        StreamParticleReport.Emitter[] emitters =
+        [
+            new("Glow", true, true, true, false), new("Fog", true, true, false, false),
+            new("Sparks", true, true, true, true), new("Hidden", true, false, false, false),
+            new("Idle", false, true, true, false),
+        ];
+        var line = StreamParticleReport.Format("room", new(false, 60, 58, true, "CombatRoom", 2, null), emitters);
+        Assert(line == "[stream-particles] check after room: emitters=5 drawn=3 processing=2 faded=1 paused=no max-fps=60 "
+            + "frames=58 pre-draw=yes materials-refused=2 shaders-refused=unknown room=CombatRoom stopped=Fog", line);
+        line = StreamParticleReport.Format("arm", new(true, 8, 0, false, null, 0, 0), []);
+        Assert(line.EndsWith("paused=yes max-fps=8 frames=0 pre-draw=no materials-refused=0 shaders-refused=0 room=none"), line);
+    }
+
+    private static void ReportRunsOnlyWhileArmed()
+    {
+        var timers = new List<(Action Fire, Probe Handle)>();
+        Action? entered = null;
+        Probe? rooms = null;
+        var reports = new List<string>();
+        var schedule = new StreamReportSchedule(
+            fire => { var handle = new Probe(); timers.Add((fire, handle)); return handle; },
+            callback => { entered = callback; return rooms = new Probe(); }, reports.Add);
+        Assert(entered is null && timers.Count == 0, "nothing is subscribed or timed before the first arm");
+        schedule.SetArmed(true);
+        schedule.SetArmed(true);
+        Assert(timers.Count == 1, "arming schedules one report");
+        entered!();
+        Assert(timers.Count == 2 && timers[0].Handle.Disposed, "a room replaces the pending report");
+        timers[0].Fire();
+        timers[1].Fire();
+        Assert(reports is ["room"], "only the latest report is written");
+        entered();
+        schedule.SetArmed(false);
+        Assert(rooms!.Disposed && timers[2].Handle.Disposed, "disarming drops the subscription and the timer");
+        timers[2].Fire();
+        entered();
+        Assert(reports.Count == 1 && timers.Count == 3, "a late callback writes and schedules nothing");
+    }
+
+    private sealed class Probe : IDisposable
+    {
+        internal bool Disposed;
+        public void Dispose() => Disposed = true;
     }
 
     private static void RemovalDurationUsesSpeedAndClamps()
