@@ -10,7 +10,7 @@ elif [[ $# -gt 0 ]]; then
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DOTNET_ROLL_FORWARD=Major dotnet build "$repo_root/tests/CouchCoop.Mod.Tests/CouchCoop.Mod.Tests.csproj" --nologo >/dev/stderr
+DOTNET_ROLL_FORWARD=Major dotnet build "$repo_root/tests/CouchCoop.Mod.Tests/CouchCoop.Mod.Tests.csproj" --nologo >&2
 output="$(DOTNET_ROLL_FORWARD=Major dotnet run --project "$repo_root/tests/CouchCoop.Mod.Tests/CouchCoop.Mod.Tests.csproj" --no-build)"
 
 if $json; then

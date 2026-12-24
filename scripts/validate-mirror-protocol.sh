@@ -14,7 +14,7 @@ fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 proj="$repo_root/tests/CouchCoop.MirrorProtocol.Tests/CouchCoop.MirrorProtocol.Tests.csproj"
-DOTNET_ROLL_FORWARD=Major dotnet build "$proj" --nologo >/dev/stderr
+DOTNET_ROLL_FORWARD=Major dotnet build "$proj" --nologo >&2
 output="$(DOTNET_ROLL_FORWARD=Major dotnet run --project "$proj" --no-build)"
 
 if $json; then
