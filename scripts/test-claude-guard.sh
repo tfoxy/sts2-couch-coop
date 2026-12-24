@@ -116,6 +116,35 @@ expect allow 'git -C private add -f .'
 expect allow 'git add -A'
 expect allow 'git commit -m "git add -f private"'
 
+echo "== npm ci through a linked node_modules =="
+NPM_FIXTURE="$(mktemp -d)"
+trap 'rm -rf "$NPM_FIXTURE"' EXIT
+mkdir -p "$NPM_FIXTURE"/{shared/node_modules,linked/src,own/node_modules}
+touch "$NPM_FIXTURE"/{shared,linked,own}/package.json
+ln -s ../shared/node_modules "$NPM_FIXTURE/linked/node_modules"
+expect deny 'npm ci' "$NPM_FIXTURE/linked"
+expect deny 'npm ci' "$NPM_FIXTURE/linked/src"
+expect deny 'npm clean-install --no-audit' "$NPM_FIXTURE/linked"
+expect deny 'CI=1 mise exec -- npm --silent ci' "$NPM_FIXTURE/linked"
+expect deny 'timeout 60 npm ci 2>&1 | tail -4' "$NPM_FIXTURE/linked"
+expect deny 'cd ../linked && npm ci' "$NPM_FIXTURE/own"
+expect deny '(cd ../linked && npm ci)' "$NPM_FIXTURE/own"
+expect deny "cd '$NPM_FIXTURE/linked'; npm ci"
+expect deny "bash -c 'cd ../linked && npm ci'" "$NPM_FIXTURE/own"
+expect deny "npm --prefix $NPM_FIXTURE/linked ci"
+expect deny "npm ci --prefix=$NPM_FIXTURE/linked"
+expect allow 'npm ci' "$NPM_FIXTURE/shared"
+expect allow 'npm ci' "$NPM_FIXTURE/own"
+expect allow 'cd ../own && npm ci' "$NPM_FIXTURE/linked"
+expect allow 'npm install' "$NPM_FIXTURE/linked"
+expect allow 'npm ci --dry-run' "$NPM_FIXTURE/linked"
+expect allow 'npm test' "$NPM_FIXTURE/linked"
+expect allow 'npm run ci' "$NPM_FIXTURE/linked"
+expect allow 'rm node_modules' "$NPM_FIXTURE/linked"
+expect allow 'rg "npm ci" docs' "$NPM_FIXTURE/linked"
+expect allow 'git commit -m "explain npm ci"' "$NPM_FIXTURE/linked"
+expect allow 'cd "$SOMEWHERE" && npm ci' "$NPM_FIXTURE/linked"
+
 echo "== must warn, not block =="
 if [ -L "$MAIN/frontend/node_modules" ] || [ -L "$MAIN/node_modules" ]; then
   expect warn 'git add -A'

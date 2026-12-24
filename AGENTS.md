@@ -53,6 +53,8 @@ them are counter-intuitive:
     group it runs every suite, carries on past a failing one, and exits 1 with the failed suites listed.
   - Run a group with `dotnet run --project tests/CouchCoop.Mod.Tests -- <group>` (and
     `dotnet run --project tests/CouchCoop.MirrorProtocol.Tests`).
+- **`npm ci` empties a linked `node_modules`.** Worktrees link `frontend/node_modules` to the main checkout's, and
+  npm clears the folder behind the link. Remove the link first (`rm frontend/node_modules`). `npm install` is safe.
 - **Heavy scripts may queue** through `scripts/heavy.sh`. Exit 75 is a queue timeout, not a failure: retry.
 
 Automated runs of the game use Godot `--headless` or a private headless compositor, never a window on someone's

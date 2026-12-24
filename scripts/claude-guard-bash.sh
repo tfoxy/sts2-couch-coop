@@ -202,7 +202,44 @@ Recover a poisoned install with scripts/build-local-mod.sh from main + a game re
 fi
 
 # ---------------------------------------------------------------------------------------------
-# 7. WARN: .gitignore's `node_modules/` (trailing slash = directories only) does not match a
+# 7. `npm ci` through a linked node_modules empties the folder the link points to. Worktrees link
+#    frontend/node_modules to the main checkout's, so that breaks every checkout at once.
+#    `npm install` is safe: it replaces the link with a folder of the worktree's own.
+#    Follows `cd` and --prefix to the package npm would use; a directory it cannot resolve passes.
+# ---------------------------------------------------------------------------------------------
+npm_flag="(--prefix|-C)[[:space:]=]+[^[:space:]]+|-[^[:space:]]+"
+npm_wrapper="[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|exec|time|nohup|timeout[[:space:]]+[^[:space:]]+|mise[[:space:]]+(exec|x)([[:space:]]+[^[:space:]-][^[:space:]]*)*[[:space:]]+--"
+npm_ci_re="^(($npm_wrapper)[[:space:]]+)*npm([[:space:]]+($npm_flag))*[[:space:]]+(ci|clean-install|ic|install-clean|cit|clean-install-test)([[:space:]]|\$)"
+if has 'npm' && [ -n "$cwd" ]; then
+  dir="$cwd"
+  while IFS= read -r part; do
+    part="$(printf '%s' "$part" | sed -E "s/^[[:space:]({]+//; s/[[:space:])}]+\$//; s/^(ba)?sh[[:space:]]+-l?c[[:space:]]+//" | tr -d "\"'")"
+    if [[ "$part" =~ ^cd[[:space:]]+([^[:space:]]+)$ ]]; then
+      dir="$(cd "$dir" 2>/dev/null && cd "${BASH_REMATCH[1]/#\~/$HOME}" 2>/dev/null && pwd)"
+    elif [ -n "$dir" ] && printf '%s\n' "$part" | grep -Eq "$npm_ci_re" \
+         && ! printf '%s\n' "$part" | grep -Eq '[[:space:]]--dry-run([[:space:]]|$)'; then
+      package="$dir"
+      if [[ "$part" =~ [[:space:]](--prefix|-C)[[:space:]=]+([^[:space:]]+) ]]; then
+        package="$(cd "$dir" 2>/dev/null && cd "${BASH_REMATCH[2]/#\~/$HOME}" 2>/dev/null && pwd)"
+      else
+        # npm uses the nearest parent with a package.json or node_modules.
+        while [ "$package" != / ] && [ ! -e "$package/package.json" ] && [ ! -e "$package/node_modules" ]; do
+          package="$(dirname "$package")"
+        done
+      fi
+      if [ -n "$package" ] && [ -L "$package/node_modules" ]; then
+        deny "\`npm ci\` here would EMPTY a shared folder: $package/node_modules is a link to $(readlink -f "$package/node_modules"), and npm ci clears whatever the link points to. Every checkout that links to it would lose its packages.
+
+To give this checkout its own packages, remove the link first (no trailing slash), as a separate command:
+  rm $package/node_modules
+then run npm ci. To repair the shared folder, run npm ci in the main checkout's frontend/."
+      fi
+    fi
+  done < <(printf '%s\n' "$cmd" | sed -E 's/(&&|\|\||[;|&])/\n/g')
+fi
+
+# ---------------------------------------------------------------------------------------------
+# 8. WARN: .gitignore's `node_modules/` (trailing slash = directories only) does not match a
 #    node_modules SYMLINK, and worktrees use symlinked node_modules. One landed in a merge.
 # ---------------------------------------------------------------------------------------------
 if has '(^|[[:space:];&|])git[[:space:]]+add[[:space:]]+(-A|--all|\.)([[:space:]]|$|&|;|\|)' && [ -n "$cwd" ]; then
