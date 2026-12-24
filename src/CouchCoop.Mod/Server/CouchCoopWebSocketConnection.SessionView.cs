@@ -69,18 +69,18 @@ public sealed partial class CouchCoopWebSocketConnection
                 var view = host.SessionPublication;
                 if (!Owned() || !AccessState.Allowed || view.State == "failed")
                 {
-                    await DenyAsync("The parameters-only stream is unavailable.").ConfigureAwait(false);
+                    await DenyAsync("The stream is unavailable.").ConfigureAwait(false);
                     return;
                 }
                 if (view is { State: "armed", Ready: true })
                 {
                     var descriptor = StreamingSeatDescriptor.BuildRelayed(view.Snapshot, relay.RenderStreamSeatRoute,
                         RenderStreamInputEcho.Supported);
-                    if (view.ShaderMode != "parametersOnly" || view.Revision is < 0 or > uint.MaxValue
+                    if (view.ShaderMode != (_hostShaders ? null : "parametersOnly") || view.Revision is < 0 or > uint.MaxValue
                         || descriptor?.Presentation is not [var width, var height] || width != view.Width || height != view.Height
                         || !_rendererSwapHost.WantsRenderStream(page))
                     {
-                        await DenyAsync("The seat has no compatible parameters-only relay.").ConfigureAwait(false);
+                        await DenyAsync("The seat has no compatible relay.").ConfigureAwait(false);
                         return;
                     }
                     if (_profile && _rendererSwapHost is not ISessionFixture && !SessionHandCapture.Ready(view.SessionId))

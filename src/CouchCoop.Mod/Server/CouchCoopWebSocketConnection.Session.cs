@@ -109,7 +109,9 @@ public sealed partial class CouchCoopWebSocketConnection
             _dragContinuity = join.TryGetProperty("dragContinuity", out _);
             _prediction = join.GetProperty("layer").GetString() == "A";
             _profile = _prediction || join.GetProperty("layer").GetString() == "B";
-            if (_profile) _presentationPageId = SessionRenderer.ProfilePagePrefix + _id.ToString("N");
+            _hostShaders = join.GetProperty("shaderMode").GetString() == HostShaders;
+            _presentationPageId = (_profile ? SessionRenderer.ProfilePagePrefix : SessionRenderer.PagePrefix) + _id.ToString("N")
+                + (_hostShaders ? SessionRenderer.HostShadersSuffix : "");
             await SendSessionAsync(new { type = "progress", viewGeneration = _generation, text = "Joining" }, stop.Token)
                 .ConfigureAwait(false);
             // Keep reading through cold launch. A leave or a broken link must cancel the actual allocation

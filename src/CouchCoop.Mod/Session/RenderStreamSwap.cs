@@ -136,12 +136,12 @@ internal sealed class RenderStreamSwap : IDisposable
                 // once no connected page still relies on the previous policy.
                 if (RequiresParametersOnly != _parametersOnly && !_pages.Any(pair =>
                     pair.Value is { Connected: true, Stream: true }
-                    && pair.Key.StartsWith(SessionRenderer.PagePrefix, StringComparison.Ordinal) == _parametersOnly))
+                    && SessionRenderer.RequiresParametersOnly(pair.Key) == _parametersOnly))
                 {
                     Disarm("shader-policy");
                     return;
                 }
-                if (_parametersOnly && RequiresFrames != _captureFrames && !_pages.Any(pair =>
+                if (RequiresFrames != _captureFrames && !_pages.Any(pair =>
                     pair.Value is { Connected: true, Stream: true }
                     && pair.Key.StartsWith(SessionRenderer.ProfilePagePrefix, StringComparison.Ordinal) == _captureFrames))
                 {
@@ -223,7 +223,7 @@ internal sealed class RenderStreamSwap : IDisposable
     }
 
     private bool RequiresParametersOnly => _pages.Any(pair => pair.Value is { Connected: true, Stream: true }
-        && pair.Key.StartsWith(SessionRenderer.PagePrefix, StringComparison.Ordinal));
+        && SessionRenderer.RequiresParametersOnly(pair.Key));
     private bool RequiresFrames => _pages.Any(pair => pair.Value is { Connected: true, Stream: true }
         && pair.Key.StartsWith(SessionRenderer.ProfilePagePrefix, StringComparison.Ordinal));
     private bool _captureFrames;

@@ -25,7 +25,9 @@ internal sealed partial class BrowserServerRouteTests
         internal string Token = new('a', 64);
         internal int Width = 1920, Height = 1080;
         internal long Revision = 5;
-        internal string Mode = "parametersOnly";
+        internal string? Mode = "parametersOnly";
+        // The standalone fixture arms for whichever client joins, as a seat's capture does.
+        internal bool ModeFollowsViewer;
         internal int Receipts, Releases, PackRequests;
         private int _offers, _profiles, _predictors, _controls, _relays;
         public void RequestArrived(string path)
@@ -125,7 +127,10 @@ internal sealed partial class BrowserServerRouteTests
         public void ClaimPresentationPage(string pageId, string owner) => Owner = owner;
         public bool IsPresentationPageOwner(string pageId, string owner) => Owner == owner;
         public void UpdatePresentationPage(string pageId, string owner, bool watch, bool? stream, double? aspect)
-            => Requested = Owner == owner && watch && stream == true;
+        {
+            Requested = Owner == owner && watch && stream == true;
+            if (ModeFollowsViewer) Mode = CouchCoop.Mod.Session.SessionRenderer.RequiresParametersOnly(pageId) ? "parametersOnly" : null;
+        }
         public void ReleasePresentationPage(string pageId, string owner)
         {
             Expect(Owner == owner, "only the current session releases its page");
@@ -171,6 +176,7 @@ internal sealed partial class BrowserServerRouteTests
         {
             Port = int.Parse(args[3]), Token = File.ReadAllText(args[4]).Trim(),
             Width = int.Parse(args[5]), Height = int.Parse(args[6]), DelayAttempt = args.ElementAtOrDefault(7) == "late",
+            ModeFollowsViewer = true,
         };
         var bind = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_HOST_BIND");
         return WithSessionServerAsync(host, async (server, runtime, access) =>
@@ -227,6 +233,7 @@ internal sealed partial class BrowserServerRouteTests
     }
 
     private const string SessionJoinText = """{"type":"join","name":"Alex","layer":"C","viewGeneration":1,"sessionVersion":1,"streamVersion":24,"shaderMode":"parametersOnly"}""";
+    private static readonly string SessionHostShadersJoinText = SessionJoinText.Replace("parametersOnly", "host");
 
     internal static async Task RunSessionRoutesAsync(string? vectors)
     {
@@ -249,6 +256,7 @@ internal sealed partial class BrowserServerRouteTests
         Invalid(() => Parse(exact + " "));
         Invalid(() => Parse(SessionJoinText.Replace("\"name\"", "\"name\":1,\"name\"")));
         Invalid(() => SessionWire.Join(Parse(SessionJoinText.Replace("parametersOnly", "source"))));
+        Check(SessionWire.Join(Parse(SessionHostShadersJoinText)) == "Alex", "a viewer may ask for the game's shaders");
         Invalid(() => SessionWire.Join(Parse(SessionJoinText.Replace("Alex", new string('x', 257)))));
         Invalid(() => Parse(SessionJoinText + "{}"));
         string Extra(string value) => SessionJoinText[..^1] + ",\"extra\":" + value + "}";
@@ -427,6 +435,23 @@ internal sealed partial class BrowserServerRouteTests
                     await link.Done.WaitAsync(token);
                 }
                 Check(host.Releases == 3 && runtime.InputCancellations == 4, "link loss and equal-size replacement release once");
+                // A capture that carries shader code serves only a viewer that asked for it, and the reverse.
+                foreach (var (mode, join, type) in new[]
+                {
+                    (null, SessionHostShadersJoinText, "stream"), ("parametersOnly", SessionHostShadersJoinText, "denied"),
+                    (null, SessionJoinText, "denied"),
+                })
+                {
+                    host.Mode = mode;
+                    var link = await ConnectSessionAsync(server, token);
+                    using var socket = link.Socket;
+                    await SendControlAsync(socket, join);
+                    _ = await ReadNextWsMessageOfTypeAsync(socket, type);
+                    socket.Abort();
+                    await link.Done.WaitAsync(token);
+                    checks++;
+                }
+                host.Mode = "parametersOnly";
                 host.SupportsRenderStreamRelay = false;
                 var unavailable = await ConnectSessionAsync(server, token);
                 using var denied = unavailable.Socket;

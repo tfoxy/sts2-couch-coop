@@ -1365,6 +1365,36 @@ internal static class RenderStreamSwapTests
             Assert(f.Capture.ArmCalls == 2 && f.Capture.Options!.ContainsKey("GRC_SHADER_POLICY") != strict,
                 "new arm uses the new viewer policy");
         }
+        var hosted = SessionRenderer.PagePrefix + "x" + SessionRenderer.HostShadersSuffix;
+        foreach (var (first, second, rearms) in new[]
+        {
+            (hosted, "legacy", false), ("legacy", hosted, false),
+            (hosted, "session:strict", true), ("session:strict", hosted, true),
+        })
+        {
+            using var f = new Fixture();
+            f.Capture.SupportsParametersOnly = true;
+            f.Swap.Request(first, true);
+            var strict = first == "session:strict";
+            Assert(f.Capture.Options!.ContainsKey("GRC_SHADER_POLICY") == strict, "a viewer with host shaders needs no policy");
+            f.Capture.EmitArmed(Snapshot("first") with { ShaderMode = strict ? "parametersOnly" : "source" });
+            Assert(f.Swap.Snapshot is { } armed && armed.ShaderMode == (strict ? "parametersOnly" : null), "published shader mode");
+            f.Swap.Release(first);
+            f.Swap.Request(second, true);
+            Assert(f.Capture.DisarmCalls == (rearms ? 1 : 0), "only a different shader policy replaces a retained capture");
+        }
+        using (var f = new Fixture())
+        {
+            f.Capture.SupportsCaptureFrames = true;
+            f.Swap.Request("legacy", true);
+            f.Capture.EmitArmed(Snapshot("first"));
+            f.Swap.Release("legacy");
+            f.Swap.Request(SessionRenderer.ProfilePagePrefix + "x" + SessionRenderer.HostShadersSuffix, true);
+            Assert(f.Capture.DisarmCalls == 1, "extra controls need a capture that reports frames");
+            f.Capture.EmitDisarmed();
+            Assert(f.Capture.Options!.ContainsKey("GRC_CAPTURE_FRAMES")
+                && !f.Capture.Options.ContainsKey("GRC_SHADER_POLICY"), "the new arm reports frames and keeps the shaders");
+        }
         using var legacy = new Fixture();
         legacy.Arm();
         Assert(!legacy.Capture.Options!.ContainsKey("GRC_SHADER_POLICY"), "legacy arm keeps its defaults");
@@ -1486,6 +1516,7 @@ internal static class RenderStreamSwapTests
     internal sealed class FakeCapture(List<string> events) : IRenderStreamCapture
     {
         public bool SupportsParametersOnly { get; set; }
+        public bool SupportsCaptureFrames { get; set; }
         internal bool Available = true;
         internal int Discoveries, StateReads, ClientReads, ArmCalls, DisarmCalls, Subscriptions, Unsubscriptions;
         internal int ArmResult, DisarmResult, ClientCount;

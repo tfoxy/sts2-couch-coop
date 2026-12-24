@@ -10,6 +10,7 @@ namespace CouchCoop.Mod.Server;
 public sealed partial class CouchCoopWebSocketConnection
 {
     private bool _dragContinuity;
+    private bool _hostShaders;
     private volatile bool _profile;
     private volatile bool _prediction;
     private readonly SessionChoices _choices = new();

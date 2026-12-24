@@ -16,6 +16,8 @@ internal static class SessionWire
     // Only a viewer that asked for minor 1 is answered with the field.
     private static readonly JsonSerializerOptions OfferJson = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
+    internal const string HostShaders = "host";
+
     internal static byte[] Offer(bool autoSeat, string? anchor, bool isSecure, bool minor1 = false) => JsonSerializer.SerializeToUtf8Bytes(new
     {
         sessionVersion = 1, minor = minor1 ? 1 : (int?)null, gameId = "sts2", streamVersions = new[] { 24 }, autoSeat, hostLobby = false,
@@ -24,6 +26,8 @@ internal static class SessionWire
             "top-left" or "top-right" or "bottom-left" or "bottom-center" or "bottom-right" => anchor,
             _ => "top-center",
         },
+        // The seat's game shaders, sent as code for the viewer to run. Offered over HTTP too, as on the game's own page.
+        hostShaders = minor1 ? true : (bool?)null,
         layers = SessionProfile.Layers(isSecure, minor1),
     }, OfferJson);
 
@@ -121,7 +125,7 @@ internal static class SessionWire
         Exact(obj, fields);
         Require(obj.GetProperty("type").GetString() == "join" && (profile || obj.GetProperty("layer").GetString() == "C")
             && Counter(obj, "sessionVersion") == 1 && Counter(obj, "streamVersion") == 24
-            && obj.GetProperty("shaderMode").GetString() == "parametersOnly");
+            && obj.GetProperty("shaderMode").GetString() is "parametersOnly" or HostShaders);
         var name = obj.GetProperty("name").GetString()!;
         Require(!string.IsNullOrWhiteSpace(name) && Encoding.UTF8.GetByteCount(name) <= 256 && !name.Any(char.IsControl));
         return name;
