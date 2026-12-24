@@ -589,6 +589,7 @@ test("the scratch config quotes every value and never inherits the shared user-d
   assert.match(text, /^  symlinkUserDataDirs: \[\]$/m);
   assert.ok(!/^\s*launchWrapper:/m.test(text));
   assert.match(buildScratchConfig({ gamePath: "/g", assembliesDir: "/a", instancesDir: "/i" }), /^  launchEnv: \{\}$/m);
+  assert.match(text, /^  allowWindow: true$/m, "the private display is declared, so sts2 does not refuse the launch");
   assert.deepEqual(parseEnvPair("A_B=c=d"), ["A_B", "c=d"]);
   assert.throws(() => parseEnvPair("BAD-KEY=x"), RigError);
   const launchEnv = gameLaunchEnv({ WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0", SPIRECTL_BRIDGE_SOCKET_PATH: "/x", SPIRECTL_INSTANCE: "y", KEEP: "1" }, ":77");

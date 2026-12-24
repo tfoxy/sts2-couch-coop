@@ -197,6 +197,8 @@ game:
   path: $GAME_PATH
   assembliesDir: $ASSEMBLIES_DIR
   # No launchWrapper here: gamescope is already running and this launch goes INTO it through DISPLAY.
+  # sts2 refuses a named instance that inherits a display without a wrapper; this display is private.
+  allowWindow: true
   launchArgs: ["--display-driver", "x11"]
   disableBackgroundThrottle: true
   launchEnv:

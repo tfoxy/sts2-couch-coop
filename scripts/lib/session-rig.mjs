@@ -130,6 +130,8 @@ export function buildScratchConfig({ gamePath, assembliesDir, instancesDir, laun
     `  path: ${yamlScalar(gamePath)}`,
     `  assembliesDir: ${yamlScalar(assembliesDir)}`,
     "  # No launchWrapper: the private compositor is already running and the launch goes INTO it via DISPLAY.",
+    "  # sts2 refuses a named instance that inherits a display without a wrapper; this display is private.",
+    "  allowWindow: true",
     `  launchArgs: ${JSON.stringify(["--display-driver", "x11", ...launchArgs.map(String)])}`,
     `  disableBackgroundThrottle: ${disableBackgroundThrottle ? "true" : "false"}`,
     env.length === 0 ? "  launchEnv: {}" : "  launchEnv:",
