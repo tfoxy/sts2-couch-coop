@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using CouchCoop.Mod.Session;
 
@@ -19,16 +20,37 @@ internal static partial class SessionProfile
 
     internal static readonly byte[] Bytes = Document("host",
         "Limit the number of game updates per second for every player.",
-        "Reduce work on the host by pausing character animations.");
+        "Reduce work on the host by pausing character animations.", []);
+
+    /// <summary>A profile as served: an offer's size and digest describe exactly these bytes.</summary>
+    internal sealed record Artifact(byte[] Bytes, string Sha256);
+
+    private static readonly Artifact Today = Measure(Bytes);
+    private static readonly Artifact SeatScope = Measure(SeatScopeDocument([]));
+    // One for each decision's definitions, built on first use.
+    private static readonly ConditionalWeakTable<IReadOnlyList<JsonElement>, Artifact> WithMod = new();
+
+    /// <summary>
+    /// The profile for a viewer with or without minor 1. With it, the touch mod's settings follow the two of
+    /// this mod, so the caller waits for <see cref="SessionTouch.WaitForDecisionAsync"/> first.
+    /// </summary>
+    internal static Artifact Served(bool minor1)
+    {
+        if (!minor1) return Today;
+        var touch = SessionTouch.Settings;
+        return touch.Count == 0 ? SeatScope
+            : WithMod.GetValue(touch, static more => Measure(SeatScopeDocument(more)));
+    }
+
+    private static Artifact Measure(byte[] bytes) => new(bytes, Digest(bytes));
 
     // Minor 1 says what a seat's process does with these two settings: they change that seat alone.
-    private static readonly byte[] SeatScopeBytes = Document("seat",
+    private static byte[] SeatScopeDocument(IReadOnlyList<JsonElement> more) => Document("seat",
         "Limit the number of game updates per second for this seat.",
-        "Reduce work on the host by pausing character animations for this seat.");
+        "Reduce work on the host by pausing character animations for this seat.", more);
 
-    internal static byte[] Served(bool minor1) => minor1 ? SeatScopeBytes : Bytes;
-
-    private static byte[] Document(string scope, string rateHelp, string freezeHelp) => JsonSerializer.SerializeToUtf8Bytes(new
+    private static byte[] Document(string scope, string rateHelp, string freezeHelp, IReadOnlyList<JsonElement> more)
+        => JsonSerializer.SerializeToUtf8Bytes(new
     {
         schema = 1,
         settings = new object[]
@@ -39,7 +61,7 @@ internal static partial class SessionProfile
             new { key = "stream_freeze_spines", type = "bool", label = "Freeze character animations", @default = false,
                 scope, applies = "live", group = "performance", impact = new[] { "fps", "battery" },
                 help = freezeHelp },
-        },
+        }.Concat(more.Select(setting => (object)setting)),
         presets = new[]
         {
             new { id = "balanced", label = "Balanced", values = new { refresh_rate = 24, stream_freeze_spines = false } },
@@ -73,7 +95,7 @@ internal static partial class SessionProfile
             fallback = "Live view required", requires = new[] { "stream" } };
         if (!Enabled) return [stream];
         var profile = Served(minor1);
-        object controls = new { layer = "B", schema = 1, bytes = profile.Length, sha256 = Digest(profile),
+        object controls = new { layer = "B", schema = 1, bytes = profile.Bytes.Length, sha256 = profile.Sha256,
             features = new[] { new { id = "controls", label = "Seat and game controls" },
                 new { id = "movement", label = "Immediate card movement" },
                 new { id = "dragContinuity", label = "Keep dragging after pickup" } },

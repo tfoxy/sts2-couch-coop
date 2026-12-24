@@ -187,7 +187,8 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
             OffsetY: hasElement ? request.OffsetY : null,
             // Drag support: press (true) / release (false) / full click (null). Only meaningful for MouseClick;
             // harmless on HoverElement (its handler ignores it — a held button drives drag-motion via handler state).
-            MousePressed: kind == SemanticActionKind.MouseClick ? request.Pressed : null);
+            MousePressed: kind == SemanticActionKind.MouseClick ? request.Pressed : null)
+        { PointerDevice = request.PointerDevice, PointerCanceled = request.PointerCanceled };
     }
 
     internal static EmbeddableActionRequest BuildKey(string requestId, BrowserInputRequestEnvelope request)

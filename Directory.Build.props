@@ -24,6 +24,8 @@
 
     <CouchCoopSpirectlRoot Condition="'$(CouchCoopSpirectlRoot)' == ''">$([System.IO.Path]::GetFullPath('$(CouchCoopRepoRoot)../spirectl'))</CouchCoopSpirectlRoot>
     <CouchCoopSts2GameApiProps>$(CouchCoopSpirectlRoot)/bridge-mod/Sts2GameApi.props</CouchCoopSts2GameApiProps>
+    <!-- The touch mod's checkout. Optional: without it a development build carries no copy of the mod. -->
+    <CouchCoopBetterTouchRoot Condition="'$(CouchCoopBetterTouchRoot)' == ''">$([System.IO.Path]::GetFullPath('$(CouchCoopRepoRoot)../sts2-better-touch'))</CouchCoopBetterTouchRoot>
   </PropertyGroup>
 
   <!--

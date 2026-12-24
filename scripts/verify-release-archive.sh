@@ -394,6 +394,10 @@ verify_file_list() {
         echo "release payload contains the bridge's default-named shared runtime: $path" >&2
         return 1
         ;;
+      CouchCoop.BetterTouch.dll|*/CouchCoop.BetterTouch.dll)
+        echo "release payload contains the touch mod copy of a development build: $path" >&2
+        return 1
+        ;;
       CouchCoop.Mod.dll|CouchCoop.Spirectl.dll)
         # A lane assembly at the root is the failure this layout exists to prevent: it is one lane's
         # build sitting where the loader-neutral shared tree goes, and whichever lane wrote it last

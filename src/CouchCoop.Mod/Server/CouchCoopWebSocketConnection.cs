@@ -194,6 +194,8 @@ public sealed partial class CouchCoopWebSocketConnection
     private long _watchEpoch;
     private long _streamWatchEpoch = -1;
     private readonly Action<bool>? _onHostWatchChanged;
+    // This legacy socket shows the host's own view: its client handles touch itself.
+    private readonly HostTouchViewer _touchViewer;
     private readonly SemaphoreSlim _accessTransitionGate = new(1, 1);
     private long _streamAccessGeneration = -1;
     private volatile bool _accessReady;
@@ -270,6 +272,7 @@ public sealed partial class CouchCoopWebSocketConnection
         _headlessManager = headlessManager;
         _isHeadlessClient = isHeadlessClient;
         _hostAccess = hostAccess;
+        _touchViewer = new(() => !_isHeadlessClient && _watchCounted && AccessState.Allowed);
         _rendererSwapHost = rendererSwapHost;
         _pointerPresentationRevision = Presentation.Revision;
         _onHostWatchChanged = onHostWatchChanged;
@@ -720,11 +723,13 @@ public sealed partial class CouchCoopWebSocketConnection
             if (_hostAccess is not null) _hostAccess.Changed -= OnHostAccessChanged;
             _onHostWatchChanged?.Invoke(false);
         }
+        _touchViewer.Sync();
     }
 
     private void OnHostAccessChanged(HostBrowserAccessState state)
     {
         // The authoritative state has already changed synchronously. Do no scene/game reads in this callback.
+        _touchViewer.Sync();
         if (_handTargets is not null) SyncHandTargets();
         if (_accessReady && _watchRequested && !_closing) _ = Task.Run(() => RefreshHostAccessAsync(granted: state.Allowed));
     }

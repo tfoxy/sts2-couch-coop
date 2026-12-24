@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -12,7 +13,11 @@ internal sealed partial class BrowserServerRouteTests
     // Only the game processes are stand-ins. The viewer always talks to the public host, which
     // allocates each seat, connects its private pipe and retains the first-frame receipt.
     private static async Task SessionSeatsAsync(CancellationToken token, bool profile = false, bool secure = true,
-        bool minor1 = false)
+        bool minor1 = false, Action<SessionHost, SessionHost>? prepare = null,
+        Func<(ClientWebSocket Socket, JsonElement? First), (ClientWebSocket Socket, JsonElement? First), Task>? instead = null,
+        (string Request, Action Release)? early = null,
+        // Takes over the first viewer once it has its stream and attempt, with the public host and its seat.
+        Func<ClientWebSocket, string, SessionHost, SessionHost, Task>? joined = null)
     {
         var join = profile ? ProfileJoinText : SessionJoinText;
         // The seat parses the relayed join itself, so its stream shows that it accepted `minor`.
@@ -66,29 +71,58 @@ internal sealed partial class BrowserServerRouteTests
                 }
             }
 
-            async Task PresentAsync(ClientWebSocket socket, Guid id, SessionHost renderer)
+            // Returns the first settings record, which no request asked for.
+            async Task<JsonElement?> PresentAsync(ClientWebSocket socket, Guid id, SessionHost renderer)
             {
                 using var stream = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "stream"));
                 Expect(stream.RootElement.GetProperty("descriptor").GetProperty("resourceBase").GetString()
                     == "/render-stream/" + renderer.RenderStreamSeatRoute, "public stream is bound to the assigned seat");
                 using var attempt = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "attempt"));
-                using var running = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "settings"));
-                Expect(running.RootElement.GetProperty("values").GetRawText() == (profile
-                        ? """{"refresh_rate":60,"stream_freeze_spines":false}"""
-                        : """{"refreshRate":60,"streamFreezeSpines":false}"""),
-                    "a joining viewer is told what its seat runs at");
                 var attemptId = attempt.RootElement.GetProperty("attemptId").GetString();
-                Expect(attemptId == ConnectionRegistry.Shared.AttemptId(id), "public host owns the relayed attempt");
+                if (joined is not null)
+                {
+                    await joined(socket, attemptId!, host, renderer);
+                    return null;
+                }
                 var receipt = JsonSerializer.Serialize(new { type = "firstFrame", viewGeneration = 1, attemptId });
+                if (early is { } sooner)
+                {
+                    // The host reads in order: its receipt shows that it has the request, before the seat's record.
+                    var receipts = host.Receipts;
+                    await SendControlAsync(socket, sooner.Request);
+                    await SendControlAsync(socket, receipt);
+                    for (var waited = Stopwatch.StartNew(); host.Receipts == receipts && waited.ElapsedMilliseconds < 5000;)
+                        await Task.Delay(10, token);
+                    Expect(host.Receipts == receipts + 1, "the host read the early request");
+                    sooner.Release();
+                }
+                var first = await NextSettingsAsync(socket);
+                var values = first.GetProperty("values").GetRawText();
+                // Only with a minor and controls does the record go on with the touch mod's settings.
+                Expect((minor1 && profile
+                        ? values.StartsWith("""{"refresh_rate":60,"stream_freeze_spines":false""", StringComparison.Ordinal)
+                        : values == (profile ? """{"refresh_rate":60,"stream_freeze_spines":false}"""
+                            : """{"refreshRate":60,"streamFreezeSpines":false}"""))
+                    && first.TryGetProperty("sharedScreen", out var shared) == minor1 && (!minor1 || !shared.GetBoolean())
+                    && first.TryGetProperty("unavailable", out _) == (minor1 && profile),
+                    "a joining viewer is told what its seat runs at");
+                Expect(attemptId == ConnectionRegistry.Shared.AttemptId(id), "public host owns the relayed attempt");
                 await SendControlAsync(socket, receipt);
                 await SendControlAsync(socket, receipt);
                 // A round trip through the same ordered socket fences both receipts.
                 await SendControlAsync(socket, profile
                     ? """{"type":"settings","viewGeneration":1,"values":{"refresh_rate":30}}"""
                     : """{"type":"settings","viewGeneration":1,"values":{"refreshRate":30}}""");
-                _ = await ReadNextWsMessageOfTypeAsync(socket, "settings");
-                Expect(ConnectionRegistry.Shared.Snapshot().Rows.Single(row => row.Id == id).Stage == ConnectionStage.Complete,
-                    "the public host completed the matching attempt");
+                if (early is not null) _ = await NextSettingsAsync(socket);
+                var answer = await NextSettingsAsync(socket);
+                Expect(answer.GetProperty("values").GetProperty(profile ? "refresh_rate" : "refreshRate").GetInt32() == 30,
+                    "the fence's own answer");
+                // Completion also needs the seat monitor's report, which comes from a task of its own.
+                ConnectionStage Stage() => ConnectionRegistry.Shared.Snapshot().Rows.Single(row => row.Id == id).Stage;
+                for (var waited = Stopwatch.StartNew(); Stage() != ConnectionStage.Complete && waited.ElapsedMilliseconds < 5000;)
+                    await Task.Delay(10, token);
+                Expect(Stage() == ConnectionStage.Complete, "the public host completed the matching attempt");
+                return first;
             }
 
             CouchCoopBrowserServer Seat(SessionHost renderer, RecordingSpirectlRuntime sink) =>
@@ -102,6 +136,8 @@ internal sealed partial class BrowserServerRouteTests
             await using var seatB = Seat(second, secondSink);
             await seatA.StartAsync();
             await seatB.StartAsync();
+            (first.Sink, second.Sink) = (firstSink, secondSink);
+            prepare?.Invoke(first, second);
             if (!secure)
             {
                 var attempt = await ConnectSessionAsync(server, token, secure);
@@ -115,14 +151,15 @@ internal sealed partial class BrowserServerRouteTests
             await SendControlAsync(viewerA, join);
             var launchA = await StartPipeAsync(first, seatA);
             await using var pipeA = launchA.Pipe;
-            await PresentAsync(viewerA, launchA.Id, first);
+            var toldA = await PresentAsync(viewerA, launchA.Id, first);
+            if (joined is not null) return;
 
             var b = await ConnectSessionAsync(server, token, secure);
             using var viewerB = b.Socket;
             await SendControlAsync(viewerB, (profile ? join[..^1] + ",\"seatId\":\"seat-3\"}" : join).Replace("Alex", "Bea"));
             var launchB = await StartPipeAsync(second, seatB);
             await using var pipeB = launchB.Pipe;
-            await PresentAsync(viewerB, launchB.Id, second);
+            var toldB = await PresentAsync(viewerB, launchB.Id, second);
             Expect(host.Receipts == 2 && first.Receipts == 0 && second.Receipts == 0,
                 "only the public host records one receipt per seat");
             Expect(manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute)
@@ -130,13 +167,21 @@ internal sealed partial class BrowserServerRouteTests
                 && !manager.OwnsSessionRoute(launchA.Id, second.RenderStreamSeatRoute)
                 && !manager.OwnsSessionRoute(launchB.Id, first.RenderStreamSeatRoute), "seat routes are not interchangeable");
 
+            if (instead is not null)
+            {
+                await instead((viewerA, toldA), (viewerB, toldB));
+                return;
+            }
+
             // Each presentation above sent a settings record as its fence.
             first.Applied.Clear();
             second.Applied.Clear();
             await SendControlAsync(viewerA, profile
                 ? """{"type":"settings","viewGeneration":1,"values":{"refresh_rate":12,"stream_freeze_spines":true}}"""
                 : """{"type":"settings","viewGeneration":1,"values":{"refreshRate":12,"streamFreezeSpines":true}}""");
-            _ = await ReadNextWsMessageOfTypeAsync(viewerA, "settings");
+            Expect((await NextSettingsAsync(viewerA)).GetProperty("values").GetRawText() == (profile
+                    ? """{"refresh_rate":12,"stream_freeze_spines":true}""" : """{"refreshRate":12,"streamFreezeSpines":true}"""),
+                "the change is answered with the values that hold");
             bool OnlyFirstSeatChanged() => first.Applied.ToArray() is [{ RefreshRate: 12, StreamFreezeSpines: true }]
                 && second.Applied.IsEmpty && host.Applied.IsEmpty;
             Expect(OnlyFirstSeatChanged(), "a settings change applies once, on the changing seat alone");

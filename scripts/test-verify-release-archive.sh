@@ -364,6 +364,15 @@ for assembly in "${lane_assemblies[@]}"; do
     "$verifier" --payload "$case_dir" --version 1.2.3 "${all_lane_args[@]}"
 done
 
+# The touch mod copy that a development build carries must never ship, wherever it lands.
+for touch_copy in CouchCoop.BetterTouch.dll "lanes/$(release_lane_dir_name public-beta)/CouchCoop.BetterTouch.dll"; do
+  label="touch-copy-$(printf '%s' "$touch_copy" | tr './' '--')"
+  case_dir="$(clone_payload "$label")"
+  printf 'fixture\n' > "$case_dir/$touch_copy"
+  expect_reject_saying "$label" 'touch mod copy of a development build' \
+    "$verifier" --payload "$case_dir" --version 1.2.3 "${all_lane_args[@]}"
+done
+
 no_lanes="$(clone_payload no-lanes)"
 rm -rf "$no_lanes/lanes"
 expect_reject_saying no-lanes 'carries no lanes/' \
@@ -577,6 +586,12 @@ valid_archive="$fixture_root/valid.zip"
 (cd "$fixture_root/valid" && zip -X -q -r "$valid_archive" couchcoop)
 "$verifier" --archive "$valid_archive" >/dev/null
 "$verifier" --archive "$valid_archive" "${all_lane_args[@]}" --complete --version 1.2.3 >/dev/null
+
+touch_archive_dir="$(clone_payload touch-copy-archive)"
+printf 'fixture\n' > "$touch_archive_dir/CouchCoop.BetterTouch.dll"
+(cd "$(dirname "$touch_archive_dir")" && zip -X -q -r "$fixture_root/touch-copy.zip" couchcoop)
+expect_reject_saying touch-copy-in-archive 'touch mod copy of a development build' \
+  "$verifier" --archive "$fixture_root/touch-copy.zip" "${all_lane_args[@]}" --complete --version 1.2.3
 missing_checksum="$fixture_root/missing-entry.SHA256SUMS"
 printf '%s  %s\n%s  %s\n' \
   "$(release_sha256 "$valid_archive")" "$(basename "$valid_archive")" \

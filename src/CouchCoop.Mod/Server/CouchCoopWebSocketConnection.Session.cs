@@ -22,12 +22,19 @@ internal interface ISessionFixture
     void Delivered(JsonElement action) { }
     BrowserSettingsRequestEnvelope? RunningSettings => null;
     void SettingsApplied(BrowserSettingsRequestEnvelope settings) { }
+    /// <summary>Between the writing of a settings record and its sending.</summary>
+    Task SettingsWrittenAsync(CancellationToken token) => Task.CompletedTask;
+    /// <summary>Before a view in this process acts on a fallback it has read.</summary>
+    Task FallbackArrivedAsync(CancellationToken token) => Task.CompletedTask;
+    /// <summary>Stands in for the touch mod of a process of its own.</summary>
+    TouchSession? ModSession() => null;
 }
 
 public sealed partial class CouchCoopWebSocketConnection
 {
     private sealed record SessionJoin(string Attempt, bool Direct, string? Path, string? Rejection);
     private bool _layered;
+    private bool _minor1;
     private uint _generation;
     private CancellationToken _sessionToken;
     private SessionJoin? _sessionJoin;
@@ -98,6 +105,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 return;
             }
             var name = Join(join);
+            _minor1 = join.TryGetProperty("minor", out _);
             _dragContinuity = join.TryGetProperty("dragContinuity", out _);
             _prediction = join.GetProperty("layer").GetString() == "A";
             _profile = _prediction || join.GetProperty("layer").GetString() == "B";
@@ -107,6 +115,21 @@ public sealed partial class CouchCoopWebSocketConnection
             // Keep reading through cold launch. A leave or a broken link must cancel the actual allocation
             // and drain its callbacks before AcceptCore releases the slot.
             var next = ReadControlAsync();
+            if (_minor1)
+            {
+                var deciding = SessionTouch.WaitForDecisionAsync(stop.Token);
+                if (!deciding.IsCompleted && await Task.WhenAny(next, deciding).ConfigureAwait(false) == next)
+                {
+                    stop.Cancel();
+                    try { await deciding.ConfigureAwait(false); } catch (OperationCanceledException) { }
+                    return;
+                }
+                if (!await deciding.ConfigureAwait(false))
+                {
+                    await DenyAsync("The host is still starting.").ConfigureAwait(false);
+                    return;
+                }
+            }
             if (!_isHeadlessClient)
             {
                 _headlessManager?.BeginSessionClaim(session.Id);
@@ -189,6 +212,7 @@ public sealed partial class CouchCoopWebSocketConnection
             var reply = ReadAsync(seat, stop.Token, _profile);
             bool streaming = false, allowed = false;
             var picks = new Dictionary<uint, (SessionSelection Pick, bool Authorized)>();
+            var seatSettings = new SeatSettingsRelay();
             while (Current())
             {
                 if (await Task.WhenAny(reply, next).ConfigureAwait(false) == reply)
@@ -205,7 +229,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     if (type == "access")
                     {
                         allowed = message.GetProperty("allowed").GetBoolean();
-                        if (!allowed) { _choices.Clear(); picks.Clear(); }
+                        if (!allowed) { _choices.Clear(); picks.Clear(); seatSettings.Forget(); }
                     }
                     if (type == "choices")
                     {
@@ -230,6 +254,12 @@ public sealed partial class CouchCoopWebSocketConnection
                             requestId = Counter(message, "requestId"), outcome = end ? "ok" : "refused",
                             hostFrame = uint.MaxValue }, stop.Token).ConfigureAwait(false);
                     }
+                    else if (_minor1 && type == "settings")
+                    {
+                        if (seatSettings.Told(message, _profile) is { } told)
+                            await SendSessionAsync(told, stop.Token).ConfigureAwait(false);
+                        foreach (var request in seatSettings.Waiting()) await Send(request).ConfigureAwait(false);
+                    }
                     else await SendSessionAsync(message, stop.Token).ConfigureAwait(false);
                     if (end) return;
                     if (type == "denied") { _denied = true; return; }
@@ -248,11 +278,21 @@ public sealed partial class CouchCoopWebSocketConnection
                     else
                     {
                         Require(type is "leave" or "settings" or "input" or "fallback");
-                        if (type == "fallback") Downgrade(record);
+                        if (type == "fallback")
+                        {
+                            Downgrade(record);
+                            if (!_profile) seatSettings.Forget();
+                        }
                         if (_profile && type == "input" && Selection(record) is { Kind: "seat" } pick)
                             Require(picks.Count < 64 && picks.TryAdd(Counter(record, "requestId"),
                                 (pick, allowed && Authorized(pick))));
-                        await Forward(record).ConfigureAwait(false);
+                        if (type == "settings" && _minor1 && _profile)
+                        {
+                            // The seat's process may declare more than the profile this viewer was given.
+                            _ = Settings(record, profile: true, SessionTouch.SettingKeys, []);
+                            if (seatSettings.Request(record) is { } request) await Send(request).ConfigureAwait(false);
+                        }
+                        else await Forward(record).ConfigureAwait(false);
                         if (type == "leave") return;
                     }
                     next = ReadControlAsync();
@@ -260,7 +300,7 @@ public sealed partial class CouchCoopWebSocketConnection
             }
         }
 
-        Task Forward(JsonElement record) => seat.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(record.GetRawText())),
-            WebSocketMessageType.Text, true, stop.Token);
+        Task Forward(JsonElement record) => Send(Encoding.UTF8.GetBytes(record.GetRawText()));
+        Task Send(byte[] bytes) => seat.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, stop.Token);
     }
 }

@@ -24,4 +24,6 @@ internal sealed class TestHostBrowserAccess(bool allowed = true) : IHostBrowserA
         Volatile.Write(ref _state, next);
         Changed?.Invoke(next);
     }
+    // Access was lost and given back before any listener heard of it, so only the grant has moved.
+    public void Regrant() => Volatile.Write(ref _state, State with { Generation = State.Generation + 2 });
 }

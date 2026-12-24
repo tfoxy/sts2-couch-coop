@@ -115,4 +115,38 @@
     <!-- Shared, game-free wire protocol layer (scene model, envelopes, moved browser DTOs). -->
     <ProjectReference Include="../CouchCoop.MirrorProtocol/CouchCoop.MirrorProtocol.csproj" />
   </ItemGroup>
+
+  <!--
+    The copy of the touch mod that a development build carries beside CouchCoop.Mod.dll, built from the mod's
+    checkout when there is one. A release build never has it. Every folder the build writes is redirected under
+    this project, so the checkout stays untouched and two worktrees cannot collide. It is not a
+    ProjectReference because a restore does not pass those folders on and would write into the checkout.
+  -->
+  <PropertyGroup>
+    <CouchCoopBetterTouchProject>$(CouchCoopBetterTouchRoot)/src/Included/Included.csproj</CouchCoopBetterTouchProject>
+    <CouchCoopIncludesBetterTouch Condition="'$(CouchCoopDevPaths)' != 'false' and Exists('$(CouchCoopBetterTouchProject)')">true</CouchCoopIncludesBetterTouch>
+    <CouchCoopBetterTouchOutput>$(MSBuildThisFileDirectory)bin/better-touch/$(Configuration)/</CouchCoopBetterTouchOutput>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CouchCoopIncludesBetterTouch)' == 'true'">
+    <None Include="$(CouchCoopBetterTouchOutput)CouchCoop.BetterTouch.dll" Link="CouchCoop.BetterTouch.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+  <Target Name="ReportNoIncludedBetterTouch" BeforeTargets="BeforeBuild"
+          Condition="'$(CouchCoopDevPaths)' != 'false' and '$(CouchCoopIncludesBetterTouch)' != 'true'">
+    <Message Importance="high" Text="No touch mod checkout at $(CouchCoopBetterTouchRoot): this development build carries no copy of the mod." />
+  </Target>
+  <Target Name="BuildIncludedBetterTouch" BeforeTargets="BeforeBuild" Condition="'$(CouchCoopIncludesBetterTouch)' == 'true'">
+    <PropertyGroup>
+      <_BetterTouchIntermediate>$(MSBuildThisFileDirectory)obj/better-touch/$(Configuration)/</_BetterTouchIntermediate>
+      <!-- The SDK excludes follow the redirected folders, so the checkout's own bin and obj are excluded by name. One
+           pattern a property: a list in a passed property is read as one literal pattern. -->
+      <_BetterTouchProperties>Configuration=$(Configuration);MSBuildProjectExtensionsPath=$(_BetterTouchIntermediate);BaseIntermediateOutputPath=$(_BetterTouchIntermediate);IntermediateOutputPath=$(_BetterTouchIntermediate);BaseOutputPath=$(CouchCoopBetterTouchOutput);OutputPath=$(CouchCoopBetterTouchOutput);DistDir=$(CouchCoopBetterTouchOutput)dist/;DefaultItemExcludes=bin/**;DefaultExcludesInProjectFolder=obj/**</_BetterTouchProperties>
+      <!-- The mod names its own game assemblies; a checkout that names none builds against this build's. -->
+      <_BetterTouchProperties Condition="'$(GameAssembliesV111)' == '' and !Exists('$(CouchCoopBetterTouchRoot)/game.local.props')">$(_BetterTouchProperties);GameAssembliesV111=$(Sts2AssembliesDir)</_BetterTouchProperties>
+    </PropertyGroup>
+    <MSBuild Projects="$(CouchCoopBetterTouchProject)" Targets="Restore" RemoveProperties="TargetFramework;RuntimeIdentifier"
+             Properties="$(_BetterTouchProperties);MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="$(CouchCoopBetterTouchProject)" Targets="Build" RemoveProperties="TargetFramework;RuntimeIdentifier"
+             Properties="$(_BetterTouchProperties)" />
+  </Target>
 </Project>

@@ -644,6 +644,21 @@ public sealed partial class CouchCoopBrowserServer(
             && request.QueryValues.TryGetValue("minor", out var minor)
             && minor.All(char.IsAsciiDigit) && minor.Any(digit => digit != '0');
 
+    // With a minor, the offer and the profile it describes hold the touch mod's settings, so neither is answered
+    // before it is settled which those are. A profile that could still change is never served.
+    private static async Task WriteSessionDocumentAsync(Stream stream, bool minor1, Func<byte[]> document,
+        IReadOnlyDictionary<string, string> headers, CancellationToken token)
+    {
+        if (minor1 && !await SessionTouch.WaitForDecisionAsync(token).ConfigureAwait(false))
+        {
+            await HttpResponseWriter.WriteBytesAsync(stream, 503, "Service Unavailable", [], "text/plain", headers, token)
+                .ConfigureAwait(false);
+            return;
+        }
+        await HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", document(), "application/json", headers, token)
+            .ConfigureAwait(false);
+    }
+
     private Task HandleRequestAsync(
         Stream stream,
         CouchCoopHttpRequest? request,
@@ -677,13 +692,19 @@ public sealed partial class CouchCoopBrowserServer(
             if (request.Method == "OPTIONS")
                 return HttpResponseWriter.WriteBytesAsync(stream, 204, "No Content", [], "text/plain", headers, cancellationToken);
             if (request.Method == "GET" && request.Path == "/client/session/offer.json")
-                return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK",
-                    SessionWire.Offer(CanAssignSession(), Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"),
-                        isSecure, AsksMinor1(request)),
-                    "application/json", headers, cancellationToken);
+            {
+                var minor1 = AsksMinor1(request);
+                return WriteSessionDocumentAsync(stream, minor1,
+                    () => SessionWire.Offer(CanAssignSession(),
+                        Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"), isSecure, minor1),
+                    headers, cancellationToken);
+            }
             if (SessionProfile.Enabled && request.Method == "GET" && request.Path == "/client/session/profile.json")
-                return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", SessionProfile.Served(AsksMinor1(request)),
-                    "application/json", headers, cancellationToken);
+            {
+                var minor1 = AsksMinor1(request);
+                return WriteSessionDocumentAsync(stream, minor1, () => SessionProfile.Served(minor1).Bytes,
+                    headers, cancellationToken);
+            }
             if (isSecure && request.Method == "GET" && request.Path == "/client/session/predictor.wasm"
                 && SessionProfile.Predictor is { } guest)
                 return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", guest,

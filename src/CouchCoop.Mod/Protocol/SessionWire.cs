@@ -127,7 +127,12 @@ internal static class SessionWire
         return name;
     }
 
-    internal static BrowserSettingsRequestEnvelope Settings(JsonElement obj, bool profile = false)
+    /// <summary>
+    /// A settings request. <paramref name="declared"/> are the touch mod's settings the view may change; their
+    /// values go to <paramref name="touch"/>.
+    /// </summary>
+    internal static BrowserSettingsRequestEnvelope Settings(JsonElement obj, bool profile = false,
+        IReadOnlyList<string>? declared = null, Dictionary<string, bool>? touch = null)
     {
         Exact(obj, "type", "viewGeneration", "values");
         var values = obj.GetProperty("values");
@@ -145,7 +150,10 @@ internal static class SessionWire
                     break;
                 case "streamFreezeSpines" when !profile:
                 case "stream_freeze_spines" when profile: freeze = item.Value.GetBoolean(); break;
-                default: throw new JsonException();
+                default:
+                    Require(declared?.Contains(item.Name) == true);
+                    touch![item.Name] = item.Value.GetBoolean();
+                    break;
             }
         }
         return new("settings", RefreshRate: rate, StreamFreezeSpines: freeze);
@@ -172,8 +180,12 @@ internal static class SessionWire
         return new(kind, Id(action.GetProperty("id")), revision);
     }
 
+    /// <summary>
+    /// An input request. <paramref name="marks"/> is true once the view was told that the host reads pointer
+    /// marks; without it a mark is refused like any unknown field.
+    /// </summary>
     internal static BrowserInputRequestEnvelope Input(JsonElement obj, uint last, bool echo,
-        SessionSelection? selection = null)
+        SessionSelection? selection = null, bool marks = false)
     {
         var tagged = obj.TryGetProperty("inputEcho", out var tag);
         Require(obj.EnumerateObject().Count() == (tagged ? 7 : 6));
@@ -204,9 +216,20 @@ internal static class SessionWire
         string? button = null;
         bool? pressed = null;
         InputEchoTag? inputEcho = null;
+        int? device = null;
+        var canceled = false;
+        if (marks && kind is "move" or "button" && a.TryGetProperty("pointer", out var pointer))
+        {
+            // The device numbers the game's touch handling tells the two kinds of touch apart by.
+            device = pointer.GetString() switch
+            {
+                "touch" => -1, "touchGesture" => -3, _ => throw new JsonException(),
+            };
+        }
+        string[] Marked(params string[] fields) => device is null ? fields : [.. fields, "pointer"];
         switch (kind)
         {
-            case "move": Exact(a, "kind", "x", "y"); break;
+            case "move": Exact(a, Marked("kind", "x", "y")); break;
             case "wheel":
                 Exact(a, "kind", "x", "y", "ticks");
                 button = a.GetProperty("ticks").GetDouble() switch
@@ -215,10 +238,18 @@ internal static class SessionWire
                 };
                 break;
             case "button":
-                Exact(a, "kind", "x", "y", "button", "pressed");
+                var fields = Marked("kind", "x", "y", "button", "pressed");
+                pressed = a.GetProperty("pressed").GetBoolean();
+                // Only the release of a gesture that was cancelled says so.
+                if (device == -3 && pressed == false && a.TryGetProperty("cancelled", out var cancel))
+                {
+                    Require(cancel.ValueKind == JsonValueKind.True);
+                    canceled = true;
+                    fields = [.. fields, "cancelled"];
+                }
+                Exact(a, fields);
                 button = a.GetProperty("button").GetString();
                 Require(button is "left" or "middle" or "right");
-                pressed = a.GetProperty("pressed").GetBoolean();
                 if (echo && tagged && pressed == false && tag.ValueKind == JsonValueKind.Object
                     && tag.EnumerateObject().Count() == 3)
                 {
@@ -231,6 +262,7 @@ internal static class SessionWire
         }
         return new("input", id, kind == "move" ? BrowserInputKinds.Hover : BrowserInputKinds.Click,
             Button: button, CoordX: x, CoordY: y, Pressed: pressed, Ack: true,
-            PresentationRevision: revision, InputEcho: inputEcho);
+            PresentationRevision: revision, InputEcho: inputEcho)
+        { PointerDevice = device, PointerCanceled = canceled };
     }
 }

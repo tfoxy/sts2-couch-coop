@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -49,15 +50,18 @@ internal sealed partial class BrowserServerRouteTests
         }
         public void PackRequested() => Interlocked.Increment(ref PackRequests);
         internal readonly ConcurrentQueue<BrowserSettingsRequestEnvelope> Applied = new();
-        private volatile BrowserSettingsRequestEnvelope _running = new("settings", RefreshRate: 60, StreamFreezeSpines: false);
-        public BrowserSettingsRequestEnvelope? RunningSettings => _running;
+        // What the game would hold of the two settings, and the touch mod of a seat that is a process of its own.
+        internal int Rate = 60;
+        internal bool Freeze;
+        internal TouchModControl? Touch;
+        // The game actions of a seat that is a process of its own.
+        internal RecordingSpirectlRuntime? Sink;
+        public BrowserSettingsRequestEnvelope? RunningSettings => new("settings", RefreshRate: Rate, StreamFreezeSpines: Freeze);
+        public TouchSession? ModSession() => Touch?.ModSession();
         public void SettingsApplied(BrowserSettingsRequestEnvelope settings)
         {
-            _running = _running with
-            {
-                RefreshRate = settings.RefreshRate ?? _running.RefreshRate,
-                StreamFreezeSpines = settings.StreamFreezeSpines ?? _running.StreamFreezeSpines,
-            };
+            Rate = settings.RefreshRate ?? Rate;
+            Freeze = settings.StreamFreezeSpines ?? Freeze;
             Applied.Enqueue(settings);
         }
         internal string? Owner;
@@ -76,7 +80,30 @@ internal sealed partial class BrowserServerRouteTests
         }
         public bool DelayAttempt { get; set; }
         public Task WaitForAttemptAsync(CancellationToken token) => Attempt.Task.WaitAsync(token);
-        public void Presented() => Console.WriteLine($"session receipt {Interlocked.Increment(ref Receipts)}");
+        // Holds one settings record between its writing and its sending; Seen tells that the control reader got to a receipt.
+        internal TaskCompletionSource? SettingsGate;
+        internal TaskCompletionSource SettingsWritten = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Seen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task SettingsWrittenAsync(CancellationToken token)
+        {
+            if (Interlocked.Exchange(ref SettingsGate, null) is not { } gate) return Task.CompletedTask;
+            SettingsWritten.TrySetResult();
+            return gate.Task.WaitAsync(token);
+        }
+        // Keeps the view from acting on a fallback it has read.
+        internal TaskCompletionSource? FallbackGate;
+        internal readonly TaskCompletionSource FallbackArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task FallbackArrivedAsync(CancellationToken token)
+        {
+            if (Interlocked.Exchange(ref FallbackGate, null) is not { } gate) return Task.CompletedTask;
+            FallbackArrived.TrySetResult();
+            return gate.Task.WaitAsync(token);
+        }
+        public void Presented()
+        {
+            Console.WriteLine($"session receipt {Interlocked.Increment(ref Receipts)}");
+            Seen.TrySetResult();
+        }
         public bool SupportsSelfRenderStream => true;
         public bool SupportsRenderStreamRelay { get; set; } = true;
         public string RenderStreamSeatRoute { get; set; } = Guid.NewGuid().ToString("N");
@@ -254,9 +281,20 @@ internal sealed partial class BrowserServerRouteTests
             "only values a setting can hold are reported");
         if (vectors is not null) Check(ReplaySessionVectors(vectors) > 64, "C0 control sends replayed");
 
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var token = deadline.Token;
-        async Task SeatPipeAsync()
+        // Every part has a limit of its own: one that hangs is named, and a new part takes no time from the others.
+        // The token also stops the part's servers, so any late failure is the limit's.
+        async Task PartAsync(string name, Func<CancellationToken, Task> part)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var started = Stopwatch.GetTimestamp();
+            try { await part(deadline.Token); }
+            catch (Exception error) when (deadline.IsCancellationRequested)
+            {
+                throw new TimeoutException($"the session part '{name}' ran past its 20 s", error);
+            }
+            Console.WriteLine($"Session v1 part {name}: {Stopwatch.GetElapsedTime(started).TotalSeconds:0.0} s");
+        }
+        async Task SeatPipeAsync(CancellationToken token)
         {
             using var root = new TempStaticRoot();
             var renderer = new SessionHost();
@@ -273,6 +311,7 @@ internal sealed partial class BrowserServerRouteTests
                 await AssertHttpPredictionDeniedAsync(insecure, token);
                 Expect(renderer.Owner is null && renderer.Releases == 0, "HTTP A join never takes the seat presentation");
             }
+            var left = 0;
             // The seat process outlives its viewer: a rejoin reports what the last one left.
             foreach (var (values, change) in new[]
             {
@@ -280,7 +319,6 @@ internal sealed partial class BrowserServerRouteTests
                 ("""{"refreshRate":30,"streamFreezeSpines":true}""", ""),
             })
             {
-                renderer.Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var link = await SeatBrowserPipe.ConnectSessionAsync(endpoint, credential, true, token);
                 Task Send(string text) => link.SendAsync(Encoding.UTF8.GetBytes(text).AsMemory(),
                     WebSocketMessageType.Text, true, token).AsTask();
@@ -288,8 +326,9 @@ internal sealed partial class BrowserServerRouteTests
                 JsonElement? message;
                 do { message = await SessionWire.ReadAsync(link, token); }
                 while (message is { } update && update.GetProperty("type").GetString() is "progress" or "seat" or "access");
-                Expect(message is { } stream && stream.GetProperty("descriptor").GetProperty("resourceBase").GetString()
-                    == "/render-stream/" + renderer.RenderStreamSeatRoute, "independent seat control through the private pipe");
+                Expect(message is { } stream && stream.TryGetProperty("descriptor", out var descriptor)
+                    && descriptor.GetProperty("resourceBase").GetString() == "/render-stream/" + renderer.RenderStreamSeatRoute,
+                    $"independent seat control through the private pipe: {message?.GetRawText() ?? "closed"}");
                 async Task ReportedAsync(string expected)
                     => Expect(await SessionWire.ReadAsync(link, token) is { } reply
                         && reply.GetProperty("type").GetString() == "settings"
@@ -301,7 +340,9 @@ internal sealed partial class BrowserServerRouteTests
                     await ReportedAsync(change);
                 }
                 await Send("""{"type":"leave","viewGeneration":1}""");
-                await renderer.Released.Task.WaitAsync(token);
+                // Not the release of the page: the seat is free for the next viewer only after it, and closes last.
+                while (await SessionWire.ReadAsync(link, token) is not null) { }
+                Expect(renderer.Owner is null && renderer.Releases == ++left, "each leave releases the seat's page once");
             }
         }
 
@@ -312,7 +353,7 @@ internal sealed partial class BrowserServerRouteTests
         try
         {
             var host = new SessionHost { DelayAttempt = true };
-            await WithSessionServerAsync(host, async (server, runtime, access) =>
+            await PartAsync("control", token => WithSessionServerAsync(host, async (server, runtime, access) =>
             {
                 var first = await ConnectSessionAsync(server, token);
                 var second = await ConnectSessionAsync(server, token);
@@ -386,10 +427,6 @@ internal sealed partial class BrowserServerRouteTests
                     await link.Done.WaitAsync(token);
                 }
                 Check(host.Releases == 3 && runtime.InputCancellations == 4, "link loss and equal-size replacement release once");
-                await Task.WhenAll(SeatPipeAsync(), SeatPipeAsync());
-                await SessionSeatsAsync(token);
-                await ProfileRoutesAsync(token, Check);
-                checks += 2;
                 host.SupportsRenderStreamRelay = false;
                 var unavailable = await ConnectSessionAsync(server, token);
                 using var denied = unavailable.Socket;
@@ -398,7 +435,22 @@ internal sealed partial class BrowserServerRouteTests
                 Check(!unavailable.Done.IsCompleted, "denial waits for the viewer to consume the reason");
                 await denied.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "received", token);
                 await unavailable.Done.WaitAsync(token);
-            });
+            }));
+            // These three need the main thread and the game facts of a server, and none of its viewers.
+            Task Served(Func<Task> body) => WithSessionServerAsync(new SessionHost(), (_, _, _) => body());
+            await PartAsync("seat pipe", token => Served(() => Task.WhenAll(SeatPipeAsync(token), SeatPipeAsync(token))));
+            await PartAsync("seats", token => Served(() => SessionSeatsAsync(token)));
+            await PartAsync("profile", token => Served(() => ProfileRoutesAsync(token, Check)));
+            checks += 2;
+            TouchModDecisionChecks(Check);
+            IncludedTouchModCheck(Check);
+            await PartAsync("touch viewers", token => TouchModViewerRoutesAsync(token, Check));
+            await PartAsync("touch sessions", token => TouchModSessionRoutesAsync(token, Check));
+            await PartAsync("touch records", token => TouchModRecordRoutesAsync(token, Check));
+            await PartAsync("touch seat records", token => TouchModSeatRecordRoutesAsync(token, Check));
+            TouchModPointerMarkParserChecks(Check);
+            await PartAsync("pointer marks", token => TouchModPointerMarkRoutesAsync(token, Check));
+            await PartAsync("touch profile", token => TouchModProfileRoutesAsync(token, Check));
         }
         finally
         {
@@ -412,33 +464,46 @@ internal sealed partial class BrowserServerRouteTests
     {
         using var vectors = JsonDocument.Parse(File.ReadAllBytes(path));
         var count = 0;
+        var marked = 0;
         foreach (var scenario in vectors.RootElement.EnumerateObject())
         {
+            // Both belong to one join.
             uint last = 0;
+            var marks = false;
             foreach (var step in scenario.Value.EnumerateArray())
             {
                 if (!step.GetProperty("expected").TryGetProperty("effects", out var effects)) continue;
                 foreach (var effect in effects.EnumerateArray())
                 {
+                    // The client was given the record that says the host reads marks.
+                    if (effect.TryGetProperty("type", out var given) && given.GetString() == "settings"
+                        && effect.TryGetProperty("gestures", out _)) marks = true;
                     if (!effect.TryGetProperty("message", out var message)) continue;
                     var wire = SessionWire.Parse(Encoding.UTF8.GetBytes(message.GetRawText()));
                     var type = wire.GetProperty("type").GetString();
-                    if (type == "join" && wire.GetProperty("layer").GetString() == "C")
+                    if (type == "join")
                     {
-                        _ = SessionWire.Join(wire);
-                        last = 0;
-                        count++;
+                        (last, marks) = (0, false);
+                        if (wire.GetProperty("layer").GetString() == "C")
+                        {
+                            _ = SessionWire.Join(wire);
+                            count++;
+                        }
                     }
                     if (type == "input")
                     {
-                        var input = SessionWire.Input(wire, last++, true);
+                        var input = SessionWire.Input(wire, last++, true, marks: marks);
+                        var action = wire.GetProperty("action");
                         Expect(input.Ack == true && input.RequestId == last.ToString(), "ordered golden input");
+                        Expect((input.PointerDevice is not null) == action.TryGetProperty("pointer", out _)
+                            && input.PointerCanceled == action.TryGetProperty("cancelled", out _), "golden pointer marks");
+                        if (input.PointerDevice is not null) marked++;
                         count++;
                     }
                 }
             }
         }
-        Console.WriteLine($"Session v1 golden joins and inputs: {count}");
+        Console.WriteLine($"Session v1 golden joins and inputs: {count}, marked inputs: {marked}");
         return count;
     }
 }

@@ -108,6 +108,13 @@ public sealed record BrowserInputRequestEnvelope(
 {
     internal InputEchoTag? TapEcho => Kind == BrowserInputKinds.Click && Pressed != true ? InputEcho : null;
 
+    // Pointer marks: a touch made this hover or button action, and the release may be a cancelled one. Only the
+    // session's own parser sets them; no browser message is deserialized into them.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? PointerDevice { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool PointerCanceled { get; init; }
+
     // Stamped at receipt to keep input within the access, input and watch lifetimes that admitted it.
     [System.Text.Json.Serialization.JsonIgnore]
     public long AccessGeneration { get; init; }

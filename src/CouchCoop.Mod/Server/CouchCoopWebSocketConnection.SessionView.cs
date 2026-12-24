@@ -27,14 +27,19 @@ public sealed partial class CouchCoopWebSocketConnection
 
         var changes = Channel.CreateBounded<bool>(1);
         var access = Channel.CreateBounded<HostBrowserAccessState>(64);
+        using var touchViewer = new HostTouchViewer(() => !_isHeadlessClient && !_minor1 && AccessState.Allowed);
         void Changed() => changes.Writer.TryWrite(true);
         void AccessChanged(HostBrowserAccessState state)
         {
+            touchViewer.Sync();
             if (!access.Writer.TryWrite(state)) _socket?.Abort();
             Changed();
         }
         using var subscription = _rendererSwapHost.SubscribeRendererChanged(Changed);
         if (_hostAccess is not null) _hostAccess.Changed += AccessChanged;
+        touchViewer.Sync();
+        // This process shows the view, so it holds the view's mod session. A fallback keeps it.
+        TouchSession? touch = null;
         try
         {
             _onHostWatchChanged?.Invoke(true);
@@ -83,9 +88,15 @@ public sealed partial class CouchCoopWebSocketConnection
                         await DenyAsync("This seat cannot associate controls with captured pictures.").ConfigureAwait(false);
                         return;
                     }
-                    var running = await RunningSettingsAsync().ConfigureAwait(false);
+                    var running = _minor1 ? null : await RunningSettingsAsync().ConfigureAwait(false);
                     if (host.SessionPublication != view) return;
                     var generation = _generation;
+                    SessionSettingsFeed? feed = null;
+                    if (_minor1)
+                    {
+                        touch = (_rendererSwapHost as ISessionFixture)?.ModSession() ?? SessionTouch.ModSession();
+                        feed = new(touch, !_isHeadlessClient, HeldSettings);
+                    }
                     await SendSessionAsync(new { type = "seat", viewGeneration = generation, seatId = relay.RenderStreamSeatRoute },
                         stop.Token).ConfigureAwait(false);
                     var fixture = _rendererSwapHost as ISessionFixture;
@@ -95,15 +106,18 @@ public sealed partial class CouchCoopWebSocketConnection
                         .ConfigureAwait(false);
                     await SendSessionAsync(new { type = "stream", viewGeneration = generation, descriptor,
                         presentationRevision = view.Revision }, stop.Token).ConfigureAwait(false);
+                    bool Current() => Owned() && host.SessionPublication == view && _rendererSwapHost.WantsRenderStream(page);
                     // The settings outlive a viewer, so the profile's defaults say nothing about this seat. A client
                     // applies values only with access and an open view: report them after the stream, and before
                     // any change can be answered.
-                    if (running is not null && Values(running, _profile) is { } values)
+                    if (feed is not null)
+                        await SendSettingsAsync(feed, () => _profile ? feed.Full(generation) : feed.Plain(generation, HeldSettings()),
+                            Current, stop.Token).ConfigureAwait(false);
+                    else if (running is not null && Values(running, _profile) is { } values)
                         await SendSessionAsync(new { type = "settings", viewGeneration = generation, values }, stop.Token)
                             .ConfigureAwait(false);
                     await ControlViewAsync(view, descriptor.InputEcho == true, next, changes.Reader, access.Reader,
-                        () => Owned() && host.SessionPublication == view && _rendererSwapHost.WantsRenderStream(page), stop.Token)
-                        .ConfigureAwait(false);
+                        touch, feed, Current, stop.Token).ConfigureAwait(false);
                     return;
                 }
                 var change = changes.Reader.ReadAsync(timeout.Token).AsTask();
@@ -140,7 +154,12 @@ public sealed partial class CouchCoopWebSocketConnection
             finally
             {
                 try { _onHostWatchChanged?.Invoke(false); }
-                finally { host.SessionRenderer.Release(owner); }
+                finally
+                {
+                    // After the input cancel above, which the mod still has to see.
+                    touch?.Dispose();
+                    host.SessionRenderer.Release(owner);
+                }
             }
         }
 
@@ -148,10 +167,64 @@ public sealed partial class CouchCoopWebSocketConnection
     }
 
     private sealed record SessionWork(uint Id, long Access, long Input, BrowserInputRequestEnvelope? Action,
-        BrowserSettingsRequestEnvelope? Settings, SessionSelection? Selection, bool Selected, bool Profile, JsonElement FixtureAction);
+        BrowserSettingsRequestEnvelope? Settings, Dictionary<string, bool>? Touch, SessionSelection? Selection, bool Selected,
+        bool Profile, JsonElement FixtureAction);
+
+    // On the game thread.
+    private BrowserSettingsRequestEnvelope HeldSettings()
+        => (_rendererSwapHost as ISessionFixture)?.RunningSettings ?? HeldSettingsInGodot();
+
+    // Its own body, for the same reason as the one below.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static BrowserSettingsRequestEnvelope HeldSettingsInGodot()
+        => new("settings", RefreshRate: CouchCoopHeadlessVisualSuspender.ReadBaselineMaxFps(),
+            StreamFreezeSpines: CouchCoopHeadlessVisualSuspender.StreamFreezeSpines);
+
+    private async Task SendSettingsAsync(SessionSettingsFeed feed, Func<Dictionary<string, object>?> compose,
+        Func<bool> current, CancellationToken token)
+    {
+        await feed.Order.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var profile = false;
+            var grant = 0L;
+            var record = await GameMainThread.InvokeAsync(() =>
+            {
+                profile = _profile;
+                grant = AccessState.Generation;
+                return Task.FromResult(current() ? compose() : null);
+            }).ConfigureAwait(false);
+            if (record is null) return;
+            if (_rendererSwapHost is ISessionFixture fixture) await fixture.SettingsWrittenAsync(token).ConfigureAwait(false);
+            await SendSessionBytesAsync(JsonSerializer.SerializeToUtf8Bytes(record, BrowserJson.Options), Limit, token,
+                () => current() && SettingsMayLeave(feed, record, profile, grant)).ConfigureAwait(false);
+        }
+        finally { feed.Order.Release(); }
+    }
+
+    // Asked under the send gate, and true means the record is sent. A record is written for one layer. One of the
+    // profile also holds for one grant of access only: after a loss it may say what no longer holds, even with
+    // access back.
+    private bool SettingsMayLeave(SessionSettingsFeed? feed, object record, bool profile, long grant)
+    {
+        if (profile != _profile) return false;
+        if (profile && feed is not null)
+        {
+            if (AccessState.Generation != grant)
+            {
+                // The feed counts it as told, and no loss of access may have been seen to make up for it.
+                feed.Retell();
+                return false;
+            }
+            if (!(feed.Open && AccessState.Allowed)) return false;
+        }
+        feed?.Leaving(record);
+        return true;
+    }
 
     private async Task ControlViewAsync(SessionPublication view, bool echo, Task<JsonElement?> next,
-        ChannelReader<bool> changes, ChannelReader<HostBrowserAccessState> access, Func<bool> current, CancellationToken token)
+        ChannelReader<bool> changes, ChannelReader<HostBrowserAccessState> access, TouchSession? touch,
+        SessionSettingsFeed? feed, Func<bool> current, CancellationToken token)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         var queue = Channel.CreateBounded<SessionWork>(64);
@@ -164,13 +237,20 @@ public sealed partial class CouchCoopWebSocketConnection
         bool allowed = true;
         var worker = Task.Run(ExecuteAsync);
         var publisher = _profile ? PublishProfileAsync(view, current, lifetime.Token) : idle;
+        var teller = feed is not null && _profile ? TellSettingsAsync() : idle;
         try
         {
             var changed = changes.ReadAsync(lifetime.Token).AsTask();
             while (current())
             {
-                var completed = await Task.WhenAny(worker, changed, next, attempt, publisher).ConfigureAwait(false);
+                var completed = await Task.WhenAny(worker, changed, next, attempt, publisher, teller).ConfigureAwait(false);
                 if (completed == worker || !current()) return;
+                if (completed == teller)
+                {
+                    await teller.ConfigureAwait(false);
+                    teller = idle;
+                    continue;
+                }
                 if (completed == publisher)
                 {
                     await publisher.ConfigureAwait(false);
@@ -193,6 +273,8 @@ public sealed partial class CouchCoopWebSocketConnection
                         allowed = state.Allowed;
                         if (!allowed)
                         {
+                            // Before the access record, so that no settings record follows it.
+                            feed?.Close();
                             // Revocation retires the whole grant. IDs continue across grants, so an old
                             // worker finishing later cannot consume a new request's slot.
                             _choices.Clear();
@@ -203,6 +285,7 @@ public sealed partial class CouchCoopWebSocketConnection
                             _envelopeFactory.RuntimeHost.CancelInjectedInput();
                         await SendSessionAsync(new { type = "access", viewGeneration = generation, allowed }, token)
                             .ConfigureAwait(false);
+                        if (allowed) feed?.Reopen();
                     }
                     changed = changes.ReadAsync(lifetime.Token).AsTask();
                     continue;
@@ -211,21 +294,28 @@ public sealed partial class CouchCoopWebSocketConnection
                 var type = MessageType(record);
                 if (type == "leave") return;
                 if (type == "firstFrame") Presented(record);
-                else if (type == "fallback") Downgrade(record);
+                else if (type == "fallback")
+                {
+                    if (_rendererSwapHost is ISessionFixture arrived)
+                        await arrived.FallbackArrivedAsync(token).ConfigureAwait(false);
+                    Downgrade(record);
+                }
                 else
                 {
                     var inputGeneration = HostInputGeneration;
                     var grant = AccessState;
                     Require(type is "input" or "settings");
                     var selection = _profile && type == "input" ? Selection(record) : null;
-                    var action = type == "input" ? Input(record, last, echo, selection) : null;
-                    var settings = type == "settings" ? Settings(record, _profile) : null;
+                    var action = type == "input" ? Input(record, last, echo, selection, feed?.Marks == true) : null;
+                    var touched = type == "settings" && _minor1 && _profile ? new Dictionary<string, bool>() : null;
+                    var settings = type == "settings"
+                        ? Settings(record, _profile, touched is null ? null : touch?.Keys, touched) : null;
                     if (action is not null)
                     {
                         last++;
                         Require(pending.Count < 64 && pending.TryAdd(last, 0));
                     }
-                    var work = new SessionWork(last, grant.Generation, inputGeneration, action, settings,
+                    var work = new SessionWork(last, grant.Generation, inputGeneration, action, settings, touched,
                         selection, selection is null || (allowed && Authorized(selection)), _profile,
                         action is not null && _rendererSwapHost is ISessionFixture ? record.GetProperty("action") : default);
                     if (!allowed || !Admitted(work))
@@ -245,7 +335,7 @@ public sealed partial class CouchCoopWebSocketConnection
         {
             lifetime.Cancel();
             queue.Writer.TryComplete();
-            try { await Task.WhenAll(worker, publisher).ConfigureAwait(false); }
+            try { await Task.WhenAll(worker, publisher, teller).ConfigureAwait(false); }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         }
 
@@ -262,6 +352,17 @@ public sealed partial class CouchCoopWebSocketConnection
                 .ConfigureAwait(false);
         }
 
+        async Task TellSettingsAsync()
+        {
+            while (true)
+            {
+                await feed!.Due.ReadAsync(lifetime.Token).ConfigureAwait(false);
+                // A view that fell back to C is told only in answer to a request.
+                await SendSettingsAsync(feed, () => _profile && feed.Open ? feed.News(generation) : null, current,
+                    lifetime.Token).ConfigureAwait(false);
+            }
+        }
+
         async Task ExecuteAsync()
         {
             await foreach (var work in queue.Reader.ReadAllAsync(lifetime.Token).ConfigureAwait(false))
@@ -269,41 +370,70 @@ public sealed partial class CouchCoopWebSocketConnection
                 lifetime.Token.ThrowIfCancellationRequested();
                 if (_rendererSwapHost is ISessionFixture fixture)
                     await fixture.BeforeExecutionAsync(lifetime.Token).ConfigureAwait(false);
-                var result = GameMainThread.Invoke(() =>
+                var order = work.Settings is null ? null : feed?.Order;
+                if (order is not null) await order.WaitAsync(lifetime.Token).ConfigureAwait(false);
+                try
                 {
-                    if (!Admitted(work)) return AccessDenied("", "input-result");
-                    if (work.Selection is { } selection)
+                    object? answer = null;
+                    var result = GameMainThread.Invoke(() =>
                     {
-                        if (!work.Selected || !Authorized(selection))
-                            return new BrowserActionResultEnvelope("input-result", work.Action!.RequestId, Success: false);
-                        if (selection.Kind == "seat")
-                            return new BrowserActionResultEnvelope("input-result", work.Action!.RequestId, Success: true);
-                    }
-                    if (work.Action is { } input)
+                        if (!Admitted(work)) return AccessDenied("", "input-result");
+                        if (work.Selection is { } selection)
+                        {
+                            if (!work.Selected || !Authorized(selection))
+                                return new BrowserActionResultEnvelope("input-result", work.Action!.RequestId, Success: false);
+                            if (selection.Kind == "seat")
+                                return new BrowserActionResultEnvelope("input-result", work.Action!.RequestId, Success: true);
+                        }
+                        if (work.Action is { } input)
+                        {
+                            if (input.CoordX is double x && input.CoordY is double y
+                                && (x < 0 || y < 0 || x >= view.Width || y >= view.Height))
+                                return new BrowserActionResultEnvelope("input-result", input.RequestId, Success: false);
+                            // Here, not at receipt: the marks count as the game is when the input runs.
+                            var marked = Marked(input, touch);
+                            return _inputExecutor.Execute(marked with { PresentationEpoch = view.Epoch });
+                        }
+                        if (work.Profile != _profile) return AccessDenied("", "settings");
+                        var settings = work.Settings!;
+                        ApplySessionSettings(settings);
+                        foreach (var (key, value) in work.Touch ?? []) touch?.Set(key, value);
+                        (_rendererSwapHost as ISessionFixture)?.SettingsApplied(settings);
+                        answer = feed is not null
+                            ? work.Profile ? feed.Answer(generation, settings, work.Touch!.Keys) : feed.Plain(generation, settings)
+                            : new { type = "settings", viewGeneration = generation,
+                                values = Values(settings, work.Profile) ?? new { } };
+                        return null;
+                    });
+                    if (work.Action is not null)
                     {
-                        if (input.CoordX is double x && input.CoordY is double y
-                            && (x < 0 || y < 0 || x >= view.Width || y >= view.Height))
-                            return new BrowserActionResultEnvelope("input-result", input.RequestId, Success: false);
-                        return _inputExecutor.Execute(input with { PresentationEpoch = view.Epoch });
+                        if (_rendererSwapHost is ISessionFixture observed && result is { Success: true })
+                            observed.Delivered(work.FixtureAction);
+                        await ResultAsync(work.Id, result?.Code == "host-access-denied" ? "accessDenied"
+                            : result is null or { Success: true } ? "ok" : "refused", result?.Frame).ConfigureAwait(false);
+                        if (!_isHeadlessClient && work.Selection?.Kind == "seat" && result?.Success == true) return;
                     }
-                    if (work.Profile != _profile) return AccessDenied("", "settings");
-                    ApplySessionSettings(work.Settings!);
-                    (_rendererSwapHost as ISessionFixture)?.SettingsApplied(work.Settings!);
-                    return null;
-                });
-                if (work.Action is not null)
-                {
-                    if (_rendererSwapHost is ISessionFixture observed && result is { Success: true })
-                        observed.Delivered(work.FixtureAction);
-                    await ResultAsync(work.Id, result?.Code == "host-access-denied" ? "accessDenied"
-                        : result is null or { Success: true } ? "ok" : "refused", result?.Frame).ConfigureAwait(false);
-                    if (!_isHeadlessClient && work.Selection?.Kind == "seat" && result?.Success == true) return;
+                    else if (answer is not null)
+                    {
+                        if (_rendererSwapHost is ISessionFixture written)
+                            await written.SettingsWrittenAsync(lifetime.Token).ConfigureAwait(false);
+                        await SendSessionBytesAsync(JsonSerializer.SerializeToUtf8Bytes(answer, BrowserJson.Options), Limit,
+                            lifetime.Token, () => SettingsMayLeave(feed, answer, work.Profile, work.Access))
+                            .ConfigureAwait(false);
+                    }
                 }
-                else if (result is null && work.Settings is { } settings && work.Profile == _profile)
-                    await SendSessionAsync(new { type = "settings", viewGeneration = generation,
-                        values = Values(settings, work.Profile) ?? new { } }, lifetime.Token).ConfigureAwait(false);
+                finally { order?.Release(); }
             }
         }
+    }
+
+    // An input's pointer marks as the game takes them now, on the game thread. Without a session nothing reads
+    // them, and a cancelled release is a normal one unless the mod puts the dragged target back.
+    private static BrowserInputRequestEnvelope Marked(BrowserInputRequestEnvelope input, TouchSession? touch)
+    {
+        if (input.PointerDevice is null) return input;
+        if (touch is not { ReadsMarks: true }) return input with { PointerDevice = null, PointerCanceled = false };
+        return input.PointerCanceled && !touch.ReturnsCanceled ? input with { PointerCanceled = false } : input;
     }
 
     private async Task<BrowserSettingsRequestEnvelope?> RunningSettingsAsync()

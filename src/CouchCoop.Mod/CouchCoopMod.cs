@@ -425,6 +425,7 @@ public static class CouchCoopMod
                 GameDeferred.Post(() => TryFeature("latency-probe", SeatLatProbe.Install));
 #endif
             if (!IsHeadlessClient) GameSeatLoadedMods.ScheduleCapture();
+            SessionTouch.ScheduleDecision();
             TryFeature("host-ui-services", () => StartHostUiServices(_runtime));
             TryFeature("spine-prerender", () => StartSpinePrerenderIfRequested(_runtime));
             TryFeature("geoclip-prerender", () => StartGeoclipPrerenderIfRequested(_runtime));

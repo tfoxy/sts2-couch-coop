@@ -93,6 +93,12 @@ public static partial class CouchCoopHeadlessVisualSuspender
     }
 
     /// <summary>
+    /// The unthrottled cap for a caller that is on the game thread. Zero is an unset or unlimited cap.
+    /// </summary>
+    public static int ReadBaselineMaxFps()
+        => _baselineCaptured || !CouchCoopMod.EngineAvailable ? _baselineMaxFps : Engine.MaxFps;
+
+    /// <summary>
     /// Return the unthrottled frame-rate cap. Use the saved baseline when available, or read the
     /// live cap on the game main thread. Zero represents an unset or unlimited cap.
     /// </summary>

@@ -1,0 +1,258 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using CouchCoop.MirrorProtocol.Envelopes;
+using CouchCoop.Mod.Session;
+using static CouchCoop.Mod.Protocol.SessionWire;
+
+namespace CouchCoop.Mod.Server;
+
+/// <summary>
+/// The <c>settings</c> records of one view that joined with a session minor, and what it has been told by them.
+/// </summary>
+/// <remarks>
+/// A record is composed on the game thread. Hold <see cref="Order"/> from before composing one until it is sent,
+/// so that records leave in the order their values were read, and a change that a request caused is part of the
+/// answer and not a second record.
+/// </remarks>
+internal sealed class SessionSettingsFeed
+{
+    private readonly TouchSession _touch;
+    private readonly bool _sharedScreen;
+    private readonly Func<BrowserSettingsRequestEnvelope> _held;
+    private readonly Channel<bool> _due = Channel.CreateBounded<bool>(1);
+    // Game thread only.
+    private readonly Dictionary<string, bool> _told = [];
+    private string? _toldGestures;
+    private volatile bool _open = true;
+    private volatile bool _marks;
+    private int _everything;
+
+    internal SessionSettingsFeed(TouchSession touch, bool sharedScreen, Func<BrowserSettingsRequestEnvelope> held)
+    {
+        _touch = touch;
+        _sharedScreen = sharedScreen;
+        _held = held;
+        // Raised inside the mod's own call, so only noted here.
+        touch.Changed += _ => _due.Writer.TryWrite(true);
+    }
+
+    internal SemaphoreSlim Order { get; } = new(1, 1);
+
+    /// <summary>Signaled when there may be something to tell without a request.</summary>
+    internal ChannelReader<bool> Due => _due.Reader;
+
+    /// <summary>The view has access and was told so. Nothing is sent to it otherwise.</summary>
+    internal bool Open => _open;
+
+    internal void Close() => _open = false;
+
+    /// <summary>The view was sent <c>gestures</c>, so its inputs may carry pointer marks. Readable from any thread.</summary>
+    internal bool Marks => _marks;
+
+    /// <summary>
+    /// Call when a record of this feed is certain to be written, and before it is: an input that the client sends
+    /// after receiving it must already be accepted.
+    /// </summary>
+    internal void Leaving(object record)
+    {
+        if (record is Dictionary<string, object> fields && fields.ContainsKey("gestures")) _marks = true;
+    }
+
+    /// <summary>Access came back, so the next record without a request says everything.</summary>
+    internal void Reopen()
+    {
+        Interlocked.Exchange(ref _everything, 1);
+        _open = true;
+        _due.Writer.TryWrite(true);
+    }
+
+    /// <summary>
+    /// A record was composed and then not sent, so the next one without a request says everything.
+    /// </summary>
+    internal void Retell()
+    {
+        Interlocked.Exchange(ref _everything, 1);
+        _due.Writer.TryWrite(true);
+    }
+
+    /// <summary>Every setting of the profile, as it holds now.</summary>
+    internal Dictionary<string, object> Full(uint view)
+    {
+        var values = Held(rate: true, freeze: true);
+        foreach (var (key, value) in _touch.Values) values[key] = _told[key] = value;
+        var record = Record(view, values);
+        record["unavailable"] = _touch.Unavailable;
+        record["sharedScreen"] = _sharedScreen;
+        if (_touch.HandGestures is { } gestures)
+        {
+            _toldGestures = gestures.GetRawText();
+            record["gestures"] = gestures;
+        }
+        return record;
+    }
+
+    /// <summary>The answer to a request: what it asked for, and whatever else it changed.</summary>
+    internal Dictionary<string, object> Answer(uint view, BrowserSettingsRequestEnvelope asked,
+        IReadOnlyCollection<string> touched)
+    {
+        var values = Held(asked.RefreshRate is not null, asked.StreamFreezeSpines is not null);
+        var now = _touch.Values;
+        foreach (var key in touched)
+            if (now.TryGetValue(key, out var value)) values[key] = value;
+        return WithNews(view, values, now);
+    }
+
+    /// <summary>What changed since the view was last told, or null if nothing did.</summary>
+    internal Dictionary<string, object>? News(uint view)
+    {
+        if (Interlocked.Exchange(ref _everything, 0) == 1) return Full(view);
+        var values = new Dictionary<string, object>();
+        var record = WithNews(view, values, _touch.Values);
+        return values.Count > 0 || record.ContainsKey("gestures") ? record : null;
+    }
+
+    /// <summary>A record for a view without controls, which keeps the names it uses.</summary>
+    internal Dictionary<string, object> Plain(uint view, BrowserSettingsRequestEnvelope settings)
+    {
+        var record = Record(view, Values(settings, profile: false) ?? new { });
+        record["sharedScreen"] = _sharedScreen;
+        if (_touch.HandGestures is { } gestures) record["gestures"] = gestures;
+        return record;
+    }
+
+    private Dictionary<string, object> WithNews(uint view, Dictionary<string, object> values,
+        IReadOnlyDictionary<string, bool> now)
+    {
+        foreach (var (key, value) in now)
+            if (!_told.TryGetValue(key, out var told) || told != value) values[key] = _told[key] = value;
+        var record = Record(view, values);
+        if (_touch.HandGestures is { } gestures && gestures.GetRawText() != _toldGestures)
+        {
+            _toldGestures = gestures.GetRawText();
+            record["gestures"] = gestures;
+        }
+        return record;
+    }
+
+    private Dictionary<string, object> Held(bool rate, bool freeze)
+    {
+        var held = _held();
+        var values = new Dictionary<string, object>();
+        // A cap outside the profile's range, such as none at all, is not a value the client can show.
+        if (rate && held.RefreshRate is { } cap and >= 4 and <= 60) values["refresh_rate"] = cap;
+        if (freeze && held.StreamFreezeSpines is { } frozen) values["stream_freeze_spines"] = frozen;
+        return values;
+    }
+
+    private static Dictionary<string, object> Record(uint view, object values)
+        => new() { ["type"] = "settings", ["viewGeneration"] = view, ["values"] = values };
+}
+
+/// <summary>
+/// What the host does to the settings records it relays for one seat. The host's process declares the touch mod's
+/// settings, and the seat's may lack some or all of them: the seat tells which by the values its first full record
+/// leaves out. One it lacks would end the view, so a request with any of them waits for that record.
+/// </summary>
+internal sealed class SeatSettingsRelay
+{
+    private const int MostWaiting = 64;
+    private readonly Queue<JsonElement> _waiting = new();
+    // Null until the seat has told.
+    private string[]? _lacking;
+    // The viewer has been sent a settings record.
+    private bool _told;
+
+    /// <summary>
+    /// A seat's record as the viewer can read it now, or null if it is not for the viewer any more. Ask
+    /// <see cref="Waiting"/> after sending it.
+    /// </summary>
+    /// <remarks>
+    /// A seat may write a record for the profile before it reads of a fallback to C. A viewer in C takes only C's,
+    /// which say <c>sharedScreen</c> and never <c>unavailable</c>: the profile's full records say both and its others
+    /// neither, also when they carry no value. The first record is what tells the viewer the seat's settings, so one
+    /// of the profile is still told, in C's names.
+    /// </remarks>
+    internal object? Told(JsonElement record, bool profile)
+    {
+        var full = record.TryGetProperty("unavailable", out _);
+        object told;
+        if (profile) told = full ? Complete(record) : record;
+        else if (!full && record.TryGetProperty("sharedScreen", out _)) told = record;
+        else if (full && !_told) told = Plain(record);
+        else return null;
+        _told = true;
+        return told;
+    }
+
+    /// <summary>A seat's full record, naming also every setting the seat lacks.</summary>
+    internal JsonObject Complete(JsonElement record)
+    {
+        var values = record.GetProperty("values");
+        _lacking = [.. SessionTouch.SettingKeys.Where(key => !values.TryGetProperty(key, out _))];
+        var unavailable = record.GetProperty("unavailable").EnumerateArray().Select(key => key.GetString()!);
+        var completed = JsonObject.Create(record)!;
+        completed["unavailable"] = new JsonArray(
+            [.. unavailable.Union(_lacking).Select(key => (JsonNode)JsonValue.Create(key)!)]);
+        return completed;
+    }
+
+    private static JsonObject Plain(JsonElement record)
+    {
+        var values = record.GetProperty("values");
+        var named = new JsonObject();
+        foreach (var (key, name) in new[] { ("refresh_rate", "refreshRate"), ("stream_freeze_spines", "streamFreezeSpines") })
+            if (values.TryGetProperty(key, out var value)) named[name] = JsonNode.Parse(value.GetRawText());
+        var plain = JsonObject.Create(record)!;
+        plain.Remove("unavailable");
+        plain["values"] = named;
+        return plain;
+    }
+
+    /// <summary>
+    /// A viewer's request as this seat can take it now, or null if nothing of it is left or it has to wait. A
+    /// request behind a waiting one waits too, so that the last value asked for is the one that holds.
+    /// </summary>
+    internal byte[]? Request(JsonElement record)
+    {
+        if (_lacking is null)
+        {
+            if (_waiting.Count == 0 && !Values(record).Any(item => SessionTouch.SettingKeys.Contains(item.Name)))
+                return Encoding.UTF8.GetBytes(record.GetRawText());
+            Require(_waiting.Count < MostWaiting);
+            _waiting.Enqueue(record);
+            return null;
+        }
+        if (_lacking.Length > 0)
+        {
+            var values = Values(record);
+            var dropped = values.Where(item => _lacking.Contains(item.Name)).ToArray();
+            if (dropped.Length > 0)
+            {
+                Require(dropped.All(item => item.Value.ValueKind is JsonValueKind.True or JsonValueKind.False));
+                if (dropped.Length == values.Length) return null;
+                var rest = JsonObject.Create(record)!;
+                foreach (var item in dropped) rest["values"]!.AsObject().Remove(item.Name);
+                return Encoding.UTF8.GetBytes(rest.ToJsonString());
+            }
+        }
+        return Encoding.UTF8.GetBytes(record.GetRawText());
+    }
+
+    /// <summary>The requests that waited for the seat's first full record, in order, as this seat can take them.</summary>
+    internal IEnumerable<byte[]> Waiting()
+    {
+        while (_lacking is not null && _waiting.TryDequeue(out var record))
+            if (Request(record) is { } request) yield return request;
+    }
+
+    /// <summary>The view lost its access or its controls, and with them what it had asked for.</summary>
+    internal void Forget() => _waiting.Clear();
+
+    private static JsonProperty[] Values(JsonElement record)
+    {
+        Exact(record, "type", "viewGeneration", "values");
+        return [.. record.GetProperty("values").EnumerateObject()];
+    }
+}
