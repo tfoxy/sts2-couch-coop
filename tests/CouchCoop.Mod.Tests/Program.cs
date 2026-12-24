@@ -597,6 +597,14 @@ if (args is ["browser-port-udp", ..])
     return;
 }
 
+if (args is ["ipv6", ..])
+{
+    QrHostOptionsTests.Run();
+    QrSelectionModelTests.Run();
+    await Ipv6BrowserListenerTests.RunAsync();
+    return;
+}
+
 if (args is ["qr-host-options", ..])
 {
     QrHostOptionsTests.Run();
@@ -1508,6 +1516,7 @@ RunGroup(LanAddressRankingTests.Run);
 // QR dialog: the option list the dialog offers (adapter x method cross product, tier-first grouping,
 // mdns always last, per-adapter link rows, disabled-with-blocker availability, selection restore, .local
 // derivation, payload parity).
+await RunGroupAsync(Ipv6BrowserListenerTests.RunInFreshProcessAsync);
 RunGroup(QrHostOptionsTests.Run);
 RunGroup(QrSelectionModelTests.Run);
 RunGroup(DirectIpSetupFlowTests.Run);

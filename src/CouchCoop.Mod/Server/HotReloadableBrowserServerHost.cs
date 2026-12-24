@@ -442,7 +442,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
                 if (_preferredPort is <= 0 or > ushort.MaxValue)
                     throw new InvalidOperationException($"Browser port {_preferredPort} is outside 1..65535.");
                 cancellationToken.ThrowIfCancellationRequested();
-                listener = new TcpListener(_bindAddress, _preferredPort);
+                listener = BrowserTcpListener.Create(_bindAddress, _preferredPort);
                 listener.Start();
             }
             else
@@ -466,7 +466,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
 
         _listener = listener;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        BaseUri = new Uri($"http://{_bindAddress}:{((IPEndPoint)listener.LocalEndpoint).Port}/");
+        BaseUri = new UriBuilder(Uri.UriSchemeHttp, _bindAddress.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port).Uri;
         // Publish the host's bound port for tools that find the game by its user directory.
         BrowserPortFile.Publish(BaseUri.Port);
         // A direct seat reports its bound port to the host over the authenticated heartbeat.

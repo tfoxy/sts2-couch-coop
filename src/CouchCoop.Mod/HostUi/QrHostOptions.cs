@@ -18,7 +18,7 @@ namespace CouchCoop.Mod.HostUi;
 /// network adapter (routable adapters first, then ethernet before wifi before everything else —
 /// tunnels, docker, VPNs, VM networks), and inside each group the four ways a phone can reach that adapter's IPv4: the plain address, the public web
 /// link carrying it in <c>?h=</c>, the <c>local-ip.co</c> HTTPS name derived from it, and direct
-/// IP HTTPS with local trust.
+/// IP HTTPS with local trust. Direct-only IPv6 options follow the IPv4 groups.
 /// The <c>.local</c> name is always the LAST row: it is the only option that regularly fails outright
 /// (many phones and routers cannot resolve mDNS), so it must never win the default, however well the
 /// self-check went. The FIRST ENABLED entry is the dialog's default selection.
@@ -42,8 +42,8 @@ public static class QrHostOptions
     public const int MaxOptions = (MaxAdapterGroups * 4) + 2;
 
     /// <summary>
-    /// At most this many adapter groups (each up to four rows). Ten plus the override and mDNS rows
-    /// is what the network picker can show inside the card without scrolling. Three was too few: a PC
+    /// At most this many interface address groups (IPv4 has up to four method rows, IPv6 one).
+    /// Ten plus the override and mDNS rows fit inside the card without scrolling. Three was too few: a PC
     /// with two VPNs and two VM networks never listed its wifi.
     /// </summary>
     public const int MaxAdapterGroups = 10;
@@ -115,6 +115,13 @@ public static class QrHostOptions
         bool? lanRtcAvailable = null,
         string? lanRtcFingerprint = null)
     {
+        var addresses = candidates?.ToArray() ?? [];
+        var ipv4 = BestPerAdapter(addresses);
+        var ipv6 = BestIpv6PerAdapter(addresses).ToArray();
+        // Keep the existing picker height. On crowded dual-stack hosts each family gets up to
+        // half the slots, borrowing any unused slots from the other family.
+        var ipv6Count = Math.Min(ipv6.Length, Math.Max(MaxAdapterGroups / 2, MaxAdapterGroups - ipv4.Count));
+        var ipv4Count = Math.Min(ipv4.Count, MaxAdapterGroups - ipv6Count);
         var options = new List<QrHostOption>();
         var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // Host-shaped rows (override / plain ipv4 / mdns) dedupe against each other by host string, so
@@ -136,7 +143,7 @@ public static class QrHostOptions
             TryAdd(new QrHostOption(trimmedOverride, port, QrHostOptionKind.Override, Adapter: null));
         }
 
-        foreach (var candidate in BestPerAdapter(candidates))
+        foreach (var candidate in ipv4.Take(ipv4Count))
         {
             var adapter = new QrAdapterInfo(
                 candidate.InterfaceName,
@@ -157,6 +164,17 @@ public static class QrHostOptions
 
             TryAdd(DescribeSecureFor(adapter, secureDomain, securePort, secureUnavailableReason, secureOriginEnabled));
             TryAdd(DescribeDirectIpSecureFor(adapter, port, directIpHttps));
+        }
+
+        // IPv4 keeps its existing default and methods. IPv6 offers direct HTTP only: the
+        // certificate providers and Website transport do not support literal IPv6 addresses.
+        foreach (var candidate in ipv6.Take(ipv6Count))
+        {
+            var adapter = new QrAdapterInfo(candidate.InterfaceName, AdapterKindOf(candidate), candidate.Address);
+            if (seenHosts.Add(adapter.Address.ToString()))
+                TryAdd(new QrHostOption(adapter.Address.ToString(), port, QrHostOptionKind.Interface, adapter,
+                    Enabled: port > 0,
+                    DisabledReason: port > 0 ? (CouchCoopText?)null : ServerNotListeningText));
         }
 
         // ALWAYS LAST, never capped away: the slot TryAdd reserves (MaxOptions - 1) is this row's. Last
@@ -247,6 +265,26 @@ public static class QrHostOptions
 
         return result;
     }
+
+    // One native IPv6 address per interface, preferring global over unique-local addresses.
+    // Scoped link-local addresses need a client-specific interface id, so they cannot be join URLs.
+    private static IEnumerable<LanAddressCandidate> BestIpv6PerAdapter(IEnumerable<LanAddressCandidate> candidates)
+        => candidates.Where(candidate => candidate.Status == System.Net.NetworkInformation.OperationalStatus.Up
+                && !candidate.IsLoopbackInterface
+                && candidate.InterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback
+                && candidate.Address is { AddressFamily: System.Net.Sockets.AddressFamily.InterNetworkV6 } address
+                && address.ScopeId == 0
+                && !address.IsIPv4MappedToIPv6 && !address.IsIPv6LinkLocal
+                && !address.IsIPv6Multicast && !address.IsIPv6SiteLocal
+                && !IPAddress.IsLoopback(address) && !address.Equals(IPAddress.IPv6Any)
+                && ((address.GetAddressBytes()[0] & 0xe0) == 0x20
+                    || (address.GetAddressBytes()[0] & 0xfe) == 0xfc))
+            .OrderByDescending(candidate => (candidate.Address.GetAddressBytes()[0] & 0xe0) == 0x20)
+            .GroupBy(candidate => candidate.InterfaceName, StringComparer.Ordinal)
+            .Select(group => group.First())
+            .OrderByDescending(LanAddressRanking.TierOf)
+            .DistinctBy(candidate => candidate.Address)
+            .Take(MaxAdapterGroups);
 
     public static QrHostOption DescribeDirectIpSecureFor(QrAdapterInfo adapter, int port, DirectIpHttpsState? state)
     {
@@ -449,7 +487,7 @@ public enum QrHostOptionKind
     /// <summary>This machine's <c>.local</c> name, published by <see cref="MdnsResponder"/>. Always the last row.</summary>
     Mdns,
 
-    /// <summary>A literal IPv4 on one of this machine's network interfaces.</summary>
+    /// <summary>A literal IPv4 or IPv6 on one of this machine's network interfaces.</summary>
     Interface,
 
     /// <summary>

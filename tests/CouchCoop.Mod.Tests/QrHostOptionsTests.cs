@@ -49,7 +49,7 @@ internal static class QrHostOptionsTests
         OneGroupPerAdapterUsesItsBestScoredIpv4();
         AdapterGroupsAreCapped();
         IneligibleCandidatesAreFiltered();
-        Ipv6CandidatesNeverProduceARow();
+        Ipv6CandidatesProduceDirectRows();
         DuplicateAdaptersCollapseByAddress();
         AnOverrideEqualToAnAdapterAddressKeepsTheLinkRows();
 
@@ -380,19 +380,56 @@ internal static class QrHostOptionsTests
         Expect(options[0].Host == "192.168.0.60", "only the usable NIC is offered");
     }
 
-    // The dialog's IPv6 guarantee, pinned: nothing IPv6-shaped may produce a row of any kind.
-    private static void Ipv6CandidatesNeverProduceARow()
+    private static void Ipv6CandidatesProduceDirectRows()
     {
-        var v6 = new LanAddressCandidate(
-            "Ethernet", NetworkInterfaceType.Ethernet, OperationalStatus.Up, false,
-            IPAddress.Parse("2001:db8::7"), PrefixOrigin.RouterAdvertisement, true);
-        var linkLocalV6 = new LanAddressCandidate(
-            "Wi-Fi", NetworkInterfaceType.Wireless80211, OperationalStatus.Up, false,
-            IPAddress.Parse("fe80::1"), PrefixOrigin.WellKnown, true);
-
-        var options = Build("box", null, v6, linkLocalV6);
-        Expect(options.Count == 1 && options[0].Kind == QrHostOptionKind.Mdns,
-            "IPv6 candidates yield no adapter rows at all — only the mdns row remains");
+        var v6 = Wifi() with { Address = IPAddress.Parse("2001:db8::7") };
+        var local = v6 with { Address = IPAddress.Parse("fd12::7") };
+        var bad = new[] { "fe80::1", "fe80::1%2", "::1", "::", "ff02::1", "fec0::1", "::ffff:192.168.1.5" }
+            .Select((address, index) => v6 with { InterfaceName = $"bad{index}", Address = IPAddress.Parse(address) });
+        var options = Build("box", null, [local, v6, .. bad, v6 with { Status = OperationalStatus.Down },
+            v6 with { IsLoopbackInterface = true }, v6 with { InterfaceType = NetworkInterfaceType.Loopback }]);
+        Expect(options.Count == 2 && options[0].Adapter?.Address.Equals(v6.Address) == true,
+            "global IPv6 wins over ULA on the same adapter; unusable addresses are omitted");
+        Expect(options[0].ToUri().AbsoluteUri == $"http://[2001:db8::7]:{Port}/",
+            "IPv6 QR and copy payloads have bracketed authorities and the actual browser port");
+        Expect(options[^1].Kind == QrHostOptionKind.Mdns, "mDNS stays last with IPv6-only candidates");
+        Expect(Build("box", null, local)[0].Adapter?.Address.Equals(local.Address) == true,
+            "ULA is available when the interface has no global IPv6 address");
+        var mixed = Build("box", null, Wifi(), v6);
+        Expect(mixed[0].Host == Wifi().Address.ToString(), "IPv4 remains the default on dual-stack adapters");
+        var model = new QrSelectionModel();
+        model.Refresh(mixed, null);
+        var row = mixed.Single(option => option.Adapter?.Address.Equals(v6.Address) == true);
+        Expect(model.ChooseNetwork(row.SelectionKey) && model.Url == row.ToUri()
+            && model.DisplayUrl?.AbsoluteUri == row.ToUri().AbsoluteUri,
+            "IPv6 can be selected and uses the same URL for QR and clipboard");
+        var memory = model.Memory;
+        model.Refresh(mixed, memory);
+        Expect(model.Network == row, "IPv6 selection survives refresh");
+        Expect(!model.ChooseMethod("web") && !model.ChooseMethod("secure") && !model.ChooseMethod("direct-https"),
+            "IPv4-only transport and certificate methods are unavailable for IPv6");
+        var stopped = QrHostOptions.Build("box", null, [v6], 0, Origin, null, 0, null);
+        Expect(!stopped[0].Selectable, "IPv6 is unavailable without a listener");
+        var capped = Build("box", null,
+            [.. Enumerable.Range(1, QrHostOptions.MaxAdapterGroups + 2)
+                .Select(index => v6 with { InterfaceName = $"nic{index}", Address = IPAddress.Parse($"2001:db8::{index}") }),
+                v6 with { InterfaceName = "duplicate" }]);
+        Expect(capped.Count == QrHostOptions.MaxAdapterGroups + 1 && capped[^1].Kind == QrHostOptionKind.Mdns,
+            "IPv6 rows are deduplicated and bounded without dropping mDNS");
+        var crowded = Build("box", null,
+            [.. Enumerable.Range(1, QrHostOptions.MaxAdapterGroups)
+                .SelectMany(index => new[] { Wifi($"192.168.8.{index}", name: $"nic{index}"),
+                    v6 with { InterfaceName = $"nic{index}", Address = IPAddress.Parse($"2001:db8::{index}") } })]);
+        Expect(crowded.Count(option => option.Kind == QrHostOptionKind.Interface) == QrHostOptions.MaxAdapterGroups
+            && crowded.Count(option => option.Adapter?.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+                == QrHostOptions.MaxAdapterGroups / 2,
+            "crowded hosts keep both families inside the existing network picker height");
+        Expect(crowded.Count <= QrHostOptions.MaxOptions && crowded[^1].Kind == QrHostOptionKind.Mdns,
+            "mixed-family method data stays bounded and retains mDNS");
+        Expect(OfflineQrCode.EncodeJoinUrl(row.ToUri(), 0).Payload == row.ToUri().AbsoluteUri,
+            "offline QR encoding retains the same bracketed URL used for copying");
+        Expect(Build("box", v6.Address.ToString(), v6).Count == 2,
+            "an IPv6 override does not duplicate its interface row");
     }
 
     private static void DuplicateAdaptersCollapseByAddress()

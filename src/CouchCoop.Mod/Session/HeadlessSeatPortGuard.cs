@@ -59,7 +59,7 @@ internal static class HeadlessSeatPortGuard
         for (var port = preferredPort; port <= ushort.MaxValue; port++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var listener = new TcpListener(bindAddress, port);
+            var listener = Server.BrowserTcpListener.Create(bindAddress, port);
             try
             {
                 listener.Start();
