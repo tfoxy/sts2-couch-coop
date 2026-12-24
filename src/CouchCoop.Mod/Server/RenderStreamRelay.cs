@@ -34,7 +34,8 @@ internal static class RenderStreamRelay
 
     internal static async Task ForwardAsync(Stream upstream, Stream browser, CouchCoopHttpRequest request,
         ReadOnlyMemory<byte> header, CancellationToken cancellationToken,
-        Func<bool>? stillCurrent = null, TimeSpan? responseTimeout = null)
+        Func<CancellationToken, ValueTask<bool>>? stillCurrent = null, TimeSpan? responseTimeout = null,
+        Func<int, CancellationToken, Task>? writeError = null)
     {
         var committed = false;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -54,9 +55,18 @@ internal static class RenderStreamRelay
             }
             var responseHeader = await responseTask.ConfigureAwait(false);
             var (status, headers) = ParseResponse(responseHeader);
-            if (stillCurrent?.Invoke() == false) throw new IOException("The render arm changed.");
+            if (stillCurrent is not null && !await stillCurrent(stop.Token).ConfigureAwait(false))
+                throw new IOException("The render arm changed.");
             if (status == 101) ValidateUpgrade(request, headers);
             var output = ResponseHeader(responseHeader, status, headers, request.Header("Origin"));
+            // Only a direct answer has a seat error writer. The pipe path's host reads this header again, under the
+            // same limit, and answers an oversized one itself.
+            if (writeError is not null && output.Length > CouchCoopHttpRequest.MaxHeaderBytes)
+            {
+                committed = true;
+                await ErrorAsync(browser, 502, request.Header("Origin"), stop.Token).ConfigureAwait(false);
+                return;
+            }
             await WriteAsync(browser, output, stop.Token).ConfigureAwait(false);
             committed = true;
             if (status == 101)
@@ -76,12 +86,15 @@ internal static class RenderStreamRelay
         {
             if (!committed && !cancellationToken.IsCancellationRequested && viewer?.IsCompleted != true)
             {
+                var status = error is TimeoutException ? 504 : 502;
                 try
                 {
-                    await ErrorAsync(browser, error is TimeoutException ? 504 : 502,
-                        request.Header("Origin"), cancellationToken).ConfigureAwait(false);
+                    // A response deadline is the host's own answer on the pipe path too, where it starts before the
+                    // seat's. Any other failure is one the seat would have found.
+                    await (status == 502 && writeError is not null ? writeError(status, cancellationToken)
+                        : ErrorAsync(browser, status, request.Header("Origin"), cancellationToken)).ConfigureAwait(false);
                 }
-                catch (Exception writeError) when (IsConnectionEnd(writeError)) { }
+                catch (Exception failure) when (IsConnectionEnd(failure)) { }
             }
         }
         finally
@@ -106,6 +119,25 @@ internal static class RenderStreamRelay
         {
             403 => "Forbidden", 405 => "Method Not Allowed", 410 => "Gone", 504 => "Gateway Timeout", _ => "Bad Gateway"
         }, [], "text/plain", headers, token);
+    }
+
+    /// <summary>A seat's whole error response, rewritten as the host rewrites what arrives on the seat's pipe.</summary>
+    internal static async Task SeatResponseAsync(Stream browser, ReadOnlyMemory<byte> response, string? origin,
+        CancellationToken token)
+    {
+        var body = response.Span.IndexOf("\r\n\r\n"u8) + 4;
+        var header = response[..body].ToArray();
+        var (status, headers) = ParseResponse(header);
+        await WriteAsync(browser, ResponseHeader(header, status, headers, origin), token).ConfigureAwait(false);
+        if (body < response.Length) await WriteAsync(browser, response[body..], token).ConfigureAwait(false);
+    }
+
+    /// <summary>The same for an error the host finds itself where the seat would have found it.</summary>
+    internal static async Task SeatErrorAsync(Stream browser, int status, string? origin, CancellationToken token)
+    {
+        using var response = new MemoryStream();
+        await ErrorAsync(response, status, origin, token).ConfigureAwait(false);
+        await SeatResponseAsync(browser, response.ToArray(), origin, token).ConfigureAwait(false);
     }
 
     internal static Dictionary<string, string> Cors(string? origin)
@@ -159,7 +191,7 @@ internal static class RenderStreamRelay
         return Encoding.ASCII.GetBytes(output.ToString());
     }
 
-    private static (int Status, Dictionary<string, string> Headers) ParseResponse(byte[] response)
+    internal static (int Status, Dictionary<string, string> Headers) ParseResponse(byte[] response)
     {
         var lines = Encoding.ASCII.GetString(response).Split("\r\n");
         var statusLine = lines[0].Split(' ', 3);

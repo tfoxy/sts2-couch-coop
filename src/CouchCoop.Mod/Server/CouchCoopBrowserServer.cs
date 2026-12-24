@@ -693,6 +693,12 @@ public sealed partial class CouchCoopBrowserServer(
             return HttpResponseWriter.WriteBytesAsync(stream, 404, "Not Found", [], "text/plain", headers, cancellationToken);
         }
 
+        // Ahead of the general preflight answer: to all but the allocating host this route does not exist.
+        if (request.Path == SeatBrowserPipe.RenderHubPath)
+        {
+            return AnswerRenderHubAsync(stream, request, fromSeatPipe, cancellationToken);
+        }
+
         // CORS preflight. The SPA's own requests should never trigger one — they are GETs whose only header
         // is a CORS-safelisted `accept` — but a preflight that 405s is an opaque failure in a browser, and
         // answering it costs four lines. `Access-Control-Allow-Origin` rides along from WriteRawAsync.

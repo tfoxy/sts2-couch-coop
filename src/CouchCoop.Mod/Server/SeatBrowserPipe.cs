@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.IO.Pipes;
 using System.Net;
 using System.Net.WebSockets;
@@ -29,6 +30,9 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
     internal const int MaxNamesBytes = 64 * 1024;
     private const string NamesKind = "names";
     private const int MaxUpgradeStatusBytes = 1024;
+    internal const string RenderHubPath = "/internal/render-hub";
+    private const int MaxRenderAdmissionBytes = 4 * 1024;
+    internal static readonly TimeSpan RenderAdmissionTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan UpgradeResponseTimeout = TimeSpan.FromSeconds(30);
     private readonly string _name;
     private readonly string _token;
@@ -305,6 +309,81 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
         await RenderStreamRelay.ForwardAsync(pipe, browser, request, requestHeader, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Asks a seat where its capture listens, for a host that connects to it itself. The seat holds the admission
+    /// until the result is disposed. A result is either admitted or carries the seat's refusal. Null means
+    /// unavailable: the seat gave no answer this host can use, as a seat without the route does.
+    /// </summary>
+    internal static async Task<SeatRenderAdmission?> AdmitRenderAsync(string name, string token, IPAddress remoteAddress,
+        string route, CancellationToken cancellationToken)
+    {
+        var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        var held = false;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(RenderAdmissionTimeout);
+        try
+        {
+            await pipe.ConnectAsync(2000, deadline.Token).ConfigureAwait(false);
+            var prelude = JsonSerializer.SerializeToUtf8Bytes(new Prelude(token, remoteAddress.ToString(), IsSecure: false));
+            var size = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(size, prelude.Length);
+            await pipe.WriteAsync(size, deadline.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(prelude, deadline.Token).ConfigureAwait(false);
+            // An upgrade request, so that the seat takes a WebSocket slot before it answers.
+            var request = Encoding.ASCII.GetBytes($"GET {RenderHubPath}?route={route} HTTP/1.1\r\nHost: localhost\r\n"
+                + $"Connection: Upgrade\r\nUpgrade: websocket\r\nX-CouchCoop-Pipe-Token: {token}\r\n\r\n");
+            await pipe.WriteAsync(request, deadline.Token).ConfigureAwait(false);
+            // One byte over the limit, to tell an answer of the limit from a longer one.
+            var response = new byte[MaxRenderAdmissionBytes + 1];
+            var count = 0;
+            var status = 0;
+            var body = 0;
+            Dictionary<string, string>? headers = null;
+            while (count < response.Length)
+            {
+                var read = await pipe.ReadAsync(response.AsMemory(count), deadline.Token).ConfigureAwait(false);
+                if (read == 0) break;
+                count += read;
+                if (status == 0)
+                {
+                    var end = response.AsSpan(0, count).IndexOf("\r\n\r\n"u8);
+                    if (end < 0) continue;
+                    body = end + 4;
+                    // Throws for a malformed header: an answer is used whole or not at all.
+                    (status, headers) = RenderStreamRelay.ParseResponse(response[..body]);
+                    if (status is not (200 or 410 or 502 or 503)) return null;
+                }
+                if (status != 200 || count > MaxRenderAdmissionBytes) continue;
+                var line = response.AsSpan(body, count - body).IndexOf((byte)'\n');
+                if (line < 0) continue;
+                // An admission is that one line and nothing else, and any length it declares is the line's.
+                if (body + line + 1 != count || headers!.ContainsKey("Transfer-Encoding")
+                    || headers.TryGetValue("Content-Length", out var declared)
+                    && long.Parse(declared, CultureInfo.InvariantCulture) != line + 1) return null;
+                var hub = JsonSerializer.Deserialize<SeatRenderHub>(response.AsSpan(body, line));
+                if (hub is not { Listen: not null, Origin: not null }) return null;
+                held = true;
+                return new SeatRenderAdmission(pipe, hub);
+            }
+            // A refusal reaches the viewer as it stands, so its body has to be the one it declares.
+            return status is 410 or 502 or 503 && count <= MaxRenderAdmissionBytes
+                && headers!.TryGetValue("Content-Length", out var length)
+                && long.Parse(length, CultureInfo.InvariantCulture) == count - body
+                ? new SeatRenderAdmission(status, response.AsMemory(0, count))
+                : null;
+        }
+        catch (Exception error) when (error is IOException or TimeoutException or UnauthorizedAccessException
+            or JsonException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            if (!held) pipe.Dispose();
+        }
+    }
+
     internal static async Task RelayAsync(string name, string token, Stream browser,
         ReadOnlyMemory<byte> requestHeader, IPAddress remoteAddress, bool isSecure,
         CancellationToken cancellationToken)
@@ -419,6 +498,67 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
     private sealed record Prelude(string Token, string RemoteAddress, bool IsSecure,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? NamesSequence = null);
+}
+
+/// <summary>A seat's answer to where its capture listens: the first line after its 200.</summary>
+internal sealed record SeatRenderHub(
+    [property: JsonPropertyName("listen")] string Listen,
+    [property: JsonPropertyName("origin")] string Origin);
+
+internal enum SeatRenderArm { Current, Changed, Unavailable }
+
+/// <summary>
+/// One seat's admission of a viewer to its capture. An admitted one keeps the seat's connection, and with it the
+/// seat's WebSocket slot, until it is disposed. A refused one carries the seat's response and holds nothing.
+/// </summary>
+internal sealed class SeatRenderAdmission : IAsyncDisposable
+{
+    private readonly Stream? _pipe;
+
+    internal SeatRenderAdmission(Stream pipe, SeatRenderHub hub)
+    {
+        _pipe = pipe;
+        Hub = hub;
+    }
+
+    internal SeatRenderAdmission(int refusal, ReadOnlyMemory<byte> response)
+    {
+        Refusal = refusal;
+        RefusalResponse = response;
+    }
+
+    /// <summary>0 when admitted, otherwise the seat's status.</summary>
+    internal int Refusal { get; }
+    internal ReadOnlyMemory<byte> RefusalResponse { get; }
+    /// <summary>Null when refused. The seat's words: the caller still checks them before it connects.</summary>
+    internal SeatRenderHub? Hub { get; }
+
+    /// <summary>Asks the seat whether the admitted arm is still its current one.</summary>
+    internal async ValueTask<SeatRenderArm> IsCurrentAsync(CancellationToken cancellationToken)
+    {
+        if (_pipe is null) return SeatRenderArm.Unavailable;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(SeatBrowserPipe.RenderAdmissionTimeout);
+        try
+        {
+            var bytes = new byte[] { (byte)'?' };
+            await _pipe.WriteAsync(bytes, deadline.Token).ConfigureAwait(false);
+            if (await _pipe.ReadAsync(bytes, deadline.Token).ConfigureAwait(false) != 1) return SeatRenderArm.Unavailable;
+            return bytes[0] switch
+            {
+                (byte)'1' => SeatRenderArm.Current,
+                (byte)'0' => SeatRenderArm.Changed,
+                _ => SeatRenderArm.Unavailable,
+            };
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException
+            && !cancellationToken.IsCancellationRequested)
+        {
+            return SeatRenderArm.Unavailable;
+        }
+    }
+
+    public ValueTask DisposeAsync() => _pipe?.DisposeAsync() ?? ValueTask.CompletedTask;
 }
 
 internal sealed class SeatRelayResponseTimeoutException()

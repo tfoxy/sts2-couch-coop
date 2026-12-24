@@ -138,8 +138,11 @@ internal sealed partial class BrowserServerRouteTests
                 await AssertHostSelfRendererAsync(fixture);
                 await AssertHostRelayOfferAsync(fixture.Host);
                 await AssertUpstreamNoDelayAsync();
+                await AssertSeatRenderAdmissionAsync(fixture);
+                await AssertSeatStreamDirectAsync(fixture);
                 fixture.ExitSeat();
                 RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync(resource)).StartsWith("HTTP/1.1 410"), "an exited seat's public route is unavailable");
+                await AssertExitedSeatStreamAsync(fixture);
                 Console.WriteLine($"render-stream relay: {_relayAssertions} assertions passed.");
             });
         }
@@ -688,8 +691,21 @@ internal sealed partial class BrowserServerRouteTests
         await relay.WaitAsync(TimeSpan.FromSeconds(3));
     }
 
-    private sealed class RelayRendererHost : IHotRendererSwapHost, IHotRenderStreamRelayHost, IHotSelfRenderStreamHost
+    private sealed class RelayRendererHost : IHotRendererSwapHost, IHotRenderStreamRelayHost, IHotSelfRenderStreamHost,
+        ISessionFixture
     {
+        // The paths of the requests a server on this host has read.
+        internal readonly ConcurrentQueue<string> Arrivals = new();
+        // Runs after the status is taken, so what it changes shows from the next read on.
+        internal Action<int>? OnStatusRead;
+        internal int StatusReads;
+        public bool DelayAttempt => false;
+        public Task WaitForAttemptAsync(CancellationToken token) => Task.CompletedTask;
+        public Task BeforeExecutionAsync(CancellationToken token) => Task.CompletedTask;
+        public void Presented() { }
+        public void QueueFull() { }
+        public void PackRequested() { }
+        public void RequestArrived(string path) => Arrivals.Enqueue(path);
         internal int Port;
         internal string? ListenOverride;
         internal string Token = new('d', 64);
@@ -704,7 +720,15 @@ internal sealed partial class BrowserServerRouteTests
         public bool SupportsRenderStreamRelay => SupportsRelay;
         public string? RenderStreamSeatRoute { get; internal set; } = new string('c', 32);
         public (string State, string? Reason, (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? Snapshot) RendererStatus
-            => (State, null, (ListenOverride ?? $"127.0.0.1:{Port}", Token, "", "1920x1080", StreamingSeatLaunch.StreamVersion));
+        {
+            get
+            {
+                (string, string?, (string, string, string, string, int)?) status =
+                    (State, null, (ListenOverride ?? $"127.0.0.1:{Port}", Token, "", "1920x1080", StreamingSeatLaunch.StreamVersion));
+                OnStatusRead?.Invoke(Interlocked.Increment(ref StatusReads));
+                return status;
+            }
+        }
         public bool WantsRenderStream(string pageId) => _streamPages.ContainsKey(pageId);
         public void RequestRenderer(string pageId, bool wantsStream, double? aspect)
         {
@@ -717,8 +741,45 @@ internal sealed partial class BrowserServerRouteTests
         public IDisposable SubscribeRendererChanged(Action handler) { Changed += handler; return new CallbackCancellation(() => Changed -= handler); }
     }
 
+    // The connections one of the fixture's servers has taken on, and when it let each go.
+    private sealed class SessionLog
+    {
+        private readonly ConcurrentQueue<Task> _sessions = new();
+        private readonly SemaphoreSlim _started = new(0);
+        private readonly SemaphoreSlim _left = new(0);
+
+        internal async Task TrackAsync(Func<Task> serve)
+        {
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _sessions.Enqueue(ended.Task);
+            _started.Release();
+            try { await serve(); }
+            finally
+            {
+                ended.SetResult();
+                _left.Release();
+            }
+        }
+
+        /// <summary>Completes once <paramref name="count"/> connections have ended, whatever else is still open.</summary>
+        internal async Task LeftAsync(int count, CancellationToken token)
+        {
+            for (var index = 0; index < count; index++) await _left.WaitAsync(token);
+        }
+
+        /// <summary>Completes once <paramref name="count"/> connections have come and every one has ended.</summary>
+        internal async Task EndedAsync(int count, CancellationToken token)
+        {
+            for (var index = 0; index < count; index++) await _started.WaitAsync(token);
+            await Task.WhenAll(_sessions).WaitAsync(token);
+        }
+    }
+
     private sealed class RenderRelayFixture : IAsyncDisposable
     {
+        // A connection belongs to the log that was here when it came.
+        internal SessionLog SeatSessions = new();
+        internal SessionLog HubSessions = new();
         internal readonly RelayRendererHost Host = new();
         internal readonly RelayRendererHost SelfHost = new() { Self = true };
         internal readonly TestHostBrowserAccess Access = new();
@@ -728,6 +789,10 @@ internal sealed partial class BrowserServerRouteTests
         internal string Response = "";
         internal byte[] Body = [];
         internal Action? OnRequest;
+        // Takes the hub's next connections instead of its usual answer.
+        internal Func<TcpClient, Task>? HubOverride;
+        internal int HubConnections;
+        internal int HubRequests;
         internal TaskCompletionSource<bool>? HubEof;
         internal int WebSocketEchoes = 1;
         internal bool SeatAlive => !_process.HasExited;
@@ -742,6 +807,9 @@ internal sealed partial class BrowserServerRouteTests
         private Task<int?> _joining = null!;
         private readonly Guid _sessionId = Guid.NewGuid();
         private SeatBrowserPipe _pipe = null!;
+        internal string PipeName = "";
+        internal string PipeToken = "";
+        private readonly string? _previousPipeToken = Environment.GetEnvironmentVariable(SeatBrowserPipe.TokenEnvironmentVariable);
         private readonly CancellationTokenSource _stop = new();
         private Task _acceptHub = Task.CompletedTask;
 
@@ -789,7 +857,10 @@ internal sealed partial class BrowserServerRouteTests
             RelayExpect(f._manager.TryResolveSeatRelay(f.Host.RenderStreamSeatRoute!, out var name, out var credential)
                 && name == environment[SeatBrowserPipe.NameEnvironmentVariable]
                 && credential == environment[SeatBrowserPipe.TokenEnvironmentVariable], "host resolves only its launch's authenticated pipe");
-            f._pipe = SeatBrowserPipe.Start(name, credential, f.Server.ServeAsync);
+            (f.PipeName, f.PipeToken) = (name, credential);
+            // A launched seat finds its pipe token here; this process is that seat.
+            Environment.SetEnvironmentVariable(SeatBrowserPipe.TokenEnvironmentVariable, credential);
+            f._pipe = SeatBrowserPipe.Start(name, credential, f.ServeSeatAsync);
             f._public = new(new StaticSpaFileProvider(f._root.Path), new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(),
                 preferredPort: 0, isHeadlessClient: false, headlessManager: f._manager,
                 hostBrowserAccess: hostAccess, rendererSwapHost: f.SelfHost);
@@ -804,7 +875,7 @@ internal sealed partial class BrowserServerRouteTests
                 while (true)
                 {
                     var peer = await _hub.AcceptTcpClientAsync(_stop.Token);
-                    _ = ServeHubAsync(peer);
+                    _ = HubSessions.TrackAsync(() => ServeHubAsync(peer));
                 }
             }
             catch (Exception) when (_stop.IsCancellationRequested) { }
@@ -814,8 +885,16 @@ internal sealed partial class BrowserServerRouteTests
         {
             using (peer)
             {
+                Interlocked.Increment(ref HubConnections);
+                if (HubOverride is { } serve)
+                {
+                    await serve(peer);
+                    return;
+                }
                 var stream = peer.GetStream();
-                LastRequest = await CouchCoopHttpRequest.TryReadAsync(stream, _stop.Token);
+                if (await CouchCoopHttpRequest.TryReadAsync(stream, _stop.Token) is not { } received) return;
+                LastRequest = received;
+                Interlocked.Increment(ref HubRequests);
                 OnRequest?.Invoke();
                 if (LastRequest!.IsWebSocketUpgrade && Response == "websocket")
                 {
@@ -843,6 +922,16 @@ internal sealed partial class BrowserServerRouteTests
                     await stream.WriteAsync(Body, _stop.Token);
                 }
             }
+        }
+
+        private Task ServeSeatAsync(Stream stream, bool secure, IPAddress address, CancellationToken token)
+            => SeatSessions.TrackAsync(() => Server.ServeAsync(stream, secure, address, token));
+
+        // Puts another server on the seat's own pipe, or the seat back.
+        internal async Task ReplaceSeatPipeAsync(Func<Stream, bool, IPAddress, CancellationToken, Task>? serve = null)
+        {
+            await _pipe.DisposeAsync();
+            _pipe = SeatBrowserPipe.Start(PipeName, PipeToken, serve ?? ServeSeatAsync);
         }
 
         internal async Task<byte[]> SecureGetAsync(string path, string? origin, string method = "GET", bool upgrade = false, bool directSeat = false)
@@ -911,6 +1000,7 @@ internal sealed partial class BrowserServerRouteTests
                 HeadlessConnectionLifecycleTests.CleanupControl(_sessionId);
                 if (_pipe is not null) await _pipe.DisposeAsync();
                 if (Server is not null) await Server.DisposeAsync();
+                Environment.SetEnvironmentVariable(SeatBrowserPipe.TokenEnvironmentVariable, _previousPipeToken);
                 _root.Dispose(); _stop.Dispose();
             }
         }
