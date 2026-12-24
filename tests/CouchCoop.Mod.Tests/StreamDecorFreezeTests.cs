@@ -47,6 +47,10 @@ internal static class StreamDecorFreezeTests
             Assert(CouchCoopStreamDecorFreeze.PolicyFor("NIntent", intents) == (intents ? DecorFreeze.ProcessOnly : null),
                 "only unanimous intent demand stops native glyph animation");
             Assert(CouchCoopStreamDecorFreeze.PolicyFor("Node2D", intents) is null, "unrelated nodes stay live");
+            foreach (var type in new[] { "NEnergyCounter", "NRestSiteFireVfx", "NStarCounter", "NIntent", "Node2D" })
+                Assert(CouchCoopStreamDecorFreeze.MayFreeze(type) || CouchCoopStreamDecorFreeze.PolicyFor(type, intents) is null,
+                    "an added node that can freeze is never skipped");
+            Assert(!CouchCoopStreamDecorFreeze.MayFreeze("Node2D"), "other added nodes are skipped at once");
         }
         foreach (var prior in new[] { false, true })
         {

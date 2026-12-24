@@ -129,6 +129,9 @@ internal sealed partial class BrowserServerRouteTests
                 await fixture.AssertWebSocketAsync(CouchCoopWebOrigin.DefaultOrigin);
                 await fixture.AssertWebSocketAsync(client);
                 await AssertRenderRelayDeadlineAndEofAsync();
+                await AssertRelayFramingAsync();
+                await AssertRelayWaitsForUpstreamReadAsync();
+                await AssertRelayDeadlineCoversBufferedBytesAsync();
                 await AssertRendererNegotiationAsync(fixture);
                 await AssertHostSelfRelayAsync(fixture);
                 await AssertHostSelfRelayAccessAsync(fixture);
@@ -536,6 +539,128 @@ internal sealed partial class BrowserServerRouteTests
         }
         RelayExpect(reloadReason == "renderer-update-required", label + ": server-reload with the update reason precedes the close");
         try { await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None); } catch (WebSocketException) { }
+    }
+
+    // The upstream read writes into a pooled buffer, so the relay may not end before that read has.
+    private static async Task AssertRelayWaitsForUpstreamReadAsync()
+    {
+        var raw = "GET /render-stream HTTP/1.1\r\nHost: localhost\r\n\r\n"u8.ToArray();
+        using var input = new MemoryStream(raw);
+        var request = (await CouchCoopHttpRequest.TryReadAsync(input))!;
+        var upstreamRead = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var relay = RenderStreamRelay.ForwardAsync(new ReadStream(upstreamRead.Task),
+            new ReadStream(Task.FromException<int>(new TimeoutException("viewer"))), request, raw, CancellationToken.None);
+        await Task.Delay(100);
+        RelayExpect(!relay.IsCompleted, "the relay waits for its pending upstream read");
+        upstreamRead.SetException(new IOException("closed"));
+        var failure = "none";
+        try { await relay.WaitAsync(TimeSpan.FromSeconds(3)); }
+        catch (Exception error) { failure = error.Message; }
+        RelayExpect(failure == "viewer", $"the viewer's own failure is reported: {failure}");
+    }
+
+    // A whole answer that arrives together with the deadline is late: the deadline counts for buffered bytes too.
+    private static async Task AssertRelayDeadlineCoversBufferedBytesAsync()
+    {
+        var raw = "GET /render-stream HTTP/1.1\r\nHost: localhost\r\n\r\n"u8.ToArray();
+        using var input = new MemoryStream(raw);
+        var request = (await CouchCoopHttpRequest.TryReadAsync(input))!;
+        var sent = new MemoryStream();
+        using var browser = new ReadStream(PendingAsync, sent);
+        using var upstream = new ReadStream(LateAsync);
+        await RenderStreamRelay.ForwardAsync(upstream, browser, request, raw, CancellationToken.None,
+            responseTimeout: TimeSpan.FromMilliseconds(50)).WaitAsync(TimeSpan.FromSeconds(3));
+        var got = Encoding.ASCII.GetString(sent.ToArray());
+        RelayExpect(got.StartsWith("HTTP/1.1 504"), $"an answer after the deadline is a 504: {got}");
+
+        static async Task<int> PendingAsync(Memory<byte> _, CancellationToken token)
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return 0;
+        }
+
+        static async Task<int> LateAsync(Memory<byte> buffer, CancellationToken token)
+        {
+            try { await Task.Delay(Timeout.Infinite, token); }
+            catch (OperationCanceledException) { }
+            var answer = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"u8.ToArray();
+            answer.CopyTo(buffer);
+            return answer.Length;
+        }
+    }
+
+    private sealed class ReadStream(Func<Memory<byte>, CancellationToken, Task<int>> read, Stream? written = null) : Stream
+    {
+        internal ReadStream(Task<int> read) : this((_, _) => read) { }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => new(read(buffer, cancellationToken));
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            written?.Write(buffer.Span);
+            return default;
+        }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    // The response reader buffers: whatever arrives together with the header, a chunk line or the next chunk must
+    // still leave complete and in order, for every way the upstream splits its writes.
+    private static async Task AssertRelayFramingAsync()
+    {
+        var body = new byte[200_000];
+        new Random(7).NextBytes(body);
+        var raw = "GET /render-stream HTTP/1.1\r\nHost: localhost\r\n\r\n"u8.ToArray();
+        var chunked = new MemoryStream();
+        foreach (var part in new[] { body[..3], body[3..150_000], body[150_000..] })
+        {
+            chunked.Write(Encoding.ASCII.GetBytes($"{part.Length:x}\r\n"));
+            chunked.Write(part);
+            chunked.Write("\r\n"u8);
+        }
+        chunked.Write("0\r\n\r\n"u8);
+        foreach (var (header, sent) in new[]
+        {
+            ($"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\n\r\n", body),
+            ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", chunked.ToArray()),
+            ("HTTP/1.1 200 OK\r\n\r\n", body),
+        })
+        foreach (var split in new[] { int.MaxValue, 65_536, 1_000 })
+        {
+            using var upstreamListener = new TcpListener(IPAddress.Loopback, 0);
+            using var browserListener = new TcpListener(IPAddress.Loopback, 0);
+            upstreamListener.Start(); browserListener.Start();
+            using var upstreamPeer = new TcpClient();
+            using var browserPeer = new TcpClient();
+            await upstreamPeer.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)upstreamListener.LocalEndpoint).Port);
+            await browserPeer.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)browserListener.LocalEndpoint).Port);
+            using var upstream = await upstreamListener.AcceptTcpClientAsync();
+            using var browser = await browserListener.AcceptTcpClientAsync();
+            using var input = new MemoryStream(raw);
+            var request = (await CouchCoopHttpRequest.TryReadAsync(input))!;
+            var received = new MemoryStream();
+            var reading = browserPeer.GetStream().CopyToAsync(received);
+            var response = Encoding.ASCII.GetBytes(header).Concat(sent).ToArray();
+            var writing = Task.Run(async () =>
+            {
+                for (var at = 0; at < response.Length; at += Math.Min(split, response.Length - at))
+                    await upstreamPeer.GetStream().WriteAsync(response.AsMemory(at, Math.Min(split, response.Length - at)));
+                upstreamPeer.Client.Shutdown(SocketShutdown.Send);
+            });
+            await RenderStreamRelay.ForwardAsync(upstream.GetStream(), browser.GetStream(), request, raw, CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(10));
+            browser.Close();
+            await Task.WhenAll(writing, reading).WaitAsync(TimeSpan.FromSeconds(10));
+            var got = received.ToArray();
+            var end = got.AsSpan().IndexOf("\r\n\r\n"u8) + 4;
+            RelayExpect(end > 4 && got.AsSpan(end).SequenceEqual(sent), $"relay keeps every body byte in order, split {split}: {header}");
+        }
     }
 
     private static async Task AssertRenderRelayDeadlineAndEofAsync()

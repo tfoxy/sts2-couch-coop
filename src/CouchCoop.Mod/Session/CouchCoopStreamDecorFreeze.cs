@@ -121,17 +121,31 @@ public static class CouchCoopStreamDecorFreeze
         GameDeferred.Register(() => EngineState.Tree.Connect(SceneTree.SignalName.ProcessFrame, callback, (uint)GodotObject.ConnectFlags.OneShot));
     }
 
-    private static void OnNodeAdded(Node node) => NextFrame(() =>
+    internal static bool MayFreeze(string type) => PolicyFor(type, intents: true) is not null;
+
+    // The tree reports every node of an added subtree on its own, thousands in a combat, and few can freeze.
+    private static void OnNodeAdded(Node node)
+    {
+        if (MayFreeze(node.GetType().Name)) NextFrame(() => FreezeAdded(node));
+    }
+
+    private static void FreezeAdded(Node node)
     {
         if (!_active || !ShouldFreeze(_armed, _desired) || !GodotObject.IsInstanceValid(node) || !node.IsInsideTree()) return;
         for (Node? ancestor = node; ancestor is not null; ancestor = ancestor.GetParent())
             if (CouchCoopHeadlessVisualSuspender.IsOffscreenExtractionSubtreeRoot(ancestor.Name.ToString())) return;
-        Walk(node, _intentsActive && _intentsDesired);
-    });
+        Freeze(node, _intentsActive && _intentsDesired);
+    }
 
     private static void Walk(Node node, bool intents)
     {
         if (CouchCoopHeadlessVisualSuspender.IsOffscreenExtractionSubtreeRoot(node.Name.ToString())) return;
+        Freeze(node, intents);
+        foreach (var child in node.GetChildren()) Walk(child, intents);
+    }
+
+    private static void Freeze(Node node, bool intents)
+    {
         var type = node.GetType().Name;
         var policy = PolicyFor(type, intents);
         var intent = type == "NIntent";
@@ -165,7 +179,6 @@ public static class CouchCoopStreamDecorFreeze
                 }
             }
         }
-        foreach (var child in node.GetChildren()) Walk(child, intents);
     }
 
     private static StreamIntentFrames<Texture2D>? ReadIntent(Node node)

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -40,26 +41,27 @@ internal static class RenderStreamRelay
         // Read the viewer during the handshake so a closed page cancels a cold upstream immediately.
         Task? viewer = null;
         Task<byte[]>? responseTask = null;
+        using var response = new ResponseReader(upstream);
         try
         {
             await WriteAsync(upstream, header, stop.Token).ConfigureAwait(false);
             viewer = ObserveViewerAsync(browser, request.IsWebSocketUpgrade ? upstream : null, stop.Token);
-            responseTask = ReadHeaderAsync(upstream, stop.Token, responseTimeout ?? ResponseTimeout);
+            responseTask = ReadHeaderAsync(response, stop.Token, responseTimeout ?? ResponseTimeout);
             if (await Task.WhenAny(viewer, responseTask).ConfigureAwait(false) == viewer)
             {
                 await viewer.ConfigureAwait(false);
                 return;
             }
-            var response = await responseTask.ConfigureAwait(false);
-            var (status, headers) = ParseResponse(response);
+            var responseHeader = await responseTask.ConfigureAwait(false);
+            var (status, headers) = ParseResponse(responseHeader);
             if (stillCurrent?.Invoke() == false) throw new IOException("The render arm changed.");
             if (status == 101) ValidateUpgrade(request, headers);
-            var output = ResponseHeader(response, status, headers, request.Header("Origin"));
+            var output = ResponseHeader(responseHeader, status, headers, request.Header("Origin"));
             await WriteAsync(browser, output, stop.Token).ConfigureAwait(false);
             committed = true;
             if (status == 101)
             {
-                var downstream = PumpAsync(upstream, browser, stop.Token, idleDeadline: false);
+                var downstream = PumpAsync(response, browser, stop.Token, idleDeadline: false);
                 await Task.WhenAny(viewer, downstream).ConfigureAwait(false);
                 stop.Cancel();
                 try { await Task.WhenAll(viewer, downstream).ConfigureAwait(false); }
@@ -67,7 +69,7 @@ internal static class RenderStreamRelay
             }
             else if (status is not (204 or 304))
             {
-                await CopyBodyAsync(upstream, browser, headers, stop.Token).ConfigureAwait(false);
+                await CopyBodyAsync(response, browser, headers, stop.Token).ConfigureAwait(false);
             }
         }
         catch (Exception error) when (IsConnectionEnd(error) || error is TimeoutException)
@@ -87,8 +89,12 @@ internal static class RenderStreamRelay
             stop.Cancel();
             try { if (viewer is not null) await viewer.ConfigureAwait(false); }
             catch (Exception error) when (IsConnectionEnd(error)) { }
-            try { if (responseTask is not null) await responseTask.ConfigureAwait(false); }
-            catch (Exception error) when (IsConnectionEnd(error) || error is TimeoutException) { }
+            finally
+            {
+                // Also when the viewer failed in another way: this read still owns the pooled buffer.
+                try { if (responseTask is not null) await responseTask.ConfigureAwait(false); }
+                catch (Exception error) when (IsConnectionEnd(error) || error is TimeoutException) { }
+            }
         }
     }
 
@@ -198,18 +204,50 @@ internal static class RenderStreamRelay
             throw new IOException("Invalid render WebSocket protocol.");
     }
 
-    private static async Task<byte[]> ReadHeaderAsync(Stream stream, CancellationToken token, TimeSpan timeout)
+    /// <summary>
+    /// The upstream's bytes in the order they arrive. The header and chunk lines are taken byte by byte from a
+    /// buffer, not from the socket, and a read never waits for more than what has already arrived.
+    /// </summary>
+    private sealed class ResponseReader(Stream stream) : IDisposable
+    {
+        // Holds a usual stream message, so it leaves in one write.
+        private readonly byte[] _bytes = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        private int _start;
+        private int _end;
+
+        /// <summary>The next bytes, at most <paramref name="limit"/>, valid until the next read. Empty at the end.</summary>
+        internal async ValueTask<ReadOnlyMemory<byte>> NextAsync(long limit, CancellationToken token)
+        {
+            // A deadline or a gone viewer counts even while buffered bytes remain.
+            token.ThrowIfCancellationRequested();
+            if (_start == _end)
+            {
+                _start = _end = 0;
+                _end = await stream.ReadAsync(_bytes, token).ConfigureAwait(false);
+            }
+            var length = (int)Math.Min(limit, _end - _start);
+            _start += length;
+            return _bytes.AsMemory(_start - length, length);
+        }
+
+        internal bool HasBytes => _start < _end;
+
+        // Every read has completed by now: ForwardAsync awaits its tasks on every path.
+        public void Dispose() => ArrayPool<byte>.Shared.Return(_bytes);
+    }
+
+    private static async Task<byte[]> ReadHeaderAsync(ResponseReader upstream, CancellationToken token, TimeSpan timeout)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout);
         using var header = new MemoryStream();
-        var next = new byte[1];
         try
         {
             while (header.Length < CouchCoopHttpRequest.MaxHeaderBytes)
             {
-                if (await stream.ReadAsync(next, deadline.Token).ConfigureAwait(false) == 0) throw new IOException("Render upstream closed during response.");
-                header.WriteByte(next[0]);
+                var next = await upstream.NextAsync(1, deadline.Token).ConfigureAwait(false);
+                if (next.IsEmpty) throw new IOException("Render upstream closed during response.");
+                header.WriteByte(next.Span[0]);
                 var bytes = header.GetBuffer();
                 var n = (int)header.Length;
                 if (n >= 4 && bytes[n - 4] == '\r' && bytes[n - 3] == '\n' && bytes[n - 2] == '\r' && bytes[n - 1] == '\n') return header.ToArray();
@@ -219,7 +257,7 @@ internal static class RenderStreamRelay
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException("Render response timed out."); }
     }
 
-    private static async Task CopyBodyAsync(Stream upstream, Stream browser, Dictionary<string, string> headers, CancellationToken token)
+    private static async Task CopyBodyAsync(ResponseReader upstream, Stream browser, Dictionary<string, string> headers, CancellationToken token)
     {
         if (headers.ContainsKey("Transfer-Encoding"))
         {
@@ -252,28 +290,27 @@ internal static class RenderStreamRelay
         else await PumpAsync(upstream, browser, token).ConfigureAwait(false);
     }
 
-    private static async Task<string> ReadLineAsync(Stream stream, CancellationToken token)
+    private static async Task<string> ReadLineAsync(ResponseReader upstream, CancellationToken token)
     {
         var bytes = new List<byte>();
-        var next = new byte[1];
         while (bytes.Count < 8192)
         {
-            if (await ReadAsync(stream, next, token).ConfigureAwait(false) == 0) throw new IOException("Truncated render chunk.");
-            bytes.Add(next[0]);
+            var next = await ReadAsync(upstream, 1, token).ConfigureAwait(false);
+            if (next.IsEmpty) throw new IOException("Truncated render chunk.");
+            bytes.Add(next.Span[0]);
             if (bytes.Count >= 2 && bytes[^2] == '\r' && bytes[^1] == '\n') return Encoding.ASCII.GetString(bytes.ToArray(), 0, bytes.Count - 2);
         }
         throw new IOException("Render chunk line too large.");
     }
 
-    private static async Task CopyLengthAsync(Stream source, Stream target, long length, CancellationToken token)
+    private static async Task CopyLengthAsync(ResponseReader source, Stream target, long length, CancellationToken token)
     {
-        var bytes = new byte[16 * 1024];
         while (length > 0)
         {
-            var read = await ReadAsync(source, bytes.AsMemory(0, (int)Math.Min(length, bytes.Length)), token).ConfigureAwait(false);
-            if (read == 0) throw new IOException("Truncated render body.");
-            await WriteAsync(target, bytes.AsMemory(0, read), token).ConfigureAwait(false);
-            length -= read;
+            var bytes = await ReadAsync(source, length, token).ConfigureAwait(false);
+            if (bytes.IsEmpty) throw new IOException("Truncated render body.");
+            await WriteAsync(target, bytes, token).ConfigureAwait(false);
+            length -= bytes.Length;
         }
     }
 
@@ -288,20 +325,20 @@ internal static class RenderStreamRelay
         }
     }
 
-    private static async Task PumpAsync(Stream source, Stream target, CancellationToken token, bool idleDeadline = true)
+    private static async Task PumpAsync(ResponseReader source, Stream target, CancellationToken token, bool idleDeadline = true)
     {
-        var bytes = new byte[16 * 1024];
-        int read;
-        while ((read = idleDeadline ? await ReadAsync(source, bytes, token).ConfigureAwait(false)
-                   : await source.ReadAsync(bytes, token).ConfigureAwait(false)) > 0)
-            await WriteAsync(target, bytes.AsMemory(0, read), token).ConfigureAwait(false);
+        ReadOnlyMemory<byte> bytes;
+        while (!(bytes = idleDeadline ? await ReadAsync(source, long.MaxValue, token).ConfigureAwait(false)
+                   : await source.NextAsync(long.MaxValue, token).ConfigureAwait(false)).IsEmpty)
+            await WriteAsync(target, bytes, token).ConfigureAwait(false);
     }
 
-    private static async Task<int> ReadAsync(Stream stream, Memory<byte> bytes, CancellationToken token)
+    private static async ValueTask<ReadOnlyMemory<byte>> ReadAsync(ResponseReader upstream, long limit, CancellationToken token)
     {
+        if (upstream.HasBytes) return await upstream.NextAsync(limit, token).ConfigureAwait(false);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(ResponseTimeout);
-        return await stream.ReadAsync(bytes, deadline.Token).ConfigureAwait(false);
+        return await upstream.NextAsync(limit, deadline.Token).ConfigureAwait(false);
     }
 
     private static async Task WriteAsync(Stream stream, ReadOnlyMemory<byte> bytes, CancellationToken token)
