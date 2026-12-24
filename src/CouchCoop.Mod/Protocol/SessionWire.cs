@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using CouchCoop.MirrorProtocol.Envelopes;
 
 namespace CouchCoop.Mod.Protocol;
@@ -12,16 +13,19 @@ internal static class SessionWire
     internal const int Limit = 16384;
     internal const int ObjectLimit = 32768;
 
-    internal static byte[] Offer(bool autoSeat, string? anchor, bool isSecure) => JsonSerializer.SerializeToUtf8Bytes(new
+    // Only a viewer that asked for minor 1 is answered with the field.
+    private static readonly JsonSerializerOptions OfferJson = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+
+    internal static byte[] Offer(bool autoSeat, string? anchor, bool isSecure, bool minor1 = false) => JsonSerializer.SerializeToUtf8Bytes(new
     {
-        sessionVersion = 1, gameId = "sts2", streamVersions = new[] { 24 }, autoSeat, hostLobby = false,
+        sessionVersion = 1, minor = minor1 ? 1 : (int?)null, gameId = "sts2", streamVersions = new[] { 24 }, autoSeat, hostLobby = false,
         settingsAnchor = anchor switch
         {
             "top-left" or "top-right" or "bottom-left" or "bottom-center" or "bottom-right" => anchor,
             _ => "top-center",
         },
-        layers = SessionProfile.Layers(isSecure),
-    });
+        layers = SessionProfile.Layers(isSecure, minor1),
+    }, OfferJson);
 
     internal static async Task<JsonElement?> ReadAsync(WebSocket socket, CancellationToken token, bool fromProfileSeat = false)
     {
@@ -107,6 +111,12 @@ internal static class SessionWire
         {
             fields = [.. fields, "dragContinuity"];
             Require(continuity.ValueKind == JsonValueKind.True);
+        }
+        if (obj.TryGetProperty("minor", out var minor))
+        {
+            fields = [.. fields, "minor"];
+            // Not GetDouble: a fraction next to 1 would round to it.
+            Require(minor.ValueKind == JsonValueKind.Number && minor.TryGetInt32(out var asked) && asked == 1);
         }
         Exact(obj, fields);
         Require(obj.GetProperty("type").GetString() == "join" && (profile || obj.GetProperty("layer").GetString() == "C")

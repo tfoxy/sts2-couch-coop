@@ -11,9 +11,12 @@ internal sealed partial class BrowserServerRouteTests
 {
     // Only the game processes are stand-ins. The viewer always talks to the public host, which
     // allocates each seat, connects its private pipe and retains the first-frame receipt.
-    private static async Task SessionSeatsAsync(CancellationToken token, bool profile = false, bool secure = true)
+    private static async Task SessionSeatsAsync(CancellationToken token, bool profile = false, bool secure = true,
+        bool minor1 = false)
     {
         var join = profile ? ProfileJoinText : SessionJoinText;
+        // The seat parses the relayed join itself, so its stream shows that it accepted `minor`.
+        if (minor1) join = join[..^1] + ",\"minor\":1}";
         var facts = new CouchCoopGameFactsTests.FakeFacts
         {
             RunRead = () => false,
@@ -122,6 +125,17 @@ internal sealed partial class BrowserServerRouteTests
                 && !manager.OwnsSessionRoute(launchA.Id, second.RenderStreamSeatRoute)
                 && !manager.OwnsSessionRoute(launchB.Id, first.RenderStreamSeatRoute), "seat routes are not interchangeable");
 
+            // Each presentation above sent a settings record as its fence.
+            first.Applied.Clear();
+            second.Applied.Clear();
+            await SendControlAsync(viewerA, profile
+                ? """{"type":"settings","viewGeneration":1,"values":{"refresh_rate":12,"stream_freeze_spines":true}}"""
+                : """{"type":"settings","viewGeneration":1,"values":{"refreshRate":12,"streamFreezeSpines":true}}""");
+            _ = await ReadNextWsMessageOfTypeAsync(viewerA, "settings");
+            bool OnlyFirstSeatChanged() => first.Applied.ToArray() is [{ RefreshRate: 12, StreamFreezeSpines: true }]
+                && second.Applied.IsEmpty && host.Applied.IsEmpty;
+            Expect(OnlyFirstSeatChanged(), "a settings change applies once, on the changing seat alone");
+
             if (profile)
             {
                 using var seats = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(viewerB, "choices"));
@@ -165,6 +179,7 @@ internal sealed partial class BrowserServerRouteTests
             await Task.WhenAll(b.Done, second.Released.Task).WaitAsync(token);
             Expect(!manager.OwnsSessionRoute(launchB.Id, second.RenderStreamSeatRoute) && second.Releases == 1,
                 "the second seat releases once");
+            Expect(OnlyFirstSeatChanged(), "nothing reaches the other seat or the host later");
         });
     }
 }

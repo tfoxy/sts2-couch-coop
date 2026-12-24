@@ -54,6 +54,10 @@ internal sealed partial class BrowserServerRouteTests
             Expect(SessionWire.Join(Parse(SessionJoinText)) == "Alex", "C works with profiles disabled");
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", null);
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", null);
+            await SessionPinsAsync(token, check);
+            await SessionMinorArtifactsAsync(token, check);
+            SessionMinorJoin(resource is not null, check);
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", null);
             await SessionHttpAsync(token, check);
             await SessionSeatsAsync(token, profile: true, secure: false);
             string[] expectedLayers = expectPredictor ? ["C", "B", "A"] : ["C", "B"];
@@ -173,6 +177,7 @@ internal sealed partial class BrowserServerRouteTests
             });
 
             await SessionSeatsAsync(token, profile: true);
+            await SessionSeatsAsync(token, profile: true, minor1: true);
         }
         finally
         {

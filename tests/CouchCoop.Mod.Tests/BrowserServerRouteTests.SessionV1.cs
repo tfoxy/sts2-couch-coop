@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Runtime;
@@ -46,6 +48,8 @@ internal sealed partial class BrowserServerRouteTests
             if (Picture is not null) Console.WriteLine($"session delivered {action.GetRawText()}");
         }
         public void PackRequested() => Interlocked.Increment(ref PackRequests);
+        internal readonly ConcurrentQueue<BrowserSettingsRequestEnvelope> Applied = new();
+        public void SettingsApplied(BrowserSettingsRequestEnvelope settings) => Applied.Enqueue(settings);
         internal string? Owner;
         internal bool Requested;
         internal TaskCompletionSource Attempt = new(TaskCreationOptions.RunContinuationsAsynchronously);

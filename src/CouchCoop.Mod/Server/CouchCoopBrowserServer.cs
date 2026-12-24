@@ -637,6 +637,13 @@ public sealed partial class CouchCoopBrowserServer(
         }
     }
 
+    // Session minor 1 is asked for by one `minor` with a plain integer of at least 1. Anything else
+    // gets what a viewer without the query gets. QueryValues keeps one value per key, so count them.
+    private static bool AsksMinor1(CouchCoopHttpRequest request)
+        => request.Query.Split('&').Count(part => WebUtility.UrlDecode(part.Split('=', 2)[0]) == "minor") == 1
+            && request.QueryValues.TryGetValue("minor", out var minor)
+            && minor.All(char.IsAsciiDigit) && minor.Any(digit => digit != '0');
+
     private Task HandleRequestAsync(
         Stream stream,
         CouchCoopHttpRequest? request,
@@ -671,10 +678,11 @@ public sealed partial class CouchCoopBrowserServer(
                 return HttpResponseWriter.WriteBytesAsync(stream, 204, "No Content", [], "text/plain", headers, cancellationToken);
             if (request.Method == "GET" && request.Path == "/client/session/offer.json")
                 return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK",
-                    SessionWire.Offer(CanAssignSession(), Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"), isSecure),
+                    SessionWire.Offer(CanAssignSession(), Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"),
+                        isSecure, AsksMinor1(request)),
                     "application/json", headers, cancellationToken);
             if (SessionProfile.Enabled && request.Method == "GET" && request.Path == "/client/session/profile.json")
-                return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", SessionProfile.Bytes,
+                return HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", SessionProfile.Served(AsksMinor1(request)),
                     "application/json", headers, cancellationToken);
             if (isSecure && request.Method == "GET" && request.Path == "/client/session/predictor.wasm"
                 && SessionProfile.Predictor is { } guest)

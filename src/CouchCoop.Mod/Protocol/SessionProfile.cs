@@ -17,17 +17,28 @@ internal static partial class SessionProfile
         ["back"] = "faceEast",
     };
 
-    internal static readonly byte[] Bytes = JsonSerializer.SerializeToUtf8Bytes(new
+    internal static readonly byte[] Bytes = Document("host",
+        "Limit the number of game updates per second for every player.",
+        "Reduce work on the host by pausing character animations.");
+
+    // Minor 1 says what a seat's process does with these two settings: they change that seat alone.
+    private static readonly byte[] SeatScopeBytes = Document("seat",
+        "Limit the number of game updates per second for this seat.",
+        "Reduce work on the host by pausing character animations for this seat.");
+
+    internal static byte[] Served(bool minor1) => minor1 ? SeatScopeBytes : Bytes;
+
+    private static byte[] Document(string scope, string rateHelp, string freezeHelp) => JsonSerializer.SerializeToUtf8Bytes(new
     {
         schema = 1,
         settings = new object[]
         {
             new { key = "refresh_rate", type = "range", label = "Refresh rate", @default = 24, min = 4, max = 60,
-                step = 1, scope = "host", applies = "live", group = "performance", impact = new[] { "fps", "delay", "battery" },
-                help = "Limit the number of game updates per second for every player." },
+                step = 1, scope, applies = "live", group = "performance", impact = new[] { "fps", "delay", "battery" },
+                help = rateHelp },
             new { key = "stream_freeze_spines", type = "bool", label = "Freeze character animations", @default = false,
-                scope = "host", applies = "live", group = "performance", impact = new[] { "fps", "battery" },
-                help = "Reduce work on the host by pausing character animations." },
+                scope, applies = "live", group = "performance", impact = new[] { "fps", "battery" },
+                help = freezeHelp },
         },
         presets = new[]
         {
@@ -56,12 +67,13 @@ internal static partial class SessionProfile
     internal static byte[]? Predictor => Enabled && Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_A") != "0"
         ? Module.Value : null;
 
-    internal static object[] Layers(bool isSecure)
+    internal static object[] Layers(bool isSecure, bool minor1)
     {
         object stream = new { layer = "C", features = new[] { new { id = "stream", label = "Live view" } },
             fallback = "Live view required", requires = new[] { "stream" } };
         if (!Enabled) return [stream];
-        object controls = new { layer = "B", schema = 1, bytes = Bytes.Length, sha256 = Digest(Bytes),
+        var profile = Served(minor1);
+        object controls = new { layer = "B", schema = 1, bytes = profile.Length, sha256 = Digest(profile),
             features = new[] { new { id = "controls", label = "Seat and game controls" },
                 new { id = "movement", label = "Immediate card movement" },
                 new { id = "dragContinuity", label = "Keep dragging after pickup" } },

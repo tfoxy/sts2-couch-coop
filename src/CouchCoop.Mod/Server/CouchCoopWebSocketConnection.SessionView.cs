@@ -280,6 +280,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     }
                     if (work.Profile != _profile) return AccessDenied("", "settings");
                     ApplySessionSettings(work.Settings!);
+                    (_rendererSwapHost as ISessionFixture)?.SettingsApplied(work.Settings!);
                     return null;
                 });
                 if (work.Action is not null)

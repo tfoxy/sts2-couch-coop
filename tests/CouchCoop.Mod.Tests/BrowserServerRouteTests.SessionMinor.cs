@@ -1,0 +1,105 @@
+using System.Text;
+using System.Text.Json;
+using CouchCoop.Mod.Protocol;
+
+internal sealed partial class BrowserServerRouteTests
+{
+    // Asking for minor 1 on the two artifact routes.
+    private static async Task SessionMinorArtifactsAsync(CancellationToken token, Action<bool, string> check)
+    {
+        const string offer = "/client/session/offer.json";
+        const string profile = "/client/session/profile.json";
+        await WithSessionServerAsync(new SessionHost(), async (server, _, _) =>
+        {
+            async Task<string> Fetch(string target, bool secure)
+                => Encoding.UTF8.GetString(await SessionArtifactAsync(server, target, secure, token));
+
+            foreach (var secure in new[] { false, true })
+            {
+                var scheme = secure ? "HTTPS" : "HTTP";
+                string todayOffer = await Fetch(offer, secure), todayProfile = await Fetch(profile, secure);
+                string minorOffer = await Fetch(offer + "?minor=1", secure), minorProfile = await Fetch(profile + "?minor=1", secure);
+                var expectedProfile = todayProfile
+                    .Replace("\"scope\":\"host\"", "\"scope\":\"seat\"")
+                    .Replace("Limit the number of game updates per second for every player.",
+                        "Limit the number of game updates per second for this seat.")
+                    .Replace("Reduce work on the host by pausing character animations.",
+                        "Reduce work on the host by pausing character animations for this seat.");
+                check(minorProfile == expectedProfile, $"{scheme} minor 1 profile differs only in scope and help");
+                using (var document = JsonDocument.Parse(minorProfile))
+                {
+                    var settings = document.RootElement.GetProperty("settings").EnumerateArray().ToArray();
+                    check(settings.Length == 2 && settings.All(item => item.GetProperty("scope").GetString() == "seat"
+                        && item.GetProperty("help").GetString()!.EndsWith("for this seat.", StringComparison.Ordinal)),
+                        $"{scheme} both settings change this seat");
+                }
+
+                using var today = JsonDocument.Parse(todayOffer);
+                using var minor = JsonDocument.Parse(minorOffer);
+                var controls = today.RootElement.GetProperty("layers")[1];
+                var seatControls = minor.RootElement.GetProperty("layers")[1];
+                var bytes = Encoding.UTF8.GetBytes(minorProfile);
+                check(minor.RootElement.GetProperty("minor").GetInt32() == 1
+                    && seatControls.GetProperty("bytes").GetInt32() == bytes.Length
+                    && seatControls.GetProperty("sha256").GetString() == SessionProfile.Digest(bytes),
+                    $"{scheme} minor 1 offer describes the minor 1 profile");
+                var expectedOffer = todayOffer
+                    .Replace("\"sessionVersion\":1,", "\"sessionVersion\":1,\"minor\":1,")
+                    .Replace(controls.GetProperty("sha256").GetString()!, seatControls.GetProperty("sha256").GetString())
+                    .Replace("\"bytes\":" + controls.GetProperty("bytes").GetInt32() + ",",
+                        "\"bytes\":" + bytes.Length + ",");
+                check(minorOffer == expectedOffer, $"{scheme} minor 1 offer changes nothing else");
+
+                // Today's answer is compared with step 1's pins, so these are its exact bytes too.
+                foreach (var (query, asks) in new[]
+                {
+                    ("minor=1", true), ("minor=2", true), ("minor=01", true), ("minor=99999999999999999999", true),
+                    ("minor=%31", true), ("%6Dinor=1", true), ("a=b&minor=1&c=d", true),
+                    ("", false), ("minor", false), ("minor=", false), ("minor=0", false), ("minor=00", false),
+                    ("minor=-1", false), ("minor=+1", false), ("minor=%2B1", false), ("minor=%201", false),
+                    ("minor=1.0", false), ("minor=1e0", false), ("minor=one", false), ("minor=1=1", false),
+                    ("minor=1&minor=1", false), ("minor=0&minor=1", false), ("minor=1&%6Dinor=2", false),
+                    ("minor=1&minor", false), ("Minor=1", false), ("minor%3D1", false),
+                })
+                {
+                    check(await Fetch($"{offer}?{query}", secure) == (asks ? minorOffer : todayOffer)
+                        && await Fetch($"{profile}?{query}", secure) == (asks ? minorProfile : todayProfile),
+                        $"{scheme} query '{query}'");
+                }
+            }
+        });
+    }
+
+    // `minor` in `join`, in each layer the build and settings allow. Restores nothing: the caller owns
+    // the two environment switches.
+    private static void SessionMinorJoin(bool predictor, Action<bool, string> check)
+    {
+        static string With(string join, string fields) => join[..^1] + "," + fields + "}";
+        bool Accepted(string join)
+        {
+            try { return SessionWire.Join(SessionWire.Parse(Encoding.UTF8.GetBytes(join))) == "Alex"; }
+            catch (JsonException) { return false; }
+        }
+        foreach (var profiles in new[] { false, true })
+        {
+            Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", profiles ? null : "0");
+            foreach (var (layer, supported) in new[] { ("C", true), ("B", profiles), ("A", profiles && predictor) })
+            {
+                var join = SessionJoinText.Replace("\"C\"", $"\"{layer}\"");
+                var label = $"layer {layer} with profiles {(profiles ? "on" : "off")}";
+                check(Accepted(With(join, "\"minor\":1")) == supported, $"{label} joins with minor 1");
+                // Seat choice and drag continuity belong to the profile layers.
+                foreach (var extra in new[]
+                {
+                    "\"seatId\":\"seat-2\"", "\"dragContinuity\":true", "\"seatId\":\"seat-2\",\"dragContinuity\":true",
+                })
+                    check(Accepted(With(join, "\"minor\":1," + extra)) == (supported && layer != "C"),
+                        $"{label} joins with minor 1 and {extra}");
+                foreach (var value in new[] { "0", "2", "-1", "1.5", "0.99999999999999999", "1.0000000000000001", "\"1\"", "true", "null", "[1]", "{}" })
+                    check(!Accepted(With(join, "\"minor\":" + value)), $"{label} refuses minor {value}");
+                check(!Accepted(With(join, "\"Minor\":1")) && !Accepted(With(join, "\"minor\":1,\"other\":1")),
+                    $"{label} still refuses unknown fields");
+            }
+        }
+    }
+}
