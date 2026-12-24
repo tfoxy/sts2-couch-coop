@@ -7,16 +7,26 @@ internal static class HostProfileBackupTests
 {
     public static void Run()
     {
-        // FIRST, because the "once per host process" latch is process-global and this is its only caller.
-        ASecondSpawnInTheSameProcessTakesNoSecondBackup();
-        TheHostUserDirResolvesWithoutASlotAndWithoutASeatShapedLogLine();
-        TheBackupLandsOutsideEverySeedDirectory();
-        ProgressAndHistoryAreCopiedAndRunSavesAreNot();
-        AQuarantinedProgressSaveIsKeptAndAQuarantinedRunSaveIsNot();
-        RetentionKeepsTheNewestAndDropsTheOldest();
-        AnOversizeProfileIsSkippedRatherThanHalfCopied();
-        DirectorySymlinksInsideTheProfileAreNotDescendedInto();
-        TheBackupCanBeTurnedOff();
+        // A caller may run with backups off, which would switch off what this suite checks.
+        var callerSetting = Environment.GetEnvironmentVariable(HostProfileBackup.EnabledEnvironmentVariable);
+        Environment.SetEnvironmentVariable(HostProfileBackup.EnabledEnvironmentVariable, null);
+        try
+        {
+            // FIRST, because the "once per host process" latch is process-global and this is its only caller.
+            ASecondSpawnInTheSameProcessTakesNoSecondBackup();
+            TheHostUserDirResolvesWithoutASlotAndWithoutASeatShapedLogLine();
+            TheBackupLandsOutsideEverySeedDirectory();
+            ProgressAndHistoryAreCopiedAndRunSavesAreNot();
+            AQuarantinedProgressSaveIsKeptAndAQuarantinedRunSaveIsNot();
+            RetentionKeepsTheNewestAndDropsTheOldest();
+            AnOversizeProfileIsSkippedRatherThanHalfCopied();
+            DirectorySymlinksInsideTheProfileAreNotDescendedInto();
+            TheBackupCanBeTurnedOff();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(HostProfileBackup.EnabledEnvironmentVariable, callerSetting);
+        }
     }
 
     // The backup runs BEFORE a slot has been chosen and off the manager's lock, so it resolves the host's user
