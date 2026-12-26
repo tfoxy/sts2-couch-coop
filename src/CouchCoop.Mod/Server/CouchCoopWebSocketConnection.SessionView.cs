@@ -95,8 +95,10 @@ public sealed partial class CouchCoopWebSocketConnection
                     SessionSettingsFeed? feed = null;
                     if (_minor1)
                     {
-                        touch = (_rendererSwapHost as ISessionFixture)?.ModSession() ?? SessionTouch.ModSession();
-                        feed = new(touch, !_isHeadlessClient, HeldSettings);
+                        void Feed(TouchSession session) => feed = new(session, !_isHeadlessClient, HeldSettings);
+                        touch = (_rendererSwapHost as ISessionFixture)?.ModSession();
+                        if (touch is not null) Feed(touch);
+                        else touch = SessionTouch.ModSession(Feed);
                     }
                     await SendSessionAsync(new { type = "seat", viewGeneration = generation, seatId = relay.RenderStreamSeatRoute },
                         stop.Token).ConfigureAwait(false);
@@ -422,7 +424,8 @@ public sealed partial class CouchCoopWebSocketConnection
                         if (work.Profile != _profile) return AccessDenied("", "settings");
                         var settings = work.Settings!;
                         ApplySessionSettings(settings);
-                        foreach (var (key, value) in work.Touch ?? []) touch?.Set(key, value);
+                        foreach (var (key, value) in work.Touch ?? [])
+                            if (touch?.Set(key, value) == true) feed?.Replaced(key);
                         (_rendererSwapHost as ISessionFixture)?.SettingsApplied(settings);
                         answer = feed is not null
                             ? work.Profile ? feed.Answer(generation, settings, work.Touch!.Keys) : feed.Plain(generation, settings)

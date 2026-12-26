@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -28,6 +29,13 @@ internal sealed class SessionSettingsFeed
     private volatile bool _open = true;
     private volatile bool _marks;
     private int _everything;
+    // The keys chosen with the mod's button that no record sent has named, each with the number of its latest choice.
+    // Noted on the game thread; a record takes its own away as it leaves, from another thread.
+    private readonly ConcurrentDictionary<string, long> _chosen = new();
+    // Game thread only.
+    private long _choices;
+    // What the record being sent names. One record at a time is between composing and leaving.
+    private KeyValuePair<string, long>[] _naming = [];
 
     internal SessionSettingsFeed(TouchSession touch, bool sharedScreen, Func<BrowserSettingsRequestEnvelope> held)
     {
@@ -36,6 +44,12 @@ internal sealed class SessionSettingsFeed
         _held = held;
         // Raised inside the mod's own call, so only noted here.
         touch.Changed += _ => _due.Writer.TryWrite(true);
+        // Said before the change, in the same call: no record can be composed with the value and without this.
+        touch.Chosen += key =>
+        {
+            _chosen[key] = ++_choices;
+            _due.Writer.TryWrite(true);
+        };
     }
 
     internal SemaphoreSlim Order { get; } = new(1, 1);
@@ -57,7 +71,11 @@ internal sealed class SessionSettingsFeed
     /// </summary>
     internal void Leaving(object record)
     {
-        if (record is Dictionary<string, object> fields && fields.ContainsKey("gestures")) _marks = true;
+        if (record is not Dictionary<string, object> fields) return;
+        if (fields.ContainsKey("gestures")) _marks = true;
+        // A key chosen again since this record was composed stays for the next one.
+        if (fields.ContainsKey("chosen"))
+            foreach (var choice in _naming) _chosen.TryRemove(choice);
     }
 
     /// <summary>Access came back, so the next record without a request says everything.</summary>
@@ -81,8 +99,10 @@ internal sealed class SessionSettingsFeed
     internal Dictionary<string, object> Full(uint view)
     {
         var values = Held(rate: true, freeze: true);
-        foreach (var (key, value) in _touch.Values) values[key] = _told[key] = value;
+        var now = _touch.Values;
+        foreach (var (key, value) in now) values[key] = _told[key] = value;
         var record = Record(view, values);
+        NameChosen(record, values, now);
         record["unavailable"] = _touch.Unavailable;
         record["sharedScreen"] = _sharedScreen;
         if (_touch.HandGestures is { } gestures)
@@ -93,6 +113,12 @@ internal sealed class SessionSettingsFeed
         return record;
     }
 
+    /// <summary>
+    /// The view's own change was made, on the game thread: it takes the place of a choice before it. One that the
+    /// mod refused leaves the choice as it is.
+    /// </summary>
+    internal void Replaced(string key) => _chosen.TryRemove(key, out _);
+
     /// <summary>The answer to a request: what it asked for, and whatever else it changed.</summary>
     internal Dictionary<string, object> Answer(uint view, BrowserSettingsRequestEnvelope asked,
         IReadOnlyCollection<string> touched)
@@ -101,7 +127,7 @@ internal sealed class SessionSettingsFeed
         var now = _touch.Values;
         foreach (var key in touched)
             if (now.TryGetValue(key, out var value)) values[key] = value;
-        return WithNews(view, values, now);
+        return WithNews(view, values, now, touched);
     }
 
     /// <summary>What changed since the view was last told, or null if nothing did.</summary>
@@ -123,17 +149,32 @@ internal sealed class SessionSettingsFeed
     }
 
     private Dictionary<string, object> WithNews(uint view, Dictionary<string, object> values,
-        IReadOnlyDictionary<string, bool> now)
+        IReadOnlyDictionary<string, bool> now, IReadOnlyCollection<string>? asked = null)
     {
         foreach (var (key, value) in now)
             if (!_told.TryGetValue(key, out var told) || told != value) values[key] = _told[key] = value;
         var record = Record(view, values);
+        NameChosen(record, values, now, asked);
         if (_touch.HandGestures is { } gestures && gestures.GetRawText() != _toldGestures)
         {
             _toldGestures = gestures.GetRawText();
             record["gestures"] = gestures;
         }
         return record;
+    }
+
+    // Adds the choices not sent yet to a record of the profile, each with the value that holds now. A client takes a
+    // key that is not named as the answer to its own change of it, so a choice of an asked key goes in the next record.
+    private void NameChosen(Dictionary<string, object> record, Dictionary<string, object> values,
+        IReadOnlyDictionary<string, bool> now, IReadOnlyCollection<string>? asked = null)
+    {
+        var choices = _chosen.ToArray();
+        if (asked is not null && choices.Any(choice => asked.Contains(choice.Key))) _due.Writer.TryWrite(true);
+        _naming = [.. choices.Where(choice => now.ContainsKey(choice.Key) && asked?.Contains(choice.Key) != true)
+            .OrderBy(choice => choice.Value)];
+        if (_naming.Length == 0) return;
+        foreach (var (key, _) in _naming) values[key] = _told[key] = now[key];
+        record["chosen"] = _naming.Select(choice => choice.Key).ToArray();
     }
 
     private Dictionary<string, object> Held(bool rate, bool freeze)
@@ -206,6 +247,8 @@ internal sealed class SeatSettingsRelay
             if (values.TryGetProperty(key, out var value)) named[name] = JsonNode.Parse(value.GetRawText());
         var plain = JsonObject.Create(record)!;
         plain.Remove("unavailable");
+        // A view in C is not told of choices.
+        plain.Remove("chosen");
         plain["values"] = named;
         return plain;
     }

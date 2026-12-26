@@ -23,6 +23,12 @@ public sealed class TouchSession : IDisposable
     /// </summary>
     public event Action<string>? Changed;
 
+    /// <summary>
+    /// A declared key whose value the player changed with the mod's button in the game. Raised as
+    /// <see cref="Changed"/> is, and before it for the same change.
+    /// </summary>
+    public event Action<string>? Chosen;
+
     /// <summary>The declared settings, which are the only ones a view may change. Readable from any thread.</summary>
     public IReadOnlyList<string> Keys => _control.SettingKeys;
 
@@ -69,11 +75,13 @@ public sealed class TouchSession : IDisposable
     /// <summary>Whether the mod began the session.</summary>
     internal bool Begin()
     {
-        if (_control.Defaults is not { } defaults) return false;
+        // Disposed before the game thread got here: its release has run already, so nothing would end it.
+        if (Volatile.Read(ref _disposed) != 0 || _control.Defaults is not { } defaults) return false;
         _values = _control.Use<IDisposable?>(mod => mod.BeginSession(defaults), null);
         _control.Use(mod =>
         {
             mod.Changed += Forward;
+            mod.Chosen += ForwardChosen;
             return true;
         }, false);
         return _values is not null;
@@ -85,6 +93,7 @@ public sealed class TouchSession : IDisposable
         _control.Use(mod =>
         {
             mod.Changed -= Forward;
+            mod.Chosen -= ForwardChosen;
             return true;
         }, false);
         if (_values is not { } values) return false;
@@ -101,6 +110,12 @@ public sealed class TouchSession : IDisposable
     private void Forward(string key) => _control.Use(_ =>
     {
         Changed?.Invoke(key);
+        return true;
+    }, false);
+
+    private void ForwardChosen(string key) => _control.Use(_ =>
+    {
+        if (Keys.Contains(key)) Chosen?.Invoke(key);
         return true;
     }, false);
 }

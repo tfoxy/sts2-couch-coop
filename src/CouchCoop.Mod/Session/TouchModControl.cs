@@ -104,10 +104,12 @@ internal sealed class TouchModControl
     /// <summary>
     /// A view with a mod session, which begins on the game thread. Dispose when the view ends. Only a session the
     /// mod really began lifts a seat's suppression: without one, its saved values would act.
+    /// <paramref name="listen"/> runs before that, so whoever listens from there misses nothing the player chooses.
     /// </summary>
-    internal TouchSession ModSession()
+    internal TouchSession ModSession(Action<TouchSession>? listen = null)
     {
         var session = new TouchSession(this);
+        listen?.Invoke(session);
         Count(_ => { }, 0, () => CountSession(session.Begin(), 1));
         return session;
     }

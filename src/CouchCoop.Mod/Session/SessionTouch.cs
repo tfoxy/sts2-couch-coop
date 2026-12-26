@@ -30,7 +30,7 @@ public static class SessionTouch
     /// <summary>
     /// The mod session of a view that joined with a session minor. Dispose when the view ends.
     /// </summary>
-    public static TouchSession ModSession() => Process.ModSession();
+    public static TouchSession ModSession(Action<TouchSession>? listen = null) => Process.ModSession(listen);
 
     /// <summary>
     /// The setting definitions of the copy that runs. Read them after <see cref="WaitForDecisionAsync"/> succeeds.

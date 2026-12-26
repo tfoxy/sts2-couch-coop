@@ -72,7 +72,7 @@ internal sealed partial class BrowserServerRouteTests
         internal bool Requested;
         internal TaskCompletionSource Attempt = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly TaskCompletionSource Queued = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Queued = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Full = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void QueueFull() => Full.TrySetResult();
         internal TaskCompletionSource? Resume;
@@ -492,6 +492,7 @@ internal sealed partial class BrowserServerRouteTests
             await PartAsync("touch viewers", token => TouchModViewerRoutesAsync(token, Check));
             await PartAsync("touch sessions", token => TouchModSessionRoutesAsync(token, Check));
             await PartAsync("touch records", token => TouchModRecordRoutesAsync(token, Check));
+            await PartAsync("touch choices", token => TouchModChoiceRoutesAsync(token, Check));
             await PartAsync("touch seat records", token => TouchModSeatRecordRoutesAsync(token, Check));
             TouchModPointerMarkParserChecks(Check);
             await PartAsync("pointer marks", token => TouchModPointerMarkRoutesAsync(token, Check));

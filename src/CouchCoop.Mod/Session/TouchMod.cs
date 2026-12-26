@@ -17,6 +17,8 @@ internal interface ITouchMod
     void SetStreamed(bool streamed);
     string HandGestures { get; }
     event Action<string>? Changed;
+    /// <summary>A copy without it never raises it.</summary>
+    event Action<string>? Chosen;
 }
 
 /// <summary>
@@ -38,6 +40,8 @@ internal sealed class ReflectedTouchMod : ITouchMod
     private readonly Action<bool> _setStreamed = null!;
     private readonly Func<string> _handGestures = null!;
     private readonly EventInfo _changed = null!;
+    // Null for a copy that does not have it.
+    private readonly EventInfo? _chosen;
 
     /// <summary>A copy of another version is left unbound: only its <see cref="ApiVersion"/> means anything.</summary>
     private ReflectedTouchMod(Type api)
@@ -55,6 +59,7 @@ internal sealed class ReflectedTouchMod : ITouchMod
         _handGestures = Bind<Func<string>>(api, "get_HandGestures");
         _changed = api.GetEvent("Changed", BindingFlags.Public | BindingFlags.Static)
             ?? throw new MissingMemberException(api.FullName, "Changed");
+        _chosen = api.GetEvent("Chosen", BindingFlags.Public | BindingFlags.Static);
     }
 
     /// <summary>The copy in the loaded assembly of that name, or null if none is loaded.</summary>
@@ -63,7 +68,9 @@ internal sealed class ReflectedTouchMod : ITouchMod
             candidate.GetName().Name == assemblyName) is { } loaded ? From(loaded) : null;
 
     internal static ITouchMod From(Assembly assembly)
-        => new ReflectedTouchMod(assembly.GetType(ApiType, throwOnError: true)!);
+        => From(assembly.GetType(ApiType, throwOnError: true)!);
+
+    internal static ITouchMod From(Type api) => new ReflectedTouchMod(api);
 
     public int ApiVersion { get; }
     public bool Start(string storageModId) => _start(storageModId);
@@ -79,6 +86,12 @@ internal sealed class ReflectedTouchMod : ITouchMod
     {
         add => _changed.AddEventHandler(null, value);
         remove => _changed.RemoveEventHandler(null, value);
+    }
+
+    public event Action<string>? Chosen
+    {
+        add => _chosen?.AddEventHandler(null, value);
+        remove => _chosen?.RemoveEventHandler(null, value);
     }
 
     private static T Bind<T>(Type api, string name) where T : Delegate

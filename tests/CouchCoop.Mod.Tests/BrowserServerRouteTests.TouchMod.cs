@@ -62,9 +62,10 @@ internal sealed partial class BrowserServerRouteTests
                 Interlocked.CompareExchange(ref _session, null, session);
             });
         }
+        internal bool Refusing { get; set; }
         public bool SetSession(string key, string json)
         {
-            if (_session is null) return false;
+            if (_session is null || Refusing) return false;
             var gestures = HandGestures;
             _session[key] = json == "true";
             RaiseChanged(key);
@@ -87,8 +88,56 @@ internal sealed partial class BrowserServerRouteTests
         public string HandGestures => Silent ? throw new InvalidOperationException("no gestures yet")
             : $$"""{"peekLift":{{Lift}},"oneTapActs":{{(Get("confirm_tap") == "false" ? "true" : "false")}}{{(ReturnsCanceled ? ",\"returnsCanceled\":true" : "")}}}""";
         public event Action<string>? Changed;
+        public event Action<string>? Chosen;
         internal int Listeners => Changed?.GetInvocationList().Length ?? 0;
+        internal int ChoiceListeners => Chosen?.GetInvocationList().Length ?? 0;
         internal void RaiseChanged(string key) => Changed?.Invoke(key);
+        internal void RaiseChosen(string key) => Chosen?.Invoke(key);
+        // As the mod's button in the game: the value holds, then the choice is said, then the change.
+        internal void Press(string key, bool value)
+        {
+            var gestures = HandGestures;
+            _session![key] = value;
+            RaiseChosen(key);
+            RaiseChanged(key);
+            if (HandGestures != gestures) RaiseChanged("handGestures");
+        }
+    }
+
+    // The mod's interface by name and shape alone, as it is reached by reflection: without the choice event, and with it.
+    private static class PlainTouchApi
+    {
+        public static int ApiVersion => 1;
+        public static bool Start(string storageModId) => true;
+        public static string Describe() => """{"settings":[],"unavailable":[]}""";
+        public static string? Get(string key) => null;
+        public static IDisposable BeginSession(string valuesJson) => new CallbackCancellation(() => { });
+        public static bool SetSession(string key, string json) => false;
+        public static IDisposable Suppress() => new CallbackCancellation(() => { });
+        public static void SetStreamed(bool streamed) { }
+        public static string HandGestures => "{}";
+        public static event Action<string>? Changed;
+        internal static void Press(string key) => Changed?.Invoke(key);
+    }
+
+    private static class ChoosingTouchApi
+    {
+        public static int ApiVersion => 1;
+        public static bool Start(string storageModId) => true;
+        public static string Describe() => """{"settings":[],"unavailable":[]}""";
+        public static string? Get(string key) => null;
+        public static IDisposable BeginSession(string valuesJson) => new CallbackCancellation(() => { });
+        public static bool SetSession(string key, string json) => false;
+        public static IDisposable Suppress() => new CallbackCancellation(() => { });
+        public static void SetStreamed(bool streamed) { }
+        public static string HandGestures => "{}";
+        public static event Action<string>? Changed;
+        public static event Action<string>? Chosen;
+        internal static void Press(string key)
+        {
+            Chosen?.Invoke(key);
+            Changed?.Invoke(key);
+        }
     }
 
     private sealed class InlineMainThread : IGameMainThread
@@ -221,6 +270,61 @@ internal sealed partial class BrowserServerRouteTests
             heard.Clear();
             viewMod.RaiseChanged("handGestures");
             check(viewMod.Ended == 1 && !view.Set("larger_text", true) && heard.Count == 0, "an ended session is silent");
+
+            // What the player chose with the mod's own button.
+            var pressed = new FakeTouchMod { Settings = TouchEntries };
+            control = Decide(InstalledTouchMod.Loaded, pressed, () => null);
+            view = control.ModSession();
+            heard.Clear();
+            view.Chosen += key => heard.Add($"chosen {key}");
+            view.Changed += key => heard.Add($"changed {key}");
+            pressed.Press("larger_text", true);
+            pressed.RaiseChosen("every_click_is_touch");
+            check(heard.SequenceEqual(["chosen larger_text", "changed larger_text"]),
+                $"a choice is heard before its change, for a declared key only: {string.Join('|', heard)}");
+            view.Chosen += _ => throw new InvalidOperationException("choice listener failure");
+            heard.Clear();
+            pressed.Press("confirm_tap", false);
+            pressed.RaiseChosen("confirm_tap");
+            check(heard.SequenceEqual(["chosen confirm_tap", "changed confirm_tap", "changed handGestures",
+                    "chosen confirm_tap"]) && log.Count(line => line.Contains("choice listener failure")) == 1,
+                $"nothing is thrown back into the mod from a choice: {string.Join('|', heard)}");
+            view.Dispose();
+            heard.Clear();
+            pressed.RaiseChosen("larger_text");
+            check(heard.Count == 0 && pressed.ChoiceListeners == 0, "an ended session hears no choice");
+
+            // By reflection, the event is bound if the copy has it.
+            var without = ReflectedTouchMod.From(typeof(PlainTouchApi));
+            var with = ReflectedTouchMod.From(typeof(ChoosingTouchApi));
+            Action<string> chosen = key => heard.Add($"chosen {key}"), changed = key => heard.Add($"changed {key}");
+            heard.Clear();
+            foreach (var copy in new[] { without, with })
+            {
+                copy.Chosen += chosen;
+                copy.Changed += changed;
+            }
+            PlainTouchApi.Press("a");
+            ChoosingTouchApi.Press("b");
+            check(heard.SequenceEqual(["changed a", "chosen b", "changed b"]),
+                $"a copy without the choice event works, one with it is heard: {string.Join('|', heard)}");
+            heard.Clear();
+            foreach (var copy in new[] { without, with })
+            {
+                copy.Chosen -= chosen;
+                copy.Changed -= changed;
+            }
+            PlainTouchApi.Press("a");
+            ChoosingTouchApi.Press("b");
+            check(heard.Count == 0, "and both let go");
+            control = Decide(InstalledTouchMod.Loaded, without, () => null);
+            using (var old = control.ModSession())
+            {
+                old.Changed += heard.Add;
+                PlainTouchApi.Press("handGestures");
+                check(heard.SequenceEqual(["handGestures"]) && log.Count == 1,
+                    $"a session over a copy without the event works as before: {string.Join('|', log)}");
+            }
             control = new TouchModControl(seat: false, log.Add);
             control.DecideNothing("test");
             using (var nothing = control.ModSession())
@@ -1050,6 +1154,254 @@ internal sealed partial class BrowserServerRouteTests
         finally { SessionTouch.Process = prior; }
     }
 
+    // What the player chooses with the mod's button in the game, as the view's records name it.
+    private static async Task TouchModChoiceRoutesAsync(CancellationToken token, Action<bool, string> check)
+    {
+        const string leave = """{"type":"leave","viewGeneration":1}""";
+        const string fallback = """{"type":"fallback","viewGeneration":1,"layer":"C"}""";
+        const string own = ""","unavailable":["larger_text"],"sharedScreen":true""";
+        const string pressed = ""","chosen":["confirm_tap"]""";
+        var joinB = SessionJoinText.Replace("\"layer\":\"C\"", "\"layer\":\"B\",\"minor\":1");
+        var joinC = SessionJoinText.Replace("\"layer\":\"C\"", "\"layer\":\"C\",\"minor\":1");
+        static string Everything(bool tap) => "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"confirm_tap\":"
+            + (tap ? "true" : "false") + ",\"larger_text\":false";
+        static TaskCompletionSource Source() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task OnGame(Action change) => GameMainThread.InvokeAsync(() =>
+        {
+            change();
+            return Task.FromResult(true);
+        });
+        var prior = SessionTouch.Process;
+        var host = new SessionHost();
+        try
+        {
+            await WithSessionServerAsync(host, async (server, runtime, access) =>
+            {
+                var mod = new FakeTouchMod();
+                var attempt = "";
+                async Task<(ClientWebSocket Socket, Task Done)> View(string join, TaskCompletionSource? held = null)
+                {
+                    mod = new() { Settings = TouchEntries, Unavailable = "\"larger_text\"" };
+                    var control = SessionTouch.Process = new TouchModControl(seat: false, _ => { });
+                    await OnGame(() => control.Decide(InstalledTouchMod.Loaded, () => mod, () => null));
+                    (host.Rate, host.Freeze) = (24, false);
+                    (host.SettingsWritten, host.Seen, host.SettingsGate) = (Source(), Source(), held);
+                    var link = await ConnectSessionAsync(server, token);
+                    await SendControlAsync(link.Socket, join);
+                    using (var told = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(link.Socket, "attempt")))
+                        attempt = told.RootElement.GetProperty("attemptId").GetString()!;
+                    _ = await ReadNextWsMessageOfTypeAsync(link.Socket, "stream");
+                    return link;
+                }
+                async Task End((ClientWebSocket Socket, Task Done) link)
+                {
+                    using var socket = link.Socket;
+                    await SendControlAsync(socket, leave);
+                    await link.Done.WaitAsync(token);
+                }
+                async Task Told(ClientWebSocket socket, string expected, string label)
+                {
+                    var record = await NextSettingsAsync(socket);
+                    check(SameJson(record, expected), $"{label}: {record.GetRawText()}");
+                }
+                async Task Asked(ClientWebSocket socket, string values, string expected, string label)
+                {
+                    await SendControlAsync(socket, SettingsRequest(values));
+                    await Told(socket, expected, label);
+                }
+                // Holds the next record between its composing and its sending.
+                async Task<TaskCompletionSource> Held(Func<Task> cause)
+                {
+                    var gate = Source();
+                    host.SettingsWritten = Source();
+                    host.SettingsGate = gate;
+                    await cause();
+                    await host.SettingsWritten.Task.WaitAsync(token);
+                    return gate;
+                }
+                async Task Turned(ClientWebSocket socket, bool allowed)
+                {
+                    access.Set(allowed);
+                    var turn = await NextControlAsync(socket, token);
+                    check(turn.GetProperty("type").GetString() == "access"
+                        && turn.GetProperty("allowed").GetBoolean() == allowed, $"access {allowed}: {turn.GetRawText()}");
+                }
+                // An answer that names nothing shows that no record with a choice came before it.
+                Task NothingElse(ClientWebSocket socket, string label)
+                    => Asked(socket, "\"refresh_rate\":30", SettingsRecord("\"refresh_rate\":30"), label);
+
+                var view = await View(joinB);
+                var socket = view.Socket;
+                _ = await NextSettingsAsync(socket);
+                await OnGame(() => mod.Press("confirm_tap", false));
+                await Told(socket, SettingsRecord("\"confirm_tap\":false", pressed + OneTap),
+                    "a choice and its change are one record");
+                await NothingElse(socket, "which names it once");
+                await OnGame(() => mod.SetSession("confirm_tap", "true"));
+                await Told(socket, SettingsRecord("\"confirm_tap\":true", Tapping), "a change that was not chosen");
+                await OnGame(() =>
+                {
+                    mod.Press("confirm_tap", false);
+                    mod.Press("larger_text", true);
+                    mod.Press("confirm_tap", true);
+                });
+                await Told(socket, SettingsRecord("\"confirm_tap\":true,\"larger_text\":true",
+                    ""","chosen":["larger_text","confirm_tap"]"""), "every key once, also one that is back where it was");
+
+                // The record of a press is on its way.
+                var gate = await Held(() => OnGame(() => mod.Press("confirm_tap", false)));
+                await SendControlAsync(socket, SettingsRequest("\"confirm_tap\":true"));
+                gate.SetResult();
+                await Told(socket, SettingsRecord("\"confirm_tap\":false", pressed + OneTap), "the press before the change");
+                await Told(socket, SettingsRecord("\"confirm_tap\":true", Tapping), "a panel change is not a choice");
+                await NothingElse(socket, "and nothing follows");
+                gate = await Held(() => OnGame(() => mod.Press("confirm_tap", false)));
+                await OnGame(() => mod.Press("confirm_tap", true));
+                gate.SetResult();
+                await Told(socket, SettingsRecord("\"confirm_tap\":false", pressed + OneTap), "the first of two choices");
+                await Told(socket, SettingsRecord("\"confirm_tap\":true", pressed + Tapping),
+                    "a choice made after a record was composed goes in the next");
+                await End(view);
+
+                // A choice that no record has named yet, and the view's own change of the same key: the request
+                // waits behind a record on its way, so its answer is the next to be composed.
+                view = await View(joinB);
+                socket = view.Socket;
+                _ = await NextSettingsAsync(socket);
+                gate = await Held(() => OnGame(() => mod.SetSession("larger_text", "true")));
+                host.Queued = Source();
+                host.Resume = Source();
+                host.Resume.SetResult();
+                await SendControlAsync(socket, SettingsRequest("\"confirm_tap\":true"));
+                await host.Queued.Task.WaitAsync(token);
+                host.Resume = null;
+                await Task.Delay(100, token);
+                await OnGame(() => mod.Press("confirm_tap", false));
+                gate.SetResult();
+                await Told(socket, SettingsRecord("\"larger_text\":true"), "the record on its way");
+                await Told(socket, SettingsRecord("\"confirm_tap\":true"), "the view's change clears the choice before it");
+                await NothingElse(socket, "which is never named");
+                await End(view);
+
+                // The same with a change that the mod refuses: the choice still holds, so it is named.
+                view = await View(joinB);
+                socket = view.Socket;
+                _ = await NextSettingsAsync(socket);
+                gate = await Held(() => OnGame(() => mod.SetSession("larger_text", "true")));
+                host.Queued = Source();
+                host.Resume = Source();
+                host.Resume.SetResult();
+                await SendControlAsync(socket, SettingsRequest("\"confirm_tap\":true,\"refresh_rate\":30"));
+                await host.Queued.Task.WaitAsync(token);
+                host.Resume = null;
+                await Task.Delay(100, token);
+                await OnGame(() =>
+                {
+                    mod.Press("confirm_tap", false);
+                    mod.Refusing = true;
+                });
+                gate.SetResult();
+                await Told(socket, SettingsRecord("\"larger_text\":true"), "the record on its way, again");
+                // The rate shows that this is the answer, and not news that came before it.
+                await Told(socket, SettingsRecord("\"confirm_tap\":false,\"refresh_rate\":30", OneTap),
+                    "a refused change is answered");
+                await Told(socket, SettingsRecord("\"confirm_tap\":false", pressed),
+                    "and the choice before it is named after that");
+                await End(view);
+
+                // Chosen in the same moment the mod's session begins, before the connection goes on.
+                mod = new() { Settings = TouchEntries, Unavailable = "\"larger_text\"" };
+                var early = new TouchModControl(seat: false, _ => { });
+                await OnGame(() => early.Decide(InstalledTouchMod.Loaded, () => mod, () => null));
+                SessionSettingsFeed? feed = null;
+                using (var session = early.ModSession(it => feed = new(it, true, () => new("settings"))))
+                {
+                    await OnGame(() => mod.Press("confirm_tap", false));
+                    Dictionary<string, object> first = [];
+                    await OnGame(() => first = feed!.Full(1));
+                    check(first.TryGetValue("chosen", out var named) && named is string[] and ["confirm_tap"],
+                        "a choice made as the session begins is in the first record");
+                }
+
+                // Ended by whoever listens, before the mod's session begins: it never does.
+                var ended = new TouchModControl(seat: true, _ => { });
+                mod = new() { Settings = TouchEntries };
+                await OnGame(() => ended.Decide(InstalledTouchMod.Loaded, () => mod, () => null));
+                await OnGame(() => ended.ModSession(it => it.Dispose()));
+                await OnGame(() => check(!mod.InSession && mod.Begun.IsEmpty,
+                    "a view that ended before its session began has none"));
+
+                // Dropped before it leaves: the next record names it.
+                view = await View(joinB);
+                socket = view.Socket;
+                _ = await NextSettingsAsync(socket);
+                gate = await Held(() => OnGame(() => mod.Press("confirm_tap", false)));
+                access.Regrant();
+                gate.SetResult();
+                await Told(socket, SettingsRecord(Everything(tap: false), own + pressed + OneTap),
+                    "a dropped record does not use its choice up");
+                await NothingElse(socket, "and the one sent does");
+
+                // Chosen without access: with everything, once access is back.
+                await Turned(socket, false);
+                await OnGame(() => mod.Press("confirm_tap", true));
+                await Turned(socket, true);
+                await Told(socket, SettingsRecord(Everything(tap: true).Replace("24", "30"), own + pressed + Tapping),
+                    "a choice made without access");
+
+                // Still without access when the view ends.
+                await Turned(socket, false);
+                await OnGame(() => mod.Press("confirm_tap", false));
+                await End(view);
+                access.Set(true);
+                view = await View(joinB);
+                await Told(view.Socket, SettingsRecord(Everything(tap: true), own + Tapping), "a choice ends with its view");
+                await End(view);
+
+                // Chosen while the first record is on its way.
+                gate = Source();
+                view = await View(joinB, gate);
+                socket = view.Socket;
+                await host.SettingsWritten.Task.WaitAsync(token);
+                await OnGame(() => mod.Press("confirm_tap", false));
+                gate.SetResult();
+                await Told(socket, SettingsRecord(Everything(tap: true), own + Tapping), "the first record");
+                await Told(socket, SettingsRecord("\"confirm_tap\":false", pressed + OneTap), "then the choice");
+                await End(view);
+
+                // A fall back to C with a choice noted: C is told of none.
+                view = await View(joinB);
+                socket = view.Socket;
+                _ = await NextSettingsAsync(socket);
+                gate = await Held(() => OnGame(() => mod.Press("confirm_tap", false)));
+                await SendControlAsync(socket, fallback);
+                // The receipt comes after it, so once that is seen the fallback has been read.
+                await SendControlAsync(socket, JsonSerializer.Serialize(new { type = "firstFrame", viewGeneration = 1,
+                    attemptId = attempt }));
+                await host.Seen.Task.WaitAsync(token);
+                gate.SetResult();
+                await Asked(socket, "\"refreshRate\":20", SettingsRecord("\"refreshRate\":20",
+                    ""","sharedScreen":true""" + OneTap), "C's answer names no choice");
+                await End(view);
+                view = await View(joinC);
+                socket = view.Socket;
+                _ = await NextSettingsAsync(socket);
+                await OnGame(() => mod.Press("confirm_tap", false));
+                await Asked(socket, "\"refreshRate\":20", SettingsRecord("\"refreshRate\":20",
+                    ""","sharedScreen":true""" + OneTap), "nor does a view that starts in C");
+                await End(view);
+            });
+
+            // What the host relays of a seat's record that names a choice.
+            var full = JsonDocument.Parse(SettingsRecord("\"refresh_rate\":24,\"confirm_tap\":false",
+                ""","unavailable":[],"sharedScreen":false""" + pressed)).RootElement;
+            string Relayed(bool profile) => JsonSerializer.Serialize(new SeatSettingsRelay().Told(full, profile));
+            check(Relayed(profile: true).Contains("\"chosen\":[\"confirm_tap\"]")
+                && !Relayed(profile: false).Contains("chosen"), $"a record turned into C's names no choice: {Relayed(false)}");
+        }
+        finally { SessionTouch.Process = prior; }
+    }
+
     // The same through the host's relay, for seats that have all, some or none of the settings the host declares.
     private static async Task TouchModSeatRecordRoutesAsync(CancellationToken token, Action<bool, string> check)
     {
@@ -1176,6 +1528,10 @@ internal sealed partial class BrowserServerRouteTests
                         $"a change by the mod reaches its seat's viewer: {news.GetRawText()}");
                     await Asked(b.Socket, "\"stream_freeze_spines\":true",
                         SettingsRecord("\"stream_freeze_spines\":true"), "the other seat's viewer heard neither");
+                    await OnGame(() => mine.Press("larger_text", false));
+                    var chosen = await NextSettingsAsync(a.Socket);
+                    check(SameJson(chosen, SettingsRecord("\"larger_text\":false", ""","chosen":["larger_text"]""")),
+                        $"a choice made in the game reaches its seat's viewer: {chosen.GetRawText()}");
                 });
 
                 // A seat declares a setting that the host does not.
