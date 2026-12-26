@@ -7,6 +7,8 @@ static struct {
     U view, layout, gesture, id, generation;
     enum Phase phase;
     U released, painted, arrow, over, regrab, line_frame, release_frame, late_target;
+    U mouse, dropped, relift;
+    float lift;
     U at, last_ms, sequence;
     float x, y, press_y, blend;
     Pose last, from, host, offset;
@@ -18,6 +20,9 @@ static struct {
 // Store sparse request IDs, not direct-mapped slots that alias every 64 sends.
 static Reply early[64];
 static U early_count, newest_request;
+// What a gesture has done to its lift. A new layout rebuilds the hand while the finger goes on,
+// so this lasts until the view or the gesture differs.
+static struct { U view, gesture, entered, no_lift; } kept;
 
 static int inside(Rect r, float x, float y) {
     return x >= r.x && x <= r.x+r.w && y >= r.y && y <= r.y+r.h;
@@ -29,6 +34,8 @@ static void resolve(Ack *ack, const Reply *r) {
     if (r->outcome != 1) ack->failed = 1;
     else if (r->frame != UINT32_MAX) ack->after = r->frame + 1;
 }
+
+static int arrowed(U bits) { return (bits & (ROOT | ARROW)) == (ROOT | ARROW); }
 
 static Ack marked(const Event *e) {
     Ack a = {e->request, e->kind, 0, 0};
@@ -65,7 +72,7 @@ static void aim(U now, Pose pose) {
 static void observe(const Picture *p, U now) {
     if (hand.phase == IDLE || hand.phase == RETURN || hand.phase == HOST || hand.phase == PRESSED) return;
     int arrow = (p->bits & ARROW) && (p->bits & ROOT);
-    if (arrow) hand.arrow = 1;
+    if (arrow) hand.arrow = kept.no_lift = 1;
     if ((p->bits & FAN) && (reached(hand.drag, p->frame) || reached(hand.release, p->frame))) {
         return_card(now);
     } else if (p->bits & ROOT) {
@@ -91,11 +98,27 @@ static void observe(const Picture *p, U now) {
     }
 }
 
+// The hand row's own lift, as SessionHandCapture writes it. A client that does not follow the
+// host's gestures passes it on unchanged. It is no drag lift: that card stays at the finger.
+#define ROW_LIFT (-119.0f)
+static float row_lift(const Object *o) { return o->lift[1] == ROW_LIFT ? 0 : o->lift[1]; }
+
+// How the host shows a card that follows a touch: lifted by the client's drag lift (negative
+// is up) until the play line is first crossed, and from then on only above it. A re-grab and a
+// seen arrow end the lift for the rest of the gesture.
+static float drag_lift(void) {
+    return hand.mouse || kept.no_lift || hand.dropped ? 0 : hand.lift;
+}
+
 static Pose finger(void) {
     Pose pose = hand.offset;
     pose.x += hand.x;
-    pose.y += hand.y;
+    pose.y += hand.y + drag_lift();
     return pose;
+}
+
+static float play_line(void) {
+    return hand.press_y > 810 ? maxf(810, hand.press_y-100) : minf(810, hand.press_y-50);
 }
 
 static void begin(const Event *e, const Object *o) {
@@ -123,6 +146,18 @@ static void begin(const Event *e, const Object *o) {
     hand.count = hand.head = hand.sequence = 0;
     hand.released = hand.painted = hand.arrow = hand.over = hand.late_target = 0;
     hand.release_frame = hand.line_frame = 0;
+    hand.mouse = e->flags & 1;
+    hand.lift = row_lift(o);
+    hand.dropped = hand.relift = 0;
+    if (kept.view != hand.view || kept.gesture != e->gesture) {
+        kept.view = hand.view;
+        kept.gesture = e->gesture;
+        kept.entered = kept.no_lift = 0;
+    }
+    if (regrab) kept.no_lift = 1;
+    // A dragging down (flag 8) restarts a drag in a new layout. Its point may be all
+    // that is left of a crossing.
+    if (e->kind == DOWN && (e->flags & 8) && e->y < play_line()) kept.entered = 1;
     fan.count = 0;
 }
 
@@ -133,10 +168,16 @@ static void move(const Header *h, const Object *objects, const Object *o, const 
         start_fan(h, objects, o);
     }
     // Motion in the browser follows the drawn point, even over a locally moved card.
-    float line = hand.press_y > 810 ? maxf(810, hand.press_y-100) : minf(810, hand.press_y-50);
-    U over = e->y < line;
+    U over = e->y < play_line();
+    float lifted = drag_lift();
+    kept.entered |= over;
+    if (arrowed(o->bits)) kept.no_lift = 1;
+    hand.dropped = kept.entered && !over;
     int play = !(o->bits & ARROW) && !hand.arrow && over != hand.over;
-    int crossing = play;
+    // A new lift waits for the host like a crossing, so the picture does not jump.
+    // Before the first draw there is no picture of ours to keep.
+    int crossing = play || hand.relift || (hand.painted && drag_lift() != lifted);
+    hand.relift = 0;
     for (U i = 0; i < h->objects && !crossing; ++i) {
         if (objects[i].bits & RETICLE) {
             Rect r = objects[i].bounds;
@@ -236,6 +277,13 @@ int step(U size) {
         hand.phase = IDLE;
         hand.released = fan.count = 0;
     }
+    if (held && hand.phase != IDLE) {
+        float lifted = drag_lift();
+        hand.lift = row_lift(held);
+        // The row can show an arrow that no applied picture has reported.
+        if (hand.phase != PRESSED && arrowed(held->bits)) kept.no_lift = 1;
+        hand.relift = hand.painted && drag_lift() != lifted;
+    }
     for (U i = 0; i < h->events; ++i) {
         const Event *e = &events[i];
         if (e->request > newest_request) newest_request = e->request;
@@ -263,6 +311,9 @@ int step(U size) {
             }
         }
     }
+    // No move came with the new lift, so there is no reply to wait for: blend to it now.
+    if (hand.relift && !hand.released && (hand.phase == FOLLOW || hand.phase == RESUME)) resume(h->now);
+    hand.relift = 0;
     // The transport assigns increasing IDs to the ordered input samples.
     for (U i = 0; i < early_count;) {
         if (early[i].request <= newest_request) early[i] = early[--early_count];
