@@ -83,6 +83,8 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
 
     private string? _qrCacheKey;
     private CouchCoopHostUiSnapshot? _lastSnapshot;
+    // Read when the dialog opens: the lobby's cap cannot be asked for on every connection refresh.
+    private (int First, int Last)? _seatUdpPorts;
     // The row a live hover-tip set hangs off, if any. Tracked so the set can be taken down on paths
     // where the row itself never reports a hover-leave (dialog close, list collapse, row rebuild).
     private Control? _tipOwner;
@@ -319,12 +321,14 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         if (_directIpSetup.IsOpen) Close();
         _lastSnapshot = snapshot;
         ApplyLayout();
+        var seats = CouchCoopMod.HotServerHost?.HeadlessManager as HeadlessClientManager;
+        _seatUdpPorts = seats?.SeatUdpPorts();
         RefreshOptions(snapshot);
         RefreshConnections();
         // Here and NOT in RefreshConnections, which the lobby scan calls four times a second: the inventory can
         // read manifests off disk, and the card applies its own presses while the dialog is up.
         if (!Solo) _seatMods.Refresh();
-        _phoneTextures.Bind(CouchCoopMod.HotServerHost?.HeadlessManager as HeadlessClientManager);
+        _phoneTextures.Bind(seats);
         _couchPlay.Refresh(CouchPlayModeStore.Current);
         OpenModal();
     }
@@ -555,9 +559,9 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
 
     private void ApplyNotice()
     {
-        var note = CouchCoopHostUiNotices.HostTransportNote?.Resolve();
-        if (string.IsNullOrWhiteSpace(note) && !CouchCoop.Mod.Connections.ConnectionRegistry.Shared.Snapshot().Rows.Any())
-            note = CouchCoopLocalization.Resolve("couchcoop_connection_empty");
+        // A solo game has no seats, so no seat ports.
+        var note = QrNoticeLine.Choose(CouchCoopHostUiNotices.HostTransportNote, Solo ? null : _seatUdpPorts,
+            CouchCoop.Mod.Connections.ConnectionRegistry.Shared.Snapshot().Rows.Any())?.Resolve();
         _notice.Text = note ?? string.Empty;
         _notice.Visible = !_enable.Visible && !string.IsNullOrWhiteSpace(note);
     }

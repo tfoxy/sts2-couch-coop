@@ -352,14 +352,23 @@ public sealed partial class CouchCoopWebSocketConnection
         IHostBrowserAccess? hostAccess = null,
         Func<int, IPAddress, CancellationToken, Task<int?>>? prepareDirectIpSeat = null,
         Action<bool>? onHostWatchChanged = null,
-        IHotRendererSwapHost? rendererSwapHost = null)
+        IHotRendererSwapHost? rendererSwapHost = null,
+        Func<SessionWebTransportMode>? offeredWebTransport = null,
+        Func<string, int, IPAddress, (int Port, IDisposable? Entry)?>? forwardWebTransport = null,
+        IPAddress? remoteAddress = null)
     {
         if (request.Path == SessionWire.Control)
         {
             var connection = new CouchCoopWebSocketConnection(envelopeFactory, connections, getSceneObserver,
                 onConnectionOpened, onConnectionClosed, onSceneStreamingChanged, onStaticBgChanged, headlessManager,
                 isHeadlessClient, false, false, isSecure, arrivals ?? ConnectionArrivalLog.Shared, onSceneAck,
-                hostAccess, prepareDirectIpSeat, onHostWatchChanged, rendererSwapHost) { _layered = true };
+                hostAccess, prepareDirectIpSeat, onHostWatchChanged, rendererSwapHost)
+            {
+                _layered = true,
+                _offeredWebTransport = offeredWebTransport,
+                _forwardWebTransport = forwardWebTransport,
+                _remoteAddress = remoteAddress ?? IPAddress.None,
+            };
             await connection.AcceptCoreAsync(stream, request, cancellationToken).ConfigureAwait(false);
             return;
         }

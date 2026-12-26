@@ -137,6 +137,7 @@
   "couchcoop_connection_error_reachability_action": "まだ誰も試していない場合は正常です。誰かが接続を試みてタイムアウトする場合は、その端末が同じネットワークに接続されているか確認し、このゲームが受信接続を受け入れられるようにしてください。macOSでは System Settings > Privacy & Security > Local Network と System Settings > Network > Firewall、Windowsではゲームのファイアウォールの確認ダイアログで許可します。",
   "couchcoop_connection_error_host_firewall_summary": "この PC のファイアウォールがプレイヤーの接続を遮断しています。",
   "couchcoop_connection_error_host_firewall_action": "Windows ファイアウォールで Slay the Spire 2 を（ポートではなく）プログラムとして、[プライベート] にチェックを入れて許可し、以前の確認画面で作られたブロック規則があれば削除してください。この PC が見つけた規則の詳細はレポートをコピーすると確認できます。",
+  "couchcoop_qr_seat_udp_ports": "プレイヤーの接続には、このPCのUDPポート{first}～{last}も使われます。",
   "couchcoop_connection_empty": "ブラウザサーバーに接続したデバイスがここに表示されます。同じ Wi‑Fi ネットワークを使い、上に表示されたアドレスを確認してください。",
   "couchcoop_connection_host_service": "ホストサービス",
   "couchcoop_connection_error_slow_summary": "ブラウザにゲームが表示されるのを待っています。",

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
@@ -104,8 +105,15 @@ public sealed partial class CouchCoopWebSocketConnection
                     if (!AccessState.Allowed || !Owned() || host.SessionPublication != view) return;
                     await SendSessionAsync(new { type = "access", viewGeneration = generation, allowed = true }, stop.Token)
                         .ConfigureAwait(false);
-                    await SendSessionAsync(new { type = "stream", viewGeneration = generation, descriptor,
-                        presentationRevision = view.Revision }, stop.Token).ConfigureAwait(false);
+                    // Only a fixture stands in for the manager on a view the host serves itself.
+                    var hubPort = _isHeadlessClient ? null : fixture?.WebTransportHubPort;
+                    object record = new { type = "stream", viewGeneration = generation,
+                        descriptor = WithOwnWebTransport(descriptor, view.Snapshot, hubPort),
+                        presentationRevision = view.Revision };
+                    if (hubPort is not null)
+                        record = HostedStream(JsonSerializer.SerializeToElement(record, BrowserJson.Options),
+                            relay.RenderStreamSeatRoute!, hubPort, () => true);
+                    await SendSessionAsync(record, stop.Token).ConfigureAwait(false);
                     bool Current() => Owned() && host.SessionPublication == view && _rendererSwapHost.WantsRenderStream(page);
                     // The settings outlive a viewer, so the profile's defaults say nothing about this seat. A client
                     // applies values only with access and an open view: report them after the stream, and before
@@ -164,6 +172,23 @@ public sealed partial class CouchCoopWebSocketConnection
         }
 
         bool Owned() => host.SessionRenderer.Owns(owner) && presentation.IsPresentationPageOwner(page, owner);
+    }
+
+    // A seat describes its own listener, and the allocating host decides what its client is told. A view the
+    // main host serves itself names none: the host can neither forward to its own capture nor vouch for its
+    // listener's reach. A fixture that gives such a view a hub port describes it as a seat would.
+    private object WithOwnWebTransport(BrowserRenderStreamDto descriptor,
+        (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? snapshot,
+        int? fixtureHubPort)
+    {
+        if ((!_isHeadlessClient && fixtureHubPort is null) || !_asksWebTransport
+            || SessionWebTransport.Mode == SessionWebTransportMode.Off
+            || StreamingSeatDescriptor.SessionWebTransportFor(snapshot, fixtureHubPort is null
+                ? Environment.GetEnvironmentVariable
+                : name => name == "GRC_LIVE_CARRIERS" ? "ws,wt" : null) is not { } own) return descriptor;
+        var described = JsonSerializer.SerializeToNode(descriptor, BrowserJson.Options)!.AsObject();
+        described["webTransport"] = JsonSerializer.SerializeToNode(own, BrowserJson.Options);
+        return described;
     }
 
     private sealed record SessionWork(uint Id, long Access, long Input, BrowserInputRequestEnvelope? Action,

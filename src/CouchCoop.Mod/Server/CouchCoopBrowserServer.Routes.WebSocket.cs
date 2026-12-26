@@ -2,6 +2,7 @@ using System.Net;
 using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
+using CouchCoop.Mod.Server.SessionUdp;
 using CouchCoop.MirrorProtocol.Envelopes;
 
 namespace CouchCoop.Mod.Server;
@@ -73,6 +74,32 @@ public sealed partial class CouchCoopBrowserServer
         return _headlessManager.SupportsSessionRelay && (context.SpawnAllowed || context.SeatNetIds?.Any(MirrorSeatNetIds.IsMirrorSeat) == true);
     }
 
+    // A server that serves a generation of the browser host has no listener of its own; its manager knows the port.
+    private int BrowserPort => BaseUri?.Port ?? _headlessManager?.HostBrowserPort ?? 0;
+
+    // What a session client can be offered now. Shared needs the host's UDP socket on the browser port.
+    private SessionWebTransportMode OfferedSessionWebTransport()
+    {
+        var mode = SessionWebTransport.Mode;
+        var fixture = rendererSwapHost as ISessionFixture;
+        if (mode == SessionWebTransportMode.Off
+            || (fixture?.WebTransportHubPort is null && _headlessManager?.SeatsServeWebTransport != true))
+            return SessionWebTransportMode.Off;
+        return mode == SessionWebTransportMode.Shared && fixture?.WebTransportUdpClosed != true
+            && !BrowserPortUdpListeners.Listens(BrowserPort)
+                ? SessionWebTransportMode.Off : mode;
+    }
+
+    // Admit a session client to its seat's loopback port through the UDP socket on the browser port. Gives the
+    // port the client is to use and what takes the admission back; null when this host cannot forward to it.
+    private (int Port, IDisposable? Entry)? ForwardSessionWebTransport(string route, int hubPort, IPAddress client)
+    {
+        var port = BrowserPort;
+        if ((rendererSwapHost as ISessionFixture)?.WebTransportUdpClosed == true) return (port, null);
+        return BrowserPortUdpListeners.ForwarderFor(port)?.Add(SessionWebTransport.Prefix(route), hubPort, client)
+            is { } entry ? (port, entry) : null;
+    }
+
     private async Task AcceptGameSocketAsync(Stream stream, CouchCoopHttpRequest request, bool isSecure,
         IPAddress remoteAddress, CancellationToken cancellationToken)
     {
@@ -123,7 +150,8 @@ public sealed partial class CouchCoopBrowserServer
                     cancellationToken,
                     HostBrowserAccess,
                     PrepareDirectIpSeatAsync, request.Path == SessionWire.Control ? RegisterSessionWatch : RegisterHostWatch,
-                    rendererSwapHost).ConfigureAwait(false);
+                    rendererSwapHost, OfferedSessionWebTransport, ForwardSessionWebTransport,
+                    remoteAddress).ConfigureAwait(false);
         }
         catch
         {

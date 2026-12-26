@@ -159,6 +159,34 @@ to a separate capture port. Direct capture exposure is reserved for explicit QA 
 The public Website bootstrap uses the selected host endpoint under the same browser restrictions as its control
 connection; see [local-network-access.md](local-network-access.md).
 
+## WebTransport for session clients
+
+This is off unless the host's operator turns it on
+([configuration.md](configuration.md#webtransport-for-session-clients)). It adds a UDP path from a session client to
+the game instance of that client's own player.
+
+- **What is forwarded** (`shared`). The host's UDP socket on the browser port passes a client's encrypted QUIC
+  datagrams, unchanged and unread, to one game instance on the host machine, and passes that instance's datagrams
+  back.
+- **To whom.** The host admits a client when it sends the stream description over the control connection. The
+  admission names that connection's IPv4 address, the port the host itself gave the instance, and a connection ID
+  prefix derived from the player's opaque route; nothing the instance says chooses the target. A new source port is
+  accepted only from that address, with a well-formed first QUIC datagram carrying the prefix, and then forms a
+  flow. Each admission has at most 4 flows at once, and a flow ends after 60 seconds without traffic. The admission
+  ends with the control connection and with the host. When the control connection ends, no further flow is accepted,
+  and the flows it has go on for at most 2 more seconds, so that the client's closing packets reach the instance; a
+  newer admission of the same route, or the host closing its socket, ends them at once. Any other datagram is not
+  forwarded. After its first datagram a flow is recognized by source address and port alone, which another machine on
+  the network can forge; what it injects still fails QUIC's own authentication.
+- **Direct ports** (`seat`). Each game instance started for a session client listens for WebTransport on every
+  network interface for as long as it runs. The host does not filter by client address there; the capture's per-arm
+  token authorizes the stream, as over WebSocket.
+- **What the encryption proves.** The game instance uses a certificate it generates itself. The client learns that
+  certificate's hash over the control connection and accepts only that certificate. The stream is therefore only as
+  trustworthy as the control connection: with an `http://` host, someone who can change the traffic can substitute
+  their own address and hash, so the encryption does not prove which host the client reached. An `https://` host
+  protects the hash in transit.
+
 ## Direct-IP HTTPS trust
 
 The optional **Direct address (HTTPS)** method uses a persistent local CA per host installation. It is

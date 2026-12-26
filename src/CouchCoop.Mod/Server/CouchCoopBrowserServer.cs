@@ -696,7 +696,8 @@ public sealed partial class CouchCoopBrowserServer(
                 var minor1 = AsksMinor1(request);
                 return WriteSessionDocumentAsync(stream, minor1,
                     () => SessionWire.Offer(CanAssignSession(),
-                        Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"), isSecure, minor1),
+                        Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"), isSecure, minor1,
+                        OfferedSessionWebTransport() != SessionWebTransportMode.Off),
                     headers, cancellationToken);
             }
             if (SessionProfile.Enabled && request.Method == "GET" && request.Path == "/client/session/profile.json")

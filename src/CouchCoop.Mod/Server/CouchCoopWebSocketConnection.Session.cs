@@ -1,6 +1,8 @@
+using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CouchCoop.Mod.Connections;
 using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Protocol;
@@ -28,6 +30,13 @@ internal interface ISessionFixture
     Task FallbackArrivedAsync(CancellationToken token) => Task.CompletedTask;
     /// <summary>Stands in for the touch mod of a process of its own.</summary>
     TouchSession? ModSession() => null;
+    /// <summary>
+    /// Stands in for the host's manager on a view the host serves itself: the UDP hub port given to that view.
+    /// Null, as in the product, keeps WebTransport out of such a view.
+    /// </summary>
+    int? WebTransportHubPort => null;
+    /// <summary>Offer and describe WebTransport with no UDP socket to reach it, as behind a blocked UDP port.</summary>
+    bool WebTransportUdpClosed => false;
 }
 
 public sealed partial class CouchCoopWebSocketConnection
@@ -35,6 +44,12 @@ public sealed partial class CouchCoopWebSocketConnection
     private sealed record SessionJoin(string Attempt, bool Direct, string? Path, string? Rejection);
     private bool _layered;
     private bool _minor1;
+    private bool _asksWebTransport;
+    private Func<SessionWebTransportMode>? _offeredWebTransport;
+    private Func<string, int, IPAddress, (int Port, IDisposable? Entry)?>? _forwardWebTransport;
+    private IPAddress _remoteAddress = IPAddress.None;
+    // This connection's admission to its seat's UDP port. It ends with the connection.
+    private IDisposable? _webTransportEntry;
     private uint _generation;
     private CancellationToken _sessionToken;
     private SessionJoin? _sessionJoin;
@@ -106,6 +121,7 @@ public sealed partial class CouchCoopWebSocketConnection
             }
             var name = Join(join);
             _minor1 = join.TryGetProperty("minor", out _);
+            _asksWebTransport = join.TryGetProperty("webTransport", out _);
             _dragContinuity = join.TryGetProperty("dragContinuity", out _);
             _prediction = join.GetProperty("layer").GetString() == "A";
             _profile = _prediction || join.GetProperty("layer").GetString() == "B";
@@ -172,6 +188,7 @@ public sealed partial class CouchCoopWebSocketConnection
         }
         finally
         {
+            _webTransportEntry?.Dispose();
             // Godot discards pending packets if it reads a close frame in the same poll.
             // Let a denied viewer close first, reusing the one outstanding receive.
             if (_denied && _sessionRead is { IsCompleted: false } read && socket.State == WebSocketState.Open)
@@ -262,7 +279,10 @@ public sealed partial class CouchCoopWebSocketConnection
                             await SendSessionAsync(told, stop.Token).ConfigureAwait(false);
                         foreach (var request in seatSettings.Waiting()) await Send(request).ConfigureAwait(false);
                     }
-                    else await SendSessionAsync(message, stop.Token).ConfigureAwait(false);
+                    else await SendSessionAsync(type == "stream"
+                            ? HostedStream(message, route, manager.SeatHubPort(route),
+                                () => manager.SeatExposesWebTransport(route))
+                            : message, stop.Token).ConfigureAwait(false);
                     if (end) return;
                     if (type == "denied") { _denied = true; return; }
                     if (type == "stream") await AttemptAsync().ConfigureAwait(false);
@@ -304,5 +324,25 @@ public sealed partial class CouchCoopWebSocketConnection
 
         Task Forward(JsonElement record) => Send(Encoding.UTF8.GetBytes(record.GetRawText()));
         Task Send(byte[] bytes) => seat.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, stop.Token);
+    }
+
+    // The host's word on a stream record's webTransport member. The seat's certificate hash is trusted, its port is
+    // not: forwarding goes only to the port the host gave the seat.
+    private object HostedStream(JsonElement message, string route, int? hubPort, Func<bool> exposed)
+    {
+        if (!message.GetProperty("descriptor").TryGetProperty("webTransport", out var member)) return message;
+        var mode = _asksWebTransport ? _offeredWebTransport?.Invoke() : null;
+        if (mode == SessionWebTransportMode.Seat && exposed()) return message;
+        var record = JsonObject.Create(message)!;
+        var described = record["descriptor"]!.AsObject();
+        if (mode == SessionWebTransportMode.Shared && hubPort is { } port
+            && member.GetProperty("port").TryGetInt32(out var stated) && stated == port
+            && _forwardWebTransport?.Invoke(route, port, _remoteAddress) is { } forwarded)
+        {
+            _webTransportEntry = forwarded.Entry;
+            described["webTransport"]!["port"] = forwarded.Port;
+        }
+        else described.Remove("webTransport");
+        return record;
     }
 }

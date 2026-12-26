@@ -17,8 +17,11 @@ public sealed partial class HeadlessClientManager
         Func<int, CancellationToken, Task<bool>>? readinessProbe,
         bool sharedRelay,
         TimeSpan? seatShutdownGrace = null,
-        bool registerProcessExit = true)
-        : this(launcher, readinessProbe, seatShutdownGrace: seatShutdownGrace, registerProcessExit: registerProcessExit)
+        bool registerProcessExit = true,
+        StreamingSeatLaunch.Config? streamingConfig = null,
+        RenderCaptureLoadProbe? captureLoadProbe = null)
+        : this(launcher, readinessProbe, streamingConfig: streamingConfig, seatShutdownGrace: seatShutdownGrace,
+            registerProcessExit: registerProcessExit, captureLoadProbe: captureLoadProbe)
     {
         _supportsSharedRelay = sharedRelay;
     }

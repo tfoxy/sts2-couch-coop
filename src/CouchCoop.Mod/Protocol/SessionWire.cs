@@ -18,7 +18,8 @@ internal static class SessionWire
 
     internal const string HostShaders = "host";
 
-    internal static byte[] Offer(bool autoSeat, string? anchor, bool isSecure, bool minor1 = false) => JsonSerializer.SerializeToUtf8Bytes(new
+    internal static byte[] Offer(bool autoSeat, string? anchor, bool isSecure, bool minor1 = false,
+        bool webTransport = false) => JsonSerializer.SerializeToUtf8Bytes(new
     {
         sessionVersion = 1, minor = minor1 ? 1 : (int?)null, gameId = "sts2", streamVersions = new[] { 24 }, autoSeat, hostLobby = false,
         settingsAnchor = anchor switch
@@ -28,6 +29,7 @@ internal static class SessionWire
         },
         // The seat's game shaders, sent as code for the viewer to run. Offered over HTTP too, as on the game's own page.
         hostShaders = minor1 ? true : (bool?)null,
+        webTransport = minor1 && webTransport ? true : (bool?)null,
         layers = SessionProfile.Layers(isSecure, minor1),
     }, OfferJson);
 
@@ -121,6 +123,11 @@ internal static class SessionWire
             fields = [.. fields, "minor"];
             // Not GetDouble: a fraction next to 1 would round to it.
             Require(minor.ValueKind == JsonValueKind.Number && minor.TryGetInt32(out var asked) && asked == 1);
+        }
+        if (obj.TryGetProperty("webTransport", out var transport))
+        {
+            fields = [.. fields, "webTransport"];
+            Require(transport.ValueKind == JsonValueKind.True && obj.TryGetProperty("minor", out _));
         }
         Exact(obj, fields);
         Require(obj.GetProperty("type").GetString() == "join" && (profile || obj.GetProperty("layer").GetString() == "C")

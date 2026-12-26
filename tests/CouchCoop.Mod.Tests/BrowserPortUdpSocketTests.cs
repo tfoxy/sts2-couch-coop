@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using CouchCoop.MirrorProtocol.Discovery;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Server.LanRtc;
+using CouchCoop.Mod.Server.SessionUdp;
 
 internal static class BrowserPortUdpSocketTests
 {
@@ -16,8 +17,10 @@ internal static class BrowserPortUdpSocketTests
         await LoopbackDiscoveryAndSourceFilter();
         await ConcurrentSendToDelivers();
         await DisposeStopsPendingReceive();
-        await DisposeSwallowsLoopFault();
+        await ThrowingReplyDoesNotStopDiscovery();
+        await PublishesItsPortWhileListening();
         SourceAddressRules();
+        await SessionUdpForwarderTests.RunAsync();
         var lan = NetworkInterface.GetAllNetworkInterfaces()
             .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up)
             .SelectMany(adapter => adapter.GetIPProperties().UnicastAddresses)
@@ -25,16 +28,20 @@ internal static class BrowserPortUdpSocketTests
             .FirstOrDefault(BrowserPortUdpSocket.IsRtcSource);
         if (lan is null)
         {
-            Console.WriteLine("BrowserPortUdpSocketTests: 5 passed, 5 skipped (no non-loopback IPv4 address)");
+            Console.WriteLine("BrowserPortUdpSocketTests: 6 passed, 5 skipped (no non-loopback IPv4 address)");
             return;
         }
 
         await RoutesRtcWithDestination(lan, IPAddress.Any, lan);
-        await RoutesRtcWithDestination(lan, IPAddress.Loopback, IPAddress.Loopback);
+        // Windows refuses to send from a LAN address to 127.0.0.1.
+        if (!OperatingSystem.IsWindows())
+            await RoutesRtcWithDestination(lan, IPAddress.Loopback, IPAddress.Loopback);
         await DropsOtherFirstBytes(lan);
         await SinkRegistration(lan);
         await ThrowingSinkDoesNotStopDiscovery(lan);
-        Console.WriteLine("BrowserPortUdpSocketTests: 10 passed, 0 skipped");
+        Console.WriteLine(OperatingSystem.IsWindows()
+            ? "BrowserPortUdpSocketTests: 10 passed, 1 skipped (Windows refuses a LAN source to 127.0.0.1)"
+            : "BrowserPortUdpSocketTests: 11 passed, 0 skipped");
     }
 
     private static BrowserPortUdpSocket CreateOwner(IPAddress? bind = null)
@@ -46,6 +53,19 @@ internal static class BrowserPortUdpSocketTests
         var client = new UdpClient(AddressFamily.InterNetwork);
         client.Client.Bind(new IPEndPoint(address, 0));
         return client;
+    }
+
+    private static async Task PublishesItsPortWhileListening()
+    {
+        var owner = CreateOwner(IPAddress.Loopback);
+        var port = owner.Port;
+        Expect(BrowserPortUdpListeners.Listens(port), "a listening socket publishes its port");
+        // A later socket on the same port keeps the port published when the earlier one closes.
+        var later = new BrowserPortUdpSocket(port, _ => null, Console.WriteLine, IPAddress.Loopback);
+        await owner.DisposeAsync();
+        Expect(BrowserPortUdpListeners.Listens(port), "an older socket does not remove a newer registration");
+        await later.DisposeAsync();
+        Expect(!BrowserPortUdpListeners.Listens(port), "a closed socket is no longer published");
     }
 
     private static async Task LoopbackDiscoveryAndSourceFilter()
@@ -108,7 +128,7 @@ internal static class BrowserPortUdpSocketTests
         using var client = CreateClient(lan);
         var destination = new IPEndPoint(lan, owner.Port);
         byte[] payload = [0, 1, 0, 0];
-        // No sink registered: traffic is discarded and the receive loop stays available for discovery.
+        // No sink registered: traffic is discarded and the receive thread stays available for discovery.
         await client.SendAsync(payload, destination);
         await Probe(client, destination);
 
@@ -168,19 +188,21 @@ internal static class BrowserPortUdpSocketTests
         await owner.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
     }
 
-    private static async Task DisposeSwallowsLoopFault()
+    private static async Task ThrowingReplyDoesNotStopDiscovery()
     {
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var owner = new BrowserPortUdpSocket(0, _ =>
-        {
-            entered.TrySetResult();
-            throw new InvalidOperationException("Discovery reply factory failed.");
-        }, _ => { }, IPAddress.Loopback);
+        var logged = new ConcurrentQueue<string>();
+        var probes = 0;
+        await using var owner = new BrowserPortUdpSocket(0, _ => Interlocked.Increment(ref probes) == 1
+            ? throw new InvalidOperationException("Discovery reply factory failed.")
+            : HostDiscovery.EncodeReply(Reply), logged.Enqueue, IPAddress.Loopback);
         using var client = CreateClient(IPAddress.Loopback);
-        await client.SendAsync(HostDiscovery.EncodeProbe(), new IPEndPoint(IPAddress.Loopback, owner.Port));
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var destination = new IPEndPoint(IPAddress.Loopback, owner.Port);
+        await client.SendAsync(HostDiscovery.EncodeProbe(), destination);
+        await Probe(client, destination);
+        Expect(logged.Any(diagnostic => diagnostic.Contains("browser-port-udp-reply-failed", StringComparison.Ordinal)
+            && diagnostic.Contains(nameof(InvalidOperationException), StringComparison.Ordinal)),
+            "a failed reply logs its diagnostic code and exception type");
         await owner.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
-        Expect(!owner.IsListening, "disposal succeeds even when the receive loop has faulted");
     }
 
     private static async Task DisposeStopsPendingReceive()
@@ -212,7 +234,7 @@ internal static class BrowserPortUdpSocketTests
             Expect(BrowserPortUdpSocket.IsRtcSource(IPAddress.Parse(address)), $"RTC source {address} is accepted");
     }
 
-    // A valid reply is also a receive-loop barrier after earlier packets from this same socket.
+    // A valid reply is also a receive-thread barrier after earlier packets from this same socket.
     private static async Task Probe(UdpClient client, IPEndPoint destination)
     {
         await client.SendAsync(HostDiscovery.EncodeProbe(), destination);

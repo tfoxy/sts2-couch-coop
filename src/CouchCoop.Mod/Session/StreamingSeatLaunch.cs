@@ -347,9 +347,14 @@ internal static class StreamingSeatLaunch
     /// the host's http pages. The caller has put the LAN page origins into <paramref name="allowedOrigins"/>. Null: the
     /// hub listens on loopback only.
     /// </param>
+    /// <param name="webTransportOnLan">
+    /// With the net module: WebTransport alone listens on every interface, under <c>GRC_LIVE_EXPOSE=lan</c>, while the
+    /// hub's TCP listener stays as <paramref name="lan"/> says.
+    /// </param>
     internal static IReadOnlyDictionary<string, string> Environment(
         Config config, int hubPort, string? evidenceDirectory, IReadOnlyList<string> allowedOrigins,
-        LanLaunch? lan = null, int hostBrowserPort = 0, bool streamAudio = false, TextureLaunch? textures = null)
+        LanLaunch? lan = null, int hostBrowserPort = 0, bool streamAudio = false, TextureLaunch? textures = null,
+        bool webTransportOnLan = false)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(allowedOrigins);
@@ -427,8 +432,10 @@ internal static class StreamingSeatLaunch
         {
             environment["GRC_LIVE_NET_MODULE"] = netModule;
             // UDP, the same number as the WebSocket port (TCP and UDP port spaces are separate): one port per seat.
-            environment["GRC_LIVE_WT_LISTEN"] = hub;
+            environment["GRC_LIVE_WT_LISTEN"] = webTransportOnLan
+                ? $"0.0.0.0:{hubPort.ToString(CultureInfo.InvariantCulture)}" : hub;
             environment["GRC_LIVE_WT_CERT"] = "self";
+            if (webTransportOnLan) environment["GRC_LIVE_EXPOSE"] = "lan";
         }
 
         if (lan is not null)

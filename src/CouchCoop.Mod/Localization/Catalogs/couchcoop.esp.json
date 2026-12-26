@@ -137,6 +137,7 @@
   "couchcoop_connection_error_reachability_action": "Si todavía nadie lo intentó, es normal. Si alguien lo intenta y se agota el tiempo de espera, verifica que su teléfono esté en esta misma red y permite que este juego acepte conexiones entrantes: en macOS, en Configuración del Sistema > Privacidad y seguridad > Red local y en Configuración del Sistema > Red > Firewall; en Windows, en el aviso del firewall para el juego.",
   "couchcoop_connection_error_host_firewall_summary": "El firewall de esta PC impide que los jugadores se conecten.",
   "couchcoop_connection_error_host_firewall_action": "Permite Slay the Spire 2 a través del Firewall de Windows como programa (no como puerto), con la casilla Privada marcada, y elimina cualquier regla de bloqueo que haya dejado un aviso anterior. Copia este informe para ver la regla exacta que encontró esta PC.",
+  "couchcoop_qr_seat_udp_ports": "Las conexiones de los jugadores también usan los puertos UDP {first}–{last} de esta computadora.",
   "couchcoop_connection_empty": "Los dispositivos aparecerán aquí tras conectarse al servidor para navegadores. Usa la misma red Wi‑Fi y comprueba la dirección mostrada arriba.",
   "couchcoop_connection_host_service": "Servicio del anfitrión",
   "couchcoop_connection_error_slow_summary": "Esperando a que el navegador muestre el juego.",

@@ -550,7 +550,8 @@ is not truncated.
 The stream and its rendering resources use the same host endpoint as the page's game connection: WebSocket
 for HTTP hosts and secure WebSocket for HTTPS hosts. Normal viewing does not require exposing separate capture
 ports or enabling UDP. The host forwards these requests through its private seat connection to a capture
-listener on loopback. Explicit direct capture endpoints remain available for QA.
+listener on loopback. Explicit direct capture endpoints remain available for QA. A separate client can be
+offered [WebTransport](#webtransport-for-session-clients), which does use UDP.
 To enable that direct QA mode, set `COUCHCOOP_RENDER_STREAM_DIRECT=1` before launching the host; normal viewing
 does not require it.
 
@@ -620,6 +621,33 @@ The Website bootstrap still follows the browser's mixed-content and Local Networ
 [local-network-access.md](local-network-access.md). Relaying does not bypass those rules.
 
 See [security.md](security.md#new-renderer-over-the-lan) for authorization and transport boundaries.
+
+### WebTransport for session clients
+
+A session client is a native or separately hosted client (see [Dedicated HTTPS client](#dedicated-https-client))
+that joins through the host's session protocol. The host can offer it WebTransport, which runs over UDP, for its
+player's stream. The page the host serves does not use it. Set `COUCHCOOP_SESSION_WEBTRANSPORT` before launching
+the host:
+
+| Value | What a client that asks is given | UDP ports the firewall must let in |
+| --- | --- | --- |
+| unset (default), or any other value | No WebTransport | None for viewing |
+| `shared` | The host's UDP socket, which forwards to the player's game instance | The browser port's number (13337 by default) |
+| `seat` | The UDP port of the player's own game instance | One for each client player |
+
+- WebTransport needs the net module beside the streaming capture. Without it nothing is offered.
+- The stream over WebSocket stays available in every mode. Only a player's own stream has WebTransport; the host's
+  view does not.
+- `shared`: the instances keep listening on the host machine only. The host offers it only while its UDP socket
+  on the browser port is open, and only to clients that reach it over IPv4.
+- `seat`: the instance also listens for WebTransport on every network interface. The port is 13366 for the first
+  browser player and ten higher for each next one, so 13366, 13376 and 13386 in a four-player lobby. The QR dialog
+  names the range, unless it has a problem with hosting to report on that line. An instance that was already started
+  for a browser page keeps listening on the host machine only, and a session client that takes it over is not offered
+  WebTransport.
+
+See [security.md](security.md#webtransport-for-session-clients) for what is forwarded and what the encryption
+proves.
 
 ## Seat lifetime when the host exits
 

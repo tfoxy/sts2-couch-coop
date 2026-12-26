@@ -286,6 +286,56 @@ public sealed partial class HeadlessClientManager
         return _supportsSharedRelay;
     }
 
+    /// <summary>Whether the seat behind this route was launched with WebTransport reachable from other machines.</summary>
+    public bool SeatExposesWebTransport(string routeId)
+    {
+        lock (_lock)
+        {
+            return _ownedConnections.Values.Any(candidate => candidate.WebTransportOnAllInterfaces
+                && string.Equals(candidate.RouteId, routeId, StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>The UDP and TCP hub port given to the seat behind this route, or null when no seat has it.</summary>
+    public int? SeatHubPort(string routeId)
+    {
+        lock (_lock)
+        {
+            foreach (var (slot, owned) in _ownedConnections)
+                if (string.Equals(owned.RouteId, routeId, StringComparison.Ordinal)) return HubPortForLaunch(slot);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The range of UDP ports players connect to on seats launched in <c>seat</c> mode, for the host's screen: one
+    /// port per seat, up to the last seat the lobby can hold. Null when seats listen for no other machine.
+    /// </summary>
+    public (int First, int Last)? SeatUdpPorts()
+    {
+        if (Protocol.SessionWebTransport.Mode != Protocol.SessionWebTransportMode.Seat || !SeatsServeWebTransport)
+            return null;
+        // Before the lock: the probe may wait on the main thread.
+        int? cap = null;
+        try { cap = _maxSeatsProbe?.Invoke(); }
+        catch (Exception ex)
+        {
+            CouchCoopLog.Stderr($"max-seats probe failed ({ex.GetType().Name}: {ex.Message}) — assuming {DefaultSeats}.");
+        }
+        int last;
+        lock (_lock)
+        {
+            // With no lobby to ask, as during a run: the stock seats, and any seat already beyond them.
+            last = cap is { } known
+                ? SlotForSeats(known, probed: true)
+                : _processBySlot.Keys.Append(SlotForSeats(null, probed: false)).Max();
+        }
+        return (HubPortForLaunch(MinSlot), HubPortForLaunch(last));
+    }
+
+    /// <summary>The port of the host's browser listener; 0 while it is unknown.</summary>
+    public int HostBrowserPort => _controlPort?.Invoke() ?? 0;
+
     public bool TryResolveSeatRelay(string routeId, out string pipeName, out string token)
     {
         pipeName = token = string.Empty;
@@ -407,6 +457,8 @@ public sealed partial class HeadlessClientManager
         public long Generation { get; } = generation;
         public string Token { get; } = token;
         public SeatBrowserRouteMode RouteMode;
+        /// <summary>Whether this process was launched with WebTransport listening on every interface.</summary>
+        public bool WebTransportOnAllInterfaces;
         public string RouteId = string.Empty;
         public string PipeName = string.Empty;
         /// <summary>When this seat was claimed, for the elapsed figure the readiness verdict prints.</summary>

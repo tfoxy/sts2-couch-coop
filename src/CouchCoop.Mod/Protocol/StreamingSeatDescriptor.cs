@@ -132,13 +132,31 @@ internal static class StreamingSeatDescriptor
         return (match.Groups[1].Value, int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
     }
 
+    private static bool ServesWebTransport(Func<string, string?> environment)
+        => (environment("GRC_LIVE_CARRIERS") ?? string.Empty)
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Contains("wt", StringComparer.Ordinal);
+
+    /// <summary>
+    /// A session descriptor's <c>webTransport</c> member for this capture: its own UDP port and the hash of its
+    /// certificate. Null when it does not serve <c>wt</c> or the hash is unknown.
+    /// </summary>
+    internal static SessionWebTransportDto? SessionWebTransportFor(
+        (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? snapshot,
+        Func<string, string?> environment)
+    {
+        if (snapshot is not { } arm || !ServesWebTransport(environment)) return null;
+        var lan = environment("GRC_LIVE_EXPOSE")?.Trim() == "lan";
+        if (HubAddress(environment("GRC_LIVE_WT_LISTEN") ?? arm.Listen, lan) is not { Port: <= 65535 } listen) return null;
+        var hash = arm.CertificateHash.Trim();
+        return TokenShape.IsMatch(hash) ? new(listen.Port, [hash]) : null;
+    }
+
     /// <summary>The <c>webTransport</c> member, or null when the hub does not serve it or its certificate is unknown.</summary>
     private static BrowserRenderStreamWebTransportDto? WebTransportFor(
         Func<string, string?> environment, string armedListen, string certificateHash, string host, bool lan)
     {
-        var carriers = (environment("GRC_LIVE_CARRIERS") ?? string.Empty)
-            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (!carriers.Contains("wt", StringComparer.Ordinal)) return null;
+        if (!ServesWebTransport(environment)) return null;
 
         // The capture's default for GRC_LIVE_WT_LISTEN is GRC_LIVE_LISTEN (the same port number, over UDP).
         if (HubAddress(environment("GRC_LIVE_WT_LISTEN") ?? armedListen, lan) is not { } listen) return null;

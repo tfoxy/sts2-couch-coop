@@ -352,6 +352,12 @@ if (args is ["session-host", ..])
     return;
 }
 
+if (args is [SessionUdpForwardHarness.Verb, var forwardPort])
+{
+    await SessionUdpForwardHarness.RunAsync(int.Parse(forwardPort, System.Globalization.CultureInfo.InvariantCulture));
+    return;
+}
+
 if (args is ["session-v1", ..])
 {
     await BrowserServerRouteTests.RunSessionRoutesAsync(args.ElementAtOrDefault(1));

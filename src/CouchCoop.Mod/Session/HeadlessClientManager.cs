@@ -228,6 +228,10 @@ public sealed partial class HeadlessClientManager : IDisposable
         : _streamingConfig is not null ? null
         : RenderCaptureAvailability.ReasonCode(_streamingUnavailableReason ?? RenderCaptureAvailability.UnavailableReason.Unknown);
 
+    /// <summary>Whether a seat launched now would serve WebTransport: a capture whose net module still loads.</summary>
+    public bool SeatsServeWebTransport => _captureLoadProbe.BlockedReason is null && _streamingConfig?.NetModule is not null
+        && Volatile.Read(ref _netModuleBlocked) == 0;
+
     public static int SlotToPort(int slot) => HostPort + slot * PortStep;
     public static ulong SlotToNetId(int slot) => BaseNetId + (ulong)slot;
 

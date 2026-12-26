@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using CouchCoop.Mod.Localization;
+using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
@@ -269,6 +270,11 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
                 Environment.MachineName,
                 HostDiscovery.ProtocolVersion),
             _log);
+
+        // Session clients reach their seats through this socket only when the operator asked for that.
+        if (_browserServer is { IsHeadlessClient: false }
+            && SessionWebTransport.Mode == SessionWebTransportMode.Shared)
+            _discovery.UdpSocket.StartForwarding();
 
         if (_browserServer is { IsHeadlessClient: false } server &&
             joinBaseUri is not null && IPAddress.TryParse(joinBaseUri.Host, out var rtcAddress))

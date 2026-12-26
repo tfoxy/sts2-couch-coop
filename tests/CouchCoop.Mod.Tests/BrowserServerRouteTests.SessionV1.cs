@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Contracts;
+using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
@@ -26,6 +27,7 @@ internal sealed partial class BrowserServerRouteTests
         internal int Width = 1920, Height = 1080;
         internal long Revision = 5;
         internal string? Mode = "parametersOnly";
+        internal string Hash = "";
         // The standalone fixture arms for whichever client joins, as a seat's capture does.
         internal bool ModeFollowsViewer;
         internal int Receipts, Releases, PackRequests;
@@ -109,12 +111,17 @@ internal sealed partial class BrowserServerRouteTests
         public bool SupportsSelfRenderStream => true;
         public bool SupportsRenderStreamRelay { get; set; } = true;
         public string RenderStreamSeatRoute { get; set; } = Guid.NewGuid().ToString("N");
-        public SessionRenderer SessionRenderer { get; } = new();
+        public SessionRenderer SessionRenderer { get; set; } = new();
+        // Stands in for the manager on a view this host serves itself.
+        internal int? HubPort;
+        internal bool UdpClosed;
+        public int? WebTransportHubPort => HubPort;
+        public bool WebTransportUdpClosed => UdpClosed;
         public SessionPublication SessionPublication =>
             new("armed", true, Width, Height, 1, Revision, "arm", Mode, RendererStatus.Snapshot);
         public (string State, string? Reason,
             (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? Snapshot) RendererStatus
-            => ("armed", null, ($"127.0.0.1:{Port}", Token, "", $"{Width}x{Height}", 24));
+            => ("armed", null, ($"127.0.0.1:{Port}", Token, Hash, $"{Width}x{Height}", 24));
         public long PresentationRevision => Revision;
         public (long Epoch, bool Ready, int Width, int Height) PresentationStatus => (1, true, Width, Height);
         private event Action? Changed;
@@ -170,6 +177,8 @@ internal sealed partial class BrowserServerRouteTests
 
     // session-host <certificate.pem> <key.pem> <hub-port> <hub-token-file> <width> <height> [late]
     // The runner owns the HTTPS certificate, the parameters-only hub and the allowed client origin.
+    // COUCHCOOP_SESSION_WEBTRANSPORT works as on a host, over the fixture's own port; SESSION_HOST_WT_HASH is the
+    // hub's certificate hash, and SESSION_HOST_WT_UDP=closed offers it with no UDP socket bound.
     internal static Task RunSessionHostAsync(string[] args)
     {
         var host = new SessionHost
@@ -177,12 +186,22 @@ internal sealed partial class BrowserServerRouteTests
             Port = int.Parse(args[3]), Token = File.ReadAllText(args[4]).Trim(),
             Width = int.Parse(args[5]), Height = int.Parse(args[6]), DelayAttempt = args.ElementAtOrDefault(7) == "late",
             ModeFollowsViewer = true,
+            Hash = Environment.GetEnvironmentVariable("SESSION_HOST_WT_HASH")?.Trim() ?? "",
+            UdpClosed = Environment.GetEnvironmentVariable("SESSION_HOST_WT_UDP") == "closed",
         };
+        var webTransport = SessionWebTransport.Mode;
+        if (webTransport != SessionWebTransportMode.Off) host.HubPort = host.Port;
         var bind = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_HOST_BIND");
         return WithSessionServerAsync(host, async (server, runtime, access) =>
         {
             using var certificate = X509Certificate2.CreateFromPemFile(args[1], args[2]);
             Expect(server.TryStartSecureListener(certificate), "session fixture HTTPS listener");
+            await using var udp = webTransport == SessionWebTransportMode.Shared && !host.UdpClosed
+                ? new BrowserPortUdpSocket(server.SecurePort, _ => null, Console.Error.WriteLine,
+                    string.IsNullOrEmpty(bind) ? IPAddress.Loopback : IPAddress.Parse(bind))
+                : null;
+            udp?.StartForwarding();
+            Expect(udp is null || udp.Forwarder is not null, "session fixture UDP forwarder");
             Console.WriteLine($"session ready {server.SecurePort}");
             while (await Console.In.ReadLineAsync() is { } command)
             {
@@ -215,7 +234,7 @@ internal sealed partial class BrowserServerRouteTests
     }
 
     private static async Task<(ClientWebSocket Socket, Task Done)> ConnectSessionAsync(CouchCoopBrowserServer server,
-        CancellationToken token, bool secure = true, string? origin = "https://client.example")
+        CancellationToken token, bool secure = true, string? origin = "https://client.example", IPAddress? from = null)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -225,7 +244,7 @@ internal sealed partial class BrowserServerRouteTests
         var peer = await listener.AcceptTcpClientAsync(token);
         async Task Serve()
         {
-            using (peer) await server.ServeAsync(peer.GetStream(), secure, IPAddress.Loopback, token);
+            using (peer) await server.ServeAsync(peer.GetStream(), secure, from ?? IPAddress.Loopback, token);
         }
         var serving = Serve();
         await connecting;
@@ -465,6 +484,7 @@ internal sealed partial class BrowserServerRouteTests
             Task Served(Func<Task> body) => WithSessionServerAsync(new SessionHost(), (_, _, _) => body());
             await PartAsync("seat pipe", token => Served(() => Task.WhenAll(SeatPipeAsync(token), SeatPipeAsync(token))));
             await PartAsync("seats", token => Served(() => SessionSeatsAsync(token)));
+            await PartAsync("webtransport", token => Served(() => SessionWebTransportRoutesAsync(token, Check)));
             await PartAsync("profile", token => Served(() => ProfileRoutesAsync(token, Check)));
             checks += 2;
             TouchModDecisionChecks(Check);
