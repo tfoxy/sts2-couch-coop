@@ -91,6 +91,11 @@ public sealed partial class CouchCoopBrowserServer
                 ? SessionWebTransportMode.Off : mode;
     }
 
+    // Whether the streaming seats this host launches carry an audio track.
+    private bool OffersSessionAudio()
+        => _headlessManager is { RenderStreamUnavailableReason: null }
+            && Audio.Host.GrcStreamAudio.SeatsCarryTrack;
+
     // Admit a session client to its seat's loopback port through the UDP socket on the browser port. Gives the
     // port the client is to use and what takes the admission back; null when this host cannot forward to it.
     private (int Port, IDisposable? Entry)? ForwardSessionWebTransport(string route, int hubPort, IPAddress client)

@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using CouchCoop.Mod.Audio.Seat;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Runtime;
@@ -78,6 +79,34 @@ internal sealed partial class BrowserServerRouteTests
         Expect(process.ExitCode == 0, $"the streaming seat child passed (exit {process.ExitCode}): {output}");
         Expect(!output.Contains(RenderStreamSeatToken, StringComparison.Ordinal), "the child printed no token");
         Console.WriteLine("render-stream descriptor routes: 6 passed.");
+    }
+
+    // This seat's capture states an audio credential. A page is given it only under the host's opt-in; without it
+    // the page's descriptor is the one of a seat that has no audio at all.
+    private static async Task AssertPageAudioCredentialAsync(RelayedSeat seat)
+    {
+        async Task<string> DescribedAsync()
+        {
+            using var session = await seat.SessionAsync(AllowedPageOrigin, wantsStream: true,
+                aspect: "2.1666666666666665");
+            return session.RootElement.GetProperty("renderStream").GetRawText();
+        }
+        var prior = Environment.GetEnvironmentVariable(GrcAudioCue.EnvironmentVariable);
+        var silent = await DescribedAsync();
+        try
+        {
+            using var armed = GrcAudioCueTests.ArmedSeat(RenderStreamSeatToken, SeatAudioToken);
+            foreach (var value in new[] { "session", null, "gsw" })
+            {
+                Environment.SetEnvironmentVariable(GrcAudioCue.EnvironmentVariable, value);
+                var described = await DescribedAsync();
+                Expect(value == "gsw"
+                        ? described.Contains($"\"audio\":{{\"token\":\"{SeatAudioToken}\"}}", StringComparison.Ordinal)
+                        : described == silent,
+                    $"a page's descriptor on a seat with {value ?? "no"} stream audio");
+            }
+        }
+        finally { Environment.SetEnvironmentVariable(GrcAudioCue.EnvironmentVariable, prior); }
     }
 
     private static async Task AssertSessionRefreshFailureAsync(bool correlated)
@@ -163,6 +192,7 @@ internal sealed partial class BrowserServerRouteTests
                 using var session = await seat.SessionAsync(origin, wantsStream: true, aspect: "2.1666666666666665");
                 ExpectDescriptor(session.RootElement, $"an armed seat's session for {origin}", 2340);
             }
+            await AssertPageAudioCredentialAsync(seat);
             foreach (var origin in new string?[] { "http://192.168.1.20:13337", "https://127.0.0.1:13338", null })
             {
                 using var session = await seat.SessionAsync(origin, wantsStream: true, aspect: "2.1666666666666665");

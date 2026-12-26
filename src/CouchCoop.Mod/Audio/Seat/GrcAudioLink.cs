@@ -4,8 +4,10 @@ using System.Runtime.InteropServices;
 namespace CouchCoop.Mod.Audio.Seat;
 
 /// <summary>One relay owns the capture endpoint until detach has drained its callbacks.</summary>
-public sealed unsafe class GrcAudioLink : IDisposable
+public sealed class GrcAudioLink : IDisposable
 {
+    // Its one permit belongs to the link that owns the capture endpoint, until that link has detached.
+    private static readonly SemaphoreSlim Free = new(1);
     private static readonly object Gate = new();
     private static GrcAudioLink? _owner;
     private readonly GrcAudioCueBinding _binding;
@@ -14,19 +16,28 @@ public sealed unsafe class GrcAudioLink : IDisposable
 
     public static bool Enabled => GrcAudioCue.Enabled;
 
-    public static GrcAudioLink Attach(Func<byte[], bool> output)
+    /// <summary>
+    /// Attaches once the previous relay has detached: a host opens its next link as soon as it has closed one, which
+    /// can be before the seat has seen that close.
+    /// </summary>
+    public static async Task<GrcAudioLink> AttachAsync(Func<byte[], bool> output, CancellationToken token)
     {
         var binding = GrcAudioCue.Binding ?? throw new InvalidOperationException("GSW audio not enabled");
-        return new(binding, output);
+        await Free.WaitAsync(token).ConfigureAwait(false);
+        try { return new(binding, output); }
+        catch
+        {
+            Free.Release();
+            throw;
+        }
     }
 
-    internal GrcAudioLink(GrcAudioCueBinding binding, Func<byte[], bool> output)
+    private unsafe GrcAudioLink(GrcAudioCueBinding binding, Func<byte[], bool> output)
     {
         _binding = binding;
         _output = output;
         lock (Gate)
         {
-            if (_owner is not null) throw new InvalidOperationException("Audio link already attached");
             if (binding.Attach == null || binding.LinkIn == null) throw new InvalidOperationException("Missing capture link ABI");
             _handle = GCHandle.Alloc(this);
             var table = new GrcAudioCueBinding.Link { AbiVersion = 1, Size = (uint)sizeof(GrcAudioCueBinding.Link),
@@ -37,7 +48,7 @@ public sealed unsafe class GrcAudioLink : IDisposable
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static int Out(void* self, byte* bytes, nuint length)
+    private static unsafe int Out(void* self, byte* bytes, nuint length)
     {
         try
         {
@@ -48,7 +59,7 @@ public sealed unsafe class GrcAudioLink : IDisposable
         catch { return 0; }
     }
 
-    public bool Input(ReadOnlySpan<byte> message)
+    public unsafe bool Input(ReadOnlySpan<byte> message)
     {
         lock (Gate)
         {
@@ -57,7 +68,7 @@ public sealed unsafe class GrcAudioLink : IDisposable
         }
     }
 
-    public void Dispose()
+    public unsafe void Dispose()
     {
         lock (Gate)
         {
@@ -65,6 +76,7 @@ public sealed unsafe class GrcAudioLink : IDisposable
             _binding.Attach(null);
             _owner = null;
             _handle.Free();
+            Free.Release();
         }
     }
 }

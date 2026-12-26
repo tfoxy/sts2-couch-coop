@@ -114,13 +114,14 @@ internal static class StreamingSeatRole
                 return;
             case CaptureOutcomeKind.Loaded:
                 if (!BindSeatAudioOrRefuse(
+                        Environment.GetEnvironmentVariable(Audio.Seat.GrcAudioCue.EnvironmentVariable),
                         () => Audio.Seat.GrcAudioCue.Load(Environment.GetEnvironmentVariable(RenderCaptureExtensionLoader.EnvironmentVariable)!),
                         detail =>
                         {
                             CouchCoopLog.Stderr(detail);
                             ReportRefusalAndExit(detail, HeadlessConnectionReporter.ReportTerminalFailureAsync,
                                 HeadlessForceExit.Now, CouchCoopLog.Stderr);
-                        }))
+                        }, CouchCoopLog.Warn))
                     return;
                 RenderStreamSelf.MarkLoaded();
                 CouchCoopLog.Info(outcome.Message!);
@@ -137,10 +138,12 @@ internal static class StreamingSeatRole
     }
 
     /// <summary>
-    /// Bind the seat's audio after its capture loaded. A refused binding is a capture refusal: the host must hear
-    /// the typed code so it stops offering streaming seats, instead of seeing a bare process exit.
+    /// Bind the seat's audio after its capture loaded. Under the host's opt-in a refused binding is a capture
+    /// refusal: the host must hear the typed code so it stops offering streaming seats, instead of seeing a bare
+    /// process exit. A track for session clients alone is optional: the seat goes on and states no credential.
     /// </summary>
-    internal static bool BindSeatAudioOrRefuse(Action bind, Action<string> refuse)
+    internal static bool BindSeatAudioOrRefuse(string? streamAudio, Action bind, Action<string> refuse,
+        Action<string> log)
     {
         try
         {
@@ -149,7 +152,14 @@ internal static class StreamingSeatRole
         }
         catch (Exception exception)
         {
-            refuse($"streaming seat audio binding refused: {exception.GetType().Name}: {exception.Message}");
+            var cause = $"{exception.GetType().Name}: {exception.Message}";
+            if (streamAudio == Audio.Seat.GrcAudioCue.SessionOnly)
+            {
+                log($"streaming seat has no sound for session clients: audio binding failed: {cause}");
+                return true;
+            }
+
+            refuse($"streaming seat audio binding refused: {cause}");
             return false;
         }
     }

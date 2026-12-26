@@ -506,7 +506,7 @@ public sealed partial class HeadlessClientManager
             Environment.GetEnvironmentVariable(StreamingSeatLaunch.TextureDeliveryEnvironmentVariable),
             Environment.ProcessorCount, CountLiveSeatProcesses() + 1);
         var environment = StreamingSeatLaunch.Environment(config!, hubPort, evidence, origins, lan, hostPort,
-            Audio.Host.GrcFmodModule.EnableForSeat(), textures,
+            Audio.Host.GrcFmodModule.SeatStreamAudio(), textures,
             webTransportOnLan: sessionSeat
                 && SessionWebTransportStore.Current == SessionWebTransportMode.Seat);
         StreamingSeatLaunch.Apply(psi, environment);

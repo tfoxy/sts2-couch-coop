@@ -19,12 +19,12 @@ internal static class GrcAudioLinkConnection
         using var socket = await UpgradeAsync(stream, request, token).ConfigureAwait(false);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         var queue = AudioLinkTransport.CreateQueue();
-        using var link = GrcAudioLink.Attach(bytes =>
+        using var link = await GrcAudioLink.AttachAsync(bytes =>
         {
             if (queue.Writer.TryWrite(bytes)) return true;
             stop.Cancel();
             return false;
-        });
+        }, token).ConfigureAwait(false);
         await AudioLinkTransport.RunAsync(socket, queue, bytes =>
         {
             if (!link.Input(bytes)) stop.Cancel();

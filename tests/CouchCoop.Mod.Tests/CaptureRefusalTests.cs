@@ -61,12 +61,24 @@ internal static class CaptureRefusalTests
     private static void RefusedAudioBindingReportsBeforeExit()
     {
         var trace = new List<string>();
-        Check(StreamingSeatRole.BindSeatAudioOrRefuse(() => trace.Add("bind"), _ => trace.Add("refuse")),
-            "bound audio continues");
-        Check(trace.SequenceEqual(["bind"]), "bound audio never refuses");
+        foreach (var grant in new[] { "gsw", "session" })
+        {
+            Check(StreamingSeatRole.BindSeatAudioOrRefuse(grant, () => trace.Add("bind"), _ => trace.Add("refuse"),
+                _ => trace.Add("log")), "bound audio continues");
+            Check(trace.SequenceEqual(["bind"]), "bound audio never refuses or logs");
+            trace.Clear();
+        }
+
+        Check(StreamingSeatRole.BindSeatAudioOrRefuse("session", () => throw new DllNotFoundException("grc_fmod"),
+            _ => trace.Add("refuse"), detail =>
+            {
+                Check(detail.Contains("DllNotFoundException") && detail.Contains("grc_fmod"), "the log names its cause");
+                trace.Add("log");
+            }), "a seat whose track is for session clients alone goes on");
+        Check(trace.SequenceEqual(["log"]), "it logs once and refuses nothing");
 
         trace.Clear();
-        var bound = StreamingSeatRole.BindSeatAudioOrRefuse(() => throw new DllNotFoundException("grc_fmod"), detail =>
+        var bound = StreamingSeatRole.BindSeatAudioOrRefuse("gsw", () => throw new DllNotFoundException("grc_fmod"), detail =>
             StreamingSeatRole.ReportRefusalAndExit(detail, (code, reported, _) =>
             {
                 Check(code == StreamingSeatRole.CaptureRefusedErrorCode, "refused binding uses the capture-refused code");
@@ -74,7 +86,7 @@ internal static class CaptureRefusalTests
                     && reported.Contains("grc_fmod"), "refused binding names its cause");
                 trace.Add("report");
                 return Task.FromResult(true);
-            }, () => trace.Add("exit"), _ => trace.Add("stderr")));
+            }, () => trace.Add("exit"), _ => trace.Add("stderr")), _ => trace.Add("log"));
         Check(!bound, "refused binding stops the seat");
         Check(trace.SequenceEqual(["report", "exit"]), "refused binding reports to the host before exiting");
     }

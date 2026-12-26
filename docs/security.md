@@ -190,6 +190,23 @@ the game instance of that client's own player.
   their own address and hash, so the encryption does not prove which host the client reached. An `https://` host
   protects the hash in transit.
 
+## Sound for session clients
+
+A session client that asks can receive the audio of its own player's game instance, with no setting on the host
+([configuration.md](configuration.md#sound-for-session-clients)).
+
+- **What crosses the network.** The sound the host renders for the instance and the game's sound samples it plays. No
+  FMOD library or bank is sent. The client's own messages say only whether it listens.
+- **When.** Only while the client says that it listens. The host's work for it starts then and ends when the client
+  turns sound off, leaves, loses its connection or changes seats. Revoking access to the host's view does not end it,
+  just as it does not end that client's watching.
+- **To whom.** Only a client whose join asked for sound is told the track's credential, over its control connection.
+  The credential is separate from the stream's: it gives access to that instance's sound, not to its picture or its
+  input. The host's view has none, and browser pages are given none unless the host sets
+  `COUCHCOOP_STREAM_AUDIO=gsw`.
+- **Confidentiality.** As for the stream: an `http://` host sends it unencrypted.
+- **Switching it off.** Set `COUCHCOOP_AUDIO=off` before launching the host.
+
 ## Direct-IP HTTPS trust
 
 The optional **Direct address (HTTPS)** method uses a persistent local CA per host installation. It is

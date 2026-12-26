@@ -109,8 +109,9 @@ public sealed partial class CouchCoopWebSocketConnection
                         .ConfigureAwait(false);
                     // Only a fixture stands in for the manager on a view the host serves itself.
                     var hubPort = _isHeadlessClient ? null : fixture?.WebTransportHubPort;
+                    var heard = WithOwnAudio(descriptor, view.Snapshot?.Token);
                     object record = new { type = "stream", viewGeneration = generation,
-                        descriptor = WithOwnWebTransport(descriptor, view.Snapshot, hubPort),
+                        descriptor = WithOwnWebTransport(heard, view.Snapshot, hubPort),
                         presentationRevision = view.Revision };
                     if (hubPort is not null)
                         record = HostedStream(JsonSerializer.SerializeToElement(record, BrowserJson.Options),
@@ -175,6 +176,12 @@ public sealed partial class CouchCoopWebSocketConnection
 
         bool Owned() => host.SessionRenderer.Owns(owner) && presentation.IsPresentationPageOwner(page, owner);
     }
+
+    // A seat states its capture's audio credential when the join asks. A view the main host serves itself has no
+    // audio track.
+    private BrowserRenderStreamDto WithOwnAudio(BrowserRenderStreamDto descriptor, string? viewToken)
+        => _asksAudio && _isHeadlessClient && Audio.Seat.GrcAudioCue.CredentialFor(viewToken) is { } token
+            ? descriptor with { Audio = new(token) } : descriptor;
 
     // A seat states what its own capture serves whenever the join asks, and the allocating host decides what its
     // client is told, so the seat does not read the host's choice. A view the main host serves itself names none: the
@@ -326,6 +333,13 @@ public sealed partial class CouchCoopWebSocketConnection
                     if (_rendererSwapHost is ISessionFixture arrived)
                         await arrived.FallbackArrivedAsync(token).ConfigureAwait(false);
                     Downgrade(record);
+                }
+                else if (type == "audio" && _asksAudio && !_isHeadlessClient)
+                {
+                    // The main host's own view has no track.
+                    var state = Listening(record) ? "unavailable" : "off";
+                    await SendSessionAsync(new { type = "audio", viewGeneration = generation, state }, token)
+                        .ConfigureAwait(false);
                 }
                 else
                 {

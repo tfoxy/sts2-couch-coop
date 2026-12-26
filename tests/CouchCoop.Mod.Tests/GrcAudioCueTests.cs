@@ -52,20 +52,26 @@ internal static class GrcAudioCueTests
     {
         Check(!GrcAudioCue.Requested(null, null) && !GrcAudioCue.Requested("1", null)
             && !GrcAudioCue.Requested("GSW", null) && GrcAudioCue.Requested("gsw", null)
-            && !GrcAudioCue.Requested("gsw", "off"), "exact opt-in, audio=off wins");
+            && !GrcAudioCue.Requested("gsw", "off") && !GrcAudioCue.Requested("session", null),
+            "exact opt-in, audio=off wins");
+        Check(GrcAudioCue.Binds("gsw", null) && GrcAudioCue.Binds("session", null) && !GrcAudioCue.Binds(null, null)
+            && !GrcAudioCue.Binds("1", null) && !GrcAudioCue.Binds("session", "off"), "a seat binds either grant");
+        Check(GrcAudioCue.SeatValue("gsw", null) == "gsw" && GrcAudioCue.SeatValue(null, null) == "session"
+            && GrcAudioCue.SeatValue("GSW", null) == "session" && GrcAudioCue.SeatValue("gsw", "off") is null
+            && GrcAudioCue.SeatValue(null, "off") is null, "a seat's value follows the host's variables");
         var config = new StreamingSeatLaunch.Config("/capture/render_stream_capture.gdextension", "/capture/calibration");
         var off = StreamingSeatLaunch.Environment(config, 13366, "/evidence", ["http://localhost:13337"]);
         Check(!off.ContainsKey(GrcAudioCue.EnvironmentVariable) && !off.ContainsKey("GRC_LIVE_TRACKS"),
             "flag off keeps the launch environment unchanged");
         var on = StreamingSeatLaunch.Environment(config, 13366, "/evidence", ["http://localhost:13337"],
-            streamAudio: true);
+            streamAudio: "gsw");
         Check(on[GrcAudioCue.EnvironmentVariable] == "gsw" && on["GRC_LIVE_TRACKS"] == "audio",
             "seat composes the audio grant from its own track usage");
         Check(on.Count == off.Count + 2 && off.All(pair => on[pair.Key] == pair.Value),
             "the opt-in adds only the flag and track grant");
         Check(!on.ContainsKey("GRC_AUDIO_ABI_TABLE"), "missing audio table stays unset with the audio grant");
         var staged = config with { AudioAbiTable = "/capture/abi-table.godot-4.5.1-audio-driver" };
-        var stagedOn = StreamingSeatLaunch.Environment(staged, 13366, "/evidence", ["http://localhost:13337"], streamAudio: true);
+        var stagedOn = StreamingSeatLaunch.Environment(staged, 13366, "/evidence", ["http://localhost:13337"], streamAudio: "gsw");
         Check(stagedOn["GRC_AUDIO_ABI_TABLE"] == staged.AudioAbiTable, "audio grant receives the staged audio table");
         Check(!StreamingSeatLaunch.Environment(staged, 13366, "/evidence", ["http://localhost:13337"])
             .ContainsKey("GRC_AUDIO_ABI_TABLE"), "staged table is omitted without the audio grant");
@@ -131,6 +137,25 @@ internal static class GrcAudioCueTests
         var on = BrowserJson.Serialize(descriptor with { Audio = new(audio) });
         Check(on.Contains("\"audio\":{\"token\":\"" + audio + "\"}", StringComparison.Ordinal),
             "descriptor carries a distinct audio token on the existing endpoint");
+    }
+
+    // A seat whose capture has armed viewToken and states audioToken for it, until disposed.
+    internal static IDisposable ArmedSeat(string viewToken, string audioToken)
+    {
+        (_credentialView, _credentialAudio) = (viewToken, audioToken);
+        var prior = GrcAudioCue.SwapForTest(CreateBinding());
+        GrcAudioCue.Armed(viewToken, (_, _) => { }, () => new());
+        return new Restore(prior);
+    }
+
+    private sealed class Restore(GrcAudioCueBinding? prior) : IDisposable
+    {
+        public void Dispose()
+        {
+            GrcAudioCue.Disarmed();
+            GrcAudioCue.SwapForTest(prior);
+            _credentialView = _credentialAudio = null;
+        }
     }
 
     private static unsafe GrcAudioCueBinding.Table FakeTable() => new()

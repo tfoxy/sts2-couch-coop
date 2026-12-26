@@ -299,6 +299,7 @@ if (args is ["audio", ..])
     await GrcAudioCueTests.RunAsync();
     await GrcAudioHostTests.RunAsync();
     await SeatAudioLaneConnectionTests.RunAsync();
+    await BrowserServerRouteTests.RunSessionAudioAsync();
     Console.WriteLine("audio: ok");
     return;
 }

@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using CouchCoop.Mod.Audio.Host;
 using CouchCoop.Mod.Connections;
 using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Protocol;
@@ -45,6 +46,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private bool _layered;
     private bool _minor1;
     private bool _asksWebTransport;
+    private bool _asksAudio;
     private Func<SessionWebTransportMode>? _offeredWebTransport;
     private Func<string, int, IPAddress, (int Port, IDisposable? Entry)?>? _forwardWebTransport;
     private IPAddress _remoteAddress = IPAddress.None;
@@ -122,6 +124,7 @@ public sealed partial class CouchCoopWebSocketConnection
             var name = Join(join);
             _minor1 = join.TryGetProperty("minor", out _);
             _asksWebTransport = join.TryGetProperty("webTransport", out _);
+            _asksAudio = join.TryGetProperty("audio", out _);
             _dragContinuity = join.TryGetProperty("dragContinuity", out _);
             _prediction = join.GetProperty("layer").GetString() == "A";
             _profile = _prediction || join.GetProperty("layer").GetString() == "B";
@@ -229,7 +232,14 @@ public sealed partial class CouchCoopWebSocketConnection
             if (!Current()) return;
             await Forward(join).ConfigureAwait(false);
             var reply = ReadAsync(seat, stop.Token, _profile);
-            bool streaming = false, allowed = false;
+            bool streaming = false, allowed = false, track = false;
+            // The host's demand for the seat's sound. It ends with this relay, whatever ends it; access does not.
+            await using var listening = _asksAudio
+                ? new SessionListening(this, token => track
+                    ? GrcStreamAudio.SubscribeAsync(route,
+                        connect => SeatBrowserPipe.ConnectAudioLinkAsync(pipe, credential, connect), token)
+                    : null, stop.Token)
+                : null;
             var picks = new Dictionary<uint, (SessionSelection Pick, bool Authorized)>();
             var seatSettings = new SeatSettingsRelay();
             while (Current())
@@ -243,6 +253,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         Require(!streaming && message.GetProperty("descriptor").GetProperty("resourceBase").GetString()
                             == "/render-stream/" + route);
                         streaming = true;
+                        track = message.GetProperty("descriptor").TryGetProperty("audio", out _);
                     }
                     var end = false;
                     if (type == "access")
@@ -296,6 +307,11 @@ public sealed partial class CouchCoopWebSocketConnection
                     {
                         Require(streaming);
                         Presented(record);
+                    }
+                    else if (type == "audio" && listening is not null)
+                    {
+                        Require(streaming);
+                        listening.Ask(Listening(record));
                     }
                     else
                     {

@@ -13,6 +13,10 @@ namespace CouchCoop.Mod.Audio.Seat;
 public static unsafe class GrcAudioCue
 {
     public const string EnvironmentVariable = "COUCHCOOP_STREAM_AUDIO";
+    /// <summary>The host's opt-in: the seat's track is for browser pages too, and a seat without it ends.</summary>
+    internal const string HostOptIn = "gsw";
+    /// <summary>The seat value without that opt-in: the track is for session clients alone.</summary>
+    internal const string SessionOnly = "session";
     private static GrcAudioCueBinding? _binding;
     private static Credential? _credential;
     private static int _arm;
@@ -21,7 +25,14 @@ public static unsafe class GrcAudioCue
         public override string ToString() => nameof(Credential);
     }
 
-    internal static bool Requested(string? value, string? audio) => value == "gsw" && audio != "off";
+    internal static bool Requested(string? value, string? audio) => value == HostOptIn && audio != "off";
+    /// <summary>What a streaming seat launches with, from the host's variables; null for no track.</summary>
+    internal static string? SeatValue(string? host, string? audio)
+        => audio == "off" ? null : host == HostOptIn ? HostOptIn : SessionOnly;
+    /// <summary>Whether a seat with this value binds its capture's audio.</summary>
+    internal static bool Binds(string? value, string? audio) => value is HostOptIn or SessionOnly && audio != "off";
+    /// <summary>Whether this seat's browser pages may be given its track.</summary>
+    public static bool PagesMayHear => Environment.GetEnvironmentVariable(EnvironmentVariable) == HostOptIn;
     internal static GrcAudioCueBinding? Binding => Volatile.Read(ref _binding);
     internal static bool Enabled => Volatile.Read(ref _binding) is not null;
     internal static bool Active => Volatile.Read(ref _binding)?.Active == true;
@@ -29,7 +40,7 @@ public static unsafe class GrcAudioCue
     // Called only after GDExtensionManager has loaded this streaming seat's capture. Retain its handle for life.
     internal static void Load(string extension)
     {
-        if (!Requested(Environment.GetEnvironmentVariable(EnvironmentVariable),
+        if (!Binds(Environment.GetEnvironmentVariable(EnvironmentVariable),
                 Environment.GetEnvironmentVariable("COUCHCOOP_AUDIO"))) return;
         var path = RenderCaptureAvailability.LibraryPath(extension, StreamingSeatLaunch.HostOs,
             StreamingSeatLaunch.HostArch, File.ReadAllText, out _)
@@ -43,7 +54,8 @@ public static unsafe class GrcAudioCue
         Volatile.Write(ref _binding, new(table, attach, input));
     }
 
-    /// <summary>Only the current arm's streaming seat descriptor may carry its separate audio credential.</summary>
+    /// <summary>Only the current arm's streaming seat descriptor may carry its separate audio credential: a
+    /// page's under <see cref="PagesMayHear"/>, a session client's when its join asks.</summary>
     public static string? CredentialFor(string? viewToken)
     {
         var value = Volatile.Read(ref _credential);

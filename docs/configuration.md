@@ -567,9 +567,9 @@ save graphics memory. It starts on for phones and tablets and off for desktop br
 compressed variants. Building the render-stream client from source requires Emscripten 4.0.11. Set `EMSDK_DIR`
 if the activated SDK is outside `~/.cache/godot-render-stream/emsdk`.
 
-`COUCHCOOP_STREAM_AUDIO=gsw` opts streaming seats into the experimental GSW audio track; it is off by
+`COUCHCOOP_STREAM_AUDIO=gsw` opts browser pages into the experimental GSW audio track; it is off for them by
 default. The host grants a separate audio credential to viewers of the stream renderer.
-`COUCHCOOP_AUDIO=off` takes precedence. Mirror viewers keep the existing audio lane. On the stream renderer,
+[Session clients](#sound-for-session-clients) do not need it. `COUCHCOOP_AUDIO=off` takes precedence. Mirror viewers keep the existing audio lane. On the stream renderer,
 the same Audio toggle opens GSW’s audio track with its separate credential and retains the existing gesture
 and hidden-tab handling.
 With `?audioDiag=1`, `window.__couchCoopStreamAudioDiag()` returns bounded stage events and sequence counters; each track open replaces the ring.
@@ -658,6 +658,27 @@ players already connected keep their connection until they rejoin.
 
 See [security.md](security.md#webtransport-for-session-clients) for what is forwarded and what the encryption
 proves.
+
+### Sound for session clients
+
+A session client that asks is given the audio track of its own player's game instance. There is nothing to turn on
+at the host. A player who turns sound on in such a client hears their seat.
+
+- Every player instance with a stream renderer starts with the track, also one started for a browser page, as long
+  as the optional FMOD module is packaged beside the capture and `COUCHCOOP_AUDIO` is not `off`. Otherwise session
+  clients are offered no sound.
+- While a client listens, the host renders that instance's sound with the FMOD module, which it loads when first
+  needed. Rendering stops when the client turns sound off, leaves, loses its connection or changes seats. It goes on,
+  as watching does, when the host stops sharing its view. If the host cannot load the module, or the module or its link
+  fails, the client is told that sound is unavailable.
+- The host's view has no audio track for session clients.
+- Browser pages are not affected: they get the track only under `COUCHCOOP_STREAM_AUDIO=gsw`.
+- If an instance cannot set up its audio, it runs on without the track and says so in its log. Under
+  `COUCHCOOP_STREAM_AUDIO=gsw` it stops instead, as it does for any other capture failure.
+- To switch it off, set `COUCHCOOP_AUDIO=off` before launching the host. That also turns off the browser pages'
+  [seat audio](#seat-audio).
+
+See [security.md](security.md#sound-for-session-clients) for what crosses the network.
 
 ## Seat lifetime when the host exits
 

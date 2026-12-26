@@ -39,7 +39,8 @@ public sealed partial class CouchCoopWebSocketConnection
                     : null
             : null;
         if (_isHeadlessClient && descriptor is not null
-            && Audio.Seat.GrcAudioCue.CredentialFor(status.Snapshot?.Token) is { } audioToken)
+            && Audio.Seat.GrcAudioCue.CredentialFor(status.Snapshot?.Token) is { } audioToken
+            && Audio.Seat.GrcAudioCue.PagesMayHear)
             descriptor = descriptor with { Audio = new(audioToken) };
         return envelope with
         {

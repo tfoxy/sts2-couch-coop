@@ -347,13 +347,17 @@ internal static class StreamingSeatLaunch
     /// the host's http pages. The caller has put the LAN page origins into <paramref name="allowedOrigins"/>. Null: the
     /// hub listens on loopback only.
     /// </param>
+    /// <param name="streamAudio">
+    /// The seat's <see cref="Audio.Seat.GrcAudioCue.EnvironmentVariable"/>, which also grants the capture's audio
+    /// track; null launches the seat without it.
+    /// </param>
     /// <param name="webTransportOnLan">
     /// With the net module: WebTransport alone listens on every interface, under <c>GRC_LIVE_EXPOSE=lan</c>, while the
     /// hub's TCP listener stays as <paramref name="lan"/> says.
     /// </param>
     internal static IReadOnlyDictionary<string, string> Environment(
         Config config, int hubPort, string? evidenceDirectory, IReadOnlyList<string> allowedOrigins,
-        LanLaunch? lan = null, int hostBrowserPort = 0, bool streamAudio = false, TextureLaunch? textures = null,
+        LanLaunch? lan = null, int hostBrowserPort = 0, string? streamAudio = null, TextureLaunch? textures = null,
         bool webTransportOnLan = false)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -417,9 +421,9 @@ internal static class StreamingSeatLaunch
         // and frame rate without shortening the cold-scene wait.
         if (config.Preload)
             environment["GRC_RESOURCE_HINT_PATHS"] = Server.CouchCoopStreamPreload.BuildHintPaths(Server.CouchCoopAtlasManifest.Pages);
-        if (streamAudio)
+        if (streamAudio is not null)
         {
-            environment[Audio.Seat.GrcAudioCue.EnvironmentVariable] = "gsw";
+            environment[Audio.Seat.GrcAudioCue.EnvironmentVariable] = streamAudio;
             // Couch currently uses no input track. Compose grants here rather than inheriting host experiments.
             environment["GRC_LIVE_TRACKS"] = "audio";
             if (config.AudioAbiTable is { } audioTable) environment["GRC_AUDIO_ABI_TABLE"] = audioTable;

@@ -486,6 +486,7 @@ internal sealed partial class BrowserServerRouteTests
             await PartAsync("seat pipe", token => Served(() => Task.WhenAll(SeatPipeAsync(token), SeatPipeAsync(token))));
             await PartAsync("seats", token => Served(() => SessionSeatsAsync(token)));
             await PartAsync("webtransport", token => Served(() => SessionWebTransportRoutesAsync(token, Check)));
+            await PartAsync("audio", token => Served(() => SessionAudioRoutesAsync(token, Check)));
             await PartAsync("profile", token => Served(() => ProfileRoutesAsync(token, Check)));
             checks += 2;
             TouchModDecisionChecks(Check);

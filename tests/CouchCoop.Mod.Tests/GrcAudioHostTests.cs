@@ -4,6 +4,7 @@ using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Channels;
 using CouchCoop.Mod.Audio.Host;
 using CouchCoop.Mod.Audio.Seat;
 using CouchCoop.Mod.Runtime;
@@ -29,12 +30,23 @@ internal static class GrcAudioHostTests
         _checks++;
     }
 
+    private static nint _moduleHost;
+
+    // The line reaches the product through the callback the module was started with.
+    private static unsafe void ModuleLogs(string line)
+    {
+        var host = (GrcFmodModule.Host*)_moduleHost;
+        var bytes = Encoding.UTF8.GetBytes(line);
+        fixed (byte* text = bytes) host->Log(host->Self, 1, text, (nuint)bytes.Length);
+    }
+
     internal static async Task RunAsync()
     {
         Mapping();
         ModulePaths();
         Loading(Binding());
         await RelayAsync();
+        await HandoverAsync();
         Console.WriteLine($"GSW audio host: {_checks} checks passed");
     }
 
@@ -157,7 +169,7 @@ internal static class GrcAudioHostTests
             selection = new GrcFmodModule.Loader(lines.Add);
             var config = new StreamingSeatLaunch.Config("/capture/render_stream_capture.gdextension", "/capture/calibration");
             var legacy = StreamingSeatLaunch.Environment(config, 13366, "/evidence", ["http://localhost:13337"],
-                streamAudio: selection.EnableForSeat(true, path));
+                streamAudio: selection.EnableForSeat(true, path) ? "gsw" : null);
             Check(!legacy.ContainsKey(GrcAudioCue.EnvironmentVariable) && !legacy.ContainsKey("GRC_LIVE_TRACKS"),
                 "absent module launches with legacy audio and no stream-audio credential grant");
             Check(lines.SequenceEqual([$"[gsw-audio] module path={path}: absent (file missing)"]),
@@ -175,7 +187,7 @@ internal static class GrcAudioHostTests
                 return module;
             });
             var stream = StreamingSeatLaunch.Environment(config, 13366, "/evidence", ["http://localhost:13337"],
-                streamAudio: loaded.EnableForSeat(true, path));
+                streamAudio: loaded.EnableForSeat(true, path) ? "gsw" : null);
             Check(stream.GetValueOrDefault(GrcAudioCue.EnvironmentVariable) == "gsw"
                 && stream.GetValueOrDefault("GRC_LIVE_TRACKS") == "audio" && binds == 0 && lines.Count == 0,
                 "present module launches with the stream-audio grant but defers binding until demand");
@@ -207,6 +219,7 @@ internal static class GrcAudioHostTests
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe int Start(void* self, GrcFmodModule.Host* host, void* banks, byte* error, nuint cap)
     {
+        _moduleHost = (nint)host;
         fixed (byte* key = "lanes\0"u8)
             return host->Abi == 1 && host->Size == sizeof(GrcFmodModule.Host) && banks == null && host->Config(host->Self, key) != null ? 1 : 0;
     }
@@ -223,7 +236,8 @@ internal static class GrcAudioHostTests
     private static readonly TaskCompletionSource<byte[]> CaptureReceived = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static int _attached, _detached;
     private static TaskCompletionSource Detached = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static unsafe GrcAudioCueBinding Capture() => new(new GrcAudioCueBinding.Table
+    // A capture whose link endpoint takes what a seat attaches to it.
+    internal static unsafe GrcAudioCueBinding Capture() => new(new GrcAudioCueBinding.Table
     {
         AbiVersion = 2, Size = (uint)sizeof(GrcAudioCueBinding.Table), Active = &Active, NowUs = &Now,
         Cue = &Cue, Groups = &Groups, KeyId = &KeyId, Credential = &Credential
@@ -248,6 +262,122 @@ internal static class GrcAudioHostTests
     {
         CaptureReceived.TrySetResult(new ReadOnlySpan<byte>(bytes,(int)length).ToArray());
         return 1;
+    }
+
+    // A seat's end of a link that sees its host's close only once released.
+    internal sealed class LateClose(Stream pipe, Task released) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanWrite => true;
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => pipe.Flush();
+        public override Task FlushAsync(CancellationToken token) => pipe.FlushAsync(token);
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default)
+            => pipe.WriteAsync(buffer, token);
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            var read = 0;
+            try { read = await pipe.ReadAsync(buffer, token); }
+            finally
+            {
+                if (read == 0) await released;
+            }
+            return read;
+        }
+    }
+
+    // One capture endpoint serves a seat's links one after another, whatever the order the two ends see a close in.
+    private static async Task HandoverAsync()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var name = SeatBrowserPipe.EndpointFor("gswhandover" + Guid.NewGuid().ToString("N"));
+        var token = new string('a', 64);
+        var prior = GrcAudioCue.SwapForTest(Capture());
+        GrcStreamAudio.SetModuleForTest(new Module());
+        // Completed for a link that sees its close at once.
+        var release = Task.CompletedTask;
+        var arrivals = Channel.CreateUnbounded<Task>();
+        try
+        {
+            await using var pipe = SeatBrowserPipe.Start(name, token, async (stream, _, _, ct) =>
+            {
+                var request = await CouchCoopHttpRequest.TryReadAsync(stream, ct) ?? throw new IOException("missing request");
+                var serving = GrcAudioLinkConnection.AcceptSeatAsync(new LateClose(stream, release), request, ct);
+                arrivals.Writer.TryWrite(serving);
+                await serving;
+            });
+            var holds = new List<TaskCompletionSource>();
+            try
+            {
+                Task<GrcStreamAudio.Subscription> SubscribeAsync(CancellationToken ct)
+                    => GrcStreamAudio.SubscribeAsync("handover", c => SeatBrowserPipe.ConnectAudioLinkAsync(name, token, c), ct);
+                async Task<(GrcStreamAudio.Subscription Subscription, TaskCompletionSource Release)> HeldAsync()
+                {
+                    var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    holds.Add(held);
+                    release = held.Task;
+                    var subscription = await SubscribeAsync(stop.Token);
+                    await arrivals.Reader.ReadAsync(stop.Token);
+                    release = Task.CompletedTask;
+                    return (subscription, held);
+                }
+                // Long enough for a refusal to reach the host.
+                static async Task<bool> PendingAsync(Task subscribing)
+                    => await Task.WhenAny(subscribing, Task.Delay(300)) != subscribing;
+
+                var (first, released) = await HeldAsync();
+                var attached = _attached;
+                await first.DisposeAsync();
+                var second = SubscribeAsync(stop.Token);
+                var serving = await arrivals.Reader.ReadAsync(stop.Token);
+                Check(await PendingAsync(second) && !serving.IsCompleted && _attached == attached,
+                    "a new link waits while the last one still owns the capture");
+                released.SetResult();
+                await (await second).DisposeAsync();
+                Check(_attached == attached + 1, "and attaches once that one has detached");
+
+                var failures = 0;
+                for (var cycle = 0; cycle < 200; cycle++)
+                {
+                    try { await (await SubscribeAsync(stop.Token)).DisposeAsync(); }
+                    catch (IOException) { failures++; }
+                    await arrivals.Reader.ReadAsync(stop.Token);
+                }
+                Check(failures == 0, $"immediate reconnects all attach ({failures} of 200 failed)");
+
+                (first, released) = await HeldAsync();
+                await first.DisposeAsync();
+                using var leaving = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                var abandoned = SubscribeAsync(leaving.Token);
+                var waiter = await arrivals.Reader.ReadAsync(stop.Token);
+                Check(await PendingAsync(abandoned), "a link waits for the capture");
+                leaving.Cancel();
+                try
+                {
+                    await abandoned;
+                    Check(false, "a cancelled subscribe does not succeed");
+                }
+                catch (OperationCanceledException) { _checks++; }
+                var next = SubscribeAsync(stop.Token);
+                var following = await arrivals.Reader.ReadAsync(stop.Token);
+                released.SetResult();
+                await waiter.WaitAsync(stop.Token);
+                var subscribed = await next;
+                Check(!following.IsCompleted, "a waiter whose host has gone does not keep the capture");
+                await subscribed.DisposeAsync();
+                await following.WaitAsync(stop.Token);
+                Check(_attached == _detached, "every attach is matched by a detach");
+            }
+            // A failed check must not leave the pipe waiting for a held link.
+            finally { holds.ForEach(held => held.TrySetResult()); }
+        }
+        finally { GrcAudioCue.SwapForTest(prior); GrcStreamAudio.SetModuleForTest(null); }
     }
 
     private static async Task RelayAsync()
@@ -289,6 +419,18 @@ internal static class GrcAudioHostTests
             await reconnected.DisposeAsync();
             await Detached.Task.WaitAsync(stop.Token);
             Check(module.Closes == 2 && _detached == 2, "reconnected endpoint also detaches");
+
+            Detached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var heard = await GrcStreamAudio.SubscribeAsync("route", Connect, stop.Token);
+            Check(!heard.Ended.IsCompleted, "an open link has not ended");
+            ModuleLogs("grc_fmod: lane ignored");
+            ModuleLogs("grc_fmod seat 999999 off: link-protocol");
+            Check(!heard.Ended.IsCompleted, "another line or seat ends nothing");
+            ModuleLogs("grc_fmod off: bank-load");
+            await heard.Ended.WaitAsync(stop.Token);
+            Check(!heard.Completion.IsCompleted, "the module's own log ends the sound and leaves the link open");
+            await heard.DisposeAsync();
+            await Detached.Task.WaitAsync(stop.Token);
         }
         finally { GrcAudioCue.SwapForTest(prior); GrcStreamAudio.SetModuleForTest(null); }
     }

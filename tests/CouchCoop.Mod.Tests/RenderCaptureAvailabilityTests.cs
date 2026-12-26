@@ -140,7 +140,7 @@ internal static class RenderCaptureAvailabilityTests
         Check(derived.Config?.CalibrationDescription == "derived abiTable=/capture/abi-table.godot-4.5.1-rendering-server",
             "derived calibration is named in the operator log");
         var audio = StreamingSeatLaunch.Environment(derived.Config!, 13366, "/evidence", ["http://localhost:13337"],
-            streamAudio: true);
+            streamAudio: "gsw");
         Check(audio["GRC_ABI_TABLE"] == "/capture/abi-table.godot-4.5.1-rendering-server"
             && audio.GetValueOrDefault("GRC_AUDIO_ABI_TABLE") == "/capture/abi-table.godot-4.5.1-audio-driver",
             "video and audio receive their own staged ABI table");
@@ -159,7 +159,7 @@ internal static class RenderCaptureAvailabilityTests
             AudioAbiTable: "/capture/abi-table.godot-4.5.1-audio-driver" },
             "a matching record wins over video derivation and still resolves audio");
         var recordedAudio = StreamingSeatLaunch.Environment(matching.Config!, 13366, "/evidence", ["http://localhost:13337"],
-            streamAudio: true);
+            streamAudio: "gsw");
         Check(recordedAudio["GRC_CALIBRATION"] == "/capture/calibration.matching"
             && recordedAudio["GRC_AUDIO_ABI_TABLE"] == "/capture/abi-table.godot-4.5.1-audio-driver",
             "audio ABI table is independent of video calibration");
@@ -167,7 +167,7 @@ internal static class RenderCaptureAvailabilityTests
         var withoutAudio = Resolve("abcdef");
         Check(withoutAudio.Config is { AudioAbiTable: null }, "missing audio table does not disable streaming");
         Check(!StreamingSeatLaunch.Environment(withoutAudio.Config!, 13366, "/evidence", ["http://localhost:13337"],
-            streamAudio: true).ContainsKey("GRC_AUDIO_ABI_TABLE"), "missing audio table leaves the capture to refuse audio");
+            streamAudio: "gsw").ContainsKey("GRC_AUDIO_ABI_TABLE"), "missing audio table leaves the capture to refuse audio");
         files["/capture/abi-table.godot-4.5.1-audio-driver"] = "{}";
         files.Remove("/capture/calibration.matching");
         files.Remove("/capture/abi-table.godot-4.5.0-rendering-server");

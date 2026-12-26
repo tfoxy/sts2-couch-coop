@@ -19,7 +19,7 @@ internal static class SessionWire
     internal const string HostShaders = "host";
 
     internal static byte[] Offer(bool autoSeat, string? anchor, bool isSecure, bool minor1 = false,
-        bool webTransport = false) => JsonSerializer.SerializeToUtf8Bytes(new
+        bool webTransport = false, bool audio = false) => JsonSerializer.SerializeToUtf8Bytes(new
     {
         sessionVersion = 1, minor = minor1 ? 1 : (int?)null, gameId = "sts2", streamVersions = new[] { 24 }, autoSeat, hostLobby = false,
         settingsAnchor = anchor switch
@@ -30,6 +30,7 @@ internal static class SessionWire
         // The seat's game shaders, sent as code for the viewer to run. Offered over HTTP too, as on the game's own page.
         hostShaders = minor1 ? true : (bool?)null,
         webTransport = minor1 && webTransport ? true : (bool?)null,
+        audio = minor1 && audio ? true : (bool?)null,
         layers = SessionProfile.Layers(isSecure, minor1),
     }, OfferJson);
 
@@ -129,6 +130,11 @@ internal static class SessionWire
             fields = [.. fields, "webTransport"];
             Require(transport.ValueKind == JsonValueKind.True && obj.TryGetProperty("minor", out _));
         }
+        if (obj.TryGetProperty("audio", out var audio))
+        {
+            fields = [.. fields, "audio"];
+            Require(audio.ValueKind == JsonValueKind.True && obj.TryGetProperty("minor", out _));
+        }
         Exact(obj, fields);
         Require(obj.GetProperty("type").GetString() == "join" && (profile || obj.GetProperty("layer").GetString() == "C")
             && Counter(obj, "sessionVersion") == 1 && Counter(obj, "streamVersion") == 24
@@ -178,6 +184,13 @@ internal static class SessionWire
         if (rate is null && settings.StreamFreezeSpines is null) return null;
         return profile ? new { refresh_rate = rate, stream_freeze_spines = settings.StreamFreezeSpines }
             : new { refreshRate = rate, streamFreezeSpines = settings.StreamFreezeSpines };
+    }
+
+    /// <summary>Whether an `audio` request says that the client listens.</summary>
+    internal static bool Listening(JsonElement obj)
+    {
+        Exact(obj, "type", "viewGeneration", "on");
+        return obj.GetProperty("on").GetBoolean();
     }
 
     internal static SessionSelection? Selection(JsonElement obj)

@@ -40,7 +40,8 @@ internal sealed unsafe class GrcFmodModule : IGrcFmodModule
     // These are retained for process life: native teardown is asynchronous and configuration must remain valid.
     private readonly GCHandle _handle;
     private readonly Host* _host;
-    private static readonly Loader Process = new(CouchCoopLog.Info);
+    private static Loader Process = new(CouchCoopLog.Info);
+    private static string? _packageForTest;
 
     internal static string ModulePath(string assemblyDirectory, string os)
     {
@@ -48,10 +49,27 @@ internal sealed unsafe class GrcFmodModule : IGrcFmodModule
         return Path.Combine(CouchCoopHostUiServices.ResolvePayloadRoot(assemblyDirectory), "render-capture", os, library);
     }
 
-    private static string PackagedPath => ModulePath(Path.GetDirectoryName(typeof(GrcFmodModule).Assembly.Location)!,
-        StreamingSeatLaunch.HostOs);
+    private static string PackagedPath => _packageForTest
+        ?? ModulePath(Path.GetDirectoryName(typeof(GrcFmodModule).Assembly.Location)!, StreamingSeatLaunch.HostOs);
 
-    internal static bool EnableForSeat() => Process.EnableForSeat(GrcStreamAudio.Requested, PackagedPath);
+    /// <summary>
+    /// <see cref="Seat.GrcAudioCue.EnvironmentVariable"/> for a streaming seat launched now. Null without a track:
+    /// audio is off, or this process has no module to render with. Session clients are offered sound only while
+    /// this is not null.
+    /// </summary>
+    internal static string? SeatStreamAudio()
+    {
+        var value = Seat.GrcAudioCue.SeatValue(Environment.GetEnvironmentVariable(Seat.GrcAudioCue.EnvironmentVariable),
+            Environment.GetEnvironmentVariable("COUCHCOOP_AUDIO"));
+        return Process.EnableForSeat(value is not null, PackagedPath) ? value : null;
+    }
+
+    // A path for the module's file, with nothing cached about it; null restores the packaged one.
+    internal static void SetPackageForTest(string? path)
+    {
+        _packageForTest = path;
+        Process = new(CouchCoopLog.Info);
+    }
 
     internal static GrcFmodModule Load(Action<uint, byte[]> output) => Process.Load(PackagedPath, output);
 
@@ -167,7 +185,12 @@ internal sealed unsafe class GrcFmodModule : IGrcFmodModule
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Log(void* self, int level, byte* bytes, nuint length)
     {
-        try { CouchCoopLog.Info("[gsw-audio] " + Encoding.UTF8.GetString(new ReadOnlySpan<byte>(bytes, checked((int)length)))); }
+        try
+        {
+            var line = Encoding.UTF8.GetString(new ReadOnlySpan<byte>(bytes, checked((int)length)));
+            GrcStreamAudio.ModuleSaid(line);
+            CouchCoopLog.Info("[gsw-audio] " + line);
+        }
         catch { }
     }
 
