@@ -189,7 +189,8 @@ internal sealed partial class BrowserServerRouteTests
             Hash = Environment.GetEnvironmentVariable("SESSION_HOST_WT_HASH")?.Trim() ?? "",
             UdpClosed = Environment.GetEnvironmentVariable("SESSION_HOST_WT_UDP") == "closed",
         };
-        var webTransport = SessionWebTransport.Mode;
+        // The runner's hub is offered only for a mode it names.
+        var webTransport = SessionWebTransportStore.Override ?? SessionWebTransportMode.Off;
         if (webTransport != SessionWebTransportMode.Off) host.HubPort = host.Port;
         var bind = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_HOST_BIND");
         return WithSessionServerAsync(host, async (server, runtime, access) =>

@@ -435,6 +435,9 @@ internal static class StreamingSeatLaunch
             environment["GRC_LIVE_WT_LISTEN"] = webTransportOnLan
                 ? $"0.0.0.0:{hubPort.ToString(CultureInfo.InvariantCulture)}" : hub;
             environment["GRC_LIVE_WT_CERT"] = "self";
+            // Set whatever the host's WebTransport choice is, so a seat that is kept and reused needs no relaunch.
+            // A capture that predates the variable ignores it.
+            environment["GRC_LIVE_WT_CONGESTION"] = "bbr";
             if (webTransportOnLan) environment["GRC_LIVE_EXPOSE"] = "lan";
         }
 

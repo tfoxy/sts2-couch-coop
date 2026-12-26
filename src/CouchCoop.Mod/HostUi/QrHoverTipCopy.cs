@@ -42,6 +42,7 @@ public static class QrHoverTipCopy
     public const string MethodSelectorTitleKey = TitleKeyPrefix + "method_selector";
     public const string UnavailableTitleKey = TitleKeyPrefix + "unavailable";
     public const string CopyLinkTitleKey = TitleKeyPrefix + "copy_link";
+    public const string AppConnectionTitleKey = TitleKeyPrefix + "app_connection";
 
     /// <summary>Key → active-locale title for consumers that require an explicit title map.</summary>
     public static IReadOnlyDictionary<string, string> TitleEntries => new Dictionary<string, string>
@@ -55,6 +56,7 @@ public static class QrHoverTipCopy
         [MethodSelectorTitleKey] = L("couchcoop_qr_method_selector_title"),
         [UnavailableTitleKey] = L("couchcoop_qr_unavailable_title"),
         [CopyLinkTitleKey] = L("couchcoop_qr_copy_link_title"),
+        [AppConnectionTitleKey] = L(AppConnectionRowModel.TitleKey),
     };
 
     public static string NetworkConnectionDescription => L("couchcoop_qr_network_connection_description");

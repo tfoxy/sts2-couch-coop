@@ -14,6 +14,7 @@ internal static class CouchCoopLocalizationTests
         SoloQrCopyKeepsItsOwnLabels();
         PhoneTextureCopyUsesRegionalSpanish();
         CouchPlayCopyIsTranslated();
+        AppConnectionCopyIsTranslated();
         CaptureRefusalCopyIsMappedAndTranslated();
         GuidedSetupCopyPreservesTrustAndPlatformSteps();
         GuidedHelpHasLocalizedHeadingsAndNumberedRemovalSteps();
@@ -70,6 +71,39 @@ internal static class CouchCoopLocalizationTests
                 if (language != "eng") Assert(catalog[key] != english[key], $"{language} translates {key}");
             }
         }
+    }
+
+    private static void AppConnectionCopyIsTranslated()
+    {
+        var english = RawCatalog("en");
+        var keys = AppConnectionRowModel.Options.SelectMany(option => new[] { option.LabelKey, option.DescriptionKey })
+            .Append(AppConnectionRowModel.TitleKey).Append(AppConnectionRowModel.FixedRowKey)
+            .Append(AppConnectionRowModel.FixedKey).ToArray();
+        // The two transports' names are the same in every language.
+        var names = new HashSet<string> { "WebTransport", "WebSocket" };
+        foreach (var language in CouchCoopLocalization.SupportedLanguages)
+        {
+            var catalog = CouchCoopLocalization.CatalogFor(language);
+            foreach (var key in keys)
+            {
+                Assert(!string.IsNullOrWhiteSpace(catalog[key]), $"{language} has {key}");
+                if (language != "eng" && !names.Contains(english[key]))
+                    Assert(catalog[key] != english[key], $"{language} translates {key}");
+            }
+
+            CouchCoopLocalization.SetLanguageForTests(language);
+            foreach (var option in AppConnectionRowModel.Options)
+            {
+                var tip = AppConnectionRowModel.Description(option.Mode, (13366, 13386), fixedByVariable: true);
+                Assert(tip.Contains("COUCHCOOP_SESSION_WEBTRANSPORT", StringComparison.Ordinal),
+                    $"{language} names the variable");
+                Assert(!tip.Contains('[') && !tip.Contains('{') && tip.Length <= 360,
+                    $"{language} {option.Mode} fits a hover tip ({tip.Length} chars)");
+                if (option.Mode == CouchCoop.Mod.Session.SessionWebTransportMode.Seat)
+                    Assert(tip.Contains("13366–13386", StringComparison.Ordinal), $"{language} names the port range");
+            }
+        }
+        CouchCoopLocalization.SetLanguageForTests("eng");
     }
 
     private static void SoloQrCopyKeepsItsOwnLabels()

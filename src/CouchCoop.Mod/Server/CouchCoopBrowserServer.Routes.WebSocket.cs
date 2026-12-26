@@ -2,6 +2,7 @@ using System.Net;
 using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
+using CouchCoop.Mod.Session;
 using CouchCoop.Mod.Server.SessionUdp;
 using CouchCoop.MirrorProtocol.Envelopes;
 
@@ -80,11 +81,11 @@ public sealed partial class CouchCoopBrowserServer
     // What a session client can be offered now. Shared needs the host's UDP socket on the browser port.
     private SessionWebTransportMode OfferedSessionWebTransport()
     {
-        var mode = SessionWebTransport.Mode;
         var fixture = rendererSwapHost as ISessionFixture;
-        if (mode == SessionWebTransportMode.Off
-            || (fixture?.WebTransportHubPort is null && _headlessManager?.SeatsServeWebTransport != true))
+        // Only a host with seats to serve reads the choice; a seat's process has no manager.
+        if (fixture?.WebTransportHubPort is null && _headlessManager?.SeatsServeWebTransport != true)
             return SessionWebTransportMode.Off;
+        var mode = SessionWebTransportStore.Current;
         return mode == SessionWebTransportMode.Shared && fixture?.WebTransportUdpClosed != true
             && !BrowserPortUdpListeners.Listens(BrowserPort)
                 ? SessionWebTransportMode.Off : mode;

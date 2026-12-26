@@ -11,6 +11,7 @@ internal static class CouchCoopStorageTests
         LegacyPathsMatch(Key.CouchPlay, "COUCHCOOP_COUCH_PLAY", "couch-play.json");
         LegacyPathsMatch(Key.QrSelection, "COUCHCOOP_QR_PREFS", "qr-prefs.json");
         LegacyPathsMatch(Key.SeatMods, "COUCHCOOP_SEAT_MODS", "seat-mods.json");
+        LegacyPathsMatch(Key.SessionWebTransport, "COUCHCOOP_APP_CONNECTION", "app-connection.json");
         LegacyWriteBytesMatch();
         LegacyReadEncodingMatches();
         LegacyReadWithCorruptUtf8Matches();

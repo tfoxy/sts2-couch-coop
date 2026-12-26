@@ -548,10 +548,10 @@ is not truncated.
 
 "Use new renderer (Beta)" streams a player's game from that player's hidden game instance to the browser.
 The stream and its rendering resources use the same host endpoint as the page's game connection: WebSocket
-for HTTP hosts and secure WebSocket for HTTPS hosts. Normal viewing does not require exposing separate capture
+for HTTP hosts and secure WebSocket for HTTPS hosts. Viewing in a browser does not require exposing separate capture
 ports or enabling UDP. The host forwards these requests through its private seat connection to a capture
-listener on loopback. Explicit direct capture endpoints remain available for QA. A separate client can be
-offered [WebTransport](#webtransport-for-session-clients), which does use UDP.
+listener on loopback. Explicit direct capture endpoints remain available for QA. The native app and other separate
+clients are offered [WebTransport](#webtransport-for-session-clients) by default, which does use UDP.
 To enable that direct QA mode, set `COUCHCOOP_RENDER_STREAM_DIRECT=1` before launching the host; normal viewing
 does not require it.
 
@@ -626,25 +626,35 @@ See [security.md](security.md#new-renderer-over-the-lan) for authorization and t
 
 A session client is a native or separately hosted client (see [Dedicated HTTPS client](#dedicated-https-client))
 that joins through the host's session protocol. The host can offer it WebTransport, which runs over UDP, for its
-player's stream. The page the host serves does not use it. Set `COUCHCOOP_SESSION_WEBTRANSPORT` before launching
-the host:
+player's stream. It does so by default, and always with BBR congestion control. The page the host serves does not use
+it.
 
-| Value | What a client that asks is given | UDP ports the firewall must let in |
-| --- | --- | --- |
-| unset (default), or any other value | No WebTransport | None for viewing |
-| `shared` | The host's UDP socket, which forwards to the player's game instance | The browser port's number (13337 by default) |
-| `seat` | The UDP port of the player's own game instance | One for each client player |
+The host's player chooses in the QR dialog, in the **Native app connection** row under the right-hand card:
 
+| Choice | Saved as | What a client that asks is given | UDP ports the firewall must let in |
+| --- | --- | --- | --- |
+| **WebTransport** (default) | `shared` | The host's UDP socket, which forwards to the player's game instance | The browser port's number (13337 by default) |
+| **WebTransport, extra ports** | `seat` | The UDP port of the player's own game instance; a little less work for the host | One for each client player |
+| **WebSocket** | `off` | No WebTransport; a little less CPU, more stutter when packets are lost | None for viewing |
+
+Setting `COUCHCOOP_SESSION_WEBTRANSPORT` to one of the three saved names before launching the host fixes the choice: the
+row shows it and cannot be changed. Any other value is ignored. The choice is saved as `app-connection.json` in the
+storage the game gives the mod. A game without mod storage has it in `couch-coop/` under the game's local application
+data folder. `COUCHCOOP_APP_CONNECTION` names a file to use instead of either. A change applies to joins made after it;
+players already connected keep their connection until they rejoin.
+
+- A client also uses WebSocket by itself when UDP does not get through.
 - WebTransport needs the net module beside the streaming capture. Without it nothing is offered.
 - The stream over WebSocket stays available in every mode. Only a player's own stream has WebTransport; the host's
   view does not.
 - `shared`: the instances keep listening on the host machine only. The host offers it only while its UDP socket
-  on the browser port is open, and only to clients that reach it over IPv4.
+  on the browser port is open, and only to clients that reach it over IPv4. If that socket cannot be bound, nothing is
+  offered and the host's log says so once.
 - `seat`: the instance also listens for WebTransport on every network interface. The port is 13366 for the first
   browser player and ten higher for each next one, so 13366, 13376 and 13386 in a four-player lobby. The QR dialog
-  names the range, unless it has a problem with hosting to report on that line. An instance that was already started
-  for a browser page keeps listening on the host machine only, and a session client that takes it over is not offered
-  WebTransport.
+  names the range in this choice's description, and below the address unless it has a problem with hosting to report
+  there. An instance that was started while another choice was in force, or for a browser page, keeps listening on the
+  host machine only, and a session client that takes it over is not offered WebTransport.
 
 See [security.md](security.md#webtransport-for-session-clients) for what is forwarded and what the encryption
 proves.

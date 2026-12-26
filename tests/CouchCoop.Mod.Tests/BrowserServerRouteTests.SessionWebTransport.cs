@@ -1,12 +1,15 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using CouchCoop.MirrorProtocol.Discovery;
 using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Localization;
 using CouchCoop.Mod.Protocol;
@@ -33,6 +36,7 @@ internal sealed partial class BrowserServerRouteTests
         {
             foreach (var name in variables) Environment.SetEnvironmentVariable(name, null);
         }
+        using var store = new SessionWebTransportStoreTests.TestStore();
         try
         {
             Reset();
@@ -50,6 +54,10 @@ internal sealed partial class BrowserServerRouteTests
             await SessionWebTransportForwardingAsync(token, check);
             Reset();
             await SessionWebTransportDiscoveryAsync(token, check);
+            Reset();
+            await SessionWebTransportHotReloadAsync(token, check);
+            Reset();
+            await SessionWebTransportLiveChangeAsync(token, check);
         }
         finally
         {
@@ -107,7 +115,13 @@ internal sealed partial class BrowserServerRouteTests
             && exposed.Keys.Except(usual.Keys).SequenceEqual(["GRC_LIVE_EXPOSE"])
             && usual.All(pair => pair.Key == "GRC_LIVE_WT_LISTEN" || exposed[pair.Key] == pair.Value),
             "nothing else changes");
+        check(usual["GRC_LIVE_WT_CONGESTION"] == "bbr" && exposed["GRC_LIVE_WT_CONGESTION"] == "bbr"
+            && StreamingSeatLaunch.Environment(config, 13346, "evidence", ["http://127.0.0.1:13337"],
+                lan: new(null, null))["GRC_LIVE_WT_CONGESTION"] == "bbr",
+            "every seat with the net module sends with BBR");
         var withoutModule = config with { NetModule = null };
+        check(!Launch(withoutModule, exposed: false).ContainsKey("GRC_LIVE_WT_CONGESTION"),
+            "a seat without the net module names no congestion control");
         check(Launch(withoutModule, exposed: true).OrderBy(pair => pair.Key)
             .SequenceEqual(Launch(withoutModule, exposed: false).OrderBy(pair => pair.Key)),
             "without the net module nothing is exposed");
@@ -132,6 +146,15 @@ internal sealed partial class BrowserServerRouteTests
         check(Ports("seat", null) == (13366, 13386), "with no lobby to ask, the stock seats");
         check(Ports(null, 3) is null && Ports("shared", 3) is null && Ports("seat", 3, netModule: false) is null,
             "no range unless seats listen for other machines");
+
+        // The row describes the extra-ports choice before the host has made it.
+        foreach (var mode in new[] { "shared", "off", "seat" })
+        {
+            Environment.SetEnvironmentVariable(SessionWebTransport.EnvironmentVariable, mode);
+            using var manager = Manager(() => 7);
+            check(manager.SeatUdpPortRange() == (13366, 13426), $"the row can name the range in {mode} mode");
+        }
+        check(HeadlessClientManager.StockSeatUdpPorts == (13366, 13386), "without a manager, the stock seats");
 
         // Four players of a larger lobby, then no lobby to ask, as during a run.
         int? live = 6;
@@ -188,7 +211,7 @@ internal sealed partial class BrowserServerRouteTests
             string usual = await Offer(null, false), usualMinor = await Offer(null, true);
             var offered = usualMinor.Replace("\"layers\":", "\"webTransport\":true,\"layers\":");
             check(offered != usualMinor && !usualMinor.Contains("webTransport", StringComparison.Ordinal),
-                "nothing is offered by default");
+                "the default offers nothing without the UDP socket");
             foreach (var mode in new[] { "shared", "seat", "off", "tunnel" })
                 check(await Offer(mode, false) == usual, $"{mode} never offers without minor 1");
             check(await Offer("off", true) == usualMinor && await Offer("tunnel", true) == usualMinor,
@@ -202,6 +225,19 @@ internal sealed partial class BrowserServerRouteTests
                 check(udp.IsListening, "the browser port's UDP socket listens");
                 check(await Offer("shared", true) == (netModule ? offered : usualMinor),
                     $"shared offers with the socket and the net module ({netModule})");
+                check(await Offer(null, true) == (netModule ? offered : usualMinor) && await Offer(null, false) == usual,
+                    "nothing saved and no variable offers as shared does, to minor 1 alone");
+                foreach (var (saved, served) in new[]
+                {
+                    (SessionWebTransportMode.Off, usualMinor),
+                    (SessionWebTransportMode.Seat, netModule ? offered : usualMinor),
+                    (SessionWebTransportMode.Shared, netModule ? offered : usualMinor),
+                })
+                {
+                    check(SessionWebTransportStore.TrySet(saved) && await Offer(null, true) == served,
+                        $"a saved {saved} is followed");
+                    check(await Offer("off", true) == usualMinor, $"the variable's off wins over a saved {saved}");
+                }
             }
             finally { await udp.DisposeAsync(); }
             check(await Offer("shared", true) == usualMinor, "shared stops offering when the socket closes");
@@ -239,9 +275,8 @@ internal sealed partial class BrowserServerRouteTests
             return message!.Value.GetProperty("descriptor");
         }
         var plain = (await Descriptor(null, SessionJoinText)).GetRawText();
-        check((await Descriptor(null, WebTransportJoinText)).GetRawText() == plain,
-            "with the mode off a seat describes exactly what it did");
-        foreach (var mode in new[] { "shared", "seat" })
+        // The host decides what its client is told, so no choice in the seat's process changes its answer.
+        foreach (var mode in new[] { null, "off", "shared", "seat" })
         {
             check((await Descriptor(mode, SessionJoinText)).GetRawText() == plain, $"{mode}: nothing unasked");
             var asked = await Descriptor(mode, WebTransportJoinText);
@@ -278,7 +313,7 @@ internal sealed partial class BrowserServerRouteTests
             foreach (var (mode, fixture, closed) in new[]
             {
                 ("seat", false, false), ("shared", false, false),
-                ("seat", true, false), ("shared", true, false), ("shared", true, true),
+                ("seat", true, false), ("shared", true, false), ("shared", true, true), ("off", true, false),
             })
             {
                 Environment.SetEnvironmentVariable(SessionWebTransport.EnvironmentVariable, mode);
@@ -295,17 +330,18 @@ internal sealed partial class BrowserServerRouteTests
                 await server.StartAsync();
                 var port = server.BaseUri!.Port;
                 await using var udp = mode == "shared" && !closed ? ForwardingSocket(port) : null;
-                check(await OffersWebTransportAsync(server, token), label + ": offered");
+                var served = fixture && mode != "off";
+                check(await OffersWebTransportAsync(server, token) == (mode != "off"), label + ": offered");
                 var viewer = await ConnectSessionAsync(server, token);
                 using var socket = viewer.Socket;
                 await SendControlAsync(socket, WebTransportJoinText.Replace("\"Alex\"", "\"Host\""));
                 var descriptor = await StreamDescriptorAsync(socket);
-                var expected = !fixture ? null : Member(mode == "shared" ? port : seat.Local.Port);
+                var expected = !served ? null : Member(mode == "shared" ? port : seat.Local.Port);
                 check(MemberOf(descriptor) == expected, label + ": the descriptor's member");
                 using var client = new SessionUdpForwarderTests.Peer();
                 var route = renderer.RenderStreamSeatRoute;
                 if (udp is not null)
-                    check(Reaches(client, udp.Port, seat, route) == fixture, label + ": the entry");
+                    check(Reaches(client, udp.Port, seat, route) == served, label + ": the entry");
                 await SendControlAsync(socket, """{"type":"leave","viewGeneration":1}""");
                 await viewer.Done.WaitAsync(token);
                 await renderer.Released.Task.WaitAsync(token);
@@ -559,6 +595,14 @@ internal sealed partial class BrowserServerRouteTests
         check(shared.Member is null && shared.Launch["GRC_LIVE_WT_LISTEN"] == $"127.0.0.1:{shared.HubPort}"
             && !shared.Launch.ContainsKey("GRC_LIVE_EXPOSE") && OriginsAsUsual(shared),
             "shared: the seat stays on loopback and accepts no further origin");
+
+        // The saved choice does what the variable does: seat mode needs no UDP socket on the browser port.
+        Expect(SessionWebTransportStore.TrySet(SessionWebTransportMode.Seat), "seat is saved");
+        var saved = await RelayWebTransportAsync(null, WebTransportJoinText, token);
+        check(saved.Member == Member(saved.HubPort)
+            && saved.Launch["GRC_LIVE_WT_LISTEN"] == $"0.0.0.0:{saved.HubPort}",
+            "a saved seat launches and describes as the variable's seat does");
+        Expect(SessionWebTransportStore.TrySet(SessionWebTransportMode.Shared), "shared is saved again");
     }
 
     // Shared mode through the host's session code, with plain UDP sockets as the client and the seat's listener.
@@ -700,14 +744,192 @@ internal sealed partial class BrowserServerRouteTests
         });
     }
 
-    // The host's services put the forwarder on the discovery socket only for shared.
+    // The choice has one owner: a separately compiled server generation reads it and follows its changes.
+    private static async Task SessionWebTransportHotReloadAsync(CancellationToken token, Action<bool, string> check)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "CouchCoop.Mod.HotReload.dll");
+        var assembly = Assembly.LoadFrom(path);
+        check(assembly.GetType(typeof(SessionWebTransportStore).FullName!) is null
+            && assembly.GetType(typeof(SessionWebTransportMode).FullName!) is null,
+            "the hot-reload assembly compiles no copy of the choice");
+        var logic = assembly.GetType("CouchCoop.Mod.HotReload.CouchCoopHotLogic", throwOnError: true)!;
+        using var root = new TempStaticRoot();
+        using var manager = new HeadlessClientManager(_ => null, readinessProbe: null, sharedRelay: true,
+            registerProcessExit: false, streamingConfig: new("extension", "calibration", NetModule: "net"),
+            captureLoadProbe: RenderCaptureLoadProbeTests.NoNativeProbe());
+        await using var udp = ForwardingSocket();
+        manager.ConfigureConnectionMonitoring(_ => true, () => udp.Port);
+        var host = new GenerationHost(new RecordingSpirectlRuntime().NewEnvelopeFactory().RuntimeHost, manager,
+            root.Path);
+        ICouchCoopHotGeneration Generation(int number)
+            => (ICouchCoopHotGeneration)logic.GetMethod("CreateGeneration")!.Invoke(null,
+                [host, new HotReloadActivationContext(number, root.Path, path)])!;
+        async Task<bool> Offers(ICouchCoopHotGeneration generation)
+        {
+            var request = "GET /client/session/offer.json?minor=1 HTTP/1.1\r\nHost: 192.168.1.5:13337\r\n\r\n";
+            using var stream = new MemoryStream();
+            stream.Write(Encoding.ASCII.GetBytes(request));
+            stream.Position = 0;
+            await ((ICouchCoopAddressedStreamGeneration)generation).ServeAsync(stream, true,
+                IPAddress.Parse("10.0.0.2"), token);
+            var response = Encoding.UTF8.GetString(stream.ToArray().AsSpan(request.Length));
+            Expect(response.StartsWith("HTTP/1.1 200", StringComparison.Ordinal), "the generation serves the offer");
+            return response.Contains("\"webTransport\":true", StringComparison.Ordinal);
+        }
+
+        var first = Generation(1);
+        check(await Offers(first), "a generation reads the default");
+        check(SessionWebTransportStore.TrySet(SessionWebTransportMode.Off) && !await Offers(first),
+            "a running generation follows a change");
+        await first.DisposeAsync();
+        var second = Generation(2);
+        check(!await Offers(second), "a replaced server reads the same value");
+        check(SessionWebTransportStore.TrySet(SessionWebTransportMode.Seat) && await Offers(second),
+            "and follows its changes");
+        await second.DisposeAsync();
+        Expect(SessionWebTransportStore.TrySet(SessionWebTransportMode.Shared), "shared is saved again");
+    }
+
+    private sealed record GenerationHost(object RuntimeHost, object? HeadlessManager, string StaticRoot) : IHotServerHost
+    {
+        public string? ResourceCacheRoot => null;
+        public bool IsHeadlessClient => false;
+        public void Log(string message) { }
+    }
+
+    // A change of the saved choice with the host running: its socket, its server and its seats.
+    private static async Task SessionWebTransportLiveChangeAsync(CancellationToken token, Action<bool, string> check)
+    {
+        using var root = new TempStaticRoot();
+        var source = new RecordingSpirectlRuntime();
+        var runtime = new CouchCoop.Mod.Runtime.CouchCoopRuntimeHost(new CouchCoop.Mod.Runtime.CouchCoopRuntimeDependencies(
+            source, source, source, source, source, source, source, source, source), _ => { });
+        var lines = new ConcurrentQueue<string>();
+        CouchCoopHostUiServices Services(int port)
+            => new(runtime, root.Path, IPAddress.Loopback, port, lines.Enqueue, deferDiscoveryServices: true);
+        static async Task<BrowserPortUdpSocket> DiscoverAsync(CouchCoopHostUiServices services)
+        {
+            services.StartDiscoveryServices();
+            await services.DiscoveryServicesReady;
+            return services.BrowserPortUdpSocket!;
+        }
+        static void Save(SessionWebTransportMode mode)
+            => Expect(SessionWebTransportStore.TrySet(mode), $"{mode} is saved");
+
+        using var seat = new SessionUdpForwarderTests.Peer();
+        static bool Admits(BrowserPortUdpSocket udp, SessionUdpForwarderTests.Peer seat)
+        {
+            using var entry = udp.Forwarder?.Add(SessionWebTransport.Prefix(new string('d', 32)), seat.Local.Port,
+                IPAddress.Loopback);
+            return entry is not null;
+        }
+
+        Save(SessionWebTransportMode.Off);
+        await using (var services = Services(FreeTcpPort()))
+        {
+            await services.StartAsync(token);
+            var udp = await DiscoverAsync(services);
+            var port = udp.Port;
+            check(!Admits(udp, seat), "off: the host's socket takes no entry");
+            foreach (var (mode, admits) in new[]
+            {
+                (SessionWebTransportMode.Shared, true), (SessionWebTransportMode.Seat, false),
+                (SessionWebTransportMode.Shared, true), (SessionWebTransportMode.Off, false),
+            })
+            {
+                Save(mode);
+                check(Admits(udp, seat) == admits && ReferenceEquals(services.BrowserPortUdpSocket, udp)
+                    && udp.IsListening && udp.Port == port, $"{mode}: followed on the same socket");
+            }
+
+            await services.StopDiscoveryServicesAsync();
+            udp = await DiscoverAsync(services);
+            check(!Admits(udp, seat), "a restarted discovery reads the choice");
+            Save(SessionWebTransportMode.Shared);
+            check(Admits(udp, seat), "and follows it");
+
+            // A session through the running host: seat, the client's datagrams and the choice changing under it.
+            Task Rig(Func<WebTransportRig, Task> body)
+                => WithWebTransportRigAsync(null, token, body, seat.Local.Port, hostPort: udp.Port, generation: true);
+            await Rig(async rig =>
+            {
+                var viewer = await rig.JoinAsync(WebTransportJoinText, token);
+                var route = rig.Renderer.RenderStreamSeatRoute;
+                check(MemberOf(viewer.Descriptor) == Member(udp.Port), "shared: admitted");
+                Save(SessionWebTransportMode.Off);
+                using var client = new SessionUdpForwarderTests.Peer();
+                check(Reaches(client, udp.Port, seat, route),
+                    "off between the descriptor and the first datagram: it connects");
+                check(Delivered(client, udp.Port, seat, [0x40, 1]) && Reaches(udp.Port, seat, route),
+                    "a connected session stays, further flows included");
+                check(!await OffersWebTransportAsync(rig.Server, token), "off is no longer offered");
+                using (viewer.Socket) await rig.LeaveAsync(viewer.Socket, viewer.Done, token);
+
+                var next = await rig.JoinAsync(WebTransportJoinText, token);
+                check(MemberOf(next.Descriptor) is null && !Reaches(udp.Port, seat, route),
+                    "the next join follows off");
+                using (next.Socket) await rig.LeaveAsync(next.Socket, next.Done, token);
+
+                Save(SessionWebTransportMode.Shared);
+                var again = await rig.JoinAsync(WebTransportJoinText, token);
+                check(MemberOf(again.Descriptor) == Member(udp.Port) && Reaches(udp.Port, seat, route),
+                    "and then shared again");
+                Save(SessionWebTransportMode.Seat);
+                check(Reaches(udp.Port, seat, route), "seat: a connected session keeps its entry");
+                using (again.Socket) await rig.LeaveAsync(again.Socket, again.Done, token);
+                check(!Reaches(udp.Port, seat, route), "which ends with it");
+                var reused = await rig.JoinAsync(WebTransportJoinText, token);
+                check(MemberOf(reused.Descriptor) is null, "seat: a seat launched under shared stays on loopback");
+                using (reused.Socket) await rig.LeaveAsync(reused.Socket, reused.Done, token);
+            });
+
+            Save(SessionWebTransportMode.Off);
+            await Rig(async rig =>
+            {
+                var first = await rig.JoinAsync(WebTransportJoinText, token);
+                var route = rig.Renderer.RenderStreamSeatRoute;
+                check(MemberOf(first.Descriptor) is null && rig.Launches[0]["GRC_LIVE_WT_CONGESTION"] == "bbr",
+                    "off: a seat launched without WebTransport, sending with BBR all the same");
+                using (first.Socket) await rig.LeaveAsync(first.Socket, first.Done, token);
+                Save(SessionWebTransportMode.Shared);
+                var shared = await rig.JoinAsync(WebTransportJoinText, token);
+                check(MemberOf(shared.Descriptor) == Member(udp.Port) && Reaches(udp.Port, seat, route),
+                    "that seat serves a shared join");
+                using (shared.Socket) await rig.LeaveAsync(shared.Socket, shared.Done, token);
+                Save(SessionWebTransportMode.Seat);
+                var exposed = await rig.JoinAsync(WebTransportJoinText, token);
+                check(MemberOf(exposed.Descriptor) is null, "and is not offered for seat, listening on loopback");
+                using (exposed.Socket) await rig.LeaveAsync(exposed.Socket, exposed.Done, token);
+            });
+        }
+
+        // A browser port whose UDP side is taken: the host offers nothing over it and says so once.
+        Save(SessionWebTransportMode.Shared);
+        var taken = FreeTcpPort();
+        using var occupant = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)
+            { ExclusiveAddressUse = true };
+        occupant.Bind(new IPEndPoint(IPAddress.Any, taken));
+        lines.Clear();
+        await using (var services = Services(taken))
+        {
+            await services.StartAsync(token);
+            var udp = await DiscoverAsync(services);
+            Save(SessionWebTransportMode.Off);
+            Save(SessionWebTransportMode.Shared);
+            check(!udp.IsListening && udp.Forwarder is null
+                && lines.Count(line => line.Contains("session-webtransport-unavailable", StringComparison.Ordinal)) == 1,
+                "an unbound socket forwards nothing and is logged once");
+        }
+    }
+
+    // The host's services put the forwarder on the discovery socket only for shared, which nothing chosen means.
     private static async Task SessionWebTransportDiscoveryAsync(CancellationToken token, Action<bool, string> check)
     {
         using var root = new TempStaticRoot();
         var source = new RecordingSpirectlRuntime();
         var runtime = new CouchCoop.Mod.Runtime.CouchCoopRuntimeHost(new CouchCoop.Mod.Runtime.CouchCoopRuntimeDependencies(
             source, source, source, source, source, source, source, source, source), _ => { });
-        foreach (var mode in new[] { null, "seat", "shared" })
+        foreach (var mode in new[] { null, "seat", "shared", "off" })
         {
             Environment.SetEnvironmentVariable(SessionWebTransport.EnvironmentVariable, mode);
             await using var services = new CouchCoopHostUiServices(runtime, root.Path, IPAddress.Loopback,
@@ -716,7 +938,7 @@ internal sealed partial class BrowserServerRouteTests
             services.StartDiscoveryServices();
             await services.DiscoveryServicesReady;
             var udp = services.BrowserPortUdpSocket!;
-            check(udp.IsListening && (udp.Forwarder is not null) == (mode == "shared") && udp.Threads.Count == 1,
+            check(udp.IsListening && (udp.Forwarder is not null) == (mode is null or "shared") && udp.Threads.Count == 1,
                 $"the discovery socket forwards only for shared ({mode ?? "unset"})");
         }
         Environment.SetEnvironmentVariable(SessionWebTransport.EnvironmentVariable, null);

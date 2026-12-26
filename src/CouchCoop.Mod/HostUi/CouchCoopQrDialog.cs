@@ -57,6 +57,8 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
     private readonly CouchCoopConnectionPanel _connections = new();
     private readonly CouchCoopPhoneTextureButton _phoneTextures = new();
     private readonly CouchCoopSeatModPanel _seatMods = new() { Source = SeatModSelectionService.Shared };
+    private readonly CouchCoopQrHostSelect _appConnection = new("CouchCoopAppConnectionSelect",
+        AppConnectionRowLayout.Width, opensUpward: true);
 
     private readonly CouchCoopDirectIpSetupDialog _directIpSetup = new();
     public new bool IsOpen => base.IsOpen || _directIpSetup.IsOpen;
@@ -83,8 +85,10 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
 
     private string? _qrCacheKey;
     private CouchCoopHostUiSnapshot? _lastSnapshot;
-    // Read when the dialog opens: the lobby's cap cannot be asked for on every connection refresh.
+    // Read when the dialog opens and when the app connection choice changes: the lobby's cap cannot be asked for on
+    // every connection refresh. The first is for the notice line, the second for the row's description.
     private (int First, int Last)? _seatUdpPorts;
+    private (int First, int Last) _seatUdpPortRange = HeadlessClientManager.StockSeatUdpPorts;
     // The row a live hover-tip set hangs off, if any. Tracked so the set can be taken down on paths
     // where the row itself never reports a hover-leave (dialog close, list collapse, row rebuild).
     private Control? _tipOwner;
@@ -133,8 +137,8 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         _select.SelectorHover = (row, hovered) => ShowTip(row, hovered && !_select.IsOpen, CouchCoopQrHoverTips.ShowSelector);
         _methodSelect.SelectorHover = (row, hovered) => ShowTip(row, hovered && !_methodSelect.IsOpen,
             owner => CouchCoopQrHoverTips.ShowMethodSelector(owner, _selection.Selected));
-        _select.Opening = () => { ClearTips(); _methodSelect.Close(); _couchPlay.Close(); };
-        _methodSelect.Opening = () => { ClearTips(); _select.Close(); _couchPlay.Close(); };
+        _select.Opening = () => { ClearTips(); _methodSelect.Close(); _couchPlay.Close(); _appConnection.Close(); };
+        _methodSelect.Opening = () => { ClearTips(); _select.Close(); _couchPlay.Close(); _appConnection.Close(); };
         ConfigureLabel(_unavailable, HorizontalAlignment.Center, CouchCoopGameUiTheme.ButtonFontColor);
         CouchCoopGameUiTheme.ApplyBodyFont(_unavailable, 24);
         _unavailable.AutowrapMode = TextServer.AutowrapMode.WordSmart;
@@ -181,13 +185,71 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         // Its mirror on the right, a sibling for the same reason: the mods the host may turn off for the games
         // it runs for browser players. Hidden unless this machine has one to offer.
         _seatMods.FocusChainChanged = RefreshFocusChain;
+        _seatMods.RowPressing = _appConnection.Close;
         AddChild(_seatMods);
         _phoneTextures.FocusChainChanged = RefreshFocusChain;
         _seatMods.SelectionChanged = _phoneTextures.RefreshSelection;
         AddChild(_phoneTextures);
         _couchPlay.FocusChainChanged = RefreshPickerFocus;
-        _couchPlay.Opening = () => { ClearTips(); _select.Close(); _methodSelect.Close(); };
+        _couchPlay.Opening = () => { ClearTips(); _select.Close(); _methodSelect.Close(); _appConnection.Close(); };
         AddChild(_couchPlay);
+        AddAppConnectionRow();
+    }
+
+    // A sibling of the cards in both dialogs, and added after them so its list draws over the card above it.
+    private void AddAppConnectionRow()
+    {
+        _appConnection.AnchorLeft = _appConnection.AnchorRight = .5f;
+        _appConnection.AnchorTop = _appConnection.AnchorBottom = .5f;
+        _appConnection.OffsetLeft = AppConnectionRowLayout.Left - 960f;
+        _appConnection.OffsetRight = _appConnection.OffsetLeft + AppConnectionRowLayout.Width;
+        _appConnection.OffsetTop = AppConnectionRowLayout.Top - 540f;
+        _appConnection.OffsetBottom = _appConnection.OffsetTop + AppConnectionRowLayout.Height;
+        _appConnection.OptionsHidden = ClearTips;
+        _appConnection.FocusChainChanged = RefreshPickerFocus;
+        _appConnection.Opening = () => { ClearTips(); _select.Close(); _methodSelect.Close(); _couchPlay.Close(); };
+        _appConnection.SelectorHover = (row, hovered) => ShowTip(row, hovered && !_appConnection.IsOpen,
+            owner => ShowAppConnectionTip(owner, SessionWebTransportStore.Current,
+                SessionWebTransportStore.Override is not null));
+        _appConnection.RowHover = (row, entry, hovered) => ShowTip(row, hovered,
+            owner => AppConnectionRowModel.Choose(entry.Key) is { } mode
+                && ShowAppConnectionTip(owner, mode, fixedByVariable: false));
+        // The row redraws from the store's change notice, so a refused save leaves the previous choice on it.
+        _appConnection.SelectionChanged = entry =>
+        {
+            if (AppConnectionRowModel.Choose(entry.Key) is { } mode) SessionWebTransportStore.TrySet(mode);
+        };
+        AddChild(_appConnection);
+    }
+
+    private bool ShowAppConnectionTip(Control owner, SessionWebTransportMode mode, bool fixedByVariable)
+        => CouchCoopQrHoverTips.ShowAppConnection(owner,
+            AppConnectionRowModel.Description(mode, _seatUdpPortRange, fixedByVariable));
+
+    private void RefreshAppConnection()
+    {
+        var fixedByVariable = SessionWebTransportStore.Override is not null;
+        var detail = AppConnectionRowModel.RowDetail(fixedByVariable);
+        _appConnection.SetOptions(AppConnectionRowModel.Options.Select(option => new QrSelectEntry(option.Key,
+            new CouchCoopText(option.LabelKey), detail, null)).ToArray(),
+            AppConnectionRowModel.Selected(SessionWebTransportStore.Current).Key);
+        _appConnection.SetLocked(fixedByVariable);
+        _appConnection.AccessibilityName = CouchCoopLocalization.Resolve(AppConnectionRowModel.TitleKey);
+        _appConnection.RefreshLocalization();
+    }
+
+    private void OnAppConnectionChanged(SessionWebTransportMode _)
+    {
+        if (!GodotObject.IsInstanceValid(this)) return;
+        ReadSeatUdpPorts(CouchCoopMod.HotServerHost?.HeadlessManager as HeadlessClientManager);
+        RefreshAppConnection();
+        ApplyNotice();
+    }
+
+    private void ReadSeatUdpPorts(HeadlessClientManager? seats)
+    {
+        _seatUdpPorts = seats?.SeatUdpPorts();
+        _seatUdpPortRange = seats?.SeatUdpPortRange() ?? HeadlessClientManager.StockSeatUdpPorts;
     }
 
     protected override void InstallBody()
@@ -210,6 +272,10 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         _seatMods.Install();
         _phoneTextures.Install();
         _couchPlay.Install();
+        _appConnection.Install();
+        SessionWebTransportStore.Changed += OnAppConnectionChanged;
+        Connect(Node.SignalName.TreeExiting,
+            Callable.From(() => SessionWebTransportStore.Changed -= OnAppConnectionChanged));
         _enable.Install();
         _enable.Activated = () => CouchPlayModeStore.TrySet(CouchPlayPanelModel.EnableMode);
         CouchPlayModeStore.Changed += OnCouchPlayChanged;
@@ -233,25 +299,29 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         _connections.AppendFocusChain(chain);
         _select.AppendFocusChain(chain);
         _methodSelect.AppendFocusChain(chain);
+        var optionsOpen = _select.IsOpen || _methodSelect.IsOpen || _couchPlay.IsOpen || _appConnection.IsOpen;
 
         // Not declared while the option list is expanded over it: the rows draw on top of this row, so a
         // walk onto the copy button would light a focus ring nobody can see. Both the expand and the
         // collapse already re-pin the chain through _select.FocusChainChanged.
-        if (_copy.Visible && !_select.IsOpen && !_methodSelect.IsOpen && !_couchPlay.IsOpen)
+        if (_copy.Visible && !optionsOpen)
         {
             chain.Add(_copy);
         }
 
-        if (_setupAction.Visible && !_select.IsOpen && !_methodSelect.IsOpen && !_couchPlay.IsOpen)
+        if (_setupAction.Visible && !optionsOpen)
             chain.Add(_setupAction);
 
         // After the copy button, so a walk down from the QR crosses to the right-hand card before it reaches
         // close. The card declares nothing while it is hidden, and its confirm pair only while one is pending.
-        if (_enable.Visible && !_select.IsOpen && !_methodSelect.IsOpen && !_couchPlay.IsOpen)
+        if (_enable.Visible && !optionsOpen)
             chain.Add(_enable);
         _phoneTextures.AppendFocusChain(chain);
-        _seatMods.AppendFocusChain(chain);
+        // The app connection list opens over the foot of this card, its confirm pair included.
+        if (!_appConnection.IsOpen) _seatMods.AppendFocusChain(chain);
         _couchPlay.AppendFocusChain(chain);
+        // Last before close: it is the foot of the right-hand column.
+        _appConnection.AppendFocusChain(chain);
     }
 
     public void RefreshConnections()
@@ -275,6 +345,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         _seatMods.RefreshLocalization();
         _phoneTextures.RefreshLocalization();
         _couchPlay.Refresh(CouchPlayModeStore.Current);
+        RefreshAppConnection();
         _enable.Text = CouchCoopLocalization.Resolve(CouchPlayPanelModel.EnableKey);
         _enable.AccessibilityName = _enable.Text;
         _enable.RefreshLocalization();
@@ -322,7 +393,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         _lastSnapshot = snapshot;
         ApplyLayout();
         var seats = CouchCoopMod.HotServerHost?.HeadlessManager as HeadlessClientManager;
-        _seatUdpPorts = seats?.SeatUdpPorts();
+        ReadSeatUdpPorts(seats);
         RefreshOptions(snapshot);
         RefreshConnections();
         // Here and NOT in RefreshConnections, which the lobby scan calls four times a second: the inventory can
@@ -330,6 +401,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         if (!Solo) _seatMods.Refresh();
         _phoneTextures.Bind(seats);
         _couchPlay.Refresh(CouchPlayModeStore.Current);
+        RefreshAppConnection();
         OpenModal();
     }
 
@@ -341,6 +413,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         _methodSelect.Close();
         _copy.ResetFeedback();
         _couchPlay.Close();
+        _appConnection.Close();
         _phoneTextures.Unbind();
         ClearTips();
     }
@@ -511,7 +584,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
 
     private void RefreshPickerFocus()
     {
-        var optionsOpen = _select.IsOpen || _methodSelect.IsOpen || _couchPlay.IsOpen;
+        var optionsOpen = _select.IsOpen || _methodSelect.IsOpen || _couchPlay.IsOpen || _appConnection.IsOpen;
         foreach (var action in new Control[] { _copy, _setupAction, _enable })
         {
             var reachable = action.Visible && !optionsOpen;
@@ -644,7 +717,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
     // dialog, so changing your mind about the address does not cost you the QR.
     protected override bool OnScrimPressed()
     {
-        if (!_select.IsOpen && !_methodSelect.IsOpen && !_couchPlay.IsOpen)
+        if (!_select.IsOpen && !_methodSelect.IsOpen && !_couchPlay.IsOpen && !_appConnection.IsOpen)
         {
             return false;
         }
@@ -652,6 +725,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         _select.Close();
         _methodSelect.Close();
         _couchPlay.Close();
+        _appConnection.Close();
         return true;
     }
 
@@ -662,5 +736,6 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         _select.Close();
         _methodSelect.Close();
         _couchPlay.Close();
+        _appConnection.Close();
     }
 }

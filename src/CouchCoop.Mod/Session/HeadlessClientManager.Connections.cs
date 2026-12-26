@@ -312,9 +312,17 @@ public sealed partial class HeadlessClientManager
     /// port per seat, up to the last seat the lobby can hold. Null when seats listen for no other machine.
     /// </summary>
     public (int First, int Last)? SeatUdpPorts()
+        => SessionWebTransportStore.Current == SessionWebTransportMode.Seat && SeatsServeWebTransport
+            ? SeatUdpPortRange()
+            : null;
+
+    /// <summary>The range <c>seat</c> mode uses with no lobby to ask: the stock seats' ports.</summary>
+    public static (int First, int Last) StockSeatUdpPorts
+        => (StreamingSeatLaunch.HubPortForSlot(MinSlot), StreamingSeatLaunch.HubPortForSlot(SlotForSeats(null, probed: false)));
+
+    /// <summary>The range <see cref="SeatUdpPorts"/> names, whatever the mode in force, to describe that choice.</summary>
+    public (int First, int Last) SeatUdpPortRange()
     {
-        if (Protocol.SessionWebTransport.Mode != Protocol.SessionWebTransportMode.Seat || !SeatsServeWebTransport)
-            return null;
         // Before the lock: the probe may wait on the main thread.
         int? cap = null;
         try { cap = _maxSeatsProbe?.Invoke(); }

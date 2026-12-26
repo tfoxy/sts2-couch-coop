@@ -73,6 +73,12 @@ internal sealed partial class CouchCoopSeatModPanel : Panel
     public Action? FocusChainChanged { get; set; }
     public Action? SelectionChanged { get; set; }
 
+    /// <summary>
+    /// Called before a row press is handled. The press can ask a question at the foot of the card and focus its
+    /// answer, so whatever is open over the card has to close first.
+    /// </summary>
+    public Action? RowPressing { get; set; }
+
     public CouchCoopSeatModPanel()
     {
         Name = NodeName;
@@ -337,6 +343,7 @@ internal sealed partial class CouchCoopSeatModPanel : Panel
             return;
         _lastPressFrame = frame;
         _lastPressId = id;
+        RowPressing?.Invoke();
         var wasConfirming = _pending is not null;
         var press = SeatModPanelModel.Press(_mods, _chosen, id);
         _pending = press.Kind == SeatModPressKind.ConfirmTurnOff ? press : null;

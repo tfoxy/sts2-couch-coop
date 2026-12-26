@@ -6,11 +6,12 @@ namespace CouchCoop.Mod.Session;
 
 internal static class CouchCoopStorage
 {
-    internal enum Key { CouchPlay, QrSelection, SeatMods }
+    internal enum Key { CouchPlay, QrSelection, SeatMods, SessionWebTransport }
 
     internal const string CouchPlayPathEnvironmentVariable = "COUCHCOOP_COUCH_PLAY";
     internal const string QrSelectionPathEnvironmentVariable = "COUCHCOOP_QR_PREFS";
     internal const string SeatModsPathEnvironmentVariable = "COUCHCOOP_SEAT_MODS";
+    internal const string SessionWebTransportPathEnvironmentVariable = "COUCHCOOP_APP_CONNECTION";
 
     internal interface IBackend
     {
@@ -43,6 +44,7 @@ internal static class CouchCoopStorage
         Key.CouchPlay => ("couch-play.json", CouchPlayPathEnvironmentVariable),
         Key.QrSelection => ("qr-prefs.json", QrSelectionPathEnvironmentVariable),
         Key.SeatMods => ("seat-mods.json", SeatModsPathEnvironmentVariable),
+        Key.SessionWebTransport => ("app-connection.json", SessionWebTransportPathEnvironmentVariable),
         _ => throw new ArgumentOutOfRangeException(nameof(key)),
     };
 

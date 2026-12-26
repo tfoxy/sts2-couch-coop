@@ -25,6 +25,11 @@ using Spirectl.Sts2.Core.Reference;
 using Spirectl.Sts2.Core.SceneInspection;
 using Spirectl.Sts2.Embedding;
 
+// The whole program, children included, keeps the host's app connection choice at a throwaway path: suites that start a
+// host or a server read the store, and none of them may see or change the developer's own saved choice.
+Environment.SetEnvironmentVariable(CouchCoopStorage.SessionWebTransportPathEnvironmentVariable,
+    Path.Combine(Path.GetTempPath(), $"couchcoop-tests-app-connection-{Environment.ProcessId}", "app-connection.json"));
+
 if (args is [MultiplayerNameStoreTests.ReadChildVerb, ..])
 {
     MultiplayerNameStoreTests.RunReadChild();
@@ -757,6 +762,7 @@ if (args is ["couch-storage", ..])
 {
     CouchCoopStorageTests.Run();
     CouchCoopModStorageTests.Run();
+    SessionWebTransportStoreTests.Run();
     return;
 }
 
@@ -866,6 +872,7 @@ if (args is ["host-ui", ..])
     SeatModPanelModelTests.Run();
     CouchPlayPanelModelTests.Run();
     CouchPlayPanelLayoutContractTests.Run();
+    AppConnectionRowTests.Run();
     Console.WriteLine("host ui: ok");
     return;
 }
@@ -1280,6 +1287,7 @@ RunGroup(SeatModPanelModelTests.Run);
 RunGroup(PhoneTextureButtonModelTests.Run);
 RunGroup(CouchPlayPanelModelTests.Run);
 RunGroup(CouchPlayPanelLayoutContractTests.Run);
+RunGroup(AppConnectionRowTests.Run);
 // …and the seat rule that protects the player's SAVES rather than their session: the verdict a failed cloud
 // isolation becomes, its test lever and its copy. Pure strings, so it sits up here with the rest, above the
 // suite that can take this process down. Also reachable alone as `-- connections`.
@@ -1297,6 +1305,7 @@ RunGroup(GameSeatLoadedModsTests.Run);
 RunGroup(CouchPlayModeTests.Run);
 RunGroup(CouchCoopStorageTests.Run);
 RunGroup(CouchCoopModStorageTests.Run);
+RunGroup(SessionWebTransportStoreTests.Run);
 // Workshop single-payload round: which implementation lane the loader picks for the running game build, and
 // when it refuses. Pure temp directories, no game — up here with the other pure suites, and also reachable
 // alone as `-- lanes`.

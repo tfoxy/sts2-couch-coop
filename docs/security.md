@@ -161,7 +161,8 @@ connection; see [local-network-access.md](local-network-access.md).
 
 ## WebTransport for session clients
 
-This is off unless the host's operator turns it on
+This is on by default (`shared`). The host's player can choose the extra ports (`seat`) or turn it off in the QR
+dialog, and an environment variable can fix the choice
 ([configuration.md](configuration.md#webtransport-for-session-clients)). It adds a UDP path from a session client to
 the game instance of that client's own player.
 
@@ -179,8 +180,10 @@ the game instance of that client's own player.
   forwarded. After its first datagram a flow is recognized by source address and port alone, which another machine on
   the network can forge; what it injects still fails QUIC's own authentication.
 - **Direct ports** (`seat`). Each game instance started for a session client listens for WebTransport on every
-  network interface for as long as it runs. The host does not filter by client address there; the capture's per-arm
-  token authorizes the stream, as over WebSocket.
+  network interface for as long as it runs, also after the choice changes. The host does not filter by client address
+  there; the capture's per-arm token authorizes the stream, as over WebSocket.
+- **Changing the choice.** It applies to later joins. A client already admitted to the host's socket keeps its
+  admission until its control connection ends.
 - **What the encryption proves.** The game instance uses a certificate it generates itself. The client learns that
   certificate's hash over the control connection and accepts only that certificate. The stream is therefore only as
   trustworthy as the control connection: with an `http://` host, someone who can change the traffic can substitute

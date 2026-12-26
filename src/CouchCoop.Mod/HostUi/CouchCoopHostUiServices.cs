@@ -50,6 +50,8 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
     private bool _discoveryStarted;
     private bool _discoveryRequested;
     private long _discoveryGeneration;
+    // Guarded by _discoveryGate.
+    private bool _reportedNoForwarding;
     private CancellationTokenSource? _discoveryStop;
     private Task _discoveryTeardown = Task.CompletedTask;
     private Task _discoveryNetworkTeardown = Task.CompletedTask;
@@ -271,10 +273,12 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
                 HostDiscovery.ProtocolVersion),
             _log);
 
-        // Session clients reach their seats through this socket only when the operator asked for that.
-        if (_browserServer is { IsHeadlessClient: false }
-            && SessionWebTransport.Mode == SessionWebTransportMode.Shared)
-            _discovery.UdpSocket.StartForwarding();
+        // Session clients reach their seats through this socket while the host's choice says so, live changes included.
+        if (_browserServer is { IsHeadlessClient: false })
+        {
+            SessionWebTransportStore.Changed += OnSessionWebTransportChanged;
+            ApplySessionWebTransport();
+        }
 
         if (_browserServer is { IsHeadlessClient: false } server &&
             joinBaseUri is not null && IPAddress.TryParse(joinBaseUri.Host, out var rtcAddress))
@@ -336,6 +340,28 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
         }
 
         _log("host discovery services started (lan discovery + mdns)");
+    }
+
+    private void OnSessionWebTransportChanged(SessionWebTransportMode _)
+    {
+        lock (_discoveryGate) ApplySessionWebTransport();
+    }
+
+    // Called only under _discoveryGate. Reads the mode in force, so late or reordered notices settle on it. Leaving
+    // shared refuses new entries only: the socket stays on its port and serves the entries it has.
+    private void ApplySessionWebTransport()
+    {
+        if (_discovery?.UdpSocket is not { } udp) return;
+        if (SessionWebTransportStore.Current != SessionWebTransportMode.Shared)
+        {
+            udp.StopForwarding();
+            return;
+        }
+
+        udp.StartForwarding();
+        if (udp.Forwarder is not null || _reportedNoForwarding) return;
+        _reportedNoForwarding = true;
+        _log("host-ui diagnostic code=session-webtransport-unavailable detail=udp-port-not-bound");
     }
 
     public async ValueTask DisposeAsync()
@@ -510,6 +536,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
             Connections.HostReachabilityWatch.Shared.Disarm();
             if (!_discoveryStarted) return new ValueTask(_discoveryTeardown);
             _discoveryStarted = false;
+            SessionWebTransportStore.Changed -= OnSessionWebTransportChanged;
             var mdns = _mdns;
             var discovery = _discovery;
             var lanRtc = _lanRtc;

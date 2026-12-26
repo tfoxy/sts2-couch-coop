@@ -176,15 +176,15 @@ public sealed partial class CouchCoopWebSocketConnection
         bool Owned() => host.SessionRenderer.Owns(owner) && presentation.IsPresentationPageOwner(page, owner);
     }
 
-    // A seat describes its own listener, and the allocating host decides what its client is told. A view the
-    // main host serves itself names none: the host can neither forward to its own capture nor vouch for its
-    // listener's reach. A fixture that gives such a view a hub port describes it as a seat would.
+    // A seat states what its own capture serves whenever the join asks, and the allocating host decides what its
+    // client is told, so the seat does not read the host's choice. A view the main host serves itself names none: the
+    // host can neither forward to its own capture nor vouch for its listener's reach. A fixture that gives such a
+    // view a hub port describes it as a seat would.
     private object WithOwnWebTransport(BrowserRenderStreamDto descriptor,
         (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? snapshot,
         int? fixtureHubPort)
     {
         if ((!_isHeadlessClient && fixtureHubPort is null) || !_asksWebTransport
-            || SessionWebTransport.Mode == SessionWebTransportMode.Off
             || StreamingSeatDescriptor.SessionWebTransportFor(snapshot, fixtureHubPort is null
                 ? Environment.GetEnvironmentVariable
                 : name => name == "GRC_LIVE_CARRIERS" ? "ws,wt" : null) is not { } own) return descriptor;

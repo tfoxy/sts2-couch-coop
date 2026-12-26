@@ -18,7 +18,10 @@ internal sealed partial class CouchCoopQrHostSelect : Control
     private readonly Panel _listBackground = new();
     private readonly List<CouchCoopQrHostRow> _rows = [];
     private readonly string _prefix;
+    private readonly float _width;
+    private readonly bool _opensUpward;
     private bool _rebuilding;
+    private bool _locked;
 
     public Action<QrSelectEntry>? SelectionChanged { get; set; }
     public Action<Control, QrSelectEntry, bool>? RowHover { get; set; }
@@ -28,14 +31,17 @@ internal sealed partial class CouchCoopQrHostSelect : Control
     public Action? FocusChainChanged { get; set; }
     public bool IsOpen => _list.Visible;
 
-    public CouchCoopQrHostSelect(string name = NodeName)
+    /// <param name="opensUpward">The list opens above the closed row, for a picker at the foot of the screen.</param>
+    public CouchCoopQrHostSelect(string name = NodeName, float width = RowWidth, bool opensUpward = false)
     {
+        _width = width;
+        _opensUpward = opensUpward;
         Name = name;
         _prefix = name == NodeName ? OptionNamePrefix : name + "Option";
         MouseFilter = MouseFilterEnum.Ignore;
-        CustomMinimumSize = new Vector2(RowWidth, RowHeight);
-        _current = new CouchCoopQrHostRow(name + "Current", showChevron: true) { Activated = Toggle };
-        _current.Size = new Vector2(RowWidth, RowHeight);
+        CustomMinimumSize = new Vector2(width, RowHeight);
+        _current = new CouchCoopQrHostRow(name + "Current", showChevron: true, opensUpward) { Activated = Toggle };
+        _current.Size = new Vector2(width, RowHeight);
         _current.CustomMinimumSize = _current.Size;
         _current.HoverChanged = hovered => SelectorHover?.Invoke(_current, hovered);
         var background = new Panel { Name = name + "Background", MouseFilter = MouseFilterEnum.Ignore, Size = _current.Size };
@@ -77,8 +83,8 @@ internal sealed partial class CouchCoopQrHostSelect : Control
                 var row = new CouchCoopQrHostRow(_prefix + index.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 {
                     Position = new Vector2(0f, index * RowHeight),
-                    Size = new Vector2(RowWidth, RowHeight),
-                    CustomMinimumSize = new Vector2(RowWidth, RowHeight),
+                    Size = new Vector2(_width, RowHeight),
+                    CustomMinimumSize = new Vector2(_width, RowHeight),
                 };
                 row.SetOption(entry);
                 row.Activated = () => Choose(entry);
@@ -88,7 +94,8 @@ internal sealed partial class CouchCoopQrHostSelect : Control
                 row.Install();
                 row.SetSelectable(entry.Selectable);
             }
-            _listBackground.Size = new Vector2(RowWidth, MathF.Max(options.Count * RowHeight, 1f));
+            _listBackground.Size = new Vector2(_width, MathF.Max(options.Count * RowHeight, 1f));
+            _list.Position = new Vector2(0f, ListTop(options.Count, _opensUpward));
             var selected = options.FirstOrDefault(o => o.Key == selectedKey);
             _current.SetOption(selected);
             // The closed control always opens, even when its retained selection cannot activate.
@@ -97,10 +104,22 @@ internal sealed partial class CouchCoopQrHostSelect : Control
         NotifyFocusChainChanged();
     }
 
+    /// <summary>
+    /// Show the selection without letting it be changed. The closed row keeps focus and hover, so its explanation
+    /// stays readable. Call after <see cref="Install"/>.
+    /// </summary>
+    public void SetLocked(bool locked)
+    {
+        if (locked) Close();
+        _locked = locked;
+        _current.SetSelectable(!locked);
+        _current.SetChevronVisible(!locked);
+    }
+
     public void Toggle()
     {
         if (IsOpen) { Close(); return; }
-        if (_rows.Count == 0) return;
+        if (_rows.Count == 0 || _locked) return;
         Opening?.Invoke();
         _list.Visible = true;
         NotifyFocusChainChanged();
@@ -115,10 +134,15 @@ internal sealed partial class CouchCoopQrHostSelect : Control
     }
 
     public void AppendFocusChain(List<Control> chain)
-    {
-        chain.Add(_current);
-        if (IsOpen) chain.AddRange(_rows.Where(GodotObject.IsInstanceValid));
-    }
+        => chain.AddRange(FocusOrder<Control>(_current,
+            IsOpen ? _rows.Where(GodotObject.IsInstanceValid) : [], _opensUpward));
+
+    /// <summary>Where the open list starts, measured from the closed row's top.</summary>
+    internal static float ListTop(int options, bool opensUpward) => opensUpward ? -options * RowHeight : RowHeight;
+
+    /// <summary>The d-pad's top-to-bottom order, which follows what is on screen.</summary>
+    internal static IEnumerable<T> FocusOrder<T>(T current, IEnumerable<T> options, bool opensUpward)
+        => opensUpward ? options.Append(current) : options.Prepend(current);
 
     private void NotifyFocusChainChanged()
     {
@@ -150,7 +174,7 @@ internal sealed partial class CouchCoopQrHostRow : CouchCoopTextureButton
     /// <summary>Raised on hover/focus enter (true) and leave (false), selectable or not.</summary>
     public Action<bool>? HoverChanged { get; set; }
 
-    public CouchCoopQrHostRow(string name, bool showChevron = false)
+    public CouchCoopQrHostRow(string name, bool showChevron = false, bool opensUpward = false)
         : base(name, texture: null, TextureRect.ExpandModeEnum.IgnoreSize, useFallbackPanel: false)
     {
         _highlight.SetAnchorsPreset(LayoutPreset.FullRect);
@@ -188,7 +212,7 @@ internal sealed partial class CouchCoopQrHostRow : CouchCoopTextureButton
 
         if (showChevron)
         {
-            _chevron = new Label { Name = "Chevron", Text = "▼" };
+            _chevron = new Label { Name = "Chevron", Text = opensUpward ? "▲" : "▼" };
             var chevron = _chevron;
             chevron.SetAnchorsPreset(LayoutPreset.FullRect);
             chevron.MouseFilter = MouseFilterEnum.Ignore;
@@ -199,6 +223,11 @@ internal sealed partial class CouchCoopQrHostRow : CouchCoopTextureButton
             StyleLabel(chevron, CouchCoopGameUiTheme.DropdownFontColor);
             Visuals.AddChild(chevron);
         }
+    }
+
+    public void SetChevronVisible(bool visible)
+    {
+        if (_chevron is not null) _chevron.Visible = visible;
     }
 
     public void SetOption(QrSelectEntry? option)

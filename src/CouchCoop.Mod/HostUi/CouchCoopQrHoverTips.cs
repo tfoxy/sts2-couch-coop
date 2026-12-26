@@ -62,6 +62,9 @@ internal static class CouchCoopQrHoverTips
     public static bool ShowCopyLink(Control owner)
         => ShowSpecs(owner, CopyLinkTipSpecs);
 
+    public static bool ShowAppConnection(Control owner, string description)
+        => ShowSpecs(owner, [(QrHoverTipCopy.AppConnectionTitleKey, description)]);
+
     internal static IReadOnlyList<(string TitleKey, string Description)> SelectorTipSpecs
         => [QrHoverTipCopy.NetworkConnectionTip];
 

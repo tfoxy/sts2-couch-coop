@@ -508,7 +508,7 @@ public sealed partial class HeadlessClientManager
         var environment = StreamingSeatLaunch.Environment(config!, hubPort, evidence, origins, lan, hostPort,
             Audio.Host.GrcFmodModule.EnableForSeat(), textures,
             webTransportOnLan: sessionSeat
-                && Protocol.SessionWebTransport.Mode == Protocol.SessionWebTransportMode.Seat);
+                && SessionWebTransportStore.Current == SessionWebTransportMode.Seat);
         StreamingSeatLaunch.Apply(psi, environment);
         if (_ownedConnections.TryGetValue(slot, out var owned))
         {
