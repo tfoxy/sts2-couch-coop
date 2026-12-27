@@ -488,6 +488,7 @@ internal sealed partial class BrowserServerRouteTests
             await PartAsync("webtransport", token => Served(() => SessionWebTransportRoutesAsync(token, Check)));
             await PartAsync("audio", token => Served(() => SessionAudioRoutesAsync(token, Check)));
             await PartAsync("profile", token => Served(() => ProfileRoutesAsync(token, Check)));
+            await PartAsync("sound", token => Served(() => SessionSoundRoutesAsync(token, Check)));
             checks += 2;
             TouchModDecisionChecks(Check);
             IncludedTouchModCheck(Check);

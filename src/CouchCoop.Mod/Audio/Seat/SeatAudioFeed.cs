@@ -40,7 +40,7 @@ public static class SeatAudioFeed
                     result.TrySetResult(new SeatAudioVolumes(
                         prefs?.VolumeMaster, prefs?.VolumeBgm, prefs?.VolumeSfx, prefs?.VolumeAmbience,
                         master >= 0 ? audio.GetBusVolumeDb(master) : null,
-                        sfx >= 0 ? audio.GetBusVolumeDb(sfx) : null));
+                        sfx >= 0 ? Patches.SeatAudioReportPatch.PageSfxDb ?? audio.GetBusVolumeDb(sfx) : null));
                 }
                 catch (Exception ex)
                 {

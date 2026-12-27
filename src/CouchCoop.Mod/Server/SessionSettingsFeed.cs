@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using CouchCoop.MirrorProtocol.Envelopes;
+using CouchCoop.Mod.Audio.Seat;
+using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Session;
 using static CouchCoop.Mod.Protocol.SessionWire;
 
@@ -17,7 +19,7 @@ namespace CouchCoop.Mod.Server;
 /// so that records leave in the order their values were read, and a change that a request caused is part of the
 /// answer and not a second record.
 /// </remarks>
-internal sealed class SessionSettingsFeed
+internal sealed class SessionSettingsFeed : IDisposable
 {
     private readonly TouchSession _touch;
     private readonly bool _sharedScreen;
@@ -25,12 +27,15 @@ internal sealed class SessionSettingsFeed
     private readonly Channel<bool> _due = Channel.CreateBounded<bool>(1);
     // Game thread only.
     private readonly Dictionary<string, bool> _told = [];
+    // The level each volume holds as of the game's latest setter call, or as the last full record read it.
+    private readonly Dictionary<string, int> _heldVolumes = [];
     private string? _toldGestures;
     private volatile bool _open = true;
     private volatile bool _marks;
     private int _everything;
-    // The keys chosen with the mod's button that no record sent has named, each with the number of its latest choice.
-    // Noted on the game thread; a record takes its own away as it leaves, from another thread.
+    // The keys the player chose, with the mod's button or as a volume set in the game, that no record sent has named,
+    // each with the number of its latest choice. Noted on the game thread; a record takes its own away as it leaves,
+    // from another thread.
     private readonly ConcurrentDictionary<string, long> _chosen = new();
     // Game thread only.
     private long _choices;
@@ -53,6 +58,34 @@ internal sealed class SessionSettingsFeed
     }
 
     internal SemaphoreSlim Order { get; } = new(1, 1);
+
+    /// <summary>The view has a track of its own, so the game's volumes are its to hear and to set.</summary>
+    internal bool HasTrack { get; private set; }
+
+    /// <summary>The view was given a track of its own. Say so before the first record, and dispose with the view.</summary>
+    internal void GiveTrack()
+    {
+        HasTrack = true;
+        SeatGameSound.Applied += VolumeApplied;
+    }
+
+    public void Dispose()
+    {
+        if (HasTrack) SeatGameSound.Applied -= VolumeApplied;
+    }
+
+    // Inside the game's setter, on the game thread, also for a request of this view, which takes its own back with
+    // Replaced. A choice is a level other than the one that held just before the call, whatever the view was last
+    // told: several changes before a record keep the order they were made in. Before a full record has read the
+    // levels there is nothing to change.
+    private void VolumeApplied(GameVolume volume, int percent)
+    {
+        var key = SessionSound.Keys[(int)volume];
+        if (!_heldVolumes.TryGetValue(key, out var held) || held == percent) return;
+        _heldVolumes[key] = percent;
+        _chosen[key] = ++_choices;
+        _due.Writer.TryWrite(true);
+    }
 
     /// <summary>Signaled when there may be something to tell without a request.</summary>
     internal ChannelReader<bool> Due => _due.Reader;
@@ -101,9 +134,11 @@ internal sealed class SessionSettingsFeed
         var values = Held(rate: true, freeze: true);
         var now = _touch.Values;
         foreach (var (key, value) in now) values[key] = _told[key] = value;
+        var levels = Levels();
+        foreach (var (key, level) in levels) values[key] = _heldVolumes[key] = level;
         var record = Record(view, values);
-        NameChosen(record, values, now);
-        record["unavailable"] = _touch.Unavailable;
+        NameChosen(record, values, now, levels);
+        record["unavailable"] = levels.Count == 0 ? [.. SessionSound.Keys, .. _touch.Unavailable] : _touch.Unavailable;
         record["sharedScreen"] = _sharedScreen;
         if (_touch.HandGestures is { } gestures)
         {
@@ -121,13 +156,19 @@ internal sealed class SessionSettingsFeed
 
     /// <summary>The answer to a request: what it asked for, and whatever else it changed.</summary>
     internal Dictionary<string, object> Answer(uint view, BrowserSettingsRequestEnvelope asked,
-        IReadOnlyCollection<string> touched)
+        IReadOnlyCollection<string> touched, IReadOnlyCollection<GameVolume> volumes)
     {
         var values = Held(asked.RefreshRate is not null, asked.StreamFreezeSpines is not null);
         var now = _touch.Values;
         foreach (var key in touched)
             if (now.TryGetValue(key, out var value)) values[key] = value;
-        return WithNews(view, values, now, touched);
+        var levels = Levels();
+        foreach (var volume in volumes)
+        {
+            var key = SessionSound.Keys[(int)volume];
+            if (levels.TryGetValue(key, out var level)) values[key] = level;
+        }
+        return WithNews(view, values, now, levels, touched);
     }
 
     /// <summary>What changed since the view was last told, or null if nothing did.</summary>
@@ -135,7 +176,7 @@ internal sealed class SessionSettingsFeed
     {
         if (Interlocked.Exchange(ref _everything, 0) == 1) return Full(view);
         var values = new Dictionary<string, object>();
-        var record = WithNews(view, values, _touch.Values);
+        var record = WithNews(view, values, _touch.Values, Levels());
         return values.Count > 0 || record.ContainsKey("gestures") ? record : null;
     }
 
@@ -149,12 +190,13 @@ internal sealed class SessionSettingsFeed
     }
 
     private Dictionary<string, object> WithNews(uint view, Dictionary<string, object> values,
-        IReadOnlyDictionary<string, bool> now, IReadOnlyCollection<string>? asked = null)
+        IReadOnlyDictionary<string, bool> now, IReadOnlyDictionary<string, int> levels,
+        IReadOnlyCollection<string>? asked = null)
     {
         foreach (var (key, value) in now)
             if (!_told.TryGetValue(key, out var told) || told != value) values[key] = _told[key] = value;
         var record = Record(view, values);
-        NameChosen(record, values, now, asked);
+        NameChosen(record, values, now, levels, asked);
         if (_touch.HandGestures is { } gestures && gestures.GetRawText() != _toldGestures)
         {
             _toldGestures = gestures.GetRawText();
@@ -166,16 +208,27 @@ internal sealed class SessionSettingsFeed
     // Adds the choices not sent yet to a record of the profile, each with the value that holds now. A client takes a
     // key that is not named as the answer to its own change of it, so a choice of an asked key goes in the next record.
     private void NameChosen(Dictionary<string, object> record, Dictionary<string, object> values,
-        IReadOnlyDictionary<string, bool> now, IReadOnlyCollection<string>? asked = null)
+        IReadOnlyDictionary<string, bool> now, IReadOnlyDictionary<string, int> levels,
+        IReadOnlyCollection<string>? asked = null)
     {
         var choices = _chosen.ToArray();
         if (asked is not null && choices.Any(choice => asked.Contains(choice.Key))) _due.Writer.TryWrite(true);
-        _naming = [.. choices.Where(choice => now.ContainsKey(choice.Key) && asked?.Contains(choice.Key) != true)
+        _naming = [.. choices.Where(choice => (now.ContainsKey(choice.Key) || levels.ContainsKey(choice.Key))
+                && asked?.Contains(choice.Key) != true)
             .OrderBy(choice => choice.Value)];
         if (_naming.Length == 0) return;
-        foreach (var (key, _) in _naming) values[key] = _told[key] = now[key];
+        foreach (var (key, _) in _naming)
+            if (levels.TryGetValue(key, out var level)) values[key] = level;
+            else values[key] = _told[key] = now[key];
         record["chosen"] = _naming.Select(choice => choice.Key).ToArray();
     }
+
+    // The volumes by their keys; empty when this view cannot have them: it has no track, or the game has no settings.
+    private Dictionary<string, int> Levels()
+        => HasTrack && SeatGameSound.Read() is { } held
+            ? SessionSound.Volumes.ToDictionary(setting => setting.Key,
+                setting => SessionSound.Percent(held, setting.Volume))
+            : [];
 
     private Dictionary<string, object> Held(bool rate, bool freeze)
     {

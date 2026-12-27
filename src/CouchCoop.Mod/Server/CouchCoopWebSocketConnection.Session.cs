@@ -327,7 +327,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         if (type == "settings" && _minor1 && _profile)
                         {
                             // The seat's process may declare more than the profile this viewer was given.
-                            _ = Settings(record, profile: true, SessionTouch.SettingKeys, []);
+                            _ = Settings(record, profile: true, SessionTouch.SettingKeys, [], []);
                             if (seatSettings.Request(record) is { } request) await Send(request).ConfigureAwait(false);
                         }
                         else await Forward(record).ConfigureAwait(false);

@@ -5,6 +5,8 @@ internal static class SeatAudioReporter
 {
     internal static bool HasDemand => SeatAudioFeed.HasSubscribers || GrcAudioCue.Active;
     internal static bool ReportsVolumes => SeatAudioFeed.HasSubscribers || GrcAudioCue.Enabled;
+    /// <summary>A bound capture hears loops whether or not anybody listens, unlike one-shots.</summary>
+    internal static bool ReportsLoops => SeatAudioFeed.HasSubscribers || GrcAudioCue.Enabled;
 
     internal static void Sfx(string path, Dictionary<string, float>? parameters, float volume)
     {
@@ -20,7 +22,13 @@ internal static class SeatAudioReporter
 
     internal static void Volume(float value, int field)
     {
-        if (GrcAudioCue.Enabled) GrcAudioCue.Volume(value, field);
+        if (GrcAudioCue.Enabled)
+        {
+            GrcAudioCue.Volume(value, field);
+            // Only a bound capture gives a view a track, so without one nothing listens, and nothing is set up for it.
+            // The fields are GameVolume's values.
+            SeatGameSound.RaiseApplied((GameVolume)field, value);
+        }
         if (!SeatAudioFeed.HasSubscribers) return;
         switch (field)
         {

@@ -235,9 +235,11 @@ internal sealed unsafe class GrcAudioCueBinding
         }
     }
 
+    // Only a one-shot needs a listener now. The capture keeps the running loops itself, so it hears every loop start,
+    // stop and stop-all, also while nobody listens and before this arm's volumes are read.
     internal void Cue(uint kind, string path, Dictionary<string, float>? parameters, float volume)
     {
-        if (!Active || (kind != 4 && string.IsNullOrEmpty(path)) || !float.IsFinite(volume) || volume <= 0 || kind is < 1 or > 4) return;
+        if ((kind == 1 && !Active) || (kind != 4 && string.IsNullOrEmpty(path)) || !float.IsFinite(volume) || volume <= 0 || kind is < 1 or > 4) return;
         // Keep the same renderable SFX boundary as the legacy feed, without its allocating parser.
         if (kind == 1 && (!path.StartsWith("event:/sfx/", StringComparison.Ordinal)
             || path.StartsWith("event:/sfx/ambience/", StringComparison.Ordinal) || path.Contains("..", StringComparison.Ordinal)
@@ -249,7 +251,8 @@ internal sealed unsafe class GrcAudioCueBinding
         SoundKey.WriteCueId(key[..length], id);
         lock (_gate)
         {
-            if (!_snapshot) SendGroups();
+            // Never ahead of the initial volumes: what is held before them is not the seat's.
+            if (_ready && !_snapshot) SendGroups();
             fixed (byte* k = key, i = id, group = "sfx"u8)
                 _table.Cue(kind, i, k, (nuint)length, group, 3, _table.NowUs(), 1, volume);
         }

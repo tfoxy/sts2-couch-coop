@@ -280,17 +280,17 @@ internal static class HeadlessAudioMutePatch
     }
     private static bool SkipLoopStart(string path, bool usesLoopParam)
     {
-        if (SeatAudioReporter.HasDemand) SeatAudioReporter.Loop(path, "start");
+        if (SeatAudioReporter.ReportsLoops) SeatAudioReporter.Loop(path, "start");
         return false;
     }
     private static bool SkipLoopStop(string path)
     {
-        if (SeatAudioReporter.HasDemand) SeatAudioReporter.Loop(path, "stop");
+        if (SeatAudioReporter.ReportsLoops) SeatAudioReporter.Loop(path, "stop");
         return false;
     }
     private static bool SkipAllLoops()
     {
-        if (SeatAudioReporter.HasDemand) SeatAudioReporter.Loop("*", "stop-all");
+        if (SeatAudioReporter.ReportsLoops) SeatAudioReporter.Loop("*", "stop-all");
         return false;
     }
     private static bool SkipMasterVolume(float volume) { if (SeatAudioReporter.ReportsVolumes && !SeatAudioReportPatch.InBackgroundMute) SeatAudioReporter.Volume(volume, 0); return false; }

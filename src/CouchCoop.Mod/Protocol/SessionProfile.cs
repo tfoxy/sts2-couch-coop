@@ -44,12 +44,14 @@ internal static partial class SessionProfile
 
     private static Artifact Measure(byte[] bytes) => new(bytes, Digest(bytes));
 
-    // Minor 1 says what a seat's process does with these two settings: they change that seat alone.
+    // Minor 1 says what a seat's process does with these two settings: they change that seat alone. It adds the
+    // seat's sound, and after it the touch mod's settings.
     private static byte[] SeatScopeDocument(IReadOnlyList<JsonElement> more) => Document("seat",
         "Limit the number of game updates per second for this seat.",
-        "Reduce work on the host by pausing character animations for this seat.", more);
+        "Reduce work on the host by pausing character animations for this seat.",
+        [.. SessionSound.Definitions, .. more.Select(setting => (object)setting)]);
 
-    private static byte[] Document(string scope, string rateHelp, string freezeHelp, IReadOnlyList<JsonElement> more)
+    private static byte[] Document(string scope, string rateHelp, string freezeHelp, IEnumerable<object> more)
         => JsonSerializer.SerializeToUtf8Bytes(new
     {
         schema = 1,
@@ -61,7 +63,7 @@ internal static partial class SessionProfile
             new { key = "stream_freeze_spines", type = "bool", label = "Freeze character animations", @default = false,
                 scope, applies = "live", group = "performance", impact = new[] { "fps", "battery" },
                 help = freezeHelp },
-        }.Concat(more.Select(setting => (object)setting)),
+        }.Concat(more),
         presets = new[]
         {
             new { id = "balanced", label = "Balanced", values = new { refresh_rate = 24, stream_freeze_spines = false } },

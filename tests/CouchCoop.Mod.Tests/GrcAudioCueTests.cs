@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CouchCoop.MirrorProtocol.Audio;
 using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Audio.Seat;
+using CouchCoop.Mod.Patches;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Session;
 
@@ -27,6 +29,9 @@ internal static class GrcAudioCueTests
         CredentialIsSeparateAndFailsClosed();
         BindingAndCues();
         DroppedVolumeSnapshotRetriesOnce();
+        SeatVolumesBecomeGains();
+        ReArmTakesTheNewVolumes();
+        LoopsReachACaptureNobodyHears();
         await MixedViewersAsync();
         await LegacyFallbackIsUnchangedAsync();
         Console.WriteLine($"GSW seat audio: {_checks} checks passed");
@@ -247,6 +252,81 @@ internal static class GrcAudioCueTests
     }
 
     private static unsafe GrcAudioCueBinding CreateBinding() => new(FakeTable());
+
+    // The gains the capture is given, in its group order: effects, music, ambience.
+    private static float[] GainsFor(float master, float music, float effects, float ambience)
+    {
+        var square = master * master;
+        return [square * effects * effects, square * music * music, square * ambience * ambience];
+    }
+
+    // The capture sends nothing for a group only at a gain of exactly 0.
+    private static void SeatVolumesBecomeGains()
+    {
+        var binding = CreateBinding();
+        var prior = GrcAudioCue.SwapForTest(binding);
+        try
+        {
+            binding.SetInitialVolumes(.2f, .25f, .75f, .5f);
+            Check(Gains.SequenceEqual(GainsFor(.2f, .25f, .75f, .5f)), "the seat's master lowers all three groups");
+            SeatAudioReporter.Volume(0, 0);
+            Check(Gains is [0, 0, 0], "a master of 0 makes all three gains exactly 0");
+            SeatAudioReporter.Volume(.2f, 0);
+            Check(Gains.SequenceEqual(GainsFor(.2f, .25f, .75f, .5f)), "raising the master brings them back");
+            SeatAudioReporter.Volume(0, 2);
+            var silent = GainsFor(.2f, .25f, 0, .5f);
+            Check(Gains[0] == 0 && silent[1] > 0 && silent[2] > 0 && Gains.SequenceEqual(silent),
+                "effects at 0 give a gain of exactly 0 and leave the other groups");
+            binding.SetInitialVolumes(0, 1, 1, 1);
+            Check(Gains is [0, 0, 0], "a seat that arms with its master at 0 sends nothing");
+        }
+        finally { GrcAudioCue.Disarmed(); GrcAudioCue.SwapForTest(prior); }
+    }
+
+    private static void ReArmTakesTheNewVolumes()
+    {
+        var prior = GrcAudioCue.SwapForTest(CreateBinding());
+        try
+        {
+            void Arm(SeatAudioVolumes volumes) => GrcAudioCue.Armed("view", (work, _) => work(), () => volumes);
+            Arm(new(.5f, .5f, .5f, .5f));
+            Arm(new(.2f, .25f, .75f, 0));
+            Check(_snapshot == 1 && Gains.SequenceEqual(GainsFor(.2f, .25f, .75f, 0)),
+                "a re-arm replaces the groups with what the save holds then");
+        }
+        finally { GrcAudioCue.Disarmed(); GrcAudioCue.SwapForTest(prior); }
+    }
+
+    // Through the seat's own game hooks: they decide what reaches the capture at all.
+    private static void LoopsReachACaptureNobodyHears()
+    {
+        static void Hook(string name, params object[] args) => typeof(HeadlessAudioMutePatch)
+            .GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, args);
+        var binding = CreateBinding();
+        var prior = GrcAudioCue.SwapForTest(binding);
+        try
+        {
+            void Report(string when)
+            {
+                var groups = _groups;
+                var cues = _cues;
+                Hook("SkipLoopStart", "event:/sfx/loop", true);
+                Check(_cues == cues + 1 && _kind == 2 && _keyLength > 0, $"a loop start reaches the capture {when}");
+                Hook("SkipLoopStop", "event:/sfx/loop");
+                Check(_cues == cues + 2 && _kind == 3, $"a loop stop reaches the capture {when}");
+                Hook("SkipAllLoops");
+                Check(_cues == cues + 3 && _kind == 4, $"a stop-all reaches the capture {when}");
+                Hook("SkipOneShot", "event:/sfx/test", 1f);
+                Check(_cues == cues + 3 && _groups == groups, $"no one-shot and no groups {when}");
+            }
+            _active = 0;
+            Check(!SeatAudioFeed.HasSubscribers, "no page listens");
+            Report("before the arm's volumes are read, without sending defaults as the seat's groups");
+            binding.SetInitialVolumes(1, 1, 1, 1);
+            Report("with nobody listening");
+        }
+        finally { GrcAudioCue.Disarmed(); GrcAudioCue.SwapForTest(prior); }
+    }
 
     private static void DroppedVolumeSnapshotRetriesOnce()
     {

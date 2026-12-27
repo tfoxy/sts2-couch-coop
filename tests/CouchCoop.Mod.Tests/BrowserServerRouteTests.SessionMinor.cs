@@ -4,6 +4,14 @@ using CouchCoop.Mod.Protocol;
 
 internal sealed partial class BrowserServerRouteTests
 {
+    // The seat's volumes, which only the profile with the minor declares.
+    private static string SoundDefinitions => string.Join(',', new[]
+    {
+        ("master", "Game volume", "Volume of all game sound"), ("music", "Music", "Volume of the music"),
+        ("effects", "Sound effects", "Volume of the sound effects"),
+        ("ambience", "Ambience", "Volume of the background sounds"),
+    }.Select(sound => $$"""{"key":"game_{{sound.Item1}}_volume","type":"range","label":"{{sound.Item2}}","default":50,"min":0,"max":100,"step":1,"scope":"seat","applies":"live","group":"sound","platforms":["native"],"help":"{{sound.Item3}} for this seat."}"""));
+
     // Asking for minor 1 on the two artifact routes.
     private static async Task SessionMinorArtifactsAsync(CancellationToken token, Action<bool, string> check)
     {
@@ -24,14 +32,15 @@ internal sealed partial class BrowserServerRouteTests
                     .Replace("Limit the number of game updates per second for every player.",
                         "Limit the number of game updates per second for this seat.")
                     .Replace("Reduce work on the host by pausing character animations.",
-                        "Reduce work on the host by pausing character animations for this seat.");
-                check(minorProfile == expectedProfile, $"{scheme} minor 1 profile differs only in scope and help");
+                        "Reduce work on the host by pausing character animations for this seat.")
+                    .Replace("}],\"presets\":", "}," + SoundDefinitions + "],\"presets\":");
+                check(minorProfile == expectedProfile, $"{scheme} minor 1 profile differs in scope, help and sound");
                 using (var document = JsonDocument.Parse(minorProfile))
                 {
                     var settings = document.RootElement.GetProperty("settings").EnumerateArray().ToArray();
-                    check(settings.Length == 2 && settings.All(item => item.GetProperty("scope").GetString() == "seat"
+                    check(settings.Length == 6 && settings.All(item => item.GetProperty("scope").GetString() == "seat"
                         && item.GetProperty("help").GetString()!.EndsWith("for this seat.", StringComparison.Ordinal)),
-                        $"{scheme} both settings change this seat");
+                        $"{scheme} every setting changes this seat");
                 }
 
                 using var today = JsonDocument.Parse(todayOffer);

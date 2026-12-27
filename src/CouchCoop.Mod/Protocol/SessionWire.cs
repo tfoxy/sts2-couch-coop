@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CouchCoop.MirrorProtocol.Envelopes;
+using CouchCoop.Mod.Audio.Seat;
 
 namespace CouchCoop.Mod.Protocol;
 
@@ -146,10 +147,12 @@ internal static class SessionWire
 
     /// <summary>
     /// A settings request. <paramref name="declared"/> are the touch mod's settings the view may change; their
-    /// values go to <paramref name="touch"/>.
+    /// values go to <paramref name="touch"/>. <paramref name="sound"/> takes the game's volumes, which are known to a
+    /// view of the profile with the minor alone: without it they are refused.
     /// </summary>
     internal static BrowserSettingsRequestEnvelope Settings(JsonElement obj, bool profile = false,
-        IReadOnlyList<string>? declared = null, Dictionary<string, bool>? touch = null)
+        IReadOnlyList<string>? declared = null, Dictionary<string, bool>? touch = null,
+        Dictionary<GameVolume, int>? sound = null)
     {
         Exact(obj, "type", "viewGeneration", "values");
         var values = obj.GetProperty("values");
@@ -167,6 +170,11 @@ internal static class SessionWire
                     break;
                 case "streamFreezeSpines" when !profile:
                 case "stream_freeze_spines" when profile: freeze = item.Value.GetBoolean(); break;
+                case var key when sound is not null && SessionSound.Keys.Contains(key):
+                    var percent = Counter(values, key);
+                    Require(percent <= 100);
+                    sound[SessionSound.Volumes.First(setting => setting.Key == key).Volume] = (int)percent;
+                    break;
                 default:
                     Require(declared?.Contains(item.Name) == true);
                     touch![item.Name] = item.Value.GetBoolean();

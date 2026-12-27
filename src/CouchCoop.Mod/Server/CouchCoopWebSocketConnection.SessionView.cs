@@ -41,6 +41,7 @@ public sealed partial class CouchCoopWebSocketConnection
         touchViewer.Sync();
         // This process shows the view, so it holds the view's mod session. A fallback keeps it.
         TouchSession? touch = null;
+        SessionSettingsFeed? feed = null;
         try
         {
             _onHostWatchChanged?.Invoke(true);
@@ -92,7 +93,6 @@ public sealed partial class CouchCoopWebSocketConnection
                     var running = _minor1 ? null : await RunningSettingsAsync().ConfigureAwait(false);
                     if (host.SessionPublication != view) return;
                     var generation = _generation;
-                    SessionSettingsFeed? feed = null;
                     if (_minor1)
                     {
                         void Feed(TouchSession session) => feed = new(session, !_isHeadlessClient, HeldSettings);
@@ -110,6 +110,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     // Only a fixture stands in for the manager on a view the host serves itself.
                     var hubPort = _isHeadlessClient ? null : fixture?.WebTransportHubPort;
                     var heard = WithOwnAudio(descriptor, view.Snapshot?.Token);
+                    if (heard.Audio is not null) feed?.GiveTrack();
                     object record = new { type = "stream", viewGeneration = generation,
                         descriptor = WithOwnWebTransport(heard, view.Snapshot, hubPort),
                         presentationRevision = view.Revision };
@@ -169,6 +170,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 {
                     // After the input cancel above, which the mod still has to see.
                     touch?.Dispose();
+                    feed?.Dispose();
                     host.SessionRenderer.Release(owner);
                 }
             }
@@ -202,7 +204,7 @@ public sealed partial class CouchCoopWebSocketConnection
 
     private sealed record SessionWork(uint Id, long Access, long Input, BrowserInputRequestEnvelope? Action,
         BrowserSettingsRequestEnvelope? Settings, Dictionary<string, bool>? Touch, SessionSelection? Selection, bool Selected,
-        bool Profile, JsonElement FixtureAction);
+        bool Profile, JsonElement FixtureAction, Dictionary<Audio.Seat.GameVolume, int>? Volumes);
 
     // On the game thread.
     private BrowserSettingsRequestEnvelope HeldSettings()
@@ -349,8 +351,9 @@ public sealed partial class CouchCoopWebSocketConnection
                     var selection = _profile && type == "input" ? Selection(record) : null;
                     var action = type == "input" ? Input(record, last, echo, selection, feed?.Marks == true) : null;
                     var touched = type == "settings" && _minor1 && _profile ? new Dictionary<string, bool>() : null;
+                    var volumes = touched is null ? null : new Dictionary<Audio.Seat.GameVolume, int>();
                     var settings = type == "settings"
-                        ? Settings(record, _profile, touched is null ? null : touch?.Keys, touched) : null;
+                        ? Settings(record, _profile, touched is null ? null : touch?.Keys, touched, volumes) : null;
                     if (action is not null)
                     {
                         last++;
@@ -358,7 +361,8 @@ public sealed partial class CouchCoopWebSocketConnection
                     }
                     var work = new SessionWork(last, grant.Generation, inputGeneration, action, settings, touched,
                         selection, selection is null || (allowed && Authorized(selection)), _profile,
-                        action is not null && _rendererSwapHost is ISessionFixture ? record.GetProperty("action") : default);
+                        action is not null && _rendererSwapHost is ISessionFixture ? record.GetProperty("action") : default,
+                        volumes);
                     if (!allowed || !Admitted(work))
                     {
                         if (action is not null) await ResultAsync(last, "accessDenied", null).ConfigureAwait(false);
@@ -440,9 +444,14 @@ public sealed partial class CouchCoopWebSocketConnection
                         ApplySessionSettings(settings);
                         foreach (var (key, value) in work.Touch ?? [])
                             if (touch?.Set(key, value) == true) feed?.Replaced(key);
+                        if (feed?.HasTrack == true)
+                            foreach (var (volume, percent) in work.Volumes ?? [])
+                                if (Audio.Seat.SeatGameSound.Set(volume, percent))
+                                    feed.Replaced(SessionSound.Keys[(int)volume]);
                         (_rendererSwapHost as ISessionFixture)?.SettingsApplied(settings);
                         answer = feed is not null
-                            ? work.Profile ? feed.Answer(generation, settings, work.Touch!.Keys) : feed.Plain(generation, settings)
+                            ? work.Profile ? feed.Answer(generation, settings, work.Touch!.Keys, work.Volumes!.Keys)
+                                : feed.Plain(generation, settings)
                             : new { type = "settings", viewGeneration = generation,
                                 values = Values(settings, work.Profile) ?? new { } };
                         return null;

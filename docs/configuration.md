@@ -671,6 +671,10 @@ at the host. A player who turns sound on in such a client hears their seat.
   needed. Rendering stops when the client turns sound off, leaves, loses its connection or changes seats. It goes on,
   as watching does, when the host stops sharing its view. If the host cannot load the module, or the module or its link
   fails, the client is told that sound is unavailable.
+- A client with the track can also set that instance's four game volumes (game volume, music, sound effects and
+  ambience), as the game's settings screen does. A volume changed in the game reaches the client. They are that
+  player's own in-game volumes, so browser pages hearing the same player follow them too. A client without the track
+  is offered none.
 - The host's view has no audio track for session clients.
 - Browser pages are not affected: they get the track only under `COUCHCOOP_STREAM_AUDIO=gsw`.
 - If an instance cannot set up its audio, it runs on without the track and says so in its log. Under

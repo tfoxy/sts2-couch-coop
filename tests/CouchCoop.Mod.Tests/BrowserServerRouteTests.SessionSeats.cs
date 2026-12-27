@@ -13,7 +13,7 @@ internal sealed partial class BrowserServerRouteTests
     // Only the game processes are stand-ins. The viewer always talks to the public host, which
     // allocates each seat, connects its private pipe and retains the first-frame receipt.
     private static async Task SessionSeatsAsync(CancellationToken token, bool profile = false, bool secure = true,
-        bool minor1 = false, Action<SessionHost, SessionHost>? prepare = null,
+        bool minor1 = false, Action<SessionHost, SessionHost>? prepare = null, bool audio = false,
         Func<(ClientWebSocket Socket, JsonElement? First), (ClientWebSocket Socket, JsonElement? First), Task>? instead = null,
         (string Request, Action Release)? early = null,
         // Takes over the first viewer once it has its stream and attempt, with the public host and its seat.
@@ -22,6 +22,7 @@ internal sealed partial class BrowserServerRouteTests
         var join = profile ? ProfileJoinText : SessionJoinText;
         // The seat parses the relayed join itself, so its stream shows that it accepted `minor`.
         if (minor1) join = join[..^1] + ",\"minor\":1}";
+        if (audio) join = join[..^1] + ",\"audio\":true}";
         var facts = new CouchCoopGameFactsTests.FakeFacts
         {
             RunRead = () => false,

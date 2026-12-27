@@ -12,6 +12,12 @@ internal static class SeatAudioReportPatch
 {
     private static bool _applied;
     [ThreadStatic] private static int _backgroundMuteDepth;
+    [ThreadStatic] private static bool _restoringSfxBus;
+    /// <summary>
+    /// The SFX level pages are told in a seat whose capture hears it, where the bus itself holds the effects level.
+    /// Null where the bus says it; game thread only.
+    /// </summary>
+    internal static float? PageSfxDb { get; set; }
     internal static bool InBackgroundMute => _backgroundMuteDepth != 0;
     internal static string PlayerNodeName(string streamName) => ("StreamPlayer-" + streamName).Replace('.', '_');
     internal static IReadOnlyList<(Type Type, string Name, Type[] Args)> Targets { get; } =
@@ -98,20 +104,44 @@ internal static class SeatAudioReportPatch
         ReadBusDb("Master", SeatAudioFeed.SetGodotMasterDb);
     }
 
-    private static void ReportSfxBus(float linearVolume)
+    private static void ReportSfxBus(NDebugAudioManager __instance, float linearVolume)
     {
-        if (!SeatAudioFeed.HasSubscribers) return;
-        ReadBusDb("SFX", SeatAudioFeed.SetGodotSfxDb);
+        if (!SeatAudioFeed.HasSubscribers && !GrcAudioCue.Enabled) return;
+        AfterSfxBusWrite(linearVolume, static () => BusDb("SFX"), __instance.SetSfxAudioVolume);
+    }
+
+    // A seat's capture hears samples at this bus's level, and the game's ambience volume writes the bus too. So after
+    // any write the capture's seat puts the saved effects level back. Pages are told what the game wrote.
+    internal static void AfterSfxBusWrite(float written, Func<float?> busDb, Action<float> write)
+    {
+        if (_restoringSfxBus) return;
+        try
+        {
+            var db = busDb();
+            if (db is { } level) SeatAudioFeed.SetGodotSfxDb(level);
+            if (!GrcAudioCue.Enabled) return;
+            PageSfxDb = db;
+            if (SeatGameSound.SavedEffects is not { } effects || effects == written) return;
+            _restoringSfxBus = true;
+            try { write(effects); }
+            finally { _restoringSfxBus = false; }
+        }
+        catch { /* Audio reporting never changes a game's sound path. */ }
     }
 
     private static void ReadBusDb(string busName, Action<float> report)
     {
         try
         {
-            var audio = AudioServer.Singleton;
-            var index = audio.GetBusIndex(busName);
-            if (index >= 0) report(audio.GetBusVolumeDb(index));
+            if (BusDb(busName) is { } db) report(db);
         }
         catch { }
+    }
+
+    private static float? BusDb(string busName)
+    {
+        var audio = AudioServer.Singleton;
+        var index = audio.GetBusIndex(busName);
+        return index >= 0 ? audio.GetBusVolumeDb(index) : null;
     }
 }

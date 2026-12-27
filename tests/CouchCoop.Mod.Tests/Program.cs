@@ -297,6 +297,7 @@ if (args is ["audio", ..])
     await SeatAudioFeedTests.RunAsync();
     await HostAudioReportTests.RunAsync();
     await GrcAudioCueTests.RunAsync();
+    await SeatGameSoundTests.RunAsync();
     await GrcAudioHostTests.RunAsync();
     await SeatAudioLaneConnectionTests.RunAsync();
     await BrowserServerRouteTests.RunSessionAudioAsync();

@@ -435,7 +435,7 @@ internal sealed partial class BrowserServerRouteTests
                     const string end = "for this seat.\"}],\"presets\"";
                     check(minorProfile.Contains(end)
                         && served == minorProfile.Replace(end, "for this seat.\"}," + TouchEntries + "],\"presets\""),
-                        $"{scheme} the mod's settings follow the two, in order and unchanged: {served}");
+                        $"{scheme} the mod's settings follow the seat's own, in order and unchanged: {served}");
                     Describes(offered, served, $"{scheme} an offer asked for before the decision describes the profile");
                     check(offered != minorOffer && await Fetch(offer + "?minor=1", secure) == offered
                         && await Fetch(profile + "?minor=1", secure) == served, $"{scheme} and both stay");
@@ -880,7 +880,7 @@ internal sealed partial class BrowserServerRouteTests
         const string leave = """{"type":"leave","viewGeneration":1}""";
         const string defaults = "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"confirm_tap\":true,\"larger_text\":false";
         const string plain = "\"refreshRate\":24,\"streamFreezeSpines\":false";
-        const string own = ""","unavailable":["larger_text"],"sharedScreen":true""";
+        const string own = ""","unavailable":[""" + SoundKeys + ""","larger_text"],"sharedScreen":true""";
         var joinC = SessionJoinText.Replace("\"layer\":\"C\"", "\"layer\":\"C\",\"minor\":1");
         var joinB = SessionJoinText.Replace("\"layer\":\"C\"", "\"layer\":\"B\",\"minor\":1");
         var plainB = SessionJoinText.Replace("\"layer\":\"C\"", "\"layer\":\"B\"");
@@ -1141,7 +1141,7 @@ internal sealed partial class BrowserServerRouteTests
                 await Decided(null);
                 view = await View(joinB);
                 await Told(view.Socket, SettingsRecord("\"refresh_rate\":24,\"stream_freeze_spines\":false",
-                    ""","unavailable":[],"sharedScreen":true"""), "without the mod");
+                    ""","unavailable":[""" + SoundKeys + """],"sharedScreen":true"""), "without the mod");
                 await Asked(view.Socket, "\"refresh_rate\":12", SettingsRecord("\"refresh_rate\":12"), "its answer");
                 await End(view);
                 view = await View(joinC);
@@ -1159,7 +1159,7 @@ internal sealed partial class BrowserServerRouteTests
     {
         const string leave = """{"type":"leave","viewGeneration":1}""";
         const string fallback = """{"type":"fallback","viewGeneration":1,"layer":"C"}""";
-        const string own = ""","unavailable":["larger_text"],"sharedScreen":true""";
+        const string own = ""","unavailable":[""" + SoundKeys + ""","larger_text"],"sharedScreen":true""";
         const string pressed = ""","chosen":["confirm_tap"]""";
         var joinB = SessionJoinText.Replace("\"layer\":\"C\"", "\"layer\":\"B\",\"minor\":1");
         var joinC = SessionJoinText.Replace("\"layer\":\"C\"", "\"layer\":\"C\",\"minor\":1");
@@ -1394,7 +1394,7 @@ internal sealed partial class BrowserServerRouteTests
 
             // What the host relays of a seat's record that names a choice.
             var full = JsonDocument.Parse(SettingsRecord("\"refresh_rate\":24,\"confirm_tap\":false",
-                ""","unavailable":[],"sharedScreen":false""" + pressed)).RootElement;
+                ""","unavailable":[""" + SoundKeys + """],"sharedScreen":false""" + pressed)).RootElement;
             string Relayed(bool profile) => JsonSerializer.Serialize(new SeatSettingsRelay().Told(full, profile));
             check(Relayed(profile: true).Contains("\"chosen\":[\"confirm_tap\"]")
                 && !Relayed(profile: false).Contains("chosen"), $"a record turned into C's names no choice: {Relayed(false)}");
@@ -1515,7 +1515,7 @@ internal sealed partial class BrowserServerRouteTests
                 var theirs = Mod();
                 await Seats(mine, theirs, async (a, b, _) =>
                 {
-                    var expected = SettingsRecord(defaults, ""","unavailable":[]""" + seated + Tapping);
+                    var expected = SettingsRecord(defaults, ""","unavailable":[""" + SoundKeys + """]""" + seated + Tapping);
                     var (firstA, firstB) = (a.First!.Value, b.First!.Value);
                     check(SameJson(firstA, expected) && SameJson(firstB, expected),
                         $"a seat's first record: {firstA.GetRawText()}");
@@ -1558,10 +1558,10 @@ internal sealed partial class BrowserServerRouteTests
                 await Seats(partial, null, async (a, b, hosts) =>
                 {
                     check(SameJson(a.First!.Value, SettingsRecord(held + ",\"confirm_tap\":true",
-                        ""","unavailable":["larger_text"]""" + seated + Tapping)),
+                        ""","unavailable":[""" + SoundKeys + ""","larger_text"]""" + seated + Tapping)),
                         $"the host names what a seat lacks: {a.First.Value.GetRawText()}");
                     check(SameJson(b.First!.Value, SettingsRecord(held,
-                        ""","unavailable":["confirm_tap","larger_text"]""" + seated)),
+                        ""","unavailable":[""" + SoundKeys + ""","confirm_tap","larger_text"]""" + seated)),
                         $"every key, for a seat without the mod: {b.First.Value.GetRawText()}");
                     await Asked(a.Socket, "\"larger_text\":true,\"confirm_tap\":false",
                         SettingsRecord("\"confirm_tap\":false", OneTap), "a seat is asked only for what it has");
@@ -1663,7 +1663,7 @@ internal sealed partial class BrowserServerRouteTests
                 }
 
                 var once = new SeatSettingsRelay();
-                var full = JsonDocument.Parse(SettingsRecord(defaults, ""","unavailable":[]""" + seated)).RootElement;
+                var full = JsonDocument.Parse(SettingsRecord(defaults, ""","unavailable":[""" + SoundKeys + """]""" + seated)).RootElement;
                 check(once.Told(full, profile: true) is not null && once.Told(full, profile: false) is null,
                     "a full record across a fallback is dropped once the viewer has been told one");
             });
