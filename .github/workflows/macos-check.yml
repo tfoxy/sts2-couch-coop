@@ -150,7 +150,8 @@ jobs:
       - name: Set up the client predictor compiler
         timeout-minutes: 10
         run: |
-          sdkmanager "ndk;27.2.12479018"
+          # The hosted image does not put the SDK tools on PATH.
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
           echo "CLANG=$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" >> "$GITHUB_ENV"
 
       - name: Set up .NET
@@ -280,7 +281,8 @@ jobs:
       - name: Set up the client predictor compiler
         timeout-minutes: 10
         run: |
-          sdkmanager "ndk;27.2.12479018"
+          # The hosted image does not put the SDK tools on PATH.
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
           echo "CLANG=$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" >> "$GITHUB_ENV"
 
       - name: Set up .NET
