@@ -23,6 +23,7 @@ internal static class MacOsReleaseArchiveTests
         {
             Assert(IsCaptureRecordOrTable($"render-capture/{os}/calibration.megadot-4.5.1-m12-1234abcd"), "engine capture record");
             Assert(IsCaptureRecordOrTable($"render-capture/{os}/abi-table.godot-4.5.1-rendering-server"), "capture ABI table");
+            Assert(IsCaptureRecordOrTable($"render-capture/{os}/abi-table.godot-4.7.2-custom_build-e8990dcbf06a-rendering-server"), "a fork's ABI table");
             Assert(!IsCaptureRecordOrTable($"render-capture/{os}/calibration.stable"), "retired record alias refused");
             Assert(!IsCaptureRecordOrTable($"render-capture/{os}/calibration.megadot-4.5.1-m12-1234abcd.json"), "JSON manifest refused");
         }
@@ -115,7 +116,7 @@ internal static class MacOsReleaseArchiveTests
     }
 
     private static bool IsCaptureRecordOrTable(string path) => Regex.IsMatch(path,
-        @"\Arender-capture/(linux|windows|macos)/(calibration\.megadot-[0-9]+\.[0-9]+\.[0-9]+-m[0-9]+-[0-9a-f]{8}|abi-table\.godot-[0-9]+\.[0-9]+\.[0-9]+-(rendering-server|audio-driver))\z");
+        @"\Arender-capture/(linux|windows|macos)/(calibration\.megadot-[0-9]+\.[0-9]+\.[0-9]+-m[0-9]+-[0-9a-f]{8}|abi-table\.godot-[0-9]+\.[0-9]+\.[0-9]+(-custom_build-[0-9a-f]{12})?-(rendering-server|audio-driver))\z");
 
     // The native client pack beside frontend/ (scripts/verify-client-pack.py checks its signature and hash).
     private static bool IsClientPackFile(string path) =>

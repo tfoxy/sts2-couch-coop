@@ -196,6 +196,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
     printf 'fixture\n' > "$root/render-capture/$os/abi-table.godot-4.5.1-audio-driver"
   done
   printf 'fixture\n' > "$root/render-capture/linux/abi-table.godot-4.5.1-rendering-server"
+  printf 'fixture\n' > "$root/render-capture/linux/abi-table.godot-4.7.2-custom_build-e8990dcbf06a-rendering-server"
   for file in render_stream_capture.dll render_stream_net.dll grc_fmod.dll; do
     printf 'MZfixture\n' > "$root/render-capture/windows/$file"
   done
@@ -716,6 +717,7 @@ for path in render-capture/librender_stream_capture.so render-capture/linux/cali
   render-capture/linux/calibration.render-capture/windows/calibration.megadot-4.5.1-m12-9a404dfe \
   render-capture/windows/calibration.megadot-4.5.1-m12-e6ebf95c.json render-capture/windows/toolchain.json render-capture/windows/source-stamp \
   render-capture/linux/abi-table.godot-4.5.1-rendering-server.json render-capture/linux/abi-table.godot-4.5-rendering-server \
+  render-capture/linux/abi-table.godot-4.7.2-custom_build-rendering-server render-capture/linux/abi-table.godot-4.7.2-other-e8990dcbf06a-rendering-server \
   render-capture/linux/abi-table.godot-4.5.1-audio-driver.json render-capture/linux/abi-table.godot-4.5-audio-driver \
   render-capture/windows/abi-table.godot-4.5.1-audio-driver-extra render-capture/macos/abi-table.godot-4.5.1-unknown \
   render-capture/windows/abi-table.nightly render-capture/abi-table.godot-4.5.1-rendering-server; do
