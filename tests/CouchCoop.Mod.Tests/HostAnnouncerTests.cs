@@ -594,6 +594,7 @@ internal static class HostAnnouncerTests
 
         public Status Stop() => real.Stop();
         public Status Call(string request, out string response) => real.Call(request, out response);
+        public Status Configure(string request, out string response) => real.Configure(request, out response);
         public Status Poll(out string? changes) => real.Poll(out changes);
         public Status Wait(uint timeoutMs) => real.Wait(timeoutMs);
         public void Dispose() => real.Dispose();

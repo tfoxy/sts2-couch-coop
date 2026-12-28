@@ -131,7 +131,7 @@ public static class LanAddressRanking
             || (octets[0] == 192 && octets[1] == 168);
     }
 
-    // One-line description used for the startup log of the whole ranked list. When a user reports "it shows the
+    // One-line description used for the address-selection log of the whole ranked list. When a user reports "it shows the
     // wrong IP", this log is the evidence: it names every candidate and why it lost.
     public static string Describe(LanAddressCandidate candidate)
         => $"{candidate.Address} if={candidate.InterfaceName} type={candidate.InterfaceType} "

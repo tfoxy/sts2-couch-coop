@@ -125,6 +125,17 @@ internal sealed class HostLibrary
         return true;
     }
 
+    // The announcer also configures the same native host, through its own handle. Order that call with probes
+    // and forget any different facts we had cached, so a delayed announcer cannot leave subsequent replies stale.
+    internal Status ConfigureAnnouncer(CouchHostSession session, string request, out string response)
+    {
+        lock (_configureGate)
+        {
+            if (_told is { } told && told.Request != request) _told = null;
+            return session.Call(request, out response);
+        }
+    }
+
     private string Call(CouchHostSession session, string request)
     {
         var status = session.Call(request, out var response);

@@ -11,6 +11,7 @@ internal interface IAnnouncerHandle : IDisposable
     Status Start();
     Status Stop();
     Status Call(string request, out string response);
+    Status Configure(string request, out string response) => Call(request, out response);
     Status Poll(out string? changes);
     Status Wait(uint timeoutMs);
 }
@@ -98,7 +99,10 @@ internal sealed class HostAnnouncer : IAsyncDisposable
 
     /// <summary>A handle from the process's library, or null where the mod's own code runs.</summary>
     public static IAnnouncerHandle? FromLibrary()
-        => HostLibrary.Current.AcquireOwn() is { } session ? new LibraryHandle(session) : null;
+    {
+        var library = HostLibrary.Current;
+        return library.AcquireOwn() is { } session ? new LibraryHandle(library, session) : null;
+    }
 
     /// <summary>Whether the thread has ended within <paramref name="timeout"/>.</summary>
     internal bool Join(TimeSpan timeout) => _thread.Join(timeout);
@@ -123,7 +127,7 @@ internal sealed class HostAnnouncer : IAsyncDisposable
                 }
 
                 _startedHost = status == Status.Ok;
-                if (_configure is not null && !TryCall(handle, "configure", _configure(), out _)) return;
+                if (_configure is not null && !ReportStatus("configure", handle.Configure(_configure(), out _))) return;
                 if (_stopping) return;
                 // Before the request, so that no connection accepted while the library announces is missed.
                 _sink = address => Connected(handle, address);
@@ -244,8 +248,10 @@ internal sealed class HostAnnouncer : IAsyncDisposable
     }
 
     private bool TryCall(IAnnouncerHandle handle, string name, string request, out string response)
+        => ReportStatus(name, handle.Call(request, out response));
+
+    private bool ReportStatus(string name, Status status)
     {
-        var status = handle.Call(request, out response);
         if (status == Status.Ok) return true;
         _log($"host-announce off reason={name} status={(int)status}");
         return false;
@@ -308,11 +314,12 @@ internal sealed class HostAnnouncer : IAsyncDisposable
         }
     }
 
-    private sealed class LibraryHandle(CouchHostSession session) : IAnnouncerHandle
+    private sealed class LibraryHandle(HostLibrary library, CouchHostSession session) : IAnnouncerHandle
     {
         public Status Start() => session.Start();
         public Status Stop() => session.Stop();
         public Status Call(string request, out string response) => session.Call(request, out response);
+        public Status Configure(string request, out string response) => library.ConfigureAnnouncer(session, request, out response);
         public Status Poll(out string? changes) => session.Poll(out changes);
         public Status Wait(uint timeoutMs) => session.Wait(timeoutMs);
         public void Dispose() => session.Dispose();

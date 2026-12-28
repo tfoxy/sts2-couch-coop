@@ -6,7 +6,6 @@ using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Server.LanRtc;
-using CouchCoop.MirrorProtocol.Discovery;
 using CouchCoop.Mod.Session;
 
 namespace CouchCoop.Mod.HostUi;
@@ -19,7 +18,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
     public const string HostUiOverlayStartupFailedCode = "host-ui-overlay-startup-failed";
     public const string NoAdvertisableHostAddressCode = "no-advertisable-host-address";
 
-    // Advertised in the discovery reply when there is no LAN address at all. See the comment at its use site.
+    // Advertised in the discovery reply when there is no LAN address at all.
     public const string DiscoveryFallbackHost = "127.0.0.1";
 
     private readonly CouchCoopRuntimeHost _runtime;
@@ -48,13 +47,17 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
     internal LanRtcModuleFactory? CreateLanRtcModule { get; set; }
     /// <summary>Test seam; null reads <see cref="LanRtcHost.EnableEnvironmentVariable"/>.</summary>
     internal bool? LanRtcEnabled { get; set; }
+    // Test seams for discovery's adapter reading and its monotonic expiry clock.
+    internal Func<Action<string>, IReadOnlyList<LanAddressCandidate>> ReadRankedAddresses { get; set; } = LanAddresses.Ranked;
+    internal TimeProvider AddressTime { get; set; } = TimeProvider.System;
     private SecureOriginCertificates? _secureCertificates;
     private CouchCoopHostUiSnapshot _snapshot = CouchCoopHostUiSnapshot.Unavailable([]);
 
-    // The URIs StartAsync resolved, kept so a DEFERRED discovery start can answer with exactly the same
-    // addresses the listener and the QR already agreed on. Null until StartAsync has bound.
+    // The startup URIs for the listener and its other services, plus the address selection discovery can refresh.
+    // Null until StartAsync has bound.
     private Uri? _listenerBaseUri;
     private Uri? _joinBaseUri;
+    private DiscoveryAddress? _discoveryAddress;
     private bool _discoveryStarted;
     private bool _discoveryRequested;
     private long _discoveryGeneration;
@@ -148,7 +151,12 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
                     Available: false, JoinBaseUri: null, ListenerBaseUri: listenerBaseUri, Diagnostics: []);
                 return _snapshot;
             }
-            var joinBaseUri = TryCreateAdvertisedJoinBaseUri(listenerBaseUri);
+            var fixedHost = FixedAdvertisedHostFor(listenerBaseUri.Host);
+            var discoveryAddress = new DiscoveryAddress(listenerBaseUri, fixedHost,
+                ReadRankedAddresses, AddressTime, LogAddressSelection);
+            var joinBaseUri = fixedHost is null
+                ? await Task.Run(discoveryAddress.JoinBaseUri).ConfigureAwait(false)
+                : discoveryAddress.JoinBaseUri();
             if (joinBaseUri is null)
             {
                 AddDiagnostic(NoAdvertisableHostAddressCode, "No LAN-reachable host address was available for the browser server.");
@@ -163,8 +171,12 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
                 ListenerBaseUri: listenerBaseUri,
                 Diagnostics: [.. _diagnostics]);
 
-            _listenerBaseUri = listenerBaseUri;
-            _joinBaseUri = joinBaseUri;
+            lock (_discoveryGate)
+            {
+                _listenerBaseUri = listenerBaseUri;
+                _joinBaseUri = joinBaseUri;
+                _discoveryAddress = discoveryAddress;
+            }
             InitializeDirectIpHttps();
             _checkpoints?.HostBrowserListener(available: true);
 
@@ -265,25 +277,10 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
         _discoveryStarted = true;
         _discoveryStop = new CancellationTokenSource();
 
-        // Answer LAN host-discovery probes on the SAME numeric port the TCP listener chose (port-walk
-        // parity). The reply is connect-ready — the advertised LAN IPv4 the QR already computed + the real port
-        // + this machine's name. A bind failure logs `host-discovery-unavailable` and leaves the host unharmed.
-        //
-        // The fallback host used to be `listenerBaseUri.Host`, which in this branch is ALWAYS the
-        // wildcard the listener bound ("0.0.0.0"/"::") — joinBaseUri is only null when the listener is
-        // wildcard-bound and no LAN address was found. The Godot client uses reply.Host verbatim as a connect
-        // target (ConnectScreen fills "{Host}:{Port}" into the address field), so we were advertising a
-        // tappable row that can never connect. Loopback is the honest answer instead: a host with no LAN
-        // address is unreachable from off-box by definition, so the only prober that can still reach us is on
-        // THIS machine — and 127.0.0.1 is exactly right for it. The lobby QR stays `Available: false` with the
-        // `no-advertisable-host-address` diagnostic; we do not paint loopback onto a QR a phone might scan.
-        HostDiscoveryReply Reply() => new(
-            joinBaseUri?.Host ?? DiscoveryFallbackHost,
-            listenerBaseUri.Port,
-            joinBaseUri?.ToString(),
-            Environment.MachineName,
-            HostDiscovery.ProtocolVersion);
-        _discovery = new HostDiscoveryResponder(listenerBaseUri!.Port, Reply, _log);
+        // Probes name the current address and the TCP listener's actual port. The UDP thread calls the
+        // factory; the startup URI is still used by the other services below.
+        var discoveryAddress = _discoveryAddress!;
+        _discovery = new HostDiscoveryResponder(listenerBaseUri.Port, discoveryAddress.Reply, _log);
 
         // The same facts as the replies, so that both say one thing about this PC.
         if (_announceToPlayers)
@@ -291,7 +288,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
             // This runs on the game thread: the announcer's own thread builds the request.
             var settingsDirectory = _discovery.SettingsDirectory;
             _announcer = new HostAnnouncer(AcquireAnnouncerHandle ?? HostAnnouncer.FromLibrary,
-                () => HostDiscoveryResponder.ConfigureRequest(Reply(), settingsDirectory), _log,
+                () => HostDiscoveryResponder.ConfigureRequest(discoveryAddress.Reply(), settingsDirectory), _log,
                 Connections.HostReachabilityWatch.Shared.Firewall.StateChanged,
                 Connections.HostReachabilityWatch.Shared,
                 Connections.ConnectionRegistry.Shared.EndDeviceTrouble);
@@ -629,6 +626,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
         {
             _listenerBaseUri = null;
             _joinBaseUri = null;
+            _discoveryAddress = null;
         }
         await StopDiscoveryServicesAsync().ConfigureAwait(false);
 
@@ -643,20 +641,6 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
         _secureCertificates = null;
     }
 
-    private Uri? TryCreateAdvertisedJoinBaseUri(Uri listenerBaseUri)
-    {
-        var advertisedHost = AdvertisedHostFor(listenerBaseUri.Host);
-        return advertisedHost is null
-            ? null
-            : new UriBuilder(listenerBaseUri)
-            {
-                Host = advertisedHost,
-                Path = "/",
-                Query = string.Empty,
-                Fragment = string.Empty
-            }.Uri;
-    }
-
     // The address-selection diagnostics — and only those — also go to godot.log through STS2's logger so the
     // lines carry the [INFO] tag and remain available after launcher-side stdio capture ends. A
     // ranked-candidate log precisely so that "it shows the wrong IP" is
@@ -664,19 +648,14 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
     //
     // Scoped to this one call site on purpose. `_log` is the shared sink for this class AND is handed to
     // HotReloadableBrowserServerHost + HostDiscoveryResponder, so repointing it would push per-request server and
-    // discovery chatter into godot.log too. Startup address selection is a handful of lines, once.
-    //
-    // This method is unreachable from the test suite (address ranking runs solely for a WILDCARD-bound listener,
-    // and every test binds loopback) — which is why CouchCoopLog's try/catch is enough: like GD.Print, an STS2
-    // logger call outside an engine could fail hard, and nothing here is exercised without one. Do not call it
-    // from a path the tests exercise.
+    // discovery chatter into godot.log too. Address selection logs at startup and when the chosen address changes.
     private void LogAddressSelection(string message)
     {
         _log(message);
         CouchCoop.Mod.Session.CouchCoopLog.Info(message);
     }
 
-    private string? AdvertisedHostFor(string listenerHost)
+    private string? FixedAdvertisedHostFor(string listenerHost)
     {
         // The env override is a safety valve: it wins over the ranking AND over an explicit bind address, because
         // its whole purpose is to rescue a machine whose topology we read wrong.
@@ -696,29 +675,8 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
             return address.ToString();
         }
 
-        return FindLanIpv4Address()?.ToString();
-    }
-
-    // Was "first IPv4 on the first Up, non-loopback interface" — pure enumeration order, which on a Windows
-    // box with a mesh VPN installed advertises the unreachable 100.64/10 CGNAT address. Now ranked (see
-    // LanAddressRanking): default gateway first, then ethernet > wifi > other, then range penalties.
-    private IPAddress? FindLanIpv4Address()
-    {
-        var ranked = LanAddresses.Ranked(LogAddressSelection);
-        if (ranked.Count == 0)
-        {
-            LogAddressSelection("lan-address none found");
-            return null;
-        }
-
-        // Log the LOSERS too, not just the winner. "It shows the wrong IP" is otherwise unfalsifiable from a user's
-        // log: this line set says exactly which addresses were on the table and what each one scored.
-        for (var index = 0; index < ranked.Count; index++)
-        {
-            LogAddressSelection($"lan-address candidate rank={index} {LanAddressRanking.Describe(ranked[index])}");
-        }
-
-        return ranked[0].Address;
+        // A wildcard has no fixed address. Discovery ranks the LAN adapters on demand.
+        return null;
     }
 
     private void AddDiagnostic(string code, string message, string? detail = null)

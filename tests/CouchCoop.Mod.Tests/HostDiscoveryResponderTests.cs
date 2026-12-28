@@ -12,6 +12,7 @@ internal static class HostDiscoveryResponderTests
     {
         HostLibraryTests.RequireBuiltLibrary();
         await TheLibraryAnswersLikeTheModsOwnCodeAndAddsItsIdentifier();
+        await DiscoveryAddressTests.RunAsync();
         await RepliesToProbe();
         await IgnoresNonProbeTraffic();
         BindFailureIsSurvivable();
