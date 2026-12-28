@@ -9,6 +9,7 @@ internal static class ConnectionRegistryTests
     {
         AnonymousRowsAndMonotonicStages();
         IdenticalDeviceLabelsRemainDistinct();
+        LateDeviceLabelsPreserveConnectionState();
         ConfirmedCauseReplacesOnlyTransportSymptom();
         RetryFencesOldAttemptAndPreservesIssue();
         RunFinishedFencesALateJoinOutcome();
@@ -22,6 +23,65 @@ internal static class ConnectionRegistryTests
         CloseDismissOverflowAndDedupe();
         HostingEndedKeepsTheEvidenceAndResetsTheLiveRow();
         CouchSeatFactIsCapturedWhenTheIssueIsRecorded();
+    }
+
+    private static void LateDeviceLabelsPreserveConnectionState()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parses = 0;
+        var labels = new ConnectionDeviceLabelLookup(parse: _ =>
+        {
+            Interlocked.Increment(ref parses);
+            started.TrySetResult();
+            release.Task.GetAwaiter().GetResult();
+            return "Phone";
+        });
+        var time = new FakeTime();
+        var arrivals = new ConnectionArrivalLog(time, _ => { }, null, labels);
+        var registry = new ConnectionRegistry(time, null, arrivals);
+        var live = Guid.NewGuid();
+        var failed = Guid.NewGuid();
+        var disconnected = Guid.NewGuid();
+        var removed = Guid.NewGuid();
+        try
+        {
+            Task.Run(() => registry.ConnectedFromUserAgent(live, "agent"))
+                .WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            started.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            foreach (var id in new[] { failed, disconnected, removed })
+                registry.ConnectedFromUserAgent(id, "agent");
+            registry.SetDisplayName(live, "Alice");
+            registry.BeginAttempt(live);
+            registry.Advance(live, ConnectionStage.Joining);
+            registry.BeginAttempt(failed);
+            registry.Fail(failed, "test-failure", "Failed", "Retry");
+            var failedIssue = registry.Snapshot().Rows.Single(row => row.Id == failed).Attempt!.IssueId!.Value;
+            registry.BeginAttempt(disconnected);
+            registry.Fail(disconnected, "ended-failure", "Ended", "Retry");
+            registry.Disconnected(disconnected);
+            registry.Disconnected(removed);
+            // Even reusing a client id cannot let an old pending lookup rename its replacement.
+            registry.Connected(removed, "Already known");
+            var before = registry.Snapshot();
+            Assert(before.Rows.Count == 4 && before.Rows.Single(row => row.Id == live).Stage == ConnectionStage.Joining,
+                "live connection and join proceed with a pending name");
+            Assert(before.Rows.Where(row => row.Id != removed).All(row => row.DeviceLabel is null), "rows start anonymous");
+            release.TrySetResult();
+            labels.WhenIdle().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            var after = registry.Snapshot();
+            Assert(after.Revision > before.Revision, "a late name bumps the panel revision");
+            Assert(after.Rows.Count == before.Rows.Count && after.Rows.All(row => before.Rows.Any(old =>
+                row == (old with { DeviceLabel = old.Id == removed ? "Already known" : "Phone" }))),
+                "late labels change only the device name on live, failed and archived rows");
+            Assert(registry.BuildReport(failedIssue)!.Contains("device: Phone", StringComparison.Ordinal),
+                "the saved copy of a live failure acquires the name too");
+            Assert(parses == 1, "all connections share the held parse");
+            var cached = Guid.NewGuid();
+            registry.ConnectedFromUserAgent(cached, "agent");
+            Assert(registry.Snapshot().Rows.Single(row => row.Id == cached).DeviceLabel == "Phone", "cached name is immediate");
+        }
+        finally { release.TrySetResult(); }
     }
 
     private static void CouchSeatFactIsCapturedWhenTheIssueIsRecorded()

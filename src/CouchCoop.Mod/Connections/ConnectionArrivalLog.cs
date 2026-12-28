@@ -73,7 +73,7 @@ public sealed record ConnectionArrivalSummary(
 /// <b>Bounds.</b> This sits on the request path of an unauthenticated LAN service, so every dimension is
 /// capped: the ring is <see cref="MaximumRetainedArrivals"/> entries of fixed shape (no growth per caller),
 /// a repeat of the newest entry coalesces into it rather than adding a row, user-agent parsing is memoised
-/// and budgeted (see <c>DeviceLabelCache</c>), and <c>godot.log</c> emission is a token bucket, not a line
+/// and budgeted (see <see cref="ConnectionDeviceLabelLookup"/>), and <c>godot.log</c> emission is a token bucket, not a line
 /// per request. Nothing here is keyed by remote address, because an IPv6 caller has an effectively unlimited
 /// supply of those and a per-address dictionary would be the memory amplifier this class must not become.
 /// </para>
@@ -123,7 +123,9 @@ public sealed class ConnectionArrivalLog
     // notified) so an empty ring can say which of the two silences it is.
     private readonly Func<bool> _sawInboundConnection;
     private readonly Server.RateLimitedDiagnosticLog _throttleNotice;
-    private readonly DeviceLabelCache _labels = new();
+    private readonly ConnectionDeviceLabelLookup _labels;
+    internal ConnectionDeviceLabelLookup DeviceLabels => _labels;
+    private readonly ConnectionDeviceLabelLookup.PendingLabel?[] _pendingLabels = new ConnectionDeviceLabelLookup.PendingLabel?[MaximumRetainedArrivals];
     private readonly ConnectionArrival?[] _ring = new ConnectionArrival?[MaximumRetainedArrivals];
     private int _count;
     private int _next;
@@ -137,7 +139,12 @@ public sealed class ConnectionArrivalLog
         TimeProvider? time = null,
         Action<string>? log = null,
         Func<bool>? sawInboundConnection = null)
+        : this(time, log, sawInboundConnection, ConnectionDeviceLabelLookup.Shared) { }
+
+    internal ConnectionArrivalLog(TimeProvider? time, Action<string>? log, Func<bool>? sawInboundConnection,
+        ConnectionDeviceLabelLookup labels)
     {
+        _labels = labels;
         _time = time ?? TimeProvider.System;
         _log = log ?? DefaultLog;
         _sawInboundConnection = sawInboundConnection ?? (() => HostReachabilityWatch.Shared.SawInboundConnection);
@@ -168,9 +175,6 @@ public sealed class ConnectionArrivalLog
         string? visitId = null,
         string? userAgent = null)
     {
-        // Parsing a user agent is the one expensive thing on this path, so it happens OUTSIDE the ring lock
-        // and behind a memo with a per-minute budget.
-        var label = _labels.Resolve(userAgent);
         var now = _time.GetUtcNow();
         var address = DescribeAddress(remoteAddress);
         // "Not a viewer" means "this machine talking to itself" — the host's own loopback readiness probe.
@@ -178,7 +182,7 @@ public sealed class ConnectionArrivalLog
         // device ever reached the seat") accuses the network, and it must not be reached by guessing.
         var fromViewer = remoteAddress is null || !IPAddress.IsLoopback(remoteAddress);
         var entry = new ConnectionArrival(now, address, CleanPath(path), CleanOutcome(outcome),
-            NormalizeVisitId(visitId), label, fromViewer);
+            NormalizeVisitId(visitId), null, fromViewer);
 
         bool coalesced;
         lock (_gate)
@@ -190,10 +194,12 @@ public sealed class ConnectionArrivalLog
                 _viewerTotal++;
             }
 
-            coalesced = TryCoalesceLocked(entry, now);
+            entry = entry with { DeviceLabel = _labels.Resolve(userAgent, LabelReady, out var pending) };
+            coalesced = TryCoalesceLocked(entry, now, pending);
             if (!coalesced)
             {
                 _ring[_next] = entry;
+                _pendingLabels[_next] = pending;
                 _next = (_next + 1) % MaximumRetainedArrivals;
                 if (_count < MaximumRetainedArrivals) _count++;
             }
@@ -327,6 +333,7 @@ public sealed class ConnectionArrivalLog
         lock (_gate)
         {
             Array.Clear(_ring);
+            Array.Clear(_pendingLabels);
             _count = _next = 0;
             _total = _viewerTotal = 0;
             _logged = _suppressed = 0;
@@ -362,7 +369,7 @@ public sealed class ConnectionArrivalLog
         return value;
     }
 
-    private bool TryCoalesceLocked(ConnectionArrival entry, DateTimeOffset now)
+    private bool TryCoalesceLocked(ConnectionArrival entry, DateTimeOffset now, ConnectionDeviceLabelLookup.PendingLabel? pending)
     {
         if (_count == 0) return false;
         var slot = SlotLocked(_count - 1);
@@ -371,8 +378,27 @@ public sealed class ConnectionArrivalLog
             || newest.RemoteAddress != entry.RemoteAddress || newest.VisitId != entry.VisitId
             || now - newest.AtUtc > CoalesceWindow)
             return false;
+        if (newest.DeviceLabel is null && _pendingLabels[slot] is null)
+        {
+            newest = newest with { DeviceLabel = entry.DeviceLabel };
+            _pendingLabels[slot] = pending;
+        }
         _ring[slot] = newest with { AtUtc = now, Repeats = newest.Repeats + 1 };
         return true;
+    }
+
+    private void LabelReady(ConnectionDeviceLabelLookup.PendingLabel pending, string? label)
+    {
+        lock (_gate)
+        {
+            for (var slot = 0; slot < _ring.Length; slot++)
+            {
+                if (_pendingLabels[slot] != pending) continue;
+                _pendingLabels[slot] = null;
+                if (_ring[slot] is { DeviceLabel: null } entry)
+                    _ring[slot] = entry with { DeviceLabel = label };
+            }
+        }
     }
 
     private void PruneLocked(DateTimeOffset now)
@@ -383,6 +409,7 @@ public sealed class ConnectionArrivalLog
             var slot = SlotLocked(0);
             if (_ring[slot] is { } oldest && now - oldest.AtUtc <= VisitRetention) return;
             _ring[slot] = null;
+            _pendingLabels[slot] = null;
             _count--;
         }
     }
@@ -465,49 +492,5 @@ public sealed class ConnectionArrivalLog
     {
         CouchCoopLog.Stderr(message);
         CouchCoopLog.Info(message);
-    }
-
-    /// <summary>
-    /// Memoised, budgeted user-agent parsing. <see cref="ConnectionDeviceLabel.FromUserAgent"/> runs a full
-    /// device-detection pass; once per WebSocket was free, once per HTTP request is not. Capacity-bounded
-    /// (cleared wholesale on overflow — crude, but it cannot grow) and capped at
-    /// <see cref="ParseBudgetPerWindow"/> parses a minute, after which unseen agents record with no label.
-    /// </summary>
-    private sealed class DeviceLabelCache
-    {
-        private const int Capacity = 32;
-        private const int ParseBudgetPerWindow = 16;
-        private const long WindowMs = 60_000;
-        private readonly object _gate = new();
-        private readonly Dictionary<string, string?> _labels = new(StringComparer.Ordinal);
-        private long _windowStartMs = Environment.TickCount64;
-        private int _parses;
-
-        public string? Resolve(string? userAgent)
-        {
-            if (string.IsNullOrWhiteSpace(userAgent) || userAgent.Length > 2048) return null;
-            lock (_gate)
-            {
-                if (_labels.TryGetValue(userAgent, out var cached)) return cached;
-                var now = Environment.TickCount64;
-                if (now - _windowStartMs >= WindowMs)
-                {
-                    _windowStartMs = now;
-                    _parses = 0;
-                }
-
-                if (_parses >= ParseBudgetPerWindow) return null;
-                _parses++;
-            }
-
-            var label = ConnectionDeviceLabel.FromUserAgent(userAgent);
-            lock (_gate)
-            {
-                if (_labels.Count >= Capacity) _labels.Clear();
-                _labels[userAgent] = label;
-            }
-
-            return label;
-        }
     }
 }

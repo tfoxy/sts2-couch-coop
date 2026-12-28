@@ -333,6 +333,7 @@ internal sealed partial class BrowserServerRouteTests
         AssertAssignmentDtos();
         AssertJoinRejectionDetailPlumbing();
         await AssertJoinFaultReachesTheViewerAsync(root.Path);
+        await AssertJoinDoesNotWaitForDeviceLabelAsync(root.Path);
         await AssertJoinReadsTheGameOnceAndBuildsNoStateSnapshotAsync(root.Path);
         AssertRuntimeHostCallsCapabilitiesFirst();
         await AssertSpirectlAssetAdapterAsync();

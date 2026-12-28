@@ -16,7 +16,10 @@ internal static class ConnectionArrivalLogTests
     {
         VisitIdShapeAndInjectionRefusals();
         RingCapsCoalescesAndExpires();
-        VisitPromotesIntoOneRowAndReachesTheReport();
+        await VisitPromotesIntoOneRowAndReachesTheReportAsync();
+        await LabelsArriveAfterTheVisitAsync();
+        await LookupBudgetAndCapacityAreBoundedAsync();
+        await ThrowingObserverDoesNotInterruptLookupAsync();
         AnEmptyRingSaysWhichSilenceItIs();
         NoPlayerNameReachesTheRing();
         await ShellResponsesAreUniqueAndUncacheableAsync();
@@ -104,10 +107,11 @@ internal static class ConnectionArrivalLogTests
         Assert(expiring.ViewerArrivalCount == 2, "…while the lifetime viewer count still records that a device reached us");
     }
 
-    private static void VisitPromotesIntoOneRowAndReachesTheReport()
+    private static async Task VisitPromotesIntoOneRowAndReachesTheReportAsync()
     {
         var time = new FakeTime();
-        var arrivals = new ConnectionArrivalLog(time, _ => { });
+        var labels = new ConnectionDeviceLabelLookup();
+        var arrivals = new ConnectionArrivalLog(time, _ => { }, null, labels);
         var registry = new ConnectionRegistry(time, null, arrivals);
         var visit = arrivals.BeginVisit(IPAddress.Parse("192.168.0.123"), MotoUserAgent, "/");
         time.Advance(2_400);
@@ -121,6 +125,7 @@ internal static class ConnectionArrivalLogTests
         registry.RecordDiagnostic(clientId, "visit", visit);
 
         Assert(registry.Snapshot().Rows.Count == 1, "a promoted visit merges into the WebSocket row instead of adding one");
+        await labels.WhenIdle().WaitAsync(TimeSpan.FromSeconds(60));
         var summary = arrivals.Summarize(visit);
         Assert(summary.Count == 2 && summary.Promoted, "the visit's arrivals are attributed to that connection");
         Assert(summary.DeviceLabel is not null && summary.DeviceLabel == "Galaxy S24 Ultra · Chrome 120",
@@ -142,6 +147,134 @@ internal static class ConnectionArrivalLogTests
         Assert(registry.Snapshot().Rows.Count == 1, "an un-promoted visit never becomes a row");
         Assert(registry.BuildReport(clientId)!.Contains("192.168.0.77", StringComparison.Ordinal),
             "…but it is still visible in the report, which is the whole point");
+    }
+
+    private static async Task LabelsArriveAfterTheVisitAsync()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parses = 0;
+        var labels = new ConnectionDeviceLabelLookup(parse: _ =>
+        {
+            Interlocked.Increment(ref parses);
+            started.TrySetResult();
+            release.Task.GetAwaiter().GetResult();
+            return "Phone";
+        });
+        var lines = new List<string>();
+        var arrivals = new ConnectionArrivalLog(null, lines.Add, null, labels);
+        var viewer = IPAddress.Loopback;
+        try
+        {
+            var first = await Task.Run(() => arrivals.BeginVisit(viewer, "agent", "/"))
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var second = arrivals.BeginVisit(viewer, "agent", "/");
+            arrivals.Record(viewer, "/ws", ConnectionArrivalOutcome.WebSocket, second, "agent");
+            arrivals.Record(viewer, "/ws", ConnectionArrivalOutcome.WebSocket, second, "agent");
+            var client = Guid.NewGuid();
+            Assert(arrivals.Promote(second, client), "promotion goes on while parsing is held");
+            Assert(arrivals.Snapshot().All(row => row.DeviceLabel is null), "arrivals are visible without a name");
+            Assert(lines.Count == 3 && lines.All(line => !line.Contains("device=")), "the log is emitted immediately without a name");
+            Assert(arrivals.Summarize(first).DeviceLabel is null, "visit summary is available while parsing");
+
+            // Evict the first visit while leaving the second visit's coalesced upgrade in the ring.
+            for (var i = 0; i < ConnectionArrivalLog.MaximumRetainedArrivals - 2; i++)
+                arrivals.Record(viewer, $"/{i}", ConnectionArrivalOutcome.NotFound);
+            Assert(!arrivals.HasArrivedForVisit(first), "the first pending visit was evicted");
+            release.TrySetResult();
+            await labels.WhenIdle().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert(parses == 1, "one agent requested repeatedly is parsed once");
+            var summary = arrivals.Summarize(second);
+            Assert(summary is { DeviceLabel: "Phone", Count: 3, Promoted: true }, "late name preserves repeats and promotion");
+            Assert(arrivals.Snapshot().Where(row => row.VisitId == second).All(row => row.DeviceLabel == "Phone" && row.PromotedClientId == client),
+                "all retained arrivals acquire the name");
+            Assert(arrivals.Snapshot().Where(row => row.VisitId != second).All(row => row.DeviceLabel is null), "evicted lookup cannot change a replacement row");
+            Assert(arrivals.DescribeForReport(second).Any(line => line.Contains("device=\"Phone\"")), "the report includes the late name");
+            var cached = arrivals.BeginVisit(viewer, "agent", "/");
+            Assert(arrivals.Summarize(cached).DeviceLabel == "Phone", "a cached name is returned immediately");
+        }
+        finally { release.TrySetResult(); }
+    }
+
+    private static async Task LookupBudgetAndCapacityAreBoundedAsync()
+    {
+        var time = new FakeTime();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parsed = new List<string>();
+        var labels = new ConnectionDeviceLabelLookup(time, agent =>
+        {
+            parsed.Add(agent);
+            started.TrySetResult();
+            release.Task.GetAwaiter().GetResult();
+            if (agent == "agent-1") throw new InvalidOperationException("parser failure");
+            return agent;
+        });
+        void Completed(ConnectionDeviceLabelLookup.PendingLabel _, string? label) { }
+        bool Request(string agent) => labels.Resolve(agent, Completed, out var pending) is not null || pending is not null;
+        try
+        {
+            Assert(!Request(new string('x', 2049)) && !Request(" "), "untrusted inputs outside the bounds never queue");
+            for (var i = 0; i < 16; i++) Assert(Request($"agent-{i}"), "sixteen parses are admitted");
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert(parsed.Count == 1, "only one parser runs while the first is held");
+            Assert(!Request("over-budget"), "the parse budget refuses unseen agents");
+            time.Advance(60_000);
+            Assert(Request("next-window") && !Request("over-budget"), "waiting work consumes the next window's budget too");
+            Assert(Request("agent-0"), "the running lookup stays deduplicated across windows");
+            release.TrySetResult();
+            await labels.WhenIdle().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert(parsed.Count == 17 && parsed.Distinct().Count() == 17, "only admitted agents run, once each");
+            Assert(labels.Resolve("agent-1", Completed, out var failed) is null && failed is null, "a parser failure is cached as no name");
+
+            time.Advance(60_000);
+            for (var i = 0; i < 15; i++) Assert(Request($"new-{i}"), "a new window admits new agents");
+            await labels.WhenIdle().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert(parsed.Count == 32 && labels.Resolve("agent-0", Completed, out _) == "agent-0", "all thirty-two cache entries fit");
+            Assert(Request("new-15"), "the thirty-third distinct agent is admitted by evicting cached names");
+            await labels.WhenIdle().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert(parsed.Count == 33, "the next window parses sixteen more agents");
+            Assert(labels.Resolve("agent-0", Completed, out var evicted) is null && evicted is null, "overflow evicts completed cache entries");
+            Assert(labels.Resolve("new-15", Completed, out _) == "new-15", "the newest name is cached");
+        }
+        finally { release.TrySetResult(); }
+    }
+
+    private static async Task ThrowingObserverDoesNotInterruptLookupAsync()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var labels = new ConnectionDeviceLabelLookup(parse: agent =>
+        {
+            started.TrySetResult();
+            release.Task.GetAwaiter().GetResult();
+            return agent;
+        });
+        var received = new List<string?>();
+        var throwingCalls = 0;
+        void Throw(ConnectionDeviceLabelLookup.PendingLabel _, string? label)
+        {
+            throwingCalls++;
+            throw new InvalidOperationException("observer failure");
+        }
+        void Complete(ConnectionDeviceLabelLookup.PendingLabel _, string? label) => received.Add(label);
+        try
+        {
+            labels.Resolve("first", Throw, out _);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            labels.Resolve("first", Complete, out _);
+            labels.Resolve("second", Complete, out _);
+            release.TrySetResult();
+            await labels.WhenIdle().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert(throwingCalls == 1, "the throwing observer was called once");
+            Assert(received.SequenceEqual(new[] { "first", "second" }), "a throwing observer cannot prevent delivery to other observers or queued lookups");
+            Assert(labels.Resolve("first", Complete, out _) == "first", "the label remains cached after an observer throws");
+            labels.Resolve("third", Complete, out _);
+            await labels.WhenIdle().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert(received.SequenceEqual(new[] { "first", "second", "third" }), "new lookups still work after an observer throws");
+        }
+        finally { release.TrySetResult(); }
     }
 
     /// <summary>
@@ -181,7 +314,8 @@ internal static class ConnectionArrivalLogTests
     private static async Task ShellResponsesAreUniqueAndUncacheableAsync()
     {
         var lines = new List<string>();
-        var arrivals = new ConnectionArrivalLog(log: line => { lock (lines) lines.Add(line); });
+        var labels = new ConnectionDeviceLabelLookup();
+        var arrivals = new ConnectionArrivalLog(null, line => { lock (lines) lines.Add(line); }, null, labels);
         using var root = new TempSpaRoot(
             "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <title>STS2 Couch Co-op</title>\n  </head>\n  <body></body>\n</html>\n");
         root.Write("app/main.js", "export const bundle = 1;\n");
@@ -214,6 +348,7 @@ internal static class ConnectionArrivalLogTests
         var missing = await client.GetAsync("/missing-asset.png");
         Assert(missing.StatusCode == HttpStatusCode.NotFound, "a missing asset 404s");
 
+        await labels.WhenIdle().WaitAsync(TimeSpan.FromSeconds(60));
         var recorded = arrivals.Snapshot();
         Assert(recorded.Count(entry => entry.Outcome == ConnectionArrivalOutcome.Shell) == 3, "each shell response is one arrival");
         Assert(recorded.Any(entry => entry.Outcome == ConnectionArrivalOutcome.NotFound && entry.Path == "/missing-asset.png"),

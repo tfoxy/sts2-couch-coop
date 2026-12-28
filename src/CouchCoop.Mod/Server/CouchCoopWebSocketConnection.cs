@@ -461,7 +461,7 @@ public sealed partial class CouchCoopWebSocketConnection
         if (CouchCoopMod.IsHeadlessClient) HeadlessConnectionReporter.BrowserOpened();
         else
         {
-            ConnectionRegistry.Shared.Connected(session.Id, ConnectionDeviceLabel.FromUserAgent(request.Header("User-Agent")));
+            ConnectionRegistry.Shared.ConnectedFromUserAgent(session.Id, request.Header("User-Agent"), _arrivals);
             ConnectionRegistry.Shared.RecordDiagnostic(session.Id, "transport", _isSecure ? "Host WebSocket over TLS" : "Host WebSocket over HTTP");
             ConnectionRegistry.Shared.RecordDiagnostic(session.Id, "gameVersion", _envelopeFactory.RuntimeHost.Capabilities.GameVersion);
             // Offer this socket as the way to reach this viewer with their seat's readiness verdict. Registered

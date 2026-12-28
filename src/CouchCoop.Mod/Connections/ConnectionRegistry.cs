@@ -152,10 +152,49 @@ public sealed class ConnectionRegistry
         lock (_gate)
         {
             if (_clients.ContainsKey(id)) return;
-            var entry = new Entry(id, id, _time.GetUtcNow(), _time.GetTimestamp()) { DeviceLabel = Clean(deviceLabel, 256), IsLive = true, LogSource = ConnectionAttemptLogs.CaptureStart(HostLogPath, null) };
-            _clients.Add(id, entry);
-            Trace(entry, "WebSocket connected");
-            Changed();
+            ConnectedLocked(id, deviceLabel, null);
+        }
+    }
+
+    public void ConnectedFromUserAgent(Guid id, string? userAgent, ConnectionArrivalLog? arrivals = null)
+    {
+        lock (_gate)
+        {
+            if (_clients.ContainsKey(id)) return;
+            var label = (arrivals ?? _arrivals).DeviceLabels.Resolve(userAgent, LabelReady, out var pending);
+            ConnectedLocked(id, label, pending);
+        }
+    }
+
+    private void ConnectedLocked(Guid id, string? label, ConnectionDeviceLabelLookup.PendingLabel? pending)
+    {
+        var entry = new Entry(id, id, _time.GetUtcNow(), _time.GetTimestamp())
+        {
+            DeviceLabel = Clean(label, 256), PendingLabel = pending, IsLive = true,
+            LogSource = ConnectionAttemptLogs.CaptureStart(HostLogPath, null)
+        };
+        _clients.Add(id, entry);
+        Trace(entry, "WebSocket connected");
+        Changed();
+    }
+
+    private void LabelReady(ConnectionDeviceLabelLookup.PendingLabel pending, string? label)
+    {
+        lock (_gate)
+        {
+            var changed = false;
+            var clean = Clean(label, 256);
+            // An attempt may already have been archived or retried. Update every retained copy of the
+            // lookup identity, including failed rows, without modifying any of its connection state.
+            foreach (var entry in _clients.Values.Concat(_issues.Values))
+            {
+                if (entry.PendingLabel != pending) continue;
+                entry.PendingLabel = null;
+                if (entry.DeviceLabel is not null || clean is null) continue;
+                entry.DeviceLabel = clean;
+                changed = true;
+            }
+            if (changed) Changed();
         }
     }
 
@@ -857,6 +896,7 @@ public sealed class ConnectionRegistry
         public Guid Id = id;
         public Guid ClientId = clientId;
         public string? DeviceLabel;
+        public ConnectionDeviceLabelLookup.PendingLabel? PendingLabel;
         public string? DisplayName;
         public string? AttemptId;
         public Guid? IssueId;
@@ -890,7 +930,7 @@ public sealed class ConnectionRegistry
         public Dictionary<string, ConnectionLogExcerpt> Logs = [];
         public Entry CopyForIssue(long now) => new(IssueId!.Value, ClientId, StartedAtUtc, StartedTicks)
         {
-            DeviceLabel = DeviceLabel, DisplayName = DisplayName, AttemptId = AttemptId, IssueId = IssueId,
+            DeviceLabel = DeviceLabel, PendingLabel = PendingLabel, DisplayName = DisplayName, AttemptId = AttemptId, IssueId = IssueId,
             ProcessId = ProcessId, ProcessGeneration = ProcessGeneration, StageStartedTicks = StageStartedTicks, DetailsExpired = DetailsExpired,
             Issue = Issue, Stage = Stage, FailedStage = FailedStage, StepTotal = StepTotal, EndedTicks = now,
             InferredTransportIssue = InferredTransportIssue,

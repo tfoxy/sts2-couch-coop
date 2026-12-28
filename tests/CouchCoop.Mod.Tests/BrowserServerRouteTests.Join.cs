@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Text.Json;
+using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
@@ -189,12 +190,65 @@ internal sealed partial class BrowserServerRouteTests
         await CloseWebSocketSilentlyAsync(mirror);
     }
 
+    private static async Task AssertJoinDoesNotWaitForDeviceLabelAsync(string staticRoot)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parses = 0;
+        var labels = new ConnectionDeviceLabelLookup(parse: _ =>
+        {
+            Interlocked.Increment(ref parses);
+            entered.TrySetResult();
+            release.Task.GetAwaiter().GetResult();
+            return "Held phone";
+        });
+        var arrivals = new ConnectionArrivalLog(null, _ => { }, null, labels);
+        var runtime = new RecordingSpirectlRuntime { Mode = RuntimeStateMode.Lobby, LobbyNetGameType = "host", LobbyCap = 4 };
+        using var facts = runtime.InstallGameFacts();
+        using var manager = new HeadlessClientManager(launcher: _ => new SeatProcessStub(),
+            readinessProbe: (_, _) => Task.FromResult(true), maxSeatsProbe: () => 3,
+            runInProgressProbe: () => false, registerProcessExit: false);
+        var rosterFeed = new CouchCoopRosterObserverTests.FakeRosterFeed();
+        await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(staticRoot),
+            new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(), headlessManager: manager,
+            preferredPort: TestPorts.ReserveEphemeralPort(), isHeadlessClient: false,
+            hostBrowserAccess: new TestHostBrowserAccess(), arrivals: arrivals, subscribeRoster: rosterFeed.Subscribe);
+        var baseUri = await server.StartAsync();
+        var registry = ConnectionRegistry.Shared;
+        var beforeIds = registry.Snapshot().Rows.Select(row => row.Id).ToHashSet();
+        using var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("User-Agent", "held-agent");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            await socket.ConnectAsync(new UriBuilder(baseUri) { Scheme = "ws", Path = "/ws",
+                Query = "watch=1&staticBg=0&cardFlight=1&handTween=1&trailDrive=0" }.Uri, timeout.Token);
+            await entered.Task.WaitAsync(timeout.Token);
+            _ = await ReadWsMessageAsync(socket, timeout.Token);
+            var row = registry.Snapshot().Rows.Single(row => row.IsLive && !beforeIds.Contains(row.Id));
+            Expect(row.DeviceLabel is null, "the real WebSocket opens with no device label while parsing is held");
+            var joined = await SendJoinAsync(socket, "browser:req:join-held-label", "Zed").WaitAsync(timeout.Token);
+            Expect(joined.TryGetProperty("headlessMirrorPort", out _), "the join reaches the seat while parsing is held");
+            var revision = registry.Snapshot().Revision;
+            release.TrySetResult();
+            await labels.WhenIdle().WaitAsync(timeout.Token);
+            var after = registry.Snapshot();
+            Expect(after.Revision > revision && after.Rows.Single(current => current.Id == row.Id).DeviceLabel == "Held phone",
+                "the real socket row receives the late label and a new revision");
+            Expect(parses == 1 && arrivals.Snapshot().Single(entry => entry.Outcome == ConnectionArrivalOutcome.WebSocket).DeviceLabel == "Held phone",
+                "arrival and WebSocket row share one parse");
+            await CloseWebSocketSilentlyAsync(socket);
+        }
+        finally { release.TrySetResult(); }
+    }
+
     /// <summary>
     /// The join's route half, on a server of its own (the `seats` verb): what a browser join asks of the game.
     /// </summary>
     internal static async Task RunJoinRoutesAsync()
     {
         using var root = new TempStaticRoot();
+        await AssertJoinDoesNotWaitForDeviceLabelAsync(root.Path);
         await AssertJoinReadsTheGameOnceAndBuildsNoStateSnapshotAsync(root.Path);
         Console.WriteLine("join routes: ok");
     }
