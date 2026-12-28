@@ -212,8 +212,9 @@ internal static class HostFirewallActionTests
             Assert(Text("ready").Contains("Windows PowerShell"), $"{language} names the prompt");
             Assert(Text("managed").Contains("Windows") && Text("managed").Contains(" > "),
                 $"{language} points to the Windows firewall settings");
-            Assert(Text("unknown").Contains("Slay the Spire 2") && Text("unknown").Contains(" > "),
-                $"{language} names the game in the manual steps");
+            // Windows lists the game under the first name or, after its own prompt, under the second.
+            Assert(Text("unknown").Contains("Slay the Spire 2") && Text("unknown").Contains("slaythespire2") &&
+                Text("unknown").Contains(" > "), $"{language} names the game in the manual steps");
             if (language == "eng")
             {
                 Assert(Text("unknown").Contains("private or public"), "manual steps cover both network types");

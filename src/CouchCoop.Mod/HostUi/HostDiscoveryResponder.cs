@@ -58,6 +58,8 @@ public sealed class HostDiscoveryResponder : IAsyncDisposable
         => Request("configure", writer =>
         {
             writer.WriteString("name", reply.Name ?? "");
+            // What the Windows firewall lists the rules under. The panel promises this name.
+            writer.WriteString("title", "Slay the Spire 2");
             writer.WriteString("host", reply.Host);
             writer.WriteString("url", reply.Url);
             writer.WriteNumber("port", reply.Port);

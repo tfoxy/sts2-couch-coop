@@ -19,6 +19,7 @@ internal static class HostTroubleTests
         TheRowsAreThoseOfTheState();
         ADismissedRowStaysHiddenUntilTheLibraryDropsIt();
         TheReportHasTheSameFacts();
+        TheFirewallRuleIsCalledAfterTheGame();
         ThePanelSaysItInEveryLanguage();
         await OnlyTheOldPathUsesTheProbe();
         await TheWatchAndTroubleShareTheReading();
@@ -158,6 +159,14 @@ internal static class HostTroubleTests
         Check("""{"verdict":"not_allowed","busy":"","networks":["other"],"allowed":[]}""", "not_allowed.");
         Check("""{"verdict":"not_allowed","busy":"","networks":["private"],"allowed":["public","public"]}""", "not_allowed.");
         Check("""{"verdict":"unknown","busy":"","blocking":["one"],"networks":["private"],"allowed":[]}""", "unknown.");
+    }
+
+    private static void TheFirewallRuleIsCalledAfterTheGame()
+    {
+        using var request = JsonDocument.Parse(Configure());
+        var facts = request.RootElement.GetProperty("configure");
+        Expect(facts.GetProperty("title").GetString() == "Slay the Spire 2", "the rule carries the game's title");
+        Expect(facts.GetProperty("name").GetString() == "test-host", "players still see the PC's name");
     }
 
     private static string Configure() => HostDiscoveryResponder.ConfigureRequest(

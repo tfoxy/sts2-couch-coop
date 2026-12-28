@@ -63,6 +63,11 @@ Checked on a stock Windows 11 install with the game installed through Steam:
   enabled inbound **Allow** rules for `SlayTheSpire2.exe`, scoped to the Domain, Private and Public profiles. They
   cover every port the game opens, the seat ports included, which is why the post says "allow the program" rather
   than "open a port". With no allow rule, the stock inbound default blocks.
+- **A cancelled prompt does not come back.** Windows creates an inbound **Block** rule for TCP and one for UDP as
+  soon as it shows the prompt, and **Cancel** leaves them. While they exist it never asks again. Under **Allow an
+  app through firewall** the game is then `slaythespire2`, with the box in front of it empty even though
+  **Private** is ticked. Ticking the box in front turns both rules into **Allow** and the page answers at once, so
+  the panel's manual steps name that page and both boxes.
 - **The host cannot see a block from the network side.** With an inbound Block rule for the game, the host still
   reached its own LAN address while a phone or another PC timed out. Loopback and the host's own address are not
   filtered, so "it opens on the host" says nothing about the firewall.
