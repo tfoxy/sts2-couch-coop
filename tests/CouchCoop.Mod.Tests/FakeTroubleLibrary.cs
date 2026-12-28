@@ -12,6 +12,7 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
     private readonly SemaphoreSlim _wake = new(0);
     private string _verdict = "unknown";
     private string _busy = "";
+    private string _result = "";
     private bool _announcing = true;
     private readonly HashSet<string> _changed = [];
     private volatile bool _released;
@@ -21,12 +22,16 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
     public ConcurrentQueue<string> FirewallRequests { get; } = new();
     public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public void Firewall(string verdict, string busy = "", bool announcing = true)
+    public Thread? FixThread { get; private set; }
+    public bool IgnoreFix { get; set; }
+
+    public void Firewall(string verdict, string busy = "", bool announcing = true, string result = "")
     {
         lock (_gate)
         {
             _verdict = verdict;
             _busy = busy;
+            _result = result;
             _announcing = announcing;
         }
 
@@ -71,6 +76,15 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
         else if (document.RootElement.TryGetProperty("firewall", out var requestKind))
         {
             FirewallRequests.Enqueue(requestKind.GetString()!);
+            if (requestKind.GetString() == "fix" && !IgnoreFix)
+            {
+                lock (_gate)
+                {
+                    FixThread = Thread.CurrentThread;
+                    _busy = "fix";
+                    _result = "";
+                }
+            }
         }
         else if (document.RootElement.TryGetProperty("state", out _))
         {
@@ -80,7 +94,7 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
                 {
                     announcing = _announcing,
                     trouble = _rows.Select(row => new { address = row.Address, code = row.Code, age_s = 1 }),
-                    firewall = new { verdict = _verdict, busy = _busy, result = "" },
+                    firewall = new { verdict = _verdict, busy = _busy, result = _result },
                 });
             }
         }

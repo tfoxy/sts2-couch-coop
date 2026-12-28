@@ -65,17 +65,6 @@ or CPU. Entries older than 30 minutes stop being matched and are dropped. The lo
 report and written to the host's own log; it is not exposed on any route. It can only describe devices that
 reached the host: one that never arrives produces no request and no entry.
 
-On Windows only, and only after the host has already concluded that nothing has reached it in 90 seconds, the
-mod runs **one `powershell.exe` query** to read this computer's own inbound firewall rules and the profile of
-its active networks, so the resulting diagnostic can name a cause instead of listing two it cannot separate.
-The script is a compile-time constant with nothing interpolated into it: the single runtime value it needs —
-this process's own executable path — is passed in an environment variable, which PowerShell reads as data
-rather than parsing as syntax, so no request, player name, or peer-controlled string can reach a command line.
-It is read-only (`Get-NetFirewallRule`, `Get-NetFirewallApplicationFilter`, `Get-NetConnectionProfile`),
-changes nothing, runs at most once per session, is capped at 12 seconds and killed if it overruns, and is
-switched off entirely by `COUCHCOOP_FIREWALL_PROBE=off`. Its output is a sentence in the host's own connection
-report; nothing acts on it. A host that never fails a connection never runs it.
-
 Network work is bounded with message, header, handshake, connection, queue, and ping limits. Slow network writes
 receive deadlines without disconnecting an otherwise idle player. Managed generated assets use coordinated
 reservations, per-entry and total-cache limits, and a free-space reserve. Existing cache hits remain readable;
@@ -151,6 +140,40 @@ A device that could not connect may send a trouble message back to the announcin
 ones and it comes from a private address in that adapter's subnet, at most once per source and second, with at most
 eight sources kept, in memory, for two minutes each. **A trouble message is never answered**, so it cannot be used to
 amplify traffic. It proves nothing about its sender, who could be any device on that network.
+
+## Windows Firewall
+
+While this PC announces a game, the shared host library can check whether Windows Firewall allows the
+game's TCP and UDP traffic. The first device trouble report or 90 seconds without an incoming connection
+triggers one read-only check per session. The panel and the copied connection report share the result.
+Without the library the host only runs its older read-only check after the 90-second wait. Set
+`COUCHCOOP_FIREWALL_PROBE=off` to disable both checks and the button below.
+
+Only a blocking rule or a missing permission makes **Allow through firewall** appear in the affected
+row's details in **Connections**. Only a press by the host asks Windows for administrator approval.
+The prompt names **Windows PowerShell**. Declining leaves the firewall unchanged. Approving lets the
+library make these changes, which persist after the game closes.
+
+- Create or replace an inbound TCP rule and an inbound UDP rule for this installation's game executable.
+  They allow connections from the local subnet on any local port, on the active network profiles and
+  any profiles already covered by these rules.
+- Disable matching local rules that block the game on an active profile. This disables each whole rule
+  across all network types it covers. The library leaves the rules in place and skips narrower blocks
+  for specific addresses or unrelated ports.
+
+The library checks the firewall again to find out whether the change worked. It leaves managed settings
+alone. If either rule name is already used for a different program or for a rule other than Allow, the
+library makes no change.
+
+The library refuses to ask for approval if the executable path cannot safely identify a program in a
+rule, if it cannot open the machine's `exefile` class or keep the library loaded during the prompt, or if
+it cannot read the relevant user settings. It also refuses when the current user's settings could
+redirect Windows PowerShell or load another program into it before the script runs. This includes
+environment names starting with `COR_`, `COMPLUS_` or `APPDOMAIN_MANAGER_`, overrides of `windir` or
+`SystemRoot`, and per-user .NET Framework settings named `Version`, `InstallRoot` or starting with `COR_`.
+The check covers the current user's settings before the prompt. It cannot cover changes made during the
+prompt or the settings of another account used for approval. If the library cannot ask or confirm a
+change, the panel shows how to allow the game manually.
 
 ## Other addresses in the join code
 

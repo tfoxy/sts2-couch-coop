@@ -22,6 +22,7 @@ internal static class HostTroubleTests
         ThePanelSaysItInEveryLanguage();
         await OnlyTheOldPathUsesTheProbe();
         await TheWatchAndTroubleShareTheReading();
+        await HostFirewallActionTests.RunAsync();
         await AConnectionDropsItsOwnRow(holdTheReader: false);
         await AConnectionDropsItsOwnRow(holdTheReader: true);
         await NothingIsToldWhileNothingAnnounces();
@@ -186,21 +187,28 @@ internal static class HostTroubleTests
         foreach (var fact in new[] { $"issue: {code}", issue.Summary, issue.Action, $"Windows Firewall: {verdict}." })
             Expect(report.Contains(fact, StringComparison.Ordinal), $"the report includes {fact}");
         Expect(issue.Summary.Contains("is blocking", StringComparison.Ordinal) == blocks, $"accusation for {verdict}");
-        if (!blocks && issue.DeviceAddress is not null)
-            Expect(issue.Summary.Contains("may be blocking", StringComparison.Ordinal), "trouble keeps the uncertainty");
+        if (!blocks && issue.DeviceAddress == A)
+            Expect(issue.Summary.Contains("may be blocking", StringComparison.Ordinal), "a timeout keeps the uncertainty");
 
-        var key = issue.DeviceAddress is null ? (blocks ? "firewall" : "reachability")
-            : (blocks ? "device_firewall" : "device_timeout");
+        var key = issue.DeviceAddress switch
+        {
+            null => blocks ? "firewall" : "reachability",
+            _ when blocks => "device_firewall",
+            B => "device_refused",
+            _ => "device_timeout",
+        };
+        var actionKey = key == "device_firewall" ? "device_timeout" : key;
         foreach (var language in CouchCoopLocalization.SupportedLanguages)
         {
             CouchCoopLocalization.SetLanguageForTests(language);
             var catalog = CouchCoopLocalization.CatalogFor(language);
             var summary = catalog[$"couchcoop_connection_error_{key}_summary"].Replace("{address}", issue.DeviceAddress);
-            var actionKey = issue.DeviceAddress is null ? key : "device_timeout";
-            Expect(Panel("Summary", issue) == summary
-                && Panel("Action", issue) == catalog[$"couchcoop_connection_error_{actionKey}_action"],
+            var action = catalog[$"couchcoop_connection_error_{actionKey}_action"];
+            Expect(Panel("Summary", issue) == summary && Panel("Action", issue) == action,
                 $"{language} maps {code} with {verdict}");
-            if (language == "eng") Expect(summary == issue.Summary, "the report and panel agree");
+            if (language == "eng")
+                Expect(summary == issue.Summary && (issue.DeviceAddress is null || action == issue.Action),
+                    $"the report and panel agree for {code} with {verdict}");
             var text = Panel("RowText", row);
             Expect(!text.Contains(code, StringComparison.Ordinal) && !text.Contains('…'), "no code or ellipsis on a failed row");
         }

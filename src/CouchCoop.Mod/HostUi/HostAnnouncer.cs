@@ -73,7 +73,7 @@ internal sealed class HostAnnouncer : IAsyncDisposable
     /// Makes the <c>configure</c> request, which says what the announcements hold; run on the announcer's thread.
     /// Null sends none, so that a host nobody has configured opens no socket.
     /// </param>
-    /// <param name="stateChanged">Given the library's state, on the announcer's thread, after each change.</param>
+    /// <param name="stateChanged">Given the library's state after changes and firewall requests, serially off the game thread.</param>
     /// <param name="accepts">Whose accepted connections the library is told of while announcing.</param>
     /// <param name="ended">Run at the end, after which <paramref name="stateChanged"/> is not called again.</param>
     public HostAnnouncer(
@@ -140,7 +140,7 @@ internal sealed class HostAnnouncer : IAsyncDisposable
                 {
                     var result = handle.Call("""{"firewall":"read"}""", out _);
                     if (result != Status.Ok) _log($"host-announce firewall read failed status={(int)result}");
-                });
+                }, () => Task.Run(FixFirewall));
             }
 
             // The release in End() answers Status.Handle, which is what ends this loop.
@@ -149,13 +149,43 @@ internal sealed class HostAnnouncer : IAsyncDisposable
                 // Each change is taken, or the next wait would end at once.
                 if (handle.Poll(out var changes) != Status.Ok) break;
                 if (changes is null || _stateChanged is null) continue;
-                if (handle.Call(StateRequest, out var state) == Status.Ok) _stateChanged(state);
+                lock (_gate)
+                {
+                    if (!_stopping && handle.Call(StateRequest, out var state) == Status.Ok) _stateChanged(state);
+                }
             }
         }
         catch (Exception exception)
         {
             // An exception that leaves a thread of its own would end the game.
             _log($"host-announce failed: {exception.GetType().Name}: {exception.Message}");
+        }
+    }
+
+    // Order the request with state delivery and handle release. The library returns immediately, even
+    // while Windows waits for consent. A retry can be ignored without a change notification, so take
+    // its state once on return as well. Only the existing waiter follows subsequent changes.
+    private void FixFirewall()
+    {
+        lock (_gate)
+        {
+            if (_stopping || _handle is null || _accepts is null) return;
+            var firewall = _accepts.Firewall;
+            try
+            {
+                if (_stateChanged is not null && firewall.SubmitFix() &&
+                    _handle.Call("""{"firewall":"fix"}""", out _) == Status.Ok &&
+                    _handle.Call(StateRequest, out var state) == Status.Ok)
+                {
+                    _stateChanged(state);
+                    return;
+                }
+            }
+            catch (Exception exception)
+            {
+                _log($"host-announce firewall fix failed: {exception.GetType().Name}: {exception.Message}");
+            }
+            firewall.FixFailed();
         }
     }
 

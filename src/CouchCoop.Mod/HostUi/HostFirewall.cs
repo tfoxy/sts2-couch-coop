@@ -15,21 +15,65 @@ internal sealed class HostFirewall(ConnectionRegistry registry, bool isWindows,
 
     private readonly object _gate = new();
     private Action? _read;
+    private Action? _enqueueFix;
+    private Guid? _requester;
+    private bool _submitted;
     private bool _announcing;
     private bool _asked;
 
-    internal void Begin(Action read)
+    internal void Begin(Action read, Action enqueueFix)
     {
         lock (_gate)
         {
             _announcing = true;
             _read = read;
+            _enqueueFix = enqueueFix;
         }
     }
 
     internal void End()
     {
-        lock (_gate) _read = null;
+        lock (_gate)
+        {
+            _read = _enqueueFix = null;
+            _announcing = false;
+            _requester = null;
+        }
+    }
+
+    // The panel hands over only the row and the verdict it explained. No callback holds the panel alive.
+    internal bool TryFix(Guid row, string verdict)
+    {
+        lock (_gate)
+        {
+            if (_enqueueFix is null || !_announcing || !isWindows || !Enabled ||
+                !registry.TryBeginFirewallFix(row, verdict)) return false;
+            _requester = row;
+            _submitted = false;
+            _enqueueFix();
+            return true;
+        }
+    }
+
+    // Serialized with the announcer's state dispatch. A state already in flight at the press can still
+    // contain the previous result, even if this is a retry on the very same row.
+    internal bool SubmitFix()
+    {
+        lock (_gate)
+        {
+            if (_requester is null || !_announcing || !Enabled) return false;
+            _submitted = true;
+            return true;
+        }
+    }
+
+    internal void FixFailed()
+    {
+        lock (_gate)
+        {
+            if (_requester is { } row) registry.FirewallFixFailed(row);
+            _requester = null;
+        }
     }
 
     internal Task<WindowsFirewallReading?> ReadForWatchAsync(CancellationToken token)
@@ -63,17 +107,26 @@ internal sealed class HostFirewall(ConnectionRegistry registry, bool isWindows,
         var announcing = root.TryGetProperty("announcing", out var active) && active.GetBoolean();
         lock (_gate)
         {
-            _announcing = announcing;
+            _announcing = announcing && _read is not null;
             if (devices.Count != 0) RequestReading();
+            HostFirewallReading? reading = null;
+            Guid? completed = null;
+            string? result = null;
+            if (_announcing && isWindows && Enabled && root.TryGetProperty("firewall", out var firewall))
+            {
+                var verdict = firewall.GetProperty("verdict").GetString();
+                var busy = firewall.GetProperty("busy").GetString() != "" || (_requester is not null && !_submitted);
+                reading = new(verdict is "blocked" or "not_allowed" or "managed" or "allowed" ? verdict : "unknown", busy);
+                if (!busy && _requester is not null)
+                {
+                    completed = _requester;
+                    var answer = firewall.GetProperty("result").GetString();
+                    result = answer is "done" or "refused" or "not_fixed" or "managed" ? answer : "unknown";
+                    _requester = null;
+                }
+            }
+            else _requester = null;
+            registry.SetDeviceTrouble(devices, reading, completed, result);
         }
-
-        HostFirewallReading? reading = null;
-        if (announcing && isWindows && Enabled
-            && root.TryGetProperty("firewall", out var firewall))
-        {
-            var verdict = firewall.GetProperty("verdict").GetString();
-            reading = new(verdict is "blocked" or "not_allowed" or "managed" or "allowed" ? verdict : "unknown");
-        }
-        registry.SetDeviceTrouble(devices, reading);
     }
 }

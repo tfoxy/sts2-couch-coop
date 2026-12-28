@@ -31,6 +31,8 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
     private readonly Dictionary<Guid, Label[]> _rowLabels = [];
     private Guid? _selected;
     private Guid? _detailIssueId;
+    private (Guid Row, Button Button)? _firewallButton;
+    private string? _firewallResult;
     private int _localeRevision = -1;
     private long _renderedRevision = -1;
     private bool _installed, _hasAppeared, _technicalOpen;
@@ -165,6 +167,7 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
         }
 
         var focused = _rowControls.FirstOrDefault(pair => pair.Value.HasFocus()).Key;
+        var focusedFirewall = _firewallButton is { } old && old.Button.HasFocus() ? old.Row : (Guid?)null;
         var previousRows = _rowControls.Keys.ToArray();
         var scroll = _scroll.GetVScrollBar().Value;
         var listHeight = _scroll.Size.Y;
@@ -184,6 +187,13 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
         FocusChainChanged?.Invoke();
         if (focused != Guid.Empty && _rowControls.TryGetValue(focused, out var replacement))
             GameDeferred.Post(replacement.GrabFocus);
+        else if (focusedFirewall is { } rowId)
+            GameDeferred.Post(() =>
+            {
+                if (!GodotObject.IsInstanceValid(this) || !IsVisibleInTree() || _selected != rowId) return;
+                if (_firewallButton is { } current && !current.Button.Disabled) current.Button.GrabFocus();
+                else _summaryScroll.GrabFocus();
+            });
         if (_scroll.Size.Y != listHeight || localeChanged || !previousRows.SequenceEqual(_rowControls.Keys))
             EnsureSelectionVisible();
     }
@@ -305,11 +315,19 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
         _scroll.Size = new Vector2(CouchCoopConnectionLayout.InnerWidth, CouchCoopConnectionLayout.ListHeightFor(visible, _technicalOpen));
         _summaryScroll.Position = new Vector2(CouchCoopConnectionLayout.Padding, CouchCoopConnectionLayout.SummaryTopFor(_technicalOpen));
         _technical.Position = new Vector2(CouchCoopConnectionLayout.Padding, CouchCoopConnectionLayout.DisclosureTopFor(_technicalOpen));
-        if (!visible)
+        var reading = issue?.Firewall;
+        var action = FirewallAction.For(reading);
+        if (visible) _focus.Add(_summaryScroll);
+        if (action?.Button is { } caption)
+            AddFirewallButton(row.Id, reading!.Verdict, caption, action.Enabled);
+        LayoutSummary();
+        if (issue is null)
             return;
-        AddDetail("couchcoop_connection_what_happened", Summary(issue!), CouchCoopGameUiTheme.ConnectionGroupGold);
-        AddDetail("couchcoop_connection_what_try", Action(issue!), CouchCoopGameUiTheme.ConnectionGroupGold);
-        AddDetail("couchcoop_connection_outcome", CouchCoopLocalization.Resolve($"couchcoop_connection_outcome_detail_{issue!.Outcome.ToString().ToLowerInvariant()}"), OutcomeColor(issue!));
+        if (reading?.Result is not null && _firewallResult != reading.Result) _summaryScroll.ScrollVertical = 0;
+        _firewallResult = reading?.Result;
+        AddDetail("couchcoop_connection_what_happened", Summary(issue), CouchCoopGameUiTheme.ConnectionGroupGold);
+        AddDetail("couchcoop_connection_what_try", action?.Explanation ?? Action(issue), CouchCoopGameUiTheme.ConnectionGroupGold);
+        AddDetail("couchcoop_connection_outcome", CouchCoopLocalization.Resolve($"couchcoop_connection_outcome_detail_{issue.Outcome.ToString().ToLowerInvariant()}"), OutcomeColor(issue));
         _technical.Text = CouchCoopLocalization.Resolve(_technicalOpen ? "couchcoop_connection_hide_technical" : "couchcoop_connection_show_technical");
         var scroll = _detail.GetVScrollBar().Value;
         _detail.Text = ConnectionRegistry.Shared.BuildReport(row.Id) ?? string.Empty;
@@ -317,7 +335,6 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
         GameDeferred.Post(() => { if (GodotObject.IsInstanceValid(bar)) bar.Value = scroll; });
         _copy.Text = CouchCoopLocalization.Resolve("couchcoop_connection_copy_report");
         _dismiss.Text = CouchCoopLocalization.Resolve("couchcoop_connection_dismiss");
-        _focus.Add(_summaryScroll);
         _focus.Add(_technical);
         if (_technicalOpen)
             _focus.Add(_detail);
@@ -339,6 +356,46 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
             _summary.AddChild(title);
             _summary.AddChild(body);
         }
+    }
+
+    // Keep the bottom edge fixed when wrapping a translated caption makes the button taller.
+    private void LayoutSummary()
+    {
+        var height = _firewallButton?.Button.Size.Y ?? 0;
+        _summaryScroll.Size = new Vector2(CouchCoopConnectionLayout.InnerWidth,
+            CouchCoopConnectionLayout.SummaryHeightFor(height));
+        if (_firewallButton is { } current)
+            current.Button.Position = new Vector2(CouchCoopConnectionLayout.Padding,
+                CouchCoopConnectionLayout.FirewallButtonTopFor(_technicalOpen, height));
+    }
+
+    private void AddFirewallButton(Guid id, string verdict, string caption, bool enabled)
+    {
+        var button = new Button
+        {
+            Name = "ConnectionAllowFirewall", Disabled = !enabled,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(0, CouchCoopConnectionLayout.FirewallButtonMinHeight),
+            Size = new Vector2(CouchCoopConnectionLayout.InnerWidth, CouchCoopConnectionLayout.FirewallButtonMinHeight),
+            Text = caption,
+        };
+        ConfigureButton(button);
+        _firewallButton = (id, button);
+        AddChild(button);
+        button.Resized += LayoutSummary;
+        if (!enabled)
+        {
+            button.FocusMode = FocusModeEnum.None;
+            return;
+        }
+
+        button.Pressed += () =>
+        {
+            if (!IsVisibleInTree() || _selected != id || !HostReachabilityWatch.Shared.Firewall.TryFix(id, verdict)) return;
+            _summaryScroll.GrabFocus();
+            Refresh(true);
+        };
+        _focus.Add(button);
     }
 
     private void Select(Guid id)
@@ -441,6 +498,13 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
             child.QueueFree();
         }
         _focus.Clear();
+        if (_firewallButton is { } current)
+        {
+            current.Button.Resized -= LayoutSummary;
+            RemoveChild(current.Button);
+            current.Button.QueueFree();
+            _firewallButton = null;
+        }
         _rowControls.Clear();
         _rowLabels.Clear();
     }
@@ -487,7 +551,6 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
     private static string IssueKey(ConnectionIssue issue) => issue.Code switch
     {
         _ when issue.Firewall?.Blocks == true => issue.DeviceAddress is null ? "firewall" : "device_firewall",
-        _ when issue.Firewall is not null && issue.DeviceAddress is not null => "device_timeout",
         "process-exited" => "process_exit",
         Session.HeadlessClientManager.SeatBuildMismatchCode => "mod_mismatch",
         Session.HeadlessClientManager.SeatCaptureRefusedCode => "seat_capture_refused",

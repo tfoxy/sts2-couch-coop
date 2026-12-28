@@ -151,12 +151,24 @@ internal static class ConnectionUiTests
             "detail actions and feedback remain inside the 936-unit companion card");
         Assert(CouchCoopConnectionLayout.ListWithDetailsHeight < CouchCoopConnectionLayout.DetailTop - 60f,
             "an issue selection makes room for its structured details without overlaying the list");
+        Assert(CouchCoopConnectionLayout.FirewallButtonMinHeight >= 44f, "the firewall action is at least 44 high");
         foreach (var expanded in new[] { false, true })
         {
-            Assert(60 + CouchCoopConnectionLayout.ListHeightFor(true, expanded) < CouchCoopConnectionLayout.SummaryTopFor(expanded),
+            var top = CouchCoopConnectionLayout.SummaryTopFor(expanded);
+            var disclosure = CouchCoopConnectionLayout.DisclosureTopFor(expanded);
+            Assert(60 + CouchCoopConnectionLayout.ListHeightFor(true, expanded) < top,
                 "list and explanation never overlap in either disclosure state");
-            Assert(CouchCoopConnectionLayout.SummaryTopFor(expanded) + CouchCoopConnectionLayout.SummaryHeight
-                < CouchCoopConnectionLayout.DisclosureTopFor(expanded), "scrollable explanation stays above the disclosure");
+            Assert(top == (expanded ? 354f : 486f) && disclosure == (expanded ? 660f : 792f)
+                && CouchCoopConnectionLayout.SummaryHeightFor(0) == 294f,
+                "without a firewall button the explanation and disclosure keep their original geometry");
+            foreach (var height in new[] { CouchCoopConnectionLayout.FirewallButtonMinHeight, 68f })
+            {
+                var summaryHeight = CouchCoopConnectionLayout.SummaryHeightFor(height);
+                var buttonTop = CouchCoopConnectionLayout.FirewallButtonTopFor(expanded, height);
+                Assert(summaryHeight == 294f - height - 8f && top + summaryHeight + 8f == buttonTop
+                    && buttonTop + height < disclosure,
+                    "the firewall button fits between the explanation and disclosure even when its caption wraps");
+            }
         }
         Assert(CouchCoopConnectionLayout.ListHeightFor(false, false) == CouchCoopConnectionLayout.ListHeightFor(false, true)
             && 60 + CouchCoopConnectionLayout.ListHeightFor(false, false) == CouchCoopConnectionLayout.Height - CouchCoopConnectionLayout.Padding,

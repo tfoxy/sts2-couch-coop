@@ -428,10 +428,17 @@ evidence.
 
 ### Windows
 
-Publishing the name does not open the firewall, and the mod cannot open it (that needs admin). The host
-firewall must allow **inbound UDP 5353** for the game executable; Windows blocks it by default on the Public
-profile, and a firewall prompt answered for the game's TCP listener does not necessarily cover UDP. From an
-elevated prompt:
+Publishing the name does not open the firewall. If **Connections** identifies Windows Firewall as the
+blocker, select that row and press **Allow through firewall**. Windows will ask you to allow
+**Windows PowerShell** to make changes. Approving adds rules for the game and can disable existing blocks across
+network types. See [Windows Firewall](security.md#windows-firewall) for the scope of those changes.
+
+Set `COUCHCOOP_FIREWALL_PROBE=off` to disable the firewall check and hide the button. Without the shared
+host library the check is read-only and the button is unavailable.
+
+For name resolution the host firewall must allow **inbound UDP 5353** for the game executable. Windows
+blocks it by default on the Public profile, and a firewall prompt answered for the game's TCP listener
+does not necessarily cover UDP. To allow just mDNS, run this from an elevated prompt.
 
 ```
 netsh advfirewall firewall add rule name="STS2 Couch Co-op mDNS" dir=in action=allow protocol=UDP localport=5353 program="C:\Path\To\SlayTheSpire2.exe"

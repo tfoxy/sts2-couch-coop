@@ -56,7 +56,37 @@ public sealed class ConnectionRegistry
     public void SetDeviceTrouble(IReadOnlyList<DeviceTrouble> devices)
         => SetDeviceTrouble(devices, null);
 
-    internal void SetDeviceTrouble(IReadOnlyList<DeviceTrouble> devices, HostFirewallReading? firewall)
+    // A change affects the reading for every row, but its answer belongs to just the row that asked.
+    private Entry? FirewallRow(Guid id) =>
+        _issues.TryGetValue(id, out var host) && host.Issue?.Code == HostReachabilityWatch.IssueCode
+            ? host : _trouble.Values.FirstOrDefault(row => row.Id == id);
+
+    internal bool TryBeginFirewallFix(Guid id, string verdict)
+    {
+        lock (_gate)
+        {
+            if (_firewall is not { CanFix: true } || _firewall.Verdict != verdict || FirewallRow(id) is not { } row)
+                return false;
+            _firewall = _firewall with { Busy = true };
+            row.FirewallResult = null;
+            Changed();
+            return true;
+        }
+    }
+
+    internal void FirewallFixFailed(Guid requester)
+    {
+        lock (_gate)
+        {
+            if (_firewall is null) return;
+            _firewall = _firewall with { Busy = false };
+            if (FirewallRow(requester) is { } row) row.FirewallResult = "unknown";
+            Changed();
+        }
+    }
+
+    internal void SetDeviceTrouble(IReadOnlyList<DeviceTrouble> devices, HostFirewallReading? firewall,
+        Guid? requester = null, string? result = null)
     {
         lock (_gate)
         {
@@ -64,6 +94,18 @@ public sealed class ConnectionRegistry
             _dismissedTrouble.IntersectWith(listed);
             var changed = _firewall != firewall;
             _firewall = firewall;
+            if (requester is not null && firewall is { Blocks: false })
+            {
+                // A completed change supersedes earlier failures, even if the requesting row has gone.
+                foreach (var entry in _issues.Values) entry.FirewallResult = null;
+                foreach (var entry in _trouble.Values) entry.FirewallResult = null;
+                changed = true;
+            }
+            if (requester is { } requestedId && FirewallRow(requestedId) is { } row)
+            {
+                row.FirewallResult = result;
+                changed = true;
+            }
             foreach (var gone in _trouble.Keys.Where(address => !listed.Contains(address)).ToArray())
                 changed |= _trouble.Remove(gone);
             foreach (var device in devices)
@@ -99,6 +141,7 @@ public sealed class ConnectionRegistry
         {
             if (_trouble.Count == 0 && _firewall is null) return;
             _firewall = null;
+            foreach (var issue in _issues.Values) issue.FirewallResult = null;
             _trouble.Clear();
             Changed();
         }
@@ -790,7 +833,9 @@ public sealed class ConnectionRegistry
         var timing = e.Issue?.Timing;
         // The reading can arrive before or after either row. Keep the original issue for later verdicts
         // and apply the current one to both the panel and the copied report under the same lock.
-        var issue = e.Issue is not null && _firewall is not null ? _firewall.Apply(e.Issue) : e.Issue;
+        var reading = _firewall;
+        if (reading is not null && e.FirewallResult is { } result) reading = reading with { Result = result };
+        var issue = e.Issue is not null && reading is not null ? reading.Apply(e.Issue) : e.Issue;
         return new(e.Id, e.Stage,
         timing?.AttemptElapsedMs ?? Math.Max(0, (long)_time.GetElapsedTime(e.StartedTicks, e.IsLive ? now : e.EndedTicks).TotalMilliseconds), e.DisplayName,
         e.DeviceLabel, ConnectionStageSteps.Current(timing?.Stage ?? (e.Stage == ConnectionStage.Failed ? e.FailedStage : e.Stage), e.StepTotal),
@@ -816,6 +861,7 @@ public sealed class ConnectionRegistry
         public string? AttemptId;
         public Guid? IssueId;
         public ConnectionIssue? Issue;
+        public string? FirewallResult;
         public DateTimeOffset StartedAtUtc = startedAtUtc;
         public long StartedTicks = startedTicks;
         public long StageStartedTicks = startedTicks;
