@@ -215,6 +215,13 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
   for file in llvm-mingw-LICENSE.txt mingw-w64-runtime-COPYING.txt rust-std-MIT.txt; do
     printf 'fixture license\n' > "$root/licenses/render-capture/windows/$file"
   done
+  for os in linux windows macos; do
+    python3 -I "$repo_root/scripts/lib/couch-host-fixture.py" "$os" "$root/couch-host/$os"
+    mkdir -p "$root/licenses/couch-host/$os"
+    printf 'fixture license\n' > "$root/licenses/couch-host/$os/THIRD_PARTY_LICENSES.txt"
+  done
+  printf 'fixture\n' > "$root/licenses/godot-couch-client-LICENSE"
+  printf 'fixture\n' > "$root/licenses/godot-couch-client-NOTICE"
   mkdir -p "$root/licenses/render-capture/net"
   printf 'fixture notice\n' > "$root/licenses/render-capture/net/THIRD_PARTY_NOTICES.md"
   printf 'crate\tversion\tchosen_spdx\tlicense_filename\nring\t0.17.14\tApache-2.0 AND ISC\tring-0.17.14.txt\n' \
@@ -849,6 +856,62 @@ for file in render-capture/linux/libgrc_fmod.so render-capture/windows/grc_fmod.
 done
 
 # ------------------------------------------------------------------------------------------------
+# The shared host library: every file by name, its format, its architectures and its exports.
+# ------------------------------------------------------------------------------------------------
+host_cases=0
+host_reject() { # host_reject <label> <needle> <payload>
+  expect_reject_saying "$1" "$2" "$verifier" --payload "$3" --version 1.2.3 "${all_lane_args[@]}" --complete
+  host_cases=$((host_cases + 1))
+}
+for file in couch-host/linux/libcouch_host.so couch-host/windows/couch_host.dll couch-host/macos/libcouch_host.dylib \
+  licenses/couch-host/{linux,windows,macos}/THIRD_PARTY_LICENSES.txt licenses/godot-couch-client-{LICENSE,NOTICE}; do
+  label="host-missing-${file//\//-}"
+  bad="$(clone_payload "$label")"
+  rm "$bad/$file"
+  host_reject "$label" "release payload is missing: $file" "$bad"
+  : > "$bad/$file"
+  case "$file" in
+    licenses/*) host_reject "$label-empty" "release payload is missing: $file" "$bad" ;;
+  esac
+done
+while IFS='|' read -r system mode needle; do
+  bad="$(clone_payload "host-$system-$mode")"
+  if [[ "$mode" == text ]]; then
+    for file in "$bad/couch-host/$system/"*; do printf 'not a library\n' > "$file"; done
+  else
+    python3 -I "$repo_root/scripts/lib/couch-host-fixture.py" "$system" "$bad/couch-host/$system" "$mode"
+  fi
+  host_reject "host-$system-$mode" "$needle" "$bad"
+done <<'CASES'
+linux|text|expected an x86-64 ELF shared object
+linux|wrong-arch|expected an x86-64 ELF shared object
+linux|missing-export|missing exports: couch_host_abi_version
+windows|text|expected a Windows x64 DLL
+windows|wrong-arch|expected a Windows x64 DLL
+windows|missing-export|missing exports: couch_host_abi_version
+macos|text|expected a fat Mach-O with arm64 and x86_64 slices
+macos|one-arch|expected exactly arm64 and x86_64 slices
+macos|unsigned|missing LC_CODE_SIGNATURE
+macos|missing-export|arm64: missing exports: couch_host_abi_version
+macos|x86_64-missing-export|x86_64: missing exports: couch_host_abi_version
+CASES
+# Only the library ships: the client's build also writes a Godot descriptor, which the mod does not use.
+for extra in couch-host/linux/couch_host.gdextension couch-host/linux/couch_host.dll; do
+  label="host-extra-${extra//\//-}"
+  bad="$(clone_payload "$label")"
+  printf 'fixture\n' > "$bad/$extra"
+  host_reject "$label" "release path is not allowlisted: $extra" "$bad"
+done
+# The same gate reads the archive, and the zipped form of a valid payload passes it (the module cases above).
+bad="$(clone_payload host-archive)"
+python3 -I "$repo_root/scripts/lib/couch-host-fixture.py" linux "$bad/couch-host/linux" missing-export
+host_archive="$fixture_root/host-archive.zip"
+(cd "$(dirname "$bad")" && zip -q -r "$host_archive" couchcoop)
+expect_reject_saying host-archive 'missing exports: couch_host_abi_version' \
+  "$verifier" --archive "$host_archive" --version 1.2.3 "${all_lane_args[@]}" --complete
+host_cases=$((host_cases + 1))
+
+# ------------------------------------------------------------------------------------------------
 # The native client pack.
 # ------------------------------------------------------------------------------------------------
 pack_dir() { printf '%s/client-pack\n' "$1"; }
@@ -1013,4 +1076,4 @@ good="$(clone_payload pack-sha1-couch-client)"
 jq '.dependencies.godotCouchClient = "0000000000000000000000000000000000000004"' "$valid/build-info.txt" > "$good/build-info.txt"
 "$verifier" --payload "$good" --version 1.2.3 "${all_lane_args[@]}" --complete >/dev/null 2>&1 \
   || fail "a 40-digit godotCouchClient commit was refused"
-echo "test-verify-release-archive: ok ($native_dev_checks native development-path rejection cases, 21 FMOD cases, $pack_cases client pack rejection cases passed)"
+echo "test-verify-release-archive: ok ($native_dev_checks native development-path rejection cases, 21 FMOD cases, $host_cases host library cases, $pack_cases client pack rejection cases passed)"

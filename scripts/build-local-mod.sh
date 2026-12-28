@@ -22,6 +22,7 @@ usage: scripts/build-local-mod.sh [--output <dir>] [--configuration Debug|Releas
 By default, builds into game.modsDir/couchcoop or game.path/mods/couchcoop, resolved via
 `sts2 --json config resolve` (falling back to reading sts2.local.yaml directly).
 Honours $SPIRECTL_DEPLOY_OUTPUT_DIR (set by `sts2 game deploy --build`) when no --output is given.
+Builds the shared host library when its sources in the Couch Client checkout changed, into couch-host/<system>/.
 Builds the new renderer's parts when stale (scripts/build-render-stream.sh); COUCHCOOP_SKIP_RENDER_STREAM=1 skips.
 Builds the native client pack with client-pack/build.sh and stages it in client-pack/ beside frontend/, as a
 release does. It always signs with the private companion's development key as the development publisher, never
@@ -197,6 +198,24 @@ if [[ -n "$client_pack_skip" && "${COUCHCOOP_REQUIRE_CLIENT_PACK:-}" == 1 ]]; th
   exit 1
 fi
 
+# The shared host library (addresses, discovery replies), rebuilt only when its sources changed. Before the install
+# is touched, so a failed build leaves it as it was.
+couch_host_target=""
+case "$(uname -sm)" in
+  'Linux x86_64') couch_host_target=linux ;;
+  Darwin*) couch_host_target=macos ;;
+esac
+couch_host_build=""
+if [[ -z "$couch_host_target" ]]; then
+  echo "build-local-mod: skipping the host library: no build for $(uname -sm); the mod uses its own code" >&2
+elif [[ ! -f "$couch_client_root/host/scripts/build.sh" ]]; then
+  echo "build-local-mod: skipping the host library: no host/ at $couch_client_root; the mod uses its own code" >&2
+else
+  couch_host_build="$repo_root/.sts2/couch-host/$couch_host_target"
+  COUCHCOOP_COUCH_CLIENT_ROOT="$couch_client_root" \
+    "$repo_root/scripts/build-couch-host.sh" --target "$couch_host_target" --out "$couch_host_build" >&2
+fi
+
 # Finish compilation (including the predictor) before touching an existing install.
 mkdir -p "$repo_root/.local"
 staging="$(mktemp -d "$repo_root/.local/publish.XXXXXXXX")"
@@ -244,6 +263,17 @@ find "$output_dir" -maxdepth 1 -type f \
 rm -rf "$output_dir/lanes"
 
 cp -R "$staging/." "$output_dir/"
+
+# couch-host/<system>/ below the mod root, where HostUi/HostLibrary.cs loads it. A library from an earlier deploy is
+# removed first, so a skipped build never leaves a stale one in use.
+rm -rf "$output_dir/couch-host"
+if [[ -n "$couch_host_build" ]]; then
+  mkdir -p "$output_dir/couch-host/$couch_host_target"
+  for file in "$couch_host_build"/*couch_host.so "$couch_host_build"/*couch_host.dylib \
+    "$couch_host_build/THIRD_PARTY_LICENSES.txt"; do
+    [[ ! -f "$file" ]] || cp "$file" "$output_dir/couch-host/$couch_host_target/"
+  done
+fi
 
 # Drop stray JSON a previous deploy left in hot-reload/. `dotnet build` overwrites but never deletes, so a
 # .deps.json / .runtimeconfig.json from before those were disabled would linger — and STS2's ModManager

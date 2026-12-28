@@ -824,6 +824,22 @@ if (args is [SpirectlEmbeddedAssemblyBoundaryTests.Verb, ..])
     return;
 }
 
+// The old and the new address list of this PC, side by side. Exit 1 when they differ.
+if (args is ["host-addresses", ..])
+{
+    Environment.ExitCode = LanAddressesTests.CompareThisPc(Console.Out) ? 0 : 1;
+    return;
+}
+
+// The shared host library's own suites: the switch, the address list, the mDNS pick on both.
+if (args is ["host-library", ..])
+{
+    HostLibraryTests.Run();
+    LanAddressesTests.Run();
+    MdnsResponderTests.Run();
+    return;
+}
+
 if (args is ["lanes", ..])
 {
     LoaderLaneSelectionTests.Run();
@@ -1529,6 +1545,10 @@ RunGroup(PlayerNameRosterTests.Run);
 RunGroup(MultiplayerNameStoreTests.Run);
 // Advertised LAN IPv4 ranking (tunnel/docker/APIPA demotion) + the COUCHCOOP_ADVERTISED_HOST override.
 RunGroup(LanAddressRankingTests.Run);
+// The shared host library: the switch, both payload layouts, and the handle given back at shutdown.
+RunGroup(HostLibraryTests.Run);
+// …and its address list against the mod's own: the shared cases, the mDNS pick and this PC.
+RunGroup(LanAddressesTests.Run);
 // QR dialog: the option list the dialog offers (adapter x method cross product, tier-first grouping,
 // mdns always last, per-adapter link rows, disabled-with-blocker availability, selection restore, .local
 // derivation, payload parity).

@@ -424,7 +424,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         var options = QrHostOptions.Build(
             System.Environment.MachineName,
             LanAddressRanking.ReadAdvertisedHostOverride(),
-            LanAddressRanking.GatherFromOs(),
+            LanAddresses.Gather(),
             snapshot.ListenerBaseUri?.Port ?? 0,
             Server.CouchCoopWebOrigin.Resolve(),
             snapshot.SecureDomain,

@@ -4,7 +4,8 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-files=(librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt)
+files=(librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt
+  libcouch_host.dylib couch_host-THIRD_PARTY_LICENSES.txt)
 checks=0
 for workflow in release macos-check; do
   case_root="$scratch/$workflow"
@@ -32,8 +33,14 @@ capture = commands.index(["bash", "$COUCHCOOP_SCENEWIRE_ROOT/render-stream/scrip
                           "--target", "macos", "--no-dev-paths"])
 bundle = commands.index(["bundle=$COUCHCOOP_SCENEWIRE_ROOT/render-stream/capture/build/macos/no-dev-paths/bundle"])
 assert capture < bundle and build < bundle, "copy from the bundle built with development paths off"
+client = commands.index(["scripts/checkout-couch-client.sh", "../godot-couch-client"])
+docs = commands.index(["rustup", "component", "add", "rust-docs"])
+host_fetch = commands.index(["cargo", "fetch", "--locked", "--manifest-path",
+                             "$COUCHCOOP_COUCH_CLIENT_ROOT/host/Cargo.toml"])
+host = commands.index(["bash", "scripts/build-couch-host.sh", "--target", "macos", "--out", "../macos-host"])
+assert client < host_fetch < host and docs < host, "check out the client and fetch before the offline host build"
 PY
-  checks=$((checks + 5))
+  checks=$((checks + 6))
   awk '
     /^      - name: Verify the macOS artifact handoff$/ { selected = 1; next }
     selected && /^      - name:/ { exit }
@@ -68,9 +75,9 @@ PY
   (cd "$case_root/macos-capture" && shasum -a 256 test-binary >> SHA256SUMS)
   reject 'extra manifest entry'
   reset_bundle
-  # Four valid checksums can still omit a required file by repeating a different entry.
+  # Six valid checksums can still omit a required file by repeating a different entry.
   head -1 "$case_root/macos-capture/SHA256SUMS" > "$case_root/duplicate-manifest"
-  head -3 "$case_root/macos-capture/SHA256SUMS" >> "$case_root/duplicate-manifest"
+  head -5 "$case_root/macos-capture/SHA256SUMS" >> "$case_root/duplicate-manifest"
   mv "$case_root/duplicate-manifest" "$case_root/macos-capture/SHA256SUMS"
   reject 'duplicate manifest entry'
   reset_bundle

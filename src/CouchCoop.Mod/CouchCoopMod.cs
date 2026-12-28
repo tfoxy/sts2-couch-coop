@@ -656,6 +656,9 @@ public static class CouchCoopMod
                 _hostUi = null;
             }
 
+            // After the host UI, whose services are the library's users.
+            HostUi.HostLibrary.Current.Release();
+
             if (_runtime is IDisposable disposable)
             {
                 disposable.Dispose();

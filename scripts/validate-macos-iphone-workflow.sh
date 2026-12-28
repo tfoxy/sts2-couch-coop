@@ -67,11 +67,48 @@ job_source() {
   ' "$workflow"
 }
 
+# Every job that compiles the mod or the hosted harness, and the one that builds the macOS host library, takes
+# godot-couch-client through one script, so that a dispatched commit replaces the pin in all of them.
+require_fixed "couch_client_commit:" "couch_client_commit dispatch input is missing"
+require_fixed 'COUCHCOOP_COUCH_CLIENT_COMMIT: ${{ inputs.couch_client_commit }}' \
+  "the dispatched godot-couch-client commit must reach every job"
+require_count "scripts/checkout-couch-client.sh godot-couch-client" 4 \
+  "snapshot, WebKit and both Mac jobs must check out godot-couch-client"
+for job in macos-capture snapshot iphone_webkit macos_arm macos_intel; do
+  client_source="$(job_source "$job")"
+  grep -Fq 'scripts/checkout-couch-client.sh ' <<< "$client_source" \
+    || fail "$job must check out godot-couch-client"
+done
+reject_fixed "godot-scene-web godot-couch-client" "godot-couch-client must not be cloned at the pin directly"
+capture_source="$(job_source macos-capture)"
+for required in \
+  'cargo fetch --locked --manifest-path "$COUCHCOOP_COUCH_CLIENT_ROOT/host/Cargo.toml"' \
+  'bash scripts/build-couch-host.sh --target macos --out ../macos-host'; do
+  grep -Fq -- "$required" <<< "$capture_source" || fail "macOS capture job must include: $required"
+done
+
+grep -Fq "(inputs.run_intel == true || inputs.couch_client_commit != '')" <<< "$(job_source macos_intel)" \
+  || fail "a replacement client commit must run the Intel job"
+for job in macos_arm macos_intel; do
+  check_source="$(job_source "$job" | awk '
+    /^      - name:/ { selected = ($0 == "      - name: Check the shared host library against the mod\047s own code") }
+    selected { print }
+  ')"
+  for required in \
+    'node scripts/check-couch-host.mjs --harness tests/CouchCoop.HostedServerHarness/bin/Release/net9.0' \
+    '--library "$RUNNER_TEMP/CouchCoop package verification/couchcoop/couch-host/macos/libcouch_host.dylib"'; do
+    grep -Fq -- "$required" <<< "$check_source" || fail "$job must check the shipped host library: $required"
+  done
+  if grep -Eq 'continue-on-error|--change-one-address' <<< "$check_source"; then
+    fail "$job host library check must be able to fail"
+  fi
+done
+
 snapshot_source="$(job_source snapshot)"
 for required in \
   'needs: [policy, macos-capture]' \
   'runs-on: ubuntu-24.04' \
-  "if: \${{ github.event_name == 'push' || inputs.run_arm == true || inputs.run_intel == true }}" \
+  "if: \${{ github.event_name == 'push' || inputs.run_arm == true || inputs.run_intel == true || inputs.couch_client_commit != '' }}" \
   'rustup target add wasm32-unknown-unknown x86_64-pc-windows-gnullvm' \
   'cargo install wasm-bindgen-cli --version 0.2.129 --locked' \
   'binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz' \

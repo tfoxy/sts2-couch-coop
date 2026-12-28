@@ -19,6 +19,7 @@ tests=(
   test-wasm-output-localize.sh
   test-mp5-bringup.sh
   test-package-release-macos.sh
+  test-checkout-couch-client.sh
   test-render-capture-net-licenses.sh
   test-with-game-branch.sh
   test-audit-canvas-rich-text.mjs

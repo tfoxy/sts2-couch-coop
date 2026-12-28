@@ -11,7 +11,7 @@ public sealed partial class CouchCoopHostUiServices
     private DirectIpCertificates? _directIpAuthority;
     private DirectIpSeatPreparation? _directIpSeatIdentity;
 
-    private static IReadOnlyCollection<IPAddress> DirectIpAddresses() => LanAddressRanking.GatherFromOs()
+    private static IReadOnlyCollection<IPAddress> DirectIpAddresses() => LanAddresses.Gather()
         .Where(LanAddressRanking.IsEligible).Select(candidate => candidate.Address)
         .Where(SecureOriginHost.IsSecureOriginEligible).Distinct().ToArray();
 

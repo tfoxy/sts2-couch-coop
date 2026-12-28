@@ -18,12 +18,21 @@ on:
         required: true
         type: boolean
         default: false
+      couch_client_commit:
+        description: godot-couch-client commit that replaces the pinned one for this run (also runs Intel)
+        required: false
+        type: string
+        default: ''
   push:
     branches:
       - 'ci/macos'
 
 permissions:
   contents: read
+
+# Empty on a push and on a dispatch without the input: scripts/checkout-couch-client.sh then takes the pin.
+env:
+  COUCHCOOP_COUCH_CLIENT_COMMIT: ${{ inputs.couch_client_commit }}
 
 concurrency:
   group: macos-iphone-check-${{ github.ref }}
@@ -61,12 +70,14 @@ jobs:
               scripts/test-macos-iphone-workflow-policy.sh \
               scripts/test-validate-iphone-artifact-stage.sh \
               scripts/verify-release-archive.sh \
-              scripts/verify-sts2-reference-sdk.sh
+              scripts/verify-sts2-reference-sdk.sh \
+              scripts/checkout-couch-client.sh \
+              scripts/build-couch-host.sh
           fi
 
   macos-capture:
     needs: policy
-    if: ${{ github.event_name == 'push' || inputs.run_arm == true || inputs.run_intel == true }}
+    if: ${{ github.event_name == 'push' || inputs.run_arm == true || inputs.run_intel == true || inputs.couch_client_commit != '' }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -107,6 +118,16 @@ jobs:
             cp ../macos-fmod/libgrc_fmod.dylib ../macos-capture/
             files+=(libgrc_fmod.dylib)
           fi
+          # The shared host library (godot-couch-client, host/) goes with the capture, from the same client commit
+          # the Linux job compiles the mod against. It builds offline, and its licences name the Rust docs.
+          scripts/checkout-couch-client.sh ../godot-couch-client
+          export COUCHCOOP_COUCH_CLIENT_ROOT="$(cd ../godot-couch-client && pwd)"
+          rustup component add rust-docs
+          cargo fetch --locked --manifest-path "$COUCHCOOP_COUCH_CLIENT_ROOT/host/Cargo.toml"
+          bash scripts/build-couch-host.sh --target macos --out ../macos-host
+          cp ../macos-host/libcouch_host.dylib ../macos-capture/
+          cp ../macos-host/THIRD_PARTY_LICENSES.txt ../macos-capture/couch_host-THIRD_PARTY_LICENSES.txt
+          files+=(libcouch_host.dylib couch_host-THIRD_PARTY_LICENSES.txt)
           (cd ../macos-capture && shasum -a 256 "${files[@]}" > SHA256SUMS)
 
       - name: Upload the macOS capture with checksums
@@ -120,7 +141,7 @@ jobs:
 
   snapshot:
     needs: [policy, macos-capture]
-    if: ${{ github.event_name == 'push' || inputs.run_arm == true || inputs.run_intel == true }}
+    if: ${{ github.event_name == 'push' || inputs.run_arm == true || inputs.run_intel == true || inputs.couch_client_commit != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -138,14 +159,14 @@ jobs:
         run: |
           set -euo pipefail
           pins=sts2-couch-coop/release-dependencies.json
-          # godot-couch-client builds and signs the client pack; it uses SHA-256 object ids.
-          for name in spirectl godot-scenewire godot-scene-web godot-couch-client; do
+          for name in spirectl godot-scenewire godot-scene-web; do
             url="$(jq -er --arg name "$name" '.dependencies[$name].repository' "$pins")"
             commit="$(jq -er --arg name "$name" '.dependencies[$name].commit' "$pins")"
             git clone --quiet "$url" "$name"
             git -C "$name" checkout --quiet --detach "$commit"
             test "$(git -C "$name" rev-parse HEAD)" = "$commit"
           done
+          sts2-couch-coop/scripts/checkout-couch-client.sh godot-couch-client
 
       - name: Set up the client predictor compiler
         timeout-minutes: 10
@@ -195,6 +216,7 @@ jobs:
         run: |
           corepack enable
           rustup target add wasm32-unknown-unknown x86_64-pc-windows-gnullvm
+          rustup component add rust-docs # the host library's licences
           cargo install wasm-bindgen-cli --version 0.2.129 --locked
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/binaryen.tar.gz" \
             https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz
@@ -224,12 +246,14 @@ jobs:
           set -euo pipefail
           cd macos-capture
           sha256sum --check --strict SHA256SUMS
-          for name in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt; do
+          for name in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt \
+            libcouch_host.dylib couch_host-THIRD_PARTY_LICENSES.txt; do
             awk -v name="$name" '$2 == name { found = 1 } END { exit !found }' SHA256SUMS
           done
-          # Beyond the four capture files, only the optional FMOD host module may be handed over.
-          test "$(awk '$2 != "libgrc_fmod.dylib"' SHA256SUMS | wc -l)" -eq 4
-          test "$(wc -l < SHA256SUMS)" -le 5
+          # Beyond the four capture files and the host library's two, only the optional FMOD host module may be
+          # handed over.
+          test "$(awk '$2 != "libgrc_fmod.dylib"' SHA256SUMS | wc -l)" -eq 6
+          test "$(wc -l < SHA256SUMS)" -le 7
 
       # No signing key: the snapshot signs its client pack with a throwaway key as the development publisher.
       - name: Build and validate the production snapshot package
@@ -277,6 +301,7 @@ jobs:
             git -C "$name" checkout --quiet --detach "$commit"
             test "$(git -C "$name" rev-parse HEAD)" = "$commit"
           done
+          sts2-couch-coop/scripts/checkout-couch-client.sh godot-couch-client
 
       - name: Set up the client predictor compiler
         timeout-minutes: 10
@@ -394,6 +419,7 @@ jobs:
             git -C "$name" checkout --quiet --detach "$commit"
             test "$(git -C "$name" rev-parse HEAD)" = "$commit"
           done
+          sts2-couch-coop/scripts/checkout-couch-client.sh godot-couch-client
 
       - name: Set up the client predictor compiler
         timeout-minutes: 10
@@ -636,6 +662,16 @@ jobs:
             codesign --verify --strict --all-architectures "$library"
           done
 
+      # The shipped library against the mod's own code on this Mac: it loads, both give the same address list
+      # and discovery reply, and a browser client joins the hosted harness with each.
+      - name: Check the shared host library against the mod's own code
+        timeout-minutes: 10
+        working-directory: sources/sts2-couch-coop
+        run: |
+          set -euo pipefail
+          node scripts/check-couch-host.mjs --harness tests/CouchCoop.HostedServerHarness/bin/Release/net9.0 \
+            --library "$RUNNER_TEMP/CouchCoop package verification/couchcoop/couch-host/macos/libcouch_host.dylib"
+
       # Advisory: hosted runners give the Simulator a paravirtual GPU whose Metal host can abort under WebKit's GPU
       # process (even on the small baseline workload), so a failure here is not by itself a Safari finding. It still
       # stages and uploads its diagnostics; the hermetic WebKit job is the blocking iPhone check.
@@ -729,7 +765,7 @@ jobs:
 
   macos_intel:
     needs: [policy, snapshot]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_intel == true }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.run_intel == true || inputs.couch_client_commit != '') }}
     runs-on: macos-15-intel
     timeout-minutes: 150
     steps:
@@ -758,6 +794,7 @@ jobs:
             git -C "$name" checkout --quiet --detach "$commit"
             test "$(git -C "$name" rev-parse HEAD)" = "$commit"
           done
+          sts2-couch-coop/scripts/checkout-couch-client.sh godot-couch-client
 
       - name: Set up the client predictor compiler
         timeout-minutes: 10
@@ -999,6 +1036,16 @@ jobs:
             lipo "$library" -verify_arch arm64 x86_64
             codesign --verify --strict --all-architectures "$library"
           done
+
+      # The shipped library against the mod's own code on this Mac: it loads, both give the same address list
+      # and discovery reply, and a browser client joins the hosted harness with each.
+      - name: Check the shared host library against the mod's own code
+        timeout-minutes: 10
+        working-directory: sources/sts2-couch-coop
+        run: |
+          set -euo pipefail
+          node scripts/check-couch-host.mjs --harness tests/CouchCoop.HostedServerHarness/bin/Release/net9.0 \
+            --library "$RUNNER_TEMP/CouchCoop package verification/couchcoop/couch-host/macos/libcouch_host.dylib"
 
       - name: Verify stock Godot honors a fake HOME
         timeout-minutes: 5

@@ -108,4 +108,23 @@
       <Private>true</Private>
     </Reference>
   </ItemGroup>
+  <!--
+    The real shared host library, beside the test assembly as a payload carries it (couch-host/<system>/), so the
+    suites run on it and HostLibraryTests can copy it. Rebuilt only when its sources changed; not on Windows, where
+    this project has no build of it.
+  -->
+  <!-- The library's own ranking cases, which LanAddressesTests replays through the library and the mod's code. -->
+  <ItemGroup Condition="'$(CouchCoopBetaTargetsMode)' != 'metadata'">
+    <None Include="$(CouchCoopCouchClientRoot)/docs/vectors/net/adapters.json" Link="host-vectors/adapters.json"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildCouchHostForTests" AfterTargets="Build"
+          Condition="'$(CouchCoopBetaTargetsMode)' != 'metadata' and !$([MSBuild]::IsOSPlatform('Windows'))">
+    <PropertyGroup>
+      <CouchHostTestTarget Condition="$([MSBuild]::IsOSPlatform('OSX'))">macos</CouchHostTestTarget>
+      <CouchHostTestTarget Condition="'$(CouchHostTestTarget)' == ''">linux</CouchHostTestTarget>
+    </PropertyGroup>
+    <Exec Command="bash &quot;$(CouchCoopRepoRoot)scripts/build-couch-host.sh&quot; --target $(CouchHostTestTarget) --out &quot;$(MSBuildProjectDirectory)/$(OutDir)couch-host/$(CouchHostTestTarget)&quot;"
+          EnvironmentVariables="COUCHCOOP_COUCH_CLIENT_ROOT=$(CouchCoopCouchClientRoot)" />
+  </Target>
 </Project>

@@ -47,12 +47,24 @@ def thin(data):
     if filetype != 6 or not supported_subtype(cpu, subtype):
         raise MachOError("expected a dylib with the supported CPU subtype")
     commands = take(data, 32, size)
-    offset, imports, identity, signature = 0, [], None, False
+    offset, imports, identity, signature, exports = 0, [], None, False, set()
     for _ in range(count):
         cmd, length = unpack(commands, endian + "II", offset)
         if length < 8 or length % 8:
             raise MachOError("invalid load-command size or alignment")
         command = take(commands, offset, length)
+        if cmd == 0x2:  # LC_SYMTAB
+            symbols, total, strings, strings_size = unpack(command, endian + "4I", 8)
+            names = take(data, strings, strings_size)
+            for index in range(total):
+                entry = symbols + index * 16
+                name, kind = unpack(data, endian + "IB", entry)
+                # Defined and external, not a debugger entry.
+                if not kind & 0xE0 and kind & 0x01 and kind & 0x0E:
+                    end = names.find(b"\0", name)
+                    if not 0 <= name < end:
+                        raise MachOError("invalid symbol name")
+                    exports.add(names[name:end].decode("utf-8", "replace").removeprefix("_"))
         if cmd == 0x1D:  # LC_CODE_SIGNATURE; cryptographic verification runs on macOS.
             start, size = unpack(command, endian + "II", 8)
             if size == 0:
@@ -81,7 +93,8 @@ def thin(data):
         raise MachOError("load-command count does not match sizeofcmds")
     if not signature:
         raise MachOError("slice is missing LC_CODE_SIGNATURE")
-    return {"subtype": subtype, "arch": ARCHES[cpu], "imports": sorted(set(imports)), "identity": identity}
+    return {"subtype": subtype, "arch": ARCHES[cpu], "imports": sorted(set(imports)), "identity": identity,
+            "exports": exports}
 
 
 def slices(data):

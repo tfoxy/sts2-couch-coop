@@ -11,6 +11,9 @@ file.
 | godot-scenewire | revision pinned in `release-dependencies.json` | MIT (including NOTICE) |
 | godot-scene-web | revision pinned in `release-dependencies.json` | MIT (including NOTICE) |
 | Scenewire optional host audio module (`libgrc_fmod`) | revision pinned in `release-dependencies.json` | MIT; host-game FMOD use notice |
+| godot-couch-client, the shared host library (`couch-host/<system>/`) | revision pinned in `release-dependencies.json` | Apache-2.0 (including NOTICE) |
+| Shared host library Rust dependencies (cfg-if, getrandom, itoa, libc, memchr, qrcodegen, serde_core, serde_json, zmij; windows-link and windows-sys on Windows) and Rust standard library (statically linked) | versions pinned in godot-couch-client `host/Cargo.lock` | per-component terms and full texts in `licenses/couch-host/<system>/THIRD_PARTY_LICENSES.txt` |
+| Windows shared host library mingw-w64 and LLVM runtimes (statically linked) | llvm-mingw `20250709` | full texts in `licenses/couch-host/windows/THIRD_PARTY_LICENSES.txt` |
 | QRCoder | 1.6.0 | MIT |
 | Font Awesome Free brand SVG icons | 6.7.2 | CC BY 4.0 |
 | DeviceDetector.NET | 6.5.2 | Apache-2.0 |
@@ -52,6 +55,12 @@ in `licenses/godot-scenewire-NOTICE`, and its licence paragraph is copied from t
 README into `licenses/render-capture/grc_fmod-NOTICE.txt`. CouchCoop ships no FMOD library, header,
 import library or bank. The module uses only the host game's already-loaded FMOD libraries inside
 that game's process.
+
+The shared host library is godot-couch-client code (`host/`), loaded by the host's process. Its
+licence and notice are `licenses/godot-couch-client-LICENSE` and `licenses/godot-couch-client-NOTICE`.
+The licences of everything linked into each system's library are in
+`licenses/couch-host/<system>/THIRD_PARTY_LICENSES.txt`, written by that repository's build from the
+same `Cargo.lock`.
 
 Slay the Spire 2, Godot, Spine, and FMOD names are used only for
 identification/interoperability as described in `NOTICE`. No game assembly or

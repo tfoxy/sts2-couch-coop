@@ -24,6 +24,13 @@
 
     <CouchCoopSpirectlRoot Condition="'$(CouchCoopSpirectlRoot)' == ''">$([System.IO.Path]::GetFullPath('$(CouchCoopRepoRoot)../spirectl'))</CouchCoopSpirectlRoot>
     <CouchCoopSts2GameApiProps>$(CouchCoopSpirectlRoot)/bridge-mod/Sts2GameApi.props</CouchCoopSts2GameApiProps>
+    <!--
+      godot-couch-client's checkout: the mod compiles the shared host library's C# declarations from it. A linked
+      worktree has no sibling beside it, so the default falls back to the main checkout's (.worktrees/<name>).
+    -->
+    <CouchCoopCouchClientRoot Condition="'$(CouchCoopCouchClientRoot)' == '' and '$(COUCHCOOP_COUCH_CLIENT_ROOT)' != ''">$(COUCHCOOP_COUCH_CLIENT_ROOT)</CouchCoopCouchClientRoot>
+    <CouchCoopCouchClientRoot Condition="'$(CouchCoopCouchClientRoot)' == '' and !Exists('$(CouchCoopRepoRoot)../godot-couch-client') and Exists('$(CouchCoopRepoRoot)../../../godot-couch-client')">$([System.IO.Path]::GetFullPath('$(CouchCoopRepoRoot)../../../godot-couch-client'))</CouchCoopCouchClientRoot>
+    <CouchCoopCouchClientRoot Condition="'$(CouchCoopCouchClientRoot)' == ''">$([System.IO.Path]::GetFullPath('$(CouchCoopRepoRoot)../godot-couch-client'))</CouchCoopCouchClientRoot>
     <!-- The touch mod's checkout. Optional: without it a development build carries no copy of the mod. -->
     <CouchCoopBetterTouchRoot Condition="'$(CouchCoopBetterTouchRoot)' == ''">$([System.IO.Path]::GetFullPath('$(CouchCoopRepoRoot)../sts2-better-touch'))</CouchCoopBetterTouchRoot>
   </PropertyGroup>

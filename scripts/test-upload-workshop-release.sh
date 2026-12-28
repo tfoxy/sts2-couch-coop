@@ -108,6 +108,13 @@ printf '[libraries]\nwindows.x86_64 = "render_stream_capture.dll"\n' > "$payload
 for file in llvm-mingw-LICENSE.txt mingw-w64-runtime-COPYING.txt rust-std-MIT.txt; do
   printf 'fixture license\n' > "$payload/licenses/render-capture/windows/$file"
 done
+for os in linux windows; do
+  python3 -I "$repo_root/scripts/lib/couch-host-fixture.py" "$os" "$payload/couch-host/$os"
+  mkdir -p "$payload/licenses/couch-host/$os"
+  printf 'fixture license\n' > "$payload/licenses/couch-host/$os/THIRD_PARTY_LICENSES.txt"
+done
+printf 'fixture\n' > "$payload/licenses/godot-couch-client-LICENSE"
+printf 'fixture\n' > "$payload/licenses/godot-couch-client-NOTICE"
 printf 'fixture notice\n' > "$payload/licenses/render-capture/net/THIRD_PARTY_NOTICES.md"
 printf 'crate\tversion\tchosen_spdx\tlicense_filename\nring\t0.17.14\tApache-2.0 AND ISC\tring-0.17.14.txt\n' \
   > "$payload/licenses/render-capture/net/manifest.tsv"

@@ -46,6 +46,34 @@ cp "$workflow" "$tmp/webkit-toggle.yml"
 sed '0,/run_webkit:/s//removed_webkit:/' "$workflow" > "$tmp/webkit-toggle.yml"
 expect_reject webkit-toggle "$tmp/webkit-toggle.yml" "run_webkit dispatch input is missing"
 
+sed '/COUCHCOOP_COUCH_CLIENT_COMMIT: /d' "$workflow" > "$tmp/client-commit.yml"
+expect_reject client-commit "$tmp/client-commit.yml" "the dispatched godot-couch-client commit must reach every job"
+
+for job in snapshot iphone_webkit macos_arm macos_intel; do
+  awk -v job="$job" '
+    /^  [a-z0-9_]+:$/ { selected = ($0 == "  " job ":") }
+    selected && /checkout-couch-client\.sh/ { next }
+    { print }
+  ' "$workflow" > "$tmp/$job-no-client.yml"
+  expect_reject "$job-no-client" "$tmp/$job-no-client.yml" "$job must check out godot-couch-client"
+done
+
+sed '/build-couch-host\.sh --target macos/d' "$workflow" > "$tmp/capture-no-host.yml"
+expect_reject capture-no-host "$tmp/capture-no-host.yml" "macOS capture job must include: bash scripts/build-couch-host.sh"
+
+for job in macos_arm macos_intel; do
+  awk -v job="$job" '
+    /^  [a-z0-9_]+:$/ { selected = ($0 == "  " job ":") }
+    selected && /node scripts\/check-couch-host\.mjs/ { next }
+    { print }
+  ' "$workflow" > "$tmp/$job-no-host-check.yml"
+  expect_reject "$job-no-host-check" "$tmp/$job-no-host-check.yml" "$job must check the shipped host library"
+done
+
+sed 's/\(inputs.run_intel == true\) || inputs.couch_client_commit != ..)/\1)/' \
+  "$workflow" > "$tmp/intel-commit.yml"
+expect_reject intel-commit "$tmp/intel-commit.yml" "a replacement client commit must run the Intel job"
+
 cp "$workflow" "$tmp/serial-mac.yml"
 printf '\n# %s\n' 'needs: [policy, iphone_webkit]' >> "$tmp/serial-mac.yml"
 expect_reject serial-mac "$tmp/serial-mac.yml" "Mac jobs must not wait for the independent WebKit job"

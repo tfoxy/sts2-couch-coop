@@ -25,7 +25,8 @@ stable="$tmp/game stable"
 beta="$tmp/game beta"
 mkdir -p "$fixture/scripts/lib" "$stubbin" "$log" \
   "$stable/assemblies" "$stable/mods" "$beta/assemblies" "$beta/mods"
-cp "$repo_root/scripts/build-local-mod.sh" "$repo_root/scripts/stamp-local-mod.sh" "$fixture/scripts/"
+cp "$repo_root/scripts/build-local-mod.sh" "$repo_root/scripts/stamp-local-mod.sh" \
+  "$repo_root/scripts/build-couch-host.sh" "$fixture/scripts/"
 cp "$repo_root/scripts/lib/renderer-source-roots.sh" "$repo_root/scripts/lib/client-pack.sh" "$fixture/scripts/lib/"
 for helper in build-msdf-generator build-render-stream; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture/scripts/$helper.sh"
@@ -333,6 +334,60 @@ eq 'pack build receives the Couch Client checkout' "$client" "$(head -n 1 "$log/
 eq 'pack build receives the Godot editor' "$tmp/godot" "$(tail -n 1 "$log/pack-env")"
 ok 'pack build output stays off stdout' bash -c '! grep -qF "publisher fingerprint" "$1"' _ "$tmp/stdout"
 eq 'stdout still ends with the deploy JSON' "$output" "$(tail -n 1 "$tmp/stdout" | jq -r .outputDir)"
+
+echo '== the host library is built when its sources change, kept when they do not =='
+mkdir -p "$client/host/scripts" "$client/host/core"
+echo one > "$client/host/core/lib.rs"
+cat > "$client/host/scripts/build.sh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+# usage as the library's: --target T --out DIR
+printf '%s\n' "$2" >> "$BUILD_GUARD_LOG/host-build"
+[[ -z ${FAIL_HOST_BUILD:-} ]] || exit 1
+mkdir -p "$4"
+cp "$(dirname "$0")/../core/lib.rs" "$4/libcouch_host.so"
+cp "$4/libcouch_host.so" "$4/libcouch_host.dylib"
+echo licences > "$4/THIRD_PARTY_LICENSES.txt"
+echo extension > "$4/couch_host.gdextension"
+STUB
+host_target=linux
+[[ "$(uname -s)" != Darwin ]] || host_target=macos
+host_library=libcouch_host.so
+[[ "$host_target" == linux ]] || host_library=libcouch_host.dylib
+host_deployed="$output/couch-host/$host_target"
+host_build() {
+  resolve_config "$beta/assemblies" "$fixture" "$beta"
+  run COUCHCOOP_COUCH_CLIENT_ROOT="$client" "$@" bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+}
+host_build
+eq 'build with host sources succeeds' 0 "$?"
+eq 'first deploy builds the library' "$host_target" "$(cat "$log/host-build")"
+eq 'the library is deployed' one "$(cat "$host_deployed/$host_library")"
+ok 'its licences go with it' test -f "$host_deployed/THIRD_PARTY_LICENSES.txt"
+ok 'nothing else is deployed' test ! -e "$host_deployed/couch_host.gdextension"
+eq 'stdout still ends with the deploy JSON' "$output" "$(tail -n 1 "$tmp/stdout" | jq -r .outputDir)"
+host_build
+eq 'a second build succeeds' 0 "$?"
+ok 'unchanged sources are not rebuilt' test ! -e "$log/host-build"
+eq 'the kept library is deployed again' one "$(cat "$host_deployed/$host_library")"
+echo two > "$client/host/core/lib.rs"
+host_build
+eq 'changed sources are rebuilt' "$host_target" "$(cat "$log/host-build")"
+eq 'the new library is deployed' two "$(cat "$host_deployed/$host_library")"
+echo three > "$client/host/core/lib.rs"
+echo keep > "$output/keep.dll"
+host_build FAIL_HOST_BUILD=1
+eq 'a failed library build fails the deploy' 1 "$?"
+ok 'a failed library build never publishes' test ! -e "$log/publish"
+ok 'the install is left as it was' test -f "$output/keep.dll"
+eq 'the deployed library is left as it was' two "$(cat "$host_deployed/$host_library")"
+host_build
+eq 'a failed build is tried again' "$host_target" "$(cat "$log/host-build")"
+mv "$client/host" "$tmp/host-kept"
+host_build
+eq 'a checkout without host/ still deploys' 0 "$?"
+ok 'the skip is reported' grep -qF 'skipping the host library' "$tmp/stderr"
+ok 'no stale library is left' test ! -e "$output/couch-host"
 
 printf '\nbuild-local-mod-guard: %d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

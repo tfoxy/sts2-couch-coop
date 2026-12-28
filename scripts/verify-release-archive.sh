@@ -89,6 +89,9 @@ is_allowed_payload_file() {
     licenses/FontAwesome-Free-6.7.2-LICENSE.txt|licenses/FontAwesome-CC-BY-4.0.txt|licenses/QRCoder-1.6.0-MIT.txt|licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt|licenses/LiteDB-5.0.21-MIT.txt|licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt|licenses/Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt|licenses/System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt|licenses/YamlDotNet-18.1.0-MIT.txt|licenses/spirectl-LICENSE|licenses/spirectl-NOTICE|licenses/godot-scene-web-LICENSE|licenses/HarfBuzz-LICENSE|licenses/Emscripten-LICENSE|licenses/OpenSans-LICENSE|licenses/npm-dependencies.tsv) return 0 ;;
     licenses/godot-scenewire-LICENSE|licenses/godot-scenewire-NOTICE|licenses/godot-scene-web-NOTICE) return 0 ;;
     render-capture/linux/libgrc_fmod.so|render-capture/windows/grc_fmod.dll|render-capture/macos/libgrc_fmod.dylib|licenses/render-capture/grc_fmod-NOTICE.txt) return 0 ;;
+    couch-host/linux/libcouch_host.so|couch-host/windows/couch_host.dll|couch-host/macos/libcouch_host.dylib) return 0 ;;
+    licenses/godot-couch-client-LICENSE|licenses/godot-couch-client-NOTICE) return 0 ;;
+    licenses/couch-host/linux/THIRD_PARTY_LICENSES.txt|licenses/couch-host/windows/THIRD_PARTY_LICENSES.txt|licenses/couch-host/macos/THIRD_PARTY_LICENSES.txt) return 0 ;;
     render-capture/linux/librender_stream_capture.so|render-capture/linux/render_stream_capture.gdextension|render-capture/linux/librender_stream_net.so|render-capture/windows/render_stream_capture.dll|render-capture/windows/render_stream_capture.gdextension|render-capture/windows/render_stream_net.dll|render-capture/macos/librender_stream_capture.dylib|render-capture/macos/librender_stream_net.dylib|render-capture/macos/render_stream_capture.gdextension) return 0 ;;
     # Capture records are extensionless: STS2 scans every *.json as a mod manifest.
     render-capture/linux/calibration.*|render-capture/windows/calibration.*|render-capture/macos/calibration.*)
@@ -180,6 +183,12 @@ required_files=(
   render-capture/windows/render_stream_capture.gdextension
   render-capture/windows/render_stream_net.dll
   render-capture/windows/grc_fmod.dll
+  couch-host/linux/libcouch_host.so
+  couch-host/windows/couch_host.dll
+  licenses/couch-host/linux/THIRD_PARTY_LICENSES.txt
+  licenses/couch-host/windows/THIRD_PARTY_LICENSES.txt
+  licenses/godot-couch-client-LICENSE
+  licenses/godot-couch-client-NOTICE
   licenses/render-capture/grc_fmod-NOTICE.txt
   licenses/render-capture/windows/llvm-mingw-LICENSE.txt
   licenses/render-capture/windows/mingw-w64-runtime-COPYING.txt
@@ -337,10 +346,31 @@ PYCAPTURE
   verify_capture_dev_paths "$1"
 }
 
+# The shared host library of each system: format, both macOS architectures, the C ABI's exports, and the
+# licence texts that travel with it.
+verify_host_libraries() {
+  local payload="$1" system library license
+  local systems=(linux:libcouch_host.so windows:couch_host.dll)
+  if [[ -e "$payload/couch-host/macos" || -d "$payload/render-capture/macos" ]]; then
+    systems+=(macos:libcouch_host.dylib)
+  fi
+  for license in licenses/godot-couch-client-LICENSE licenses/godot-couch-client-NOTICE; do
+    [[ -s "$payload/$license" ]] || { echo "release payload is missing: $license" >&2; return 1; }
+  done
+  for library in "${systems[@]}"; do
+    system="${library%%:*}"
+    library="couch-host/$system/${library#*:}"
+    license="licenses/couch-host/$system/THIRD_PARTY_LICENSES.txt"
+    [[ -s "$payload/$license" ]] || { echo "release payload is missing: $license" >&2; return 1; }
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/lib/couch-host-library.py" "$system" "$payload/$library" || return 1
+  done
+}
+
 verify_license_bundles() {
   local payload="$1" license
   local scenewire_files=(licenses/godot-scenewire-LICENSE licenses/godot-scenewire-NOTICE)
   verify_capture_binaries "$payload"
+  verify_host_libraries "$payload"
   # Older releases verified by the Workshop uploader used one renderer repository.
   if [[ -e "$payload/${scenewire_files[0]}" || -e "$payload/${scenewire_files[1]}" ]] \
     || jq -e '.dependencies | has("godotScenewire")' "$payload/build-info.txt" >/dev/null; then
@@ -443,6 +473,10 @@ verify_file_list() {
       grep -Fxq "render-capture/macos/$required" "$list_file" || {
         echo "release payload is missing: render-capture/macos/$required" >&2; return 1;
       }
+    done
+    # A payload with a macOS capture serves macOS, so it carries that host library too.
+    for required in couch-host/macos/libcouch_host.dylib licenses/couch-host/macos/THIRD_PARTY_LICENSES.txt; do
+      grep -Fxq "$required" "$list_file" || { echo "release payload is missing: $required" >&2; return 1; }
     done
   fi
   for required in "${required_files[@]}"; do

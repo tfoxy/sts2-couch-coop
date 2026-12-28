@@ -443,7 +443,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
             && IPAddress.TryParse(joinBaseUri.Host, out var advertised)
             && SecureOriginHost.IsSecureOriginEligible(advertised);
         if (!advertisedEligible
-            && !QrHostOptions.BestPerAdapter(LanAddressRanking.GatherFromOs())
+            && !QrHostOptions.BestPerAdapter(LanAddresses.Gather())
                 .Any(candidate => SecureOriginHost.IsSecureOriginEligible(candidate.Address)))
         {
             _snapshot = _snapshot with { SecureUnavailableReason = CouchCoopSecureText.AddressIneligible };
@@ -677,7 +677,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
     // LanAddressRanking): default gateway first, then ethernet > wifi > other, then range penalties.
     private IPAddress? FindLanIpv4Address()
     {
-        var ranked = LanAddressRanking.Rank(LanAddressRanking.GatherFromOs(LogAddressSelection));
+        var ranked = LanAddresses.Ranked(LogAddressSelection);
         if (ranked.Count == 0)
         {
             LogAddressSelection("lan-address none found");

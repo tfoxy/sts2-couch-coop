@@ -421,8 +421,7 @@ public sealed class MdnsResponder : IAsyncDisposable
                     gateway.Address is { AddressFamily: AddressFamily.InterNetwork } address
                     && !IPAddress.Any.Equals(address));
 
-                LanAddressCandidate? best = null;
-                var bestScore = int.MinValue;
+                var candidates = new List<LanAddressCandidate>();
                 foreach (var unicast in properties.UnicastAddresses)
                 {
                     if (unicast.Address is not { AddressFamily: AddressFamily.InterNetwork } address
@@ -431,23 +430,17 @@ public sealed class MdnsResponder : IAsyncDisposable
                         continue;
                     }
 
-                    var candidate = new LanAddressCandidate(
+                    candidates.Add(new LanAddressCandidate(
                         networkInterface.Name,
                         networkInterface.NetworkInterfaceType,
                         networkInterface.OperationalStatus,
                         networkInterface.NetworkInterfaceType == NetworkInterfaceType.Loopback,
                         address,
                         PrefixOrigin.Other,
-                        hasGateway);
-
-                    var score = LanAddressRanking.ScoreOf(candidate);
-                    if (score > bestScore)
-                    {
-                        best = candidate;
-                        bestScore = score;
-                    }
+                        hasGateway));
                 }
 
+                var best = PickInterfaceAddress(candidates);
                 if (best is null)
                 {
                     continue;
@@ -465,6 +458,25 @@ public sealed class MdnsResponder : IAsyncDisposable
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The address one interface answers with: the best of its candidates, the first of equals. The prefix origin
+    /// is not counted here, so a DHCP address has no advantage over a fixed one.
+    /// </summary>
+    internal static LanAddressCandidate? PickInterfaceAddress(IReadOnlyList<LanAddressCandidate> candidates)
+    {
+        LanAddressCandidate[] unranked = [.. candidates.Select(candidate => candidate with { PrefixOrigin = PrefixOrigin.Other })];
+        if (unranked.Length == 0)
+        {
+            return null;
+        }
+
+        // The ranking leaves out what cannot be offered (the loopback interface, 127/8), which mDNS still answers
+        // with. The library has no score for those, so such an interface is picked by the mod's own.
+        return unranked.All(LanAddressRanking.IsEligible)
+            ? LanAddresses.Rank(unranked) is [var best, ..] ? best : null
+            : unranked.MaxBy(LanAddressRanking.ScoreOf);
     }
 
     private bool TryAddMembership(Socket socket, IPAddress interfaceAddress)

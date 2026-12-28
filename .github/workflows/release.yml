@@ -54,6 +54,16 @@ jobs:
             cp ../macos-fmod/libgrc_fmod.dylib ../macos-capture/
             files+=(libgrc_fmod.dylib)
           fi
+          # The shared host library (godot-couch-client, host/) goes with the capture, from the same client commit
+          # the Linux job compiles the mod against. It builds offline, and its licences name the Rust docs.
+          scripts/checkout-couch-client.sh ../godot-couch-client
+          export COUCHCOOP_COUCH_CLIENT_ROOT="$(cd ../godot-couch-client && pwd)"
+          rustup component add rust-docs
+          cargo fetch --locked --manifest-path "$COUCHCOOP_COUCH_CLIENT_ROOT/host/Cargo.toml"
+          bash scripts/build-couch-host.sh --target macos --out ../macos-host
+          cp ../macos-host/libcouch_host.dylib ../macos-capture/
+          cp ../macos-host/THIRD_PARTY_LICENSES.txt ../macos-capture/couch_host-THIRD_PARTY_LICENSES.txt
+          files+=(libcouch_host.dylib couch_host-THIRD_PARTY_LICENSES.txt)
           (cd ../macos-capture && shasum -a 256 "${files[@]}" > SHA256SUMS)
 
       - name: Upload the macOS capture with checksums
@@ -114,6 +124,7 @@ jobs:
       - name: Set up Rust WASM tooling
         run: |
           rustup target add wasm32-unknown-unknown x86_64-pc-windows-gnullvm
+          rustup component add rust-docs # the host library's licences
           cargo install wasm-bindgen-cli --version 0.2.129 --locked
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/binaryen.tar.gz" \
             https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz
@@ -140,12 +151,14 @@ jobs:
           set -euo pipefail
           cd macos-capture
           sha256sum --check --strict SHA256SUMS
-          for name in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt; do
+          for name in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt \
+            libcouch_host.dylib couch_host-THIRD_PARTY_LICENSES.txt; do
             awk -v name="$name" '$2 == name { found = 1 } END { exit !found }' SHA256SUMS
           done
-          # Beyond the four capture files, only the optional FMOD host module may be handed over.
-          test "$(awk '$2 != "libgrc_fmod.dylib"' SHA256SUMS | wc -l)" -eq 4
-          test "$(wc -l < SHA256SUMS)" -le 5
+          # Beyond the four capture files and the host library's two, only the optional FMOD host module may be
+          # handed over.
+          test "$(awk '$2 != "libgrc_fmod.dylib"' SHA256SUMS | wc -l)" -eq 6
+          test "$(wc -l < SHA256SUMS)" -le 7
 
       - name: Install the Godot 4.5.1 editor for the client pack
         run: |
@@ -174,7 +187,8 @@ jobs:
           (umask 077 && printf '%s\n' "$COUCH_PACK_SIGNING_KEY_PEM" > "$key")
           echo "COUCH_PACK_SIGNING_KEY=$key" >> "$GITHUB_ENV"
 
-      # package-release.sh clones godot-couch-client at its release-dependencies.json pin itself.
+      # package-release.sh clones godot-couch-client at its release-dependencies.json pin itself, the commit
+      # macos-capture built the macOS host library from.
       - name: Build release archive
         working-directory: sources/couchcoop
         env:

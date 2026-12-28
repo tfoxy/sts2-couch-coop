@@ -29,6 +29,21 @@ if (options.Mode == HarnessMode.IphoneBurstSelfTest)
     Console.WriteLine("iphone-burst-self-test: ok");
     return;
 }
+// scripts/check-couch-host.mjs: the shared host library's address list beside the mod's own, on this machine.
+if (options.Mode == HarnessMode.HostAddresses)
+{
+    var loaded = HostLibrary.Current.Available;
+    Console.WriteLine($"library {(loaded ? "loaded" : "off")}");
+    if (loaded)
+    {
+        foreach (var candidate in LanAddressRanking.Rank(LanAddressRanking.GatherFromOs(Console.Error.WriteLine)))
+            Console.WriteLine($"old {LanAddressRanking.Describe(candidate)}");
+        foreach (var candidate in LanAddresses.Ranked(Console.Error.WriteLine))
+            Console.WriteLine($"new {LanAddressRanking.Describe(candidate)}");
+    }
+    HostLibrary.Current.Release();
+    return;
+}
 if (!Directory.Exists(options.StaticRoot))
 {
     throw new DirectoryNotFoundException($"Static root does not exist: {options.StaticRoot}");
@@ -101,15 +116,15 @@ await using var seatServer = options.Mode == HarnessMode.IphoneBurst
     : null;
 var seatUri = seatServer is null ? null : await seatServer.StartAsync(stop.Token).ConfigureAwait(false);
 if (seatUri is not null) server.SyntheticSeatPort = seatUri.Port;
-Console.WriteLine(JsonSerializer.Serialize(new { baseUrl = baseUri.ToString(), exportedRoot, seatBaseUrl = seatUri?.ToString(), mode = options.Mode.ToString().ToLowerInvariant(), iphoneProfile = options.IphoneProfile.ToString().ToLowerInvariant(), artifactDirectory = options.ArtifactDirectory }));
-Console.Out.Flush();
-
 // Host-discovery leg: also answer UDP discovery probes on the same port the TCP server chose, so a
 // no-args native client on the Connect screen can find this harness at 127.0.0.1:<port>.
 await using var discovery = new HostDiscoveryResponder(
     baseUri.Port,
     () => new HostDiscoveryReply("127.0.0.1", baseUri.Port, baseUri.ToString(), "harness", HostDiscovery.ProtocolVersion),
     Console.Error.WriteLine);
+// The ready line, after both listeners are bound: a reader may probe or join as soon as it has it.
+Console.WriteLine(JsonSerializer.Serialize(new { baseUrl = baseUri.ToString(), exportedRoot, seatBaseUrl = seatUri?.ToString(), mode = options.Mode.ToString().ToLowerInvariant(), iphoneProfile = options.IphoneProfile.ToString().ToLowerInvariant(), artifactDirectory = options.ArtifactDirectory }));
+Console.Out.Flush();
 
 _ = Task.Run(async () =>
 {
@@ -234,6 +249,7 @@ internal sealed record HarnessOptions(string StaticRoot, int Port, HarnessMode M
             "singleplayer-safe" => HarnessMode.SingleplayerSafe,
             "iphone-burst" => HarnessMode.IphoneBurst,
             "iphone-burst-self-test" => HarnessMode.IphoneBurstSelfTest,
+            "host-addresses" => HarnessMode.HostAddresses,
             _ => throw new ArgumentException($"Unknown harness mode: {value}")
         };
 
@@ -262,7 +278,8 @@ internal enum HarnessMode
     SingleplayerSafe,
     IphoneBurst,
     IphoneBurstControl,
-    IphoneBurstSelfTest
+    IphoneBurstSelfTest,
+    HostAddresses
 }
 
 internal sealed class FakeAssetAdapter : ICouchCoopAssetHttpAdapter

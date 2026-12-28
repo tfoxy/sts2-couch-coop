@@ -74,7 +74,9 @@ internal static class MacOsReleaseArchiveTests
             "render-capture/windows/render_stream_net.dll",
             "render-capture/windows/grc_fmod.dll",
             "render-capture/macos/librender_stream_capture.dylib", "render-capture/macos/render_stream_capture.gdextension",
-            "render-capture/macos/librender_stream_net.dylib", "render-capture/macos/libgrc_fmod.dylib"
+            "render-capture/macos/librender_stream_net.dylib", "render-capture/macos/libgrc_fmod.dylib",
+            // The shared host library, loaded by the host's process.
+            "couch-host/linux/libcouch_host.so", "couch-host/windows/couch_host.dll", "couch-host/macos/libcouch_host.dylib"
         };
         foreach (var assembly in SharedAssemblies) Assert(File.Exists(Path.Combine(payload, assembly)), $"shared file {assembly}");
 

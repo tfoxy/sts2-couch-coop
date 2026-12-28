@@ -12,7 +12,28 @@ internal static class BrowserPortUdpSocketTests
 {
     private static readonly HostDiscoveryReply Reply = new("127.0.0.1", 13337, null, "shared-udp", HostDiscovery.ProtocolVersion);
 
+    // Where the shared host library keeps its identifier for these probes.
+    private static string _settings = "";
+
     public static async Task RunAsync()
+    {
+        HostLibraryTests.RequireBuiltLibrary();
+        _settings = Directory.CreateTempSubdirectory("couch-host-udp-tests-").FullName;
+        try
+        {
+            await RunSuiteAsync();
+        }
+        finally
+        {
+            Directory.Delete(_settings, recursive: true);
+        }
+    }
+
+    // The responder's own hand-over: the gate, then the library.
+    private static byte[]? Discovery(ReadOnlyMemory<byte> datagram)
+        => HostDiscoveryResponder.CreateReply(datagram, () => Reply, _settings);
+
+    private static async Task RunSuiteAsync()
     {
         await LoopbackDiscoveryAndSourceFilter();
         await ConcurrentSendToDelivers();
@@ -45,8 +66,7 @@ internal static class BrowserPortUdpSocketTests
     }
 
     private static BrowserPortUdpSocket CreateOwner(IPAddress? bind = null)
-        => new(0, datagram => HostDiscovery.TryDecodeProbe(datagram.Span) ? HostDiscovery.EncodeReply(Reply) : null,
-            Console.WriteLine, bind);
+        => new(0, Discovery, Console.WriteLine, bind);
 
     private static UdpClient CreateClient(IPAddress address)
     {
@@ -169,9 +189,7 @@ internal static class BrowserPortUdpSocketTests
     private static async Task ThrowingSinkDoesNotStopDiscovery(IPAddress lan)
     {
         var logged = new ConcurrentQueue<string>();
-        await using var owner = new BrowserPortUdpSocket(0,
-            datagram => HostDiscovery.TryDecodeProbe(datagram.Span) ? HostDiscovery.EncodeReply(Reply) : null,
-            logged.Enqueue);
+        await using var owner = new BrowserPortUdpSocket(0, Discovery, logged.Enqueue);
         using var client = CreateClient(lan);
         var destination = new IPEndPoint(lan, owner.Port);
         owner.RegisterSink(new ThrowingSink());
@@ -192,9 +210,9 @@ internal static class BrowserPortUdpSocketTests
     {
         var logged = new ConcurrentQueue<string>();
         var probes = 0;
-        await using var owner = new BrowserPortUdpSocket(0, _ => Interlocked.Increment(ref probes) == 1
+        await using var owner = new BrowserPortUdpSocket(0, datagram => Interlocked.Increment(ref probes) == 1
             ? throw new InvalidOperationException("Discovery reply factory failed.")
-            : HostDiscovery.EncodeReply(Reply), logged.Enqueue, IPAddress.Loopback);
+            : Discovery(datagram), logged.Enqueue, IPAddress.Loopback);
         using var client = CreateClient(IPAddress.Loopback);
         var destination = new IPEndPoint(IPAddress.Loopback, owner.Port);
         await client.SendAsync(HostDiscovery.EncodeProbe(), destination);
@@ -240,6 +258,8 @@ internal static class BrowserPortUdpSocketTests
         await client.SendAsync(HostDiscovery.EncodeProbe(), destination);
         var reply = await Receive(client);
         Expect(HostDiscovery.TryDecodeReply(reply.Buffer) == Reply, "discovery reply is unchanged");
+        Expect(System.Text.Encoding.UTF8.GetString(reply.Buffer).Contains(",\"id\":\"", StringComparison.Ordinal),
+            "and it came from the shared library, which adds the identifier");
     }
 
     private static async Task<UdpReceiveResult> Receive(UdpClient client)

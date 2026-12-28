@@ -127,6 +127,14 @@
     <CouchCoopIncludesBetterTouch Condition="'$(CouchCoopDevPaths)' != 'false' and Exists('$(CouchCoopBetterTouchProject)')">true</CouchCoopIncludesBetterTouch>
     <CouchCoopBetterTouchOutput>$(MSBuildThisFileDirectory)bin/better-touch/$(Configuration)/</CouchCoopBetterTouchOutput>
   </PropertyGroup>
+  <!-- The shared host library's C interface (HostUi/HostLibrary.cs). The library itself ships in couch-host/. -->
+  <ItemGroup>
+    <Compile Include="$(CouchCoopCouchClientRoot)/host/csharp/CouchHostNative.cs" Link="HostUi/CouchHostNative.cs" />
+  </ItemGroup>
+  <Target Name="ValidateCouchHostSource" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(CouchCoopCouchClientRoot)/host/csharp/CouchHostNative.cs')"
+           Text="Missing $(CouchCoopCouchClientRoot)/host/csharp/CouchHostNative.cs. CouchCoop compiles the shared host library's declarations from a godot-couch-client checkout: point COUCHCOOP_COUCH_CLIENT_ROOT at one that has host/." />
+  </Target>
   <ItemGroup Condition="'$(CouchCoopIncludesBetterTouch)' == 'true'">
     <None Include="$(CouchCoopBetterTouchOutput)CouchCoop.BetterTouch.dll" Link="CouchCoop.BetterTouch.dll"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />

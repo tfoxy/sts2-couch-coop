@@ -17,6 +17,22 @@ internal static class MdnsResponderTests
 
     public static void Run()
     {
+        // With the shared host library ranking each interface's addresses, then with the mod's own code.
+        HostLibraryTests.RequireBuiltLibrary();
+        foreach (var setting in new[] { null, "off" })
+        {
+            var library = new HostLibrary(AppContext.BaseDirectory, setting, _ => { });
+            using var scope = HostLibrary.UseForTest(library);
+            Expect(library.Available == (setting is null), $"setting={setting ?? "none"}");
+            try { RunAll(); }
+            finally { library.Release(); }
+        }
+
+        Console.WriteLine("MdnsResponderTests: ok");
+    }
+
+    private static void RunAll()
+    {
         ParsesAnAQuery();
         RejectsResponsesAndMalformedPackets();
         MatchesNameCaseInsensitively();
@@ -35,7 +51,6 @@ internal static class MdnsResponderTests
         MacOsDefaultsToSelfCheckOnly();
         SelfCheckOnlyKeepsTheNameAndOpensNoSocket();
         ReusePortIsSetWhereThePlatformHasIt();
-        Console.WriteLine("MdnsResponderTests: ok");
     }
 
     /// <summary>

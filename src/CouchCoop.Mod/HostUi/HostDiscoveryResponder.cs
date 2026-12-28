@@ -1,4 +1,8 @@
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
 using CouchCoop.MirrorProtocol.Discovery;
+using CouchCoop.Mod.Server;
 
 namespace CouchCoop.Mod.HostUi;
 
@@ -8,20 +12,92 @@ public sealed class HostDiscoveryResponder : IAsyncDisposable
 {
     public const string UnavailableCode = "host-discovery-unavailable";
 
-    private readonly Func<HostDiscoveryReply> _replyFactory;
+    // What the library is asked for a probe that passed the gate: always the exact probe, so that whatever the gate
+    // accepts is answered, however large or oddly written the datagram was.
+    private static readonly string ProbeRequest = Request("discovery", writer =>
+        writer.WriteString("datagram", HostDiscovery.EncodeProbe()));
 
-    public HostDiscoveryResponder(int listenPort, Func<HostDiscoveryReply> replyFactory, Action<string>? log = null)
+    /// <param name="settingsDirectory">
+    /// Where the shared host library keeps this installation's identifier. Null is the mod's own user folder.
+    /// </param>
+    public HostDiscoveryResponder(int listenPort, Func<HostDiscoveryReply> replyFactory, Action<string>? log = null,
+        string? settingsDirectory = null)
     {
-        _replyFactory = replyFactory ?? throw new ArgumentNullException(nameof(replyFactory));
-        UdpSocket = new BrowserPortUdpSocket(listenPort, CreateReply, log);
+        ArgumentNullException.ThrowIfNull(replyFactory);
+        var directory = settingsDirectory ?? DefaultSettingsDirectory();
+        UdpSocket = new BrowserPortUdpSocket(listenPort,
+            datagram => CreateReply(datagram, replyFactory, directory), log);
     }
 
     public BrowserPortUdpSocket UdpSocket { get; }
     public int Port => UdpSocket.Port;
     public bool IsListening => UdpSocket.IsListening;
 
-    private byte[]? CreateReply(ReadOnlyMemory<byte> datagram)
-        => HostDiscovery.TryDecodeProbe(datagram.Span) ? HostDiscovery.EncodeReply(_replyFactory()) : null;
+    /// <summary>
+    /// The answer to a datagram, or null for one that is not the probe. The shared host library writes it, adding
+    /// the host's identifier; where <see cref="HostLibrary"/> says the mod's own code runs, that writes it.
+    /// </summary>
+    internal static byte[]? CreateReply(ReadOnlyMemory<byte> datagram, Func<HostDiscoveryReply> replyFactory,
+        string settingsDirectory)
+    {
+        if (!HostDiscovery.TryDecodeProbe(datagram.Span))
+        {
+            return null;
+        }
+
+        var reply = replyFactory();
+        return HostLibrary.Current.TryCallConfigured(ConfigureRequest(reply, settingsDirectory), ProbeRequest,
+                out var response)
+            ? ReadReply(response)
+            : HostDiscovery.EncodeReply(reply);
+    }
+
+    private static string ConfigureRequest(HostDiscoveryReply reply, string settingsDirectory)
+        => Request("configure", writer =>
+        {
+            writer.WriteString("name", reply.Name ?? "");
+            writer.WriteString("host", reply.Host);
+            writer.WriteString("url", reply.Url);
+            writer.WriteNumber("port", reply.Port);
+            writer.WriteString("executable", Environment.ProcessPath ?? Path.GetFullPath(AppContext.BaseDirectory));
+            writer.WriteString("settings_dir", settingsDirectory);
+            // The mod's own probe reads the firewall; false keeps the library from querying or changing it.
+            writer.WriteBoolean("firewall", false);
+        });
+
+    private static string Request(string name, Action<Utf8JsonWriter> members)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartObject(name);
+            members(writer);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    // Empty when the library could not answer, which it logged; a throw is logged by the socket.
+    private static byte[]? ReadReply(string response)
+    {
+        if (response.Length == 0)
+        {
+            return null;
+        }
+
+        using var document = JsonDocument.Parse(response);
+        return document.RootElement.GetProperty("reply").GetString() is { } reply
+            ? Encoding.UTF8.GetBytes(reply)
+            : null;
+    }
+
+    // The temporary folder is for a process with no engine to name the user folder: tests and the hosted harness.
+    private static string DefaultSettingsDirectory()
+        => Path.GetDirectoryName(CouchCoopUserFile.TryResolve("couch-host.json"))
+            ?? Path.Combine(Path.GetTempPath(), "SlayTheSpire2", CouchCoopUserFile.DirectoryName);
 
     public ValueTask DisposeAsync() => UdpSocket.DisposeAsync();
 }

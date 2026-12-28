@@ -42,10 +42,7 @@ source "$repo_root/scripts/lib/renderer-source-roots.sh"
 # shellcheck source=lib/client-pack.sh
 source "$repo_root/scripts/lib/client-pack.sh"
 
-sibling_repos=(spirectl godot-scenewire godot-scene-web)
-# godot-couch-client is a build tool: its signing tool and PCK reader build the client pack, and none of
-# its files ship, so its licence stays out of the payload's sibling licence copies.
-staged_sibling_repos=("${sibling_repos[@]}" godot-couch-client)
+sibling_repos=(spirectl godot-scenewire godot-scene-web godot-couch-client)
 sdk_root="$repo_root/eng/Sts2.ReferenceSdk"
 sts2_package_id="FuYnAloft.Sts2.References"
 lane_project() { printf '%s/%s/Sts2.ReferenceSdk.%s.csproj\n' "$sdk_root" "$1" "$1"; }
@@ -64,7 +61,8 @@ fi
 macos_capture_dir="${COUCHCOOP_MACOS_CAPTURE_DIR:-}"
 if [[ -n "$macos_capture_dir" ]]; then
   macos_capture_dir="$(cd "$macos_capture_dir" && pwd -P)"
-  for name in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt; do
+  for name in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension build-info.txt \
+    libcouch_host.dylib couch_host-THIRD_PARTY_LICENSES.txt; do
     [[ -s "$macos_capture_dir/$name" ]] || { echo "package-release: missing macOS capture file: $name" >&2; exit 1; }
   done
   export COUCHCOOP_MACOS_CAPTURE_DIR="$macos_capture_dir"
@@ -195,7 +193,7 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
   sibling_commit_godot_scenewire=""
   sibling_commit_godot_scene_web=""
   sibling_commit_godot_couch_client=""
-  for name in "${staged_sibling_repos[@]}"; do
+  for name in "${sibling_repos[@]}"; do
     if [[ "$snapshot" == "1" ]]; then
       # A snapshot stages each sibling's current commit into the build workspace.
       sibling_repo="$repo_root/../$name"
@@ -236,6 +234,11 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
       godot-couch-client) sibling_commit_godot_couch_client="$commit" ;;
     esac
   done
+
+  [[ -f "$source_parent/godot-couch-client/host/scripts/build.sh" ]] || {
+    echo "package-release: godot-couch-client at $sibling_commit_godot_couch_client has no host/, the shared host library" >&2
+    exit 1
+  }
 
   COUCHCOOP_RELEASE_STAGED=1 \
   COUCHCOOP_RELEASE_SNAPSHOT="$snapshot" \
@@ -298,7 +301,7 @@ deps="$repo_root/release-dependencies.json"
 
 if [[ "$snapshot" != "1" ]]; then
   # Snapshots use the current local commits recorded by the outer pass.
-  for name in "${staged_sibling_repos[@]}"; do
+  for name in "${sibling_repos[@]}"; do
     expected="$(jq -er --arg name "$name" '.dependencies[$name].commit' "$deps")"
     actual="$(git -C "$source_parent/$name" rev-parse HEAD)"
     [[ "$actual" == "$expected" ]] || { echo "$name does not match release-dependencies.json" >&2; exit 1; }
@@ -345,6 +348,8 @@ npm --prefix "$repo_root/frontend" audit --omit=dev --audit-level=high
 for manifest in render-stream/web/gsw-rs/Cargo.toml render-stream/rs-net/Cargo.toml; do
   cargo fetch --locked --manifest-path "$COUCHCOOP_SCENEWIRE_ROOT/$manifest"
 done
+# The shared host library builds offline from its own lockfile too.
+cargo fetch --locked --manifest-path "$COUCHCOOP_COUCH_CLIENT_ROOT/host/Cargo.toml"
 "$repo_root/scripts/build-render-stream-client.sh"
 capture_targets=(linux windows)
 # The release workflows build the optional host module into the macOS bundle whenever the Scenewire checkout ships
@@ -387,6 +392,12 @@ for target in linux windows; do
   fi
 done
 [[ -s "$repo_root/.sts2/render-stream-client-web/build.json" ]] || { echo "render-stream client core was not built" >&2; exit 1; }
+
+# The shared host library (godot-couch-client, host/) for the two systems built here; the macOS one arrives
+# with the capture bundle. After the captures: the Windows build uses the llvm-mingw they installed.
+for target in linux windows; do
+  "$repo_root/scripts/build-couch-host.sh" --target "$target" --out "$repo_root/.sts2/couch-host/$target"
+done
 
 COUCHCOOP_RELEASE_BUILD=1 COUCHCOOP_FRONTEND_OUT_DIR="$payload_dir/frontend" \
   npm --prefix "$repo_root/frontend" run build
@@ -518,6 +529,32 @@ for target in "${capture_targets[@]}"; do
     esac
     cp "$file" "$payload_dir/render-capture/$target/"
   done
+done
+
+# The host library, which the host's process loads from couch-host/<os>/ (HostLibrary), with its crates'
+# licences. No other file of its build ships.
+for target in "${capture_targets[@]}"; do
+  case "$target" in
+    linux) library=libcouch_host.so ;;
+    windows) library=couch_host.dll ;;
+    macos) library=libcouch_host.dylib ;;
+  esac
+  if [[ "$target" == macos ]]; then
+    library="$macos_capture_dir/$library"
+    library_licenses="$macos_capture_dir/couch_host-THIRD_PARTY_LICENSES.txt"
+  else
+    library="$repo_root/.sts2/couch-host/$target/$library"
+    library_licenses="$repo_root/.sts2/couch-host/$target/THIRD_PARTY_LICENSES.txt"
+  fi
+  [[ -s "$library" && -s "$library_licenses" ]] || {
+    echo "package-release: $target host library or its licences are missing" >&2; exit 1;
+  }
+  python3 -I "$repo_root/scripts/lib/couch-host-library.py" "$target" "$library" || {
+    echo "package-release: $target host library check failed" >&2; exit 1;
+  }
+  mkdir -p "$payload_dir/couch-host/$target" "$payload_dir/licenses/couch-host/$target"
+  cp "$library" "$payload_dir/couch-host/$target/"
+  cp "$library_licenses" "$payload_dir/licenses/couch-host/$target/THIRD_PARTY_LICENSES.txt"
 done
 
 # The merged payload declares ONE floor for every lane it carries, and it has to be the lowest of

@@ -249,13 +249,27 @@ pass. Authenticity comes from GitHub's per-asset digests and the workflow's `act
 signature, and one small checksum file next to them costs nothing while working offline and without
 `gh`. It is not redundant with the in-payload metadata, and it is not a candidate for simplification.
 
+### The shared host library
+
+Every payload carries the host library of `godot-couch-client` (`host/`, at the same pinned commit)
+as `couchcoop/couch-host/<linux|windows|macos>/`, with that repository's licence and notice and the
+licences of its crates under `couchcoop/licenses/`. `package-release.sh` builds the Linux and Windows
+libraries and takes the universal, ad-hoc-signed macOS one, with `couch_host-THIRD_PARTY_LICENSES.txt`,
+from `COUCHCOOP_MACOS_CAPTURE_DIR`. A pinned commit without `host/` stops the build.
+`verify-release-archive.sh` requires each file, its format and its exports.
+
+The release's `macos-capture` job builds the macOS library from the pinned commit. In the macOS check, every
+job that compiles the mod takes that checkout through `scripts/checkout-couch-client.sh`, and the dispatch
+input `couch_client_commit` replaces the pin for one run. The build keeps the paths of the building machine out
+of the library.
+
 ### The native client pack
 
 Every payload carries the native Couch Client's seat pack in `couchcoop/client-pack/`, beside
 `frontend/`: the signed format 2 manifest as the extensionless `manifest` and the PCK it names as
 `<sha256>.pck`. Any host serves them at `/client-pack/manifest.json` and `/client-pack/<sha256>.pck`.
 `package-release.sh` builds the pack with `client-pack/build.sh` from the pinned `godot-couch-client`
-commit (its signing tool and PCK reader; none of its files ship), versions it with the release
+commit (its signing tool and PCK reader, which do not ship), versions it with the release
 version, and records the pack version, SHA-256, publisher ID and key fingerprint as `clientPack` in
 `build-info.txt`, with the Couch Client commit as `dependencies.godotCouchClient`.
 

@@ -30,6 +30,12 @@ export COUCHCOOP_MACOS_CAPTURE_DIR="$scratch/bundle"
 mkdir -p "$COUCHCOOP_MACOS_CAPTURE_DIR"
 run_reject incomplete 'missing macOS capture file' bash "$scratch/couch/scripts/package-release.sh" --snapshot
 bash "$repo_root/scripts/test-build-render-capture-macos.sh" --fixture "$COUCHCOOP_MACOS_CAPTURE_DIR"
+# The macOS host library and its licences travel in the same directory.
+run_reject no-host-library 'missing macOS capture file: libcouch_host.dylib' bash "$scratch/couch/scripts/package-release.sh" --snapshot
+python3 -I "$repo_root/scripts/lib/couch-host-fixture.py" macos "$COUCHCOOP_MACOS_CAPTURE_DIR"
+run_reject no-host-licences 'missing macOS capture file: couch_host-THIRD_PARTY_LICENSES.txt' \
+  bash "$scratch/couch/scripts/package-release.sh" --snapshot
+printf 'fixture licences\n' > "$COUCHCOOP_MACOS_CAPTURE_DIR/couch_host-THIRD_PARTY_LICENSES.txt"
 run_reject complete 'requires a clean working tree' bash "$scratch/couch/scripts/package-release.sh"
 ! grep -q 'omits render-capture/macos/' "$scratch/complete.log"
 # Past the clean-tree check, a release needs the pack release key and the release publisher.
@@ -72,7 +78,7 @@ git -C "$scratch/scenewire-worktree" -c user.name=fixture -c user.email=fixture@
   mkdir -p "$source_parent"
   export COUCHCOOP_SCENEWIRE_ROOT="$scratch/scenewire-worktree"
   snapshot=1
-  staged_sibling_repos=(godot-scenewire)
+  sibling_repos=(godot-scenewire)
   source "$scratch/snapshot-siblings.sh"
   [[ "$sibling_commit_godot_scenewire" == "$(git -C "$COUCHCOOP_SCENEWIRE_ROOT" rev-parse HEAD)" ]] || {
     echo 'snapshot sourced the wrong Scenewire commit' >&2; exit 1;
@@ -239,18 +245,82 @@ awk '/^sibling_repos=/ { print }
     selected = 0
   }
 ' "$repo_root/scripts/package-release.sh" > "$scratch/sibling-licenses.sh"
-for name in spirectl godot-scenewire godot-scene-web; do
+for name in spirectl godot-scenewire godot-scene-web godot-couch-client; do
   mkdir -p "$source_parent/$name"
   printf '%s licence\n' "$name" > "$source_parent/$name/LICENSE"
   printf '%s notice\n' "$name" > "$source_parent/$name/NOTICE"
 done
 source "$scratch/sibling-licenses.sh"
-for name in spirectl godot-scenewire godot-scene-web; do
+for name in spirectl godot-scenewire godot-scene-web godot-couch-client; do
   cmp "$source_parent/$name/LICENSE" "$license_dir/$name-LICENSE"
   cmp "$source_parent/$name/NOTICE" "$license_dir/$name-NOTICE"
 done
-# godot-couch-client is a build tool, staged but not shipped, so its licence stays out of the payload.
-[[ ! -e "$license_dir/godot-couch-client-LICENSE" && ! -e "$license_dir/godot-couch-client-NOTICE" ]] || {
-  echo 'package-release copied the build-tool sibling licence into the payload' >&2; exit 1;
+
+# A godot-couch-client commit from before the host library stops the release before any build.
+sed -n '/^  \[\[ -f "\$source_parent\/godot-couch-client\/host\/scripts\/build.sh" \]\]/,/^  }$/p' \
+  "$repo_root/scripts/package-release.sh" > "$scratch/host-sources.sh"
+check_host_sources() {
+  bash -euo pipefail -c 'source_parent="$1"; sibling_commit_godot_couch_client=fixture; source "$2"' \
+    fixture "$source_parent" "$scratch/host-sources.sh"
 }
-echo 'test-package-release-macos: 26 cases passed'
+run_reject no-host-sources 'has no host/, the shared host library' check_host_sources
+mkdir -p "$source_parent/godot-couch-client/host/scripts"
+printf '#!/usr/bin/env bash\n' > "$source_parent/godot-couch-client/host/scripts/build.sh"
+check_host_sources
+
+# The two libraries built in the release workspace, each into the directory the staging step reads.
+awk '/^# The shared host library \(godot-couch-client, host\/\)/ { selected = 1 }
+  selected { print }
+  selected && /^done$/ { exit }
+' "$repo_root/scripts/package-release.sh" > "$scratch/host-build.sh"
+cat > "$scratch/couch/scripts/build-couch-host.sh" <<'SHHOST'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --target && "$3" == --out ]]
+[[ "$2" != "${HOST_FAIL_TARGET:-}" ]] || { echo 'fixture host build failure' >&2; exit 1; }
+python3 -I "$HOST_FIXTURE" "$2" "$4"
+printf 'fixture licences of %s\n' "$2" > "$4/THIRD_PARTY_LICENSES.txt"
+printf 'descriptor\n' > "$4/couch_host.gdextension"
+SHHOST
+chmod +x "$scratch/couch/scripts/build-couch-host.sh"
+export HOST_FIXTURE="$repo_root/scripts/lib/couch-host-fixture.py"
+build_host() {
+  bash -euo pipefail -c 'repo_root="$1"; source "$2"' fixture "$scratch/couch" "$scratch/host-build.sh"
+}
+run_reject host-build-fails 'fixture host build failure' env HOST_FAIL_TARGET=windows \
+  bash -euo pipefail -c "$(declare -f build_host); scratch='$scratch'; build_host"
+build_host
+# Staging: the libraries and their licences reach the payload, nothing else of the build does.
+awk '/^# The host library, which the host.s process loads/ { selected = 1 }
+  selected && /^$/ { exit }
+  selected { print }
+' "$repo_root/scripts/package-release.sh" > "$scratch/host-stage.sh"
+mkdir -p "$scratch/couch/scripts/lib"
+cp "$repo_root/scripts/lib/couch-host-library.py" "$repo_root/scripts/lib/render-capture-macos.py" "$scratch/couch/scripts/lib/"
+stage_host() {
+  rm -rf "$scratch/host-payload"
+  bash -euo pipefail -c \
+    'repo_root="$1"; payload_dir="$2"; macos_capture_dir="$3"; capture_targets=(linux windows macos); source "$4"' \
+    fixture "$scratch/couch" "$scratch/host-payload" "$scratch/bundle" "$scratch/host-stage.sh"
+}
+stage_host
+[[ "$(cd "$scratch/host-payload" && find . -type f | LC_ALL=C sort)" == "./couch-host/linux/libcouch_host.so
+./couch-host/macos/libcouch_host.dylib
+./couch-host/windows/couch_host.dll
+./licenses/couch-host/linux/THIRD_PARTY_LICENSES.txt
+./licenses/couch-host/macos/THIRD_PARTY_LICENSES.txt
+./licenses/couch-host/windows/THIRD_PARTY_LICENSES.txt" ]]
+cmp "$scratch/bundle/libcouch_host.dylib" "$scratch/host-payload/couch-host/macos/libcouch_host.dylib"
+for file in "$scratch/couch/.sts2/couch-host/linux/libcouch_host.so" \
+  "$scratch/couch/.sts2/couch-host/windows/couch_host.dll" "$scratch/bundle/libcouch_host.dylib"; do
+  target="${file%/*}"; target="${target##*/}"
+  [[ "$target" != bundle ]] || target=macos
+  cp "$file" "$scratch/kept-library"
+  rm "$file"
+  run_reject "host-$target-missing" "package-release: $target host library or its licences are missing" stage_host
+  printf 'not a library\n' > "$file"
+  run_reject "host-$target-wrong" "package-release: $target host library check failed" stage_host
+  cp "$scratch/kept-library" "$file"
+done
+stage_host
+echo 'test-package-release-macos: 36 cases passed'

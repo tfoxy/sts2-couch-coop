@@ -10,6 +10,8 @@ internal static class HostDiscoveryResponderTests
 {
     public static async Task RunAsync()
     {
+        HostLibraryTests.RequireBuiltLibrary();
+        await TheLibraryAnswersLikeTheModsOwnCodeAndAddsItsIdentifier();
         await RepliesToProbe();
         await IgnoresNonProbeTraffic();
         BindFailureIsSurvivable();
@@ -65,6 +67,121 @@ internal static class HostDiscoveryResponderTests
             "one of the two co-bound responders answers the probe");
         Expect(await ReceiveWithTimeout(client, TimeSpan.FromMilliseconds(400)) is null,
             "and only one of them does — a reuseport group delivers a datagram once");
+    }
+
+    /// <summary>
+    /// The same probes, sent to the same responder, with the shared library and with
+    /// <c>COUCHCOOP_HOST_LIBRARY=off</c>: the same ones are answered, and the library's reply is the mod's own
+    /// bytes with only <c>id</c> added.
+    /// </summary>
+    private static async Task TheLibraryAnswersLikeTheModsOwnCodeAndAddsItsIdentifier()
+    {
+        var settings = Directory.CreateTempSubdirectory("couch-host-discovery-tests-").FullName;
+        try
+        {
+            var logs = new List<string>();
+            var withLibrary = new HostLibrary(AppContext.BaseDirectory, null, logs.Add);
+            var ownCode = new HostLibrary(AppContext.BaseDirectory, "off", logs.Add);
+            Expect(withLibrary.Available && !ownCode.Available, "one holder runs the library, one the mod's own code");
+
+            var old = await Exchange(ownCode, settings);
+            var shared = await Exchange(withLibrary, settings);
+            // A responder that stopped, and one after it on a released and reacquired holder (P45).
+            withLibrary.Release();
+            var again = await Exchange(withLibrary, settings);
+            withLibrary.Release();
+
+            var identifier = System.Text.Json.JsonDocument
+                .Parse(File.ReadAllText(Path.Combine(settings, "couch-host.json")))
+                .RootElement.GetProperty("id").GetString()!;
+            Expect(identifier.Length == 32 && identifier.All(c => char.IsAsciiHexDigitLower(c)),
+                $"the identifier is kept in the settings folder: {identifier}");
+
+            Expect(old.Count == shared.Count && old.Count == again.Count, "every case ran on each path");
+            foreach (var (label, answer) in old)
+            {
+                var expected = answer is null ? null : $"{answer[..^1]},\"id\":\"{identifier}\"}}";
+                Expect(shared[label] == expected, $"{label}: expected {expected ?? "silence"}, got {shared[label]}");
+                Expect(again[label] == expected, $"{label}, after a restart: got {again[label]}");
+            }
+
+            Expect(old.Values.Count(answer => answer is null) == SilentProbes().Count,
+                "exactly the probes that are not discovery went unanswered");
+            Expect(!logs.Exists(line => line.Contains("failed", StringComparison.Ordinal)),
+                $"no call failed: {string.Join(" | ", logs)}");
+        }
+        finally
+        {
+            Directory.Delete(settings, recursive: true);
+        }
+    }
+
+    private static List<(string Label, byte[] Datagram)> AnsweredProbes()
+    {
+        static byte[] Utf8(string text) => System.Text.Encoding.UTF8.GetBytes(text);
+        const string probe = "\"t\":\"couchcoop-discover\",\"v\":1";
+        return
+        [
+            ("the probe", HostDiscovery.EncodeProbe()),
+            ("spaced, with a member of its own", Utf8($"{{ {probe} , \"x\": [1] }}")),
+            ("16 KB", Utf8($"{{{probe},\"pad\":\"{new string('a', 16 * 1024)}\"}}")),
+            // Longer than the library's request limit once it is escaped.
+            ("40 KB of quotes", Utf8($"{{{probe},\"pad\":\"{string.Concat(Enumerable.Repeat("\\\"", 20 * 1024))}\"}}")),
+            ("a half surrogate in another member", Utf8($"{{{probe},\"x\":\"\\ud800\"}}")),
+        ];
+    }
+
+    private static List<(string Label, byte[] Datagram)> SilentProbes()
+    {
+        static byte[] Utf8(string text) => System.Text.Encoding.UTF8.GetBytes(text);
+        return
+        [
+            ("cut short", Utf8("{\"t\":\"couchcoop-discover\",\"v\":1")),
+            ("another game's", Utf8("{\"t\":\"other-discover\",\"v\":1}")),
+            ("a foreign version", Utf8("{\"t\":\"couchcoop-discover\",\"v\":2}")),
+            ("an announcement", Utf8("{\"t\":\"couchcoop-announce\",\"v\":1}")),
+            ("not JSON", Utf8("{hello")),
+        ];
+    }
+
+    // Every probe under several facts, through one responder whose facts change between them, as a new advertised
+    // address or port would. The replies by case, null where the responder stayed silent.
+    private static async Task<Dictionary<string, string?>> Exchange(HostLibrary library, string settings)
+    {
+        using var scope = HostLibrary.UseForTest(library);
+        HostDiscoveryReply[] facts =
+        [
+            new("192.168.1.5", 13337, "http://192.168.1.5:13337/", "DESKTOP-1", HostDiscovery.ProtocolVersion),
+            new("10.0.0.3", 13337, "http://10.0.0.3:13337/", "Sala de Tomás <ñ> 中 🎮 & \"'+`", HostDiscovery.ProtocolVersion),
+            new("10.0.0.3", 13338, "http://10.0.0.3:13338/", "DESKTOP-1", HostDiscovery.ProtocolVersion),
+            // No LAN address to advertise.
+            new(CouchCoopHostUiServices.DiscoveryFallbackHost, 13337, null, "DESKTOP-1", HostDiscovery.ProtocolVersion),
+        ];
+
+        var current = facts[0];
+        var replies = new Dictionary<string, string?>();
+        await using var responder = new HostDiscoveryResponder(0, () => current, _ => { }, settings);
+        var destination = new IPEndPoint(IPAddress.Loopback, responder.Port);
+        using var client = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var witness = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        client.Client.SendBufferSize = 65535; // macOS refuses a larger datagram than this buffer.
+        for (var index = 0; index < facts.Length; index++)
+        {
+            current = facts[index];
+            foreach (var (label, datagram) in AnsweredProbes().Concat(index == 0 ? SilentProbes() : []))
+            {
+                await client.SendAsync(datagram, destination);
+                // The socket answers in order, so once the witness has its reply the case has had its own, if any.
+                await witness.SendAsync(HostDiscovery.EncodeProbe(), destination);
+                Expect(await ReceiveWithTimeout(witness, TimeSpan.FromSeconds(3)) is not null,
+                    $"{label}: the responder goes on answering");
+                replies[$"facts {index}, {label}"] = client.Available > 0
+                    ? System.Text.Encoding.UTF8.GetString((await client.ReceiveAsync()).Buffer)
+                    : null;
+            }
+        }
+
+        return replies;
     }
 
     private static async Task RepliesToProbe()
