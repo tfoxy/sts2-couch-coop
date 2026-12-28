@@ -448,10 +448,11 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
     private static void UpdateRow(Button button, Label[] labels, ConnectionStatusRow row)
     {
         var lines = RowText(row).Split('\n');
-        button.AccessibilityName = string.Join(". ", lines);
+        button.AccessibilityName = string.Join(". ", lines.Where(line => line.Length > 0));
         for (var i = 0; i < labels.Length; i++)
         {
             labels[i].Text = lines[i];
+            labels[i].Visible = lines[i].Length > 0;
             labels[i].AddThemeColorOverride("font_color", RowColor(i, row));
         }
     }
@@ -464,12 +465,16 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
         var elapsed = row.Issue?.Timing?.StageElapsedMs ?? row.StageElapsedMs;
         var timer = stage is ConnectionStage.Initializing or ConnectionStage.Joining or ConnectionStage.LoadingView ? $" ({Math.Max(0, (int)(elapsed / 1000))}s)" : string.Empty;
         var status = row.Issue is { } issue ? $"{OutcomeMarker(issue.Outcome)} " : string.Empty;
-        // A host-service warning has no attempt behind it, so its step count would be a fabricated "1/6";
-        // it keeps the code on the fourth line like any other issue row. Client warnings are unchanged.
-        var fourth = row.Issue is { IsWarning: true } && !hostRow ? CouchCoopLocalization.Resolve("couchcoop_connection_progress", Args("current", row.StepCount, "total", row.StepTotal)) : row.Issue is not null ? row.Issue.Code : stage == ConnectionStage.Complete ? "✓" : CouchCoopLocalization.Resolve("couchcoop_connection_progress", Args("current", row.StepCount, "total", row.StepTotal));
+        // A step count only where the attempt goes on: a failed one stopped, and a host-service warning has no
+        // attempt behind it. The code is for a report: the technical details and the copied report have it.
+        var progress = stage == ConnectionStage.Complete && row.Issue is null ? "✓"
+            : CouchCoopLocalization.Resolve("couchcoop_connection_progress", Args("current", row.StepCount, "total", row.StepTotal));
         // Keep the stage and its saved timer together. The quieter fourth line spells out the outcome.
-        if (row.Issue is { } savedIssue) fourth += $" · {Outcome(savedIssue)}";
-        return $"{One(device)}\n{One(string.IsNullOrWhiteSpace(row.DisplayName) ? "…" : row.DisplayName)}\n{status}{CouchCoopLocalization.Resolve($"couchcoop_connection_stage_{stage.ToString().ToLowerInvariant()}")}{timer}\n{fourth}";
+        var fourth = row.Issue is not { } savedIssue ? progress
+            : savedIssue.IsWarning && !hostRow ? $"{progress} · {Outcome(savedIssue)}" : Outcome(savedIssue);
+        // A name can still come while an attempt runs. With an issue there is none to wait for, and no line.
+        var name = !string.IsNullOrWhiteSpace(row.DisplayName) ? row.DisplayName : row.Issue is null ? "…" : string.Empty;
+        return $"{One(device)}\n{One(name)}\n{status}{CouchCoopLocalization.Resolve($"couchcoop_connection_stage_{stage.ToString().ToLowerInvariant()}")}{timer}\n{fourth}";
     }
 
     private static Color RowColor(int line, ConnectionStatusRow row) => line switch

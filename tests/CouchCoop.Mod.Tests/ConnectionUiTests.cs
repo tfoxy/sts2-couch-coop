@@ -136,8 +136,8 @@ internal static class ConnectionUiTests
             .Invoke(null, [row])!).Split('\n');
         Assert(text[0] == "Host service" && text[2].StartsWith("⚠", StringComparison.Ordinal),
             "…and marked with the warning glyph");
-        Assert(text[3].StartsWith(CouchCoop.Mod.Session.HeadlessClientManager.SharedUserDirCode, StringComparison.Ordinal),
-            "a host row has no attempt, so its fourth line carries the code rather than a fabricated step count");
+        Assert(text[3] == "Limited", "a host row has no attempt, so its fourth line is the outcome without a step count");
+        Assert(text.Length == 4 && text[1].Length == 0, "an issue without a player's name has no placeholder for one");
     }
 
     private static string Copy(string member, ConnectionIssue issue)
@@ -177,8 +177,12 @@ internal static class ConnectionUiTests
         var failed = new ConnectionIssue("native-disconnected", "", "", null,
             Timing: new ConnectionIssueTiming(ConnectionStage.Joining, 2_000, 4_000, DateTimeOffset.UtcNow));
         var failedLines = Row(new(ConnectionStage.Failed, 4, 6, 0), failed);
-        Assert(failedLines.Length == 4 && failedLines[3] == "native-disconnected · Failed",
-            "failed rows reserve their fourth line for the error code");
+        Assert(failedLines.Length == 4 && failedLines[3] == "Failed",
+            "failed rows say so, without the error code");
+        var issueRow = new ConnectionStatusRow(Guid.NewGuid(), ConnectionStage.Failed, 0, null, "Device", 4, 6, failed, 0, true);
+        Assert(RowText(issueRow) == "Device\n\n✕ Joining host (2s)\nFailed", RowText(issueRow));
+        Assert(RowText(issueRow with { Issue = null, Stage = ConnectionStage.Connecting }).Split('\n')[1] == "…",
+            "a player who is still connecting may yet give a name");
     }
 
     private static void ProblemIdentitySurvivesRefinementAndArchiving()
@@ -261,10 +265,12 @@ internal static class ConnectionUiTests
     {
         var row = new ConnectionStatusRow(Guid.NewGuid(), input.Stage, 0, "A\nB", "Device\rName", input.Step, input.Total,
             issue, input.StageElapsed, true);
-        var method = typeof(CouchCoopConnectionPanel).GetMethod("RowText", BindingFlags.Static | BindingFlags.NonPublic)
-            ?? throw new MissingMethodException("CouchCoopConnectionPanel.RowText");
-        return ((string)method.Invoke(null, [row])!).Split('\n');
+        return RowText(row).Split('\n');
     }
+
+    private static string RowText(ConnectionStatusRow row)
+        => (string)(typeof(CouchCoopConnectionPanel).GetMethod("RowText", BindingFlags.Static | BindingFlags.NonPublic)
+            ?? throw new MissingMethodException("CouchCoopConnectionPanel.RowText")).Invoke(null, [row])!;
 
     private static void Assert(bool condition, string message)
     {
