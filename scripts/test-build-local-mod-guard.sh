@@ -27,7 +27,8 @@ mkdir -p "$fixture/scripts/lib" "$stubbin" "$log" \
   "$stable/assemblies" "$stable/mods" "$beta/assemblies" "$beta/mods"
 cp "$repo_root/scripts/build-local-mod.sh" "$repo_root/scripts/stamp-local-mod.sh" \
   "$repo_root/scripts/build-couch-host.sh" "$fixture/scripts/"
-cp "$repo_root/scripts/lib/renderer-source-roots.sh" "$repo_root/scripts/lib/client-pack.sh" "$fixture/scripts/lib/"
+cp "$repo_root/scripts/lib/renderer-source-roots.sh" "$repo_root/scripts/lib/client-pack.sh" \
+  "$repo_root/scripts/lib/client-pack-godot.sh" "$fixture/scripts/lib/"
 for helper in build-msdf-generator build-render-stream; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture/scripts/$helper.sh"
   chmod +x "$fixture/scripts/$helper.sh"
@@ -251,12 +252,12 @@ touch "$client/tools/sign-pack.py"
 run COUCHCOOP_COUCH_CLIENT_ROOT="$client" COUCH_PACK_GODOT="$tmp/absent-godot" COUCHCOOP_REQUIRE_CLIENT_PACK=1 \
   bash "$fixture/scripts/build-local-mod.sh" --output "$output"
 eq 'a required pack without Godot fails' 1 "$?"
-ok 'missing Godot is reported' grep -qF 'no Godot 4.5.1 editor' "$tmp/stderr"
+ok 'missing Godot is reported' grep -qF 'no Godot 4.8 editor' "$tmp/stderr"
 
-printf '#!/usr/bin/env bash\necho 4.5.1.stable.official.fixture\n' > "$tmp/godot"
-printf '#!/usr/bin/env bash\necho 4.5.2.stable.official.fixture\n' > "$tmp/godot-4.5.2"
-printf '#!/usr/bin/env bash\necho 4.5.1.stable.mono.official.fixture\n' > "$tmp/godot-mono"
-chmod +x "$tmp/godot" "$tmp/godot-4.5.2" "$tmp/godot-mono"
+printf '#!/usr/bin/env bash\necho 4.8.stable.official.fixture\n' > "$tmp/godot"
+printf '#!/usr/bin/env bash\necho 4.5.1.stable.official.fixture\n' > "$tmp/godot-4.5.1"
+printf '#!/usr/bin/env bash\necho 4.8.stable.mono.official.fixture\n' > "$tmp/godot-mono"
+chmod +x "$tmp/godot" "$tmp/godot-4.5.1" "$tmp/godot-mono"
 mkdir -p "$fixture/client-pack"
 cat > "$fixture/client-pack/build.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -277,14 +278,14 @@ STUB
 chmod +x "$fixture/client-pack/build.sh"
 printf 'release key fixture\n' > "$tmp/release.pem"
 
-echo '== a local pack needs official non-mono Godot 4.5.1, decided before anything is written =='
+echo '== a local pack needs official non-mono Godot 4.8, decided before anything is written =='
 mkdir -p "$fixture/private"
-for editor in godot-4.5.2 godot-mono; do
+for editor in godot-4.5.1 godot-mono; do
   resolve_config "$beta/assemblies" "$fixture" "$beta"
   run COUCHCOOP_COUCH_CLIENT_ROOT="$client" COUCH_PACK_GODOT="$tmp/$editor" \
     bash "$fixture/scripts/build-local-mod.sh" --output "$output"
   eq "$editor: optional pack skips and the deploy succeeds" 0 "$?"
-  ok "$editor: skip names the editor" grep -qF 'skipping the client pack: no Godot 4.5.1 editor' "$tmp/stderr"
+  ok "$editor: skip names the editor" grep -qF 'skipping the client pack: no Godot 4.8 editor' "$tmp/stderr"
   ok "$editor: pack build never ran" test ! -e "$log/pack-signing"
   ok "$editor: no pack is deployed" test ! -e "$output/client-pack"
   eq "$editor: stdout still ends with the deploy JSON" "$output" "$(tail -n 1 "$tmp/stdout" | jq -r .outputDir)"

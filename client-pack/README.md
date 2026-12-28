@@ -17,7 +17,7 @@ presentation.
 
 ## Build and offline tests
 
-Install the non-mono Godot 4.5.1 editor through mise, along with Python 3, OpenSSL, Node.js with
+Install the non-mono Godot 4.8 editor through mise (`mise install godot@4.8-stable`; the game keeps its own engine), along with Python 3, OpenSSL, Node.js with
 TypeScript module support, and the repository's frontend dependencies. The pack requires
 `render-stream/24` and advertises that version in its manifest. The build uses the PCK reader and
 the signing tool from `../godot-couch-client` (from a linked worktree, the main checkout's sibling).
@@ -91,7 +91,8 @@ printed by the build and start the prebuilt desktop shell in headless mode.
 
 ```sh
 COUCHCOOP_COUCH_CLIENT_ROOT="${COUCHCOOP_COUCH_CLIENT_ROOT:-../godot-couch-client}"
-GODOT_EDITOR="${COUCH_PACK_GODOT:-$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64}"
+source scripts/lib/client-pack-godot.sh
+GODOT_EDITOR="$(couch_pack_godot)"
 "$GODOT_EDITOR" --headless --path "$COUCHCOOP_COUCH_CLIENT_ROOT/build/shell" -- \
   --pack-base=http://127.0.0.1:8765 \
   --trust-fingerprint="$PACK_FINGERPRINT" \

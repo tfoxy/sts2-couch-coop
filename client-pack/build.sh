@@ -15,8 +15,10 @@ fi
 source "$REPO_ROOT/scripts/lib/renderer-source-roots.sh"
 COUCH_CLIENT="$(couchcoop_couch_client_root "$REPO_ROOT")"
 SIGN_PACK="$COUCH_CLIENT/tools/sign-pack.py"
-EDITOR="${COUCH_PACK_GODOT:-$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64}"
-[[ "$("$EDITOR" --version)" = 4.5.1.stable.official.* ]] || { echo 'non-mono Godot 4.5.1 required' >&2; exit 1; }
+# shellcheck source=../scripts/lib/client-pack-godot.sh
+source "$REPO_ROOT/scripts/lib/client-pack-godot.sh"
+EDITOR="$(couch_pack_godot)"
+couch_pack_godot_matches "$EDITOR" || { echo "non-mono Godot $COUCH_PACK_GODOT_VERSION required" >&2; exit 1; }
 [[ -f "$SIGN_PACK" ]] || { echo 'Couch Client signing tool unavailable (set COUCHCOOP_COUCH_CLIENT_ROOT)' >&2; exit 1; }
 
 # The app pins the release publisher ID to the release key, so a pack signed with any other key

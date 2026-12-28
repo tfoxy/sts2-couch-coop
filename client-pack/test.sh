@@ -13,7 +13,9 @@ if ! diff -q <(sed '1,/^"""$/d' "$vendored") <(sed '1,1d' "$APP/tools/settings_s
 fi
 mkdir -p "$HERE/build"
 "$HERE/build.sh" | tee "$HERE/build/build.log"
-EDITOR="${COUCH_PACK_GODOT:-$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64}"
+# shellcheck source=../scripts/lib/client-pack-godot.sh
+source "$REPO_ROOT/scripts/lib/client-pack-godot.sh"
+EDITOR="$(couch_pack_godot)"
 mkdir -p "$HERE/build/project/tests"
 cp "$HERE/tests/offline.gd" "$HERE/build/project/tests/"
 shell_args=()

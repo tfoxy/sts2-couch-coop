@@ -196,7 +196,7 @@ jobs:
           scripts/test-verify-release-archive.sh
           scripts/test-check-render-capture-records.sh
 
-      - name: Install the Godot 4.5.1 editor for the client pack
+      - name: Install the Godot 4.8 editor for the client pack
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -204,10 +204,10 @@ jobs:
           godot_dir="$RUNNER_TEMP/godot"
           mkdir -p "$godot_dir"
           curl -fsSL --retry 3 -o "$godot_dir/godot.zip" \
-            https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip
-          echo "02ec53d1cc7dbb9cc6355393c61b9ab43d1244751a124f10248a4802830788cd  $godot_dir/godot.zip" | sha256sum --check --strict
+            https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          echo "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  $godot_dir/godot.zip" | sha256sum --check --strict
           unzip -q "$godot_dir/godot.zip" -d "$godot_dir"
-          editor="$godot_dir/Godot_v4.5.1-stable_linux.x86_64"
+          editor="$godot_dir/Godot_v4.8-stable_linux.x86_64"
           chmod +x "$editor"
           "$editor" --headless --version
           echo "COUCH_PACK_GODOT=$editor" >> "$GITHUB_ENV"

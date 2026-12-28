@@ -29,7 +29,7 @@ Environment:
   COUCH_PACK_SIGNING_KEY       path of the client pack signing key (required for releases). A
                                 snapshot without it signs with a throwaway key as the development
                                 publisher.
-  COUCH_PACK_GODOT             non-mono Godot 4.5.1 editor that exports the client pack.
+  COUCH_PACK_GODOT             non-mono Godot 4.8 editor that exports the client pack.
   COUCHCOOP_RELEASE_STS2_LANE   build only these lanes (space separated); default: every lane on
                                 disk. A payload built this way is a LOCAL build: it carries fewer
                                 lanes than a release and the gate is told so explicitly.

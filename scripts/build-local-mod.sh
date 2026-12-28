@@ -26,7 +26,7 @@ Builds the shared host library when its sources in the Couch Client checkout cha
 Builds the new renderer's parts when stale (scripts/build-render-stream.sh); COUCHCOOP_SKIP_RENDER_STREAM=1 skips.
 Builds the native client pack with client-pack/build.sh and stages it in client-pack/ beside frontend/, as a
 release does. It always signs with the private companion's development key as the development publisher, never
-with COUCH_PACK_SIGNING_KEY. Without the companion, the official non-mono Godot 4.5.1 editor (COUCH_PACK_GODOT or
+with COUCH_PACK_SIGNING_KEY. Without the companion, the official non-mono Godot 4.8 editor (COUCH_PACK_GODOT or
 mise) or the Couch Client checkout (COUCHCOOP_COUCH_CLIENT_ROOT) it skips the pack with a note;
 COUCHCOOP_REQUIRE_CLIENT_PACK=1 makes that an error.
 EOF
@@ -175,20 +175,14 @@ fi
 # Decided before anything is written, so a required pack that cannot be built fails fast.
 client_pack_skip=""
 couch_client_root="$(couchcoop_couch_client_root "$repo_root")"
-client_pack_godot="${COUCH_PACK_GODOT:-}"
-if [[ -z "$client_pack_godot" ]] && command -v mise >/dev/null 2>&1; then
-  client_pack_godot="$(mise where godot@4.5.1-stable 2>/dev/null || true)"
-  [[ -z "$client_pack_godot" ]] || client_pack_godot="$client_pack_godot/Godot_v4.5.1-stable_linux.x86_64"
-fi
+# shellcheck source=lib/client-pack-godot.sh
+source "$repo_root/scripts/lib/client-pack-godot.sh"
+client_pack_godot="$(couch_pack_godot)"
 # client-pack/build.sh refuses any other editor, so the same test here keeps that failure out of a half-written deploy.
-client_pack_godot_version=""
-if [[ -n "$client_pack_godot" && -x "$client_pack_godot" ]]; then
-  client_pack_godot_version="$("$client_pack_godot" --version 2>/dev/null || true)"
-fi
 if [[ ! -f "$couch_client_root/tools/sign-pack.py" ]]; then
   client_pack_skip="no Couch Client checkout at $couch_client_root (set COUCHCOOP_COUCH_CLIENT_ROOT)"
-elif [[ "$client_pack_godot_version" != 4.5.1.stable.official.* ]]; then
-  client_pack_skip='no Godot 4.5.1 editor (official non-mono; install it with mise or set COUCH_PACK_GODOT)'
+elif ! couch_pack_godot_matches "$client_pack_godot"; then
+  client_pack_skip="no Godot $COUCH_PACK_GODOT_VERSION editor (official non-mono; install it with mise or set COUCH_PACK_GODOT)"
 elif [[ ! -d "$repo_root/private" ]]; then
   # The development key lives in the companion; a local deploy never signs with any other key.
   client_pack_skip='no development key (the private companion at private/ holds it)'
