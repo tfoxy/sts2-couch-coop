@@ -44,6 +44,11 @@ release_lane_assembly_names() {
   printf '%s\n' CouchCoop.Mod.dll CouchCoop.Spirectl.dll
 }
 
+# The included copy of the touch mod. It sits beside CouchCoop.Mod.dll, where the mod looks for it, so it
+# ships under every lanes/<floor>/ too. It is not one of the lane assemblies above: it is built once, against
+# the oldest game, so every lane holds the same bytes, and releases from before it carry none.
+RELEASE_TOUCH_ASSEMBLY="CouchCoop.BetterTouch.dll"
+
 # The spirectl bridge API lane a release lane compiles against.
 #
 # A release build compiles against the pinned reference SDK, which is a bare assemblies directory
@@ -179,6 +184,15 @@ release_join_with_and() {
   [[ $count -gt 1 ]] || { printf '%s\n' "${items[0]}"; return 0; }
   head="$(printf '%s, ' "${items[@]:0:count-1}")"
   printf '%s and %s\n' "${head%, }" "${items[count-1]}"
+}
+
+# The known lane with the lowest floor: what a build that serves every game version compiles against,
+# whichever lanes are being packaged.
+release_lane_oldest() {
+  local lane floor lanes=()
+  while IFS= read -r lane; do lanes+=("$lane"); done < <(release_lane_known_names)
+  floor="$(release_payload_min_game_version "${lanes[@]}")" || return 1
+  release_lane_from_dir_name "${floor#v}"
 }
 
 # <lane>... -> the plain-text compatibility statement, for surfaces that cannot take Markdown --

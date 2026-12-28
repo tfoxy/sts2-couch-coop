@@ -10,7 +10,9 @@ internal static class MacOsReleaseArchiveTests
         "couchcoop.dll", "CouchCoop.Mod.Contracts.dll", "CouchCoop.MirrorProtocol.dll"
     ];
 
-    private static readonly string[] LaneAssemblies = ["CouchCoop.Mod.dll", "CouchCoop.Spirectl.dll"];
+    // The touch mod's copy is one build for every lane; the other two are compiled for their lane.
+    private const string TouchAssembly = "CouchCoop.BetterTouch.dll";
+    private static readonly string[] LaneAssemblies = ["CouchCoop.Mod.dll", "CouchCoop.Spirectl.dll", TouchAssembly];
     private static readonly HashSet<string> ReviewedSdkClosure = new(StringComparer.Ordinal)
     {
         "0Harmony", "GodotSharp", "sts2", "Steamworks.NET", "MonoMod.Backports", "MonoMod.ILHelpers",
@@ -100,7 +102,11 @@ internal static class MacOsReleaseArchiveTests
             Assert(isLane || isKnownShared || isAllowedFrontend || isAllowedLicense, $"unexpected release file {relative}");
             Assert(!relative.EndsWith("CouchCoop.Mod.dll", StringComparison.Ordinal) || isLane, "no flat implementation dll");
             Assert(!relative.EndsWith("CouchCoop.Spirectl.dll", StringComparison.Ordinal) || isLane, "no flat spirectl dll");
+            Assert(!relative.EndsWith(TouchAssembly, StringComparison.Ordinal) || isLane, "no flat touch mod dll");
         }
+        var touchCopies = laneDirectories.Select(lane => File.ReadAllBytes(Path.Combine(lane, TouchAssembly))).ToArray();
+        Assert(touchCopies.All(copy => copy.SequenceEqual(touchCopies[0])), "every lane holds the same touch mod build");
+        Assert(File.Exists(Path.Combine(payload, "licenses", "sts2-better-touch-LICENSE")), "payload has the touch mod licence");
 
         var sharedPaths = Directory.GetFiles(payload, "*.dll", SearchOption.TopDirectoryOnly);
         foreach (var lane in laneDirectories)
@@ -146,6 +152,9 @@ internal static class MacOsReleaseArchiveTests
             Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, name), "host module fixture");
         }
+        var licenses = Path.Combine(payload, "licenses");
+        Directory.CreateDirectory(licenses);
+        File.WriteAllText(Path.Combine(licenses, "sts2-better-touch-LICENSE"), "licence fixture");
         var clientPack = Path.Combine(payload, "client-pack");
         Directory.CreateDirectory(clientPack);
         File.WriteAllText(Path.Combine(clientPack, "manifest"), "{}");
@@ -165,6 +174,14 @@ internal static class MacOsReleaseArchiveTests
         File.Delete(Path.Combine(clientPack, "manifest.json"));
         File.WriteAllText(Path.Combine(payload, "render-capture", "linux", "libgrc_fmod2.so"), "unexpected module");
         ExpectFailure("unreviewed host module filename", Verify);
+        File.Delete(Path.Combine(payload, "render-capture", "linux", "libgrc_fmod2.so"));
+        Verify();
+        var touchCopy = Path.Combine(payload, "lanes", "0.111.0", TouchAssembly);
+        File.Delete(touchCopy);
+        ExpectFailure("lane without the touch mod", Verify);
+        File.Copy(typeof(DependencyClosure).Assembly.Location, touchCopy);
+        File.AppendAllText(touchCopy, "another build");
+        ExpectFailure("lanes with different touch mod builds", Verify);
     }
 
     private static DependencyClosure.Node ReadMetadataOnly(string path)

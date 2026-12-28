@@ -7,9 +7,10 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/release-lanes.sh"
 usage() {
   cat >&2 <<'EOF'
 usage: scripts/verify-release-archive.sh --payload <dir> --version <version> --lane <lane>...
-                                         [--complete]
+                                         [--complete] [--require-touch-mod]
        scripts/verify-release-archive.sh --archive <zip> [--version <version>] [--lane <lane>]...
-                                         [--complete] [--checksums <file>] [--emit-contents <file>]
+                                         [--complete] [--require-touch-mod] [--checksums <file>]
+                                         [--emit-contents <file>]
 
 Both modes run the same structural gate. Nothing outside the archive is required: the per-file
 contents manifest is recomputed here rather than published as a release asset, and the build
@@ -23,6 +24,13 @@ expectations are explicit, never inferred from what happens to be in the zip:
                   single-lane local build (COUCHCOOP_RELEASE_STS2_LANE) produces.
   --complete      the payload must carry EXACTLY the reviewed lane set. This is the release gate: a
                   published archive that is missing a lane strands every player on that branch.
+
+A payload whose build-info.txt names dependencies.betterTouch carries the included copy of the touch
+mod: CouchCoop.BetterTouch.dll, the same release build in every lanes/<FLOOR>/, with its licence.
+One that does not name it carries neither.
+
+  --require-touch-mod  refuse a payload that does not name it. Packaging passes this; the other
+                       callers also verify releases from before the touch mod shipped.
 
 --emit-contents writes that recomputed manifest (couchcoop-release-contents/v1) for a reviewer who
 wants one locally.
@@ -72,7 +80,7 @@ is_allowed_payload_file() {
       remainder="${leaf#*/}"
       [[ "$directory" != "$leaf" && "$remainder" != */* && -n "$remainder" ]] || return 1
       release_lane_from_dir_name "$directory" >/dev/null || return 1
-      for assembly in "${lane_assemblies[@]}"; do
+      for assembly in "${lane_assemblies[@]}" "$RELEASE_TOUCH_ASSEMBLY"; do
         [[ "$remainder" == "$assembly" ]] && return 0
       done
       return 1
@@ -87,7 +95,7 @@ is_allowed_payload_file() {
     frontend/manifest.webmanifest|frontend/manifest.*.webmanifest) return 0 ;;
     frontend/icons/icon.svg|frontend/icons/icon-*.png) return 0 ;;
     licenses/FontAwesome-Free-6.7.2-LICENSE.txt|licenses/FontAwesome-CC-BY-4.0.txt|licenses/QRCoder-1.6.0-MIT.txt|licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt|licenses/LiteDB-5.0.21-MIT.txt|licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt|licenses/Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt|licenses/System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt|licenses/YamlDotNet-18.1.0-MIT.txt|licenses/spirectl-LICENSE|licenses/spirectl-NOTICE|licenses/godot-scene-web-LICENSE|licenses/HarfBuzz-LICENSE|licenses/Emscripten-LICENSE|licenses/OpenSans-LICENSE|licenses/npm-dependencies.tsv) return 0 ;;
-    licenses/godot-scenewire-LICENSE|licenses/godot-scenewire-NOTICE|licenses/godot-scene-web-NOTICE) return 0 ;;
+    licenses/godot-scenewire-LICENSE|licenses/godot-scenewire-NOTICE|licenses/godot-scene-web-NOTICE|licenses/sts2-better-touch-LICENSE) return 0 ;;
     render-capture/linux/libgrc_fmod.so|render-capture/windows/grc_fmod.dll|render-capture/macos/libgrc_fmod.dylib|licenses/render-capture/grc_fmod-NOTICE.txt) return 0 ;;
     couch-host/linux/libcouch_host.so|couch-host/windows/couch_host.dll|couch-host/macos/libcouch_host.dylib) return 0 ;;
     licenses/godot-couch-client-LICENSE|licenses/godot-couch-client-NOTICE) return 0 ;;
@@ -406,6 +414,47 @@ verify_client_pack() {
   }
 }
 
+# The included copy of the touch mod, and build-info.txt's record of it. They come together or not at all:
+# releases from before the touch mod have neither, and --require-touch-mod refuses those.
+verify_touch_mod() {
+  local payload="$1" list_file="$2" licence=licenses/sts2-better-touch-LICENSE
+  local directory copy first=""
+  if ! jq -e '.dependencies | has("betterTouch")' "$payload/build-info.txt" >/dev/null; then
+    [[ "$require_touch_mod" == 0 ]] || {
+      echo "payload build-info.txt has no betterTouch commit, and --require-touch-mod asks for the touch mod" >&2
+      return 1
+    }
+    if grep -Eq '(^|/)CouchCoop\.BetterTouch\.dll$' "$list_file" || grep -Fxq "$licence" "$list_file"; then
+      echo "release payload holds the touch mod, but build-info.txt records no betterTouch commit" >&2
+      return 1
+    fi
+    return 0
+  fi
+  jq -e '.dependencies.betterTouch | type == "string" and test("\\A([a-f0-9]{40}|[a-f0-9]{64})\\z")' \
+    "$payload/build-info.txt" >/dev/null || { echo "payload build-info.txt has no valid betterTouch commit" >&2; return 1; }
+  [[ -f "$payload/$licence" && -s "$payload/$licence" ]] || { echo "release payload is missing: $licence" >&2; return 1; }
+  while IFS= read -r directory; do
+    copy="$payload/lanes/$directory/$RELEASE_TOUCH_ASSEMBLY"
+    [[ -s "$copy" ]] || {
+      echo "release payload lanes/$directory/ is missing: $RELEASE_TOUCH_ASSEMBLY" >&2
+      return 1
+    }
+    if [[ -z "$first" ]]; then
+      first="$copy"
+    elif ! cmp -s "$first" "$copy"; then
+      echo "release payload lanes hold different builds of $RELEASE_TOUCH_ASSEMBLY" >&2
+      return 1
+    fi
+  done < <(payload_lane_directories "$list_file")
+  # A development build of the touch mod reads switches named BETTERTOUCH_*. An assembly keeps the names of
+  # members as UTF-8 and its texts as UTF-16, so both are looked for.
+  python3 -I - "$first" <<'PYTOUCH' || { echo "release payload $RELEASE_TOUCH_ASSEMBLY holds development code" >&2; return 1; }
+import sys
+data = open(sys.argv[1], "rb").read()
+sys.exit(any("BETTERTOUCH_".encode(encoding) in data for encoding in ("utf-8", "utf-16-le")))
+PYTOUCH
+}
+
 verify_file_list() {
   local list_file="$1" path required directory lane lane_directories=()
   if LC_ALL=C sort "$list_file" | uniq -d | grep -q .; then
@@ -415,6 +464,11 @@ verify_file_list() {
   while IFS= read -r path; do
     is_normalized_path "$path" || { echo "release path is not normalized: $path" >&2; return 1; }
     verify_no_fmod_component "$path" || return 1
+    # The mod looks for the touch mod beside CouchCoop.Mod.dll, and nowhere else.
+    if [[ "${path##*/}" == "$RELEASE_TOUCH_ASSEMBLY" && ! "$path" =~ ^lanes/[^/]+/[^/]+$ ]]; then
+      echo "release payload holds the touch mod outside lanes/<floor>/: $path" >&2
+      return 1
+    fi
     case "$path" in
       hot-reload|hot-reload/*)
         echo "release payload contains forbidden hot-reload path: $path" >&2
@@ -422,10 +476,6 @@ verify_file_list() {
         ;;
       Spirectl.Sts2.dll)
         echo "release payload contains the bridge's default-named shared runtime: $path" >&2
-        return 1
-        ;;
-      CouchCoop.BetterTouch.dll|*/CouchCoop.BetterTouch.dll)
-        echo "release payload contains the touch mod copy of a development build: $path" >&2
         return 1
         ;;
       CouchCoop.Mod.dll|CouchCoop.Spirectl.dll)
@@ -658,6 +708,7 @@ payload=""
 version=""
 requested_lanes=()
 require_complete=0
+require_touch_mod=0
 payload_lanes=()
 archive=""
 checksums=""
@@ -668,6 +719,7 @@ while [[ $# -gt 0 ]]; do
     --version) version="${2:-}"; shift 2 ;;
     --lane) requested_lanes+=("${2:-}"); shift 2 ;;
     --complete) require_complete=1; shift ;;
+    --require-touch-mod) require_touch_mod=1; shift ;;
     --archive) archive="${2:-}"; shift 2 ;;
     --checksums) checksums="${2:-}"; shift 2 ;;
     --emit-contents) emit_contents="${2:-}"; shift 2 ;;
@@ -719,6 +771,7 @@ if [[ -n "$archive" ]]; then
     exit 1
   }
   payload_root="$extract_root/couchcoop"
+  verify_touch_mod "$payload_root" "$file_list"
   verify_license_bundles "$payload_root"
   verify_client_pack "$payload_root"
   verify_loader_has_no_hot_reload_symbols "$payload_root/couchcoop.dll"
@@ -758,6 +811,7 @@ release_list_files "$payload" > "$file_list"
 verify_file_list "$file_list"
 resolve_payload_lanes "$file_list"
 verify_lane_expectations
+verify_touch_mod "$payload" "$file_list"
 verify_license_bundles "$payload"
 verify_client_pack "$payload"
 verify_loader_has_no_hot_reload_symbols "$payload/couchcoop.dll"

@@ -16,6 +16,10 @@
     "godot-couch-client": {
       "repository": "https://github.com/tfoxy/godot-couch-client.git",
       "commit": "93e541014871766987c01aa0f02e9676cc113f9b2e376aeab5ec2287e331180e"
+    },
+    "sts2-better-touch": {
+      "repository": "https://github.com/tfoxy/sts2-better-touch.git",
+      "commit": "950f0a6384c5dce8a4dd8a04661a53b8e7ba7e860f108baf979c03a5d858d774"
     }
   }
 }

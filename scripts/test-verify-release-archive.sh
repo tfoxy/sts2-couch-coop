@@ -135,6 +135,7 @@ write_build_info() { # write_build_info <root> <version> <lane>...
       godotScenewire: "0000000000000000000000000000000000000002",
       godotSceneWeb: "0000000000000000000000000000000000000003",
       godotCouchClient: "0000000000000000000000000000000000000000000000000000000000000004",
+      betterTouch: "0000000000000000000000000000000000000000000000000000000000000005",
       sts2References: $references
     },
     clientPack: $clientPack
@@ -163,6 +164,8 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
     for file in "${lane_assemblies[@]}"; do
       printf 'fixture %s\n' "$lane" > "$root/lanes/$directory/$file"
     done
+    # The touch mod is built once, so every lane holds the same bytes.
+    printf 'fixture touch mod\n' > "$root/lanes/$directory/$RELEASE_TOUCH_ASSEMBLY"
   done
   jq -n --arg min "$(release_payload_min_game_version "${lanes[@]}")" \
     '{version: "1.2.3", min_game_version: $min}' > "$root/couchcoop.json"
@@ -246,6 +249,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
   printf 'crate\tversion\tchosen_spdx\tlicense_filename\nexample\t1.0.0\tMIT\texample.LICENSE\n' \
     > "$root/licenses/msdf-generator/manifest.tsv"
   printf 'fixture license\n' > "$root/licenses/msdf-generator/example.LICENSE"
+  printf 'fixture license\n' > "$root/licenses/sts2-better-touch-LICENSE"
 }
 
 # A copy of the valid payload, ready to be broken one way.
@@ -282,6 +286,7 @@ for lane in "${known_lanes[@]}"; do all_lane_args+=(--lane "$lane"); done
 valid="$fixture_root/valid/couchcoop"
 make_valid_payload "$valid"
 "$verifier" --payload "$valid" --version 1.2.3 "${all_lane_args[@]}" --complete >/dev/null
+"$verifier" --payload "$valid" --version 1.2.3 "${all_lane_args[@]}" --complete --require-touch-mod >/dev/null
 if [[ -n "${COUCHCOOP_TEST_MSDF_LICENSE_BUNDLE:-}" ]]; then
   real_bundle="$(clone_payload real-msdf-license-bundle)"
   rm -rf "$real_bundle/licenses/msdf-generator"
@@ -369,15 +374,6 @@ for assembly in "${lane_assemblies[@]}"; do
   case_dir="$(clone_payload "$label")"
   cp "$case_dir/lanes/$(release_lane_dir_name public-beta)/$assembly" "$case_dir/$assembly"
   expect_reject_saying "$label" 'lane assembly at its root' \
-    "$verifier" --payload "$case_dir" --version 1.2.3 "${all_lane_args[@]}"
-done
-
-# The touch mod copy that a development build carries must never ship, wherever it lands.
-for touch_copy in CouchCoop.BetterTouch.dll "lanes/$(release_lane_dir_name public-beta)/CouchCoop.BetterTouch.dll"; do
-  label="touch-copy-$(printf '%s' "$touch_copy" | tr './' '--')"
-  case_dir="$(clone_payload "$label")"
-  printf 'fixture\n' > "$case_dir/$touch_copy"
-  expect_reject_saying "$label" 'touch mod copy of a development build' \
     "$verifier" --payload "$case_dir" --version 1.2.3 "${all_lane_args[@]}"
 done
 
@@ -588,6 +584,83 @@ expect_reject_saying newest-floor "require '$(release_lane_game_floor public-bet
   "$verifier" --payload "$newest_floor" --version 1.2.3 "${all_lane_args[@]}"
 
 # ------------------------------------------------------------------------------------------------
+# The included copy of the touch mod: the same release build in every lane, with its licence and the
+# commit it was built from -- or, for a release from before it, none of the three.
+# ------------------------------------------------------------------------------------------------
+touch_lane_copy="lanes/$(release_lane_dir_name public-beta)/$RELEASE_TOUCH_ASSEMBLY"
+expect_touch_reject() { # <label> <needle> <payload> [verifier args]...
+  local label="$1" needle="$2" case_dir="$3"
+  shift 3
+  expect_reject_saying "$label" "$needle" \
+    "$verifier" --payload "$case_dir" --version 1.2.3 "${all_lane_args[@]}" "$@"
+}
+set_touch_commit() { # <payload> <jq expression for dependencies.betterTouch>
+  jq ".dependencies.betterTouch = $2" "$valid/build-info.txt" > "$1/build-info.txt"
+}
+
+before_touch="$(clone_payload before-touch-mod)"
+rm "$before_touch/licenses/sts2-better-touch-LICENSE" "$before_touch"/lanes/*/"$RELEASE_TOUCH_ASSEMBLY"
+jq 'del(.dependencies.betterTouch)' "$valid/build-info.txt" > "$before_touch/build-info.txt"
+"$verifier" --payload "$before_touch" --version 1.2.3 "${all_lane_args[@]}" --complete >/dev/null
+expect_touch_reject touch-required 'require-touch-mod asks for the touch mod' "$before_touch" --require-touch-mod
+
+sha1_touch="$(clone_payload touch-sha1-commit)"
+set_touch_commit "$sha1_touch" '"0000000000000000000000000000000000000005"'
+"$verifier" --payload "$sha1_touch" --version 1.2.3 "${all_lane_args[@]}" --require-touch-mod >/dev/null
+
+bad="$(clone_payload touch-missing-in-one-lane)"
+rm "$bad/$touch_lane_copy"
+expect_touch_reject touch-missing-in-one-lane "is missing: $RELEASE_TOUCH_ASSEMBLY" "$bad"
+
+bad="$(clone_payload touch-differs-between-lanes)"
+printf 'another build\n' > "$bad/$touch_lane_copy"
+expect_touch_reject touch-differs-between-lanes 'different builds' "$bad"
+
+for touch_copy in "$RELEASE_TOUCH_ASSEMBLY" "frontend/$RELEASE_TOUCH_ASSEMBLY" "lanes/$(release_lane_dir_name public-beta)/nested/$RELEASE_TOUCH_ASSEMBLY"; do
+  label="touch-copy-$(printf '%s' "$touch_copy" | tr './' '--')"
+  for source in "$valid" "$before_touch"; do
+    bad="$(clone_payload "$label-${source%/couchcoop}" "$source")"
+    mkdir -p "$(dirname "$bad/$touch_copy")"
+    printf 'fixture touch mod\n' > "$bad/$touch_copy"
+    expect_touch_reject "$label-${source%/couchcoop}" 'outside lanes/<floor>/' "$bad"
+  done
+done
+
+for encoding in utf-8 utf-16-le; do
+  bad="$(clone_payload "touch-development-$encoding")"
+  for copy in "$bad"/lanes/*/"$RELEASE_TOUCH_ASSEMBLY"; do
+    python3 -I -c 'import sys; open(sys.argv[1], "ab").write("BETTERTOUCH_RECORDER".encode(sys.argv[2]))' "$copy" "$encoding"
+  done
+  expect_touch_reject "touch-development-$encoding" 'holds development code' "$bad"
+done
+
+bad="$(clone_payload touch-no-licence)"
+rm "$bad/licenses/sts2-better-touch-LICENSE"
+expect_touch_reject touch-no-licence 'missing: licenses/sts2-better-touch-LICENSE' "$bad"
+bad="$(clone_payload touch-licence-directory)"
+rm "$bad/licenses/sts2-better-touch-LICENSE"
+mkdir "$bad/licenses/sts2-better-touch-LICENSE"
+expect_touch_reject touch-licence-directory 'missing: licenses/sts2-better-touch-LICENSE' "$bad"
+bad="$(clone_payload touch-commit-newline)"
+jq '.dependencies.betterTouch += "\n"' "$valid/build-info.txt" > "$bad/build-info.txt"
+expect_touch_reject touch-commit-newline 'no valid betterTouch commit' "$bad"
+
+for commit in null 5 '""' '"0005"' '"000000000000000000000000000000000000000G"'; do
+  bad="$(clone_payload "touch-bad-commit-${commit//\"/}")"
+  set_touch_commit "$bad" "$commit"
+  expect_touch_reject "touch-bad-commit-${commit//\"/}" 'no valid betterTouch commit' "$bad"
+  expect_touch_reject "touch-bad-commit-required-${commit//\"/}" 'no valid betterTouch commit' "$bad" --require-touch-mod
+done
+
+bad="$(clone_payload touch-unrecorded)"
+jq 'del(.dependencies.betterTouch)' "$valid/build-info.txt" > "$bad/build-info.txt"
+expect_touch_reject touch-unrecorded 'records no betterTouch commit' "$bad"
+unrecorded_touch="$bad"
+bad="$(clone_payload touch-unrecorded-licence "$before_touch")"
+printf 'fixture license\n' > "$bad/licenses/sts2-better-touch-LICENSE"
+expect_touch_reject touch-unrecorded-licence 'records no betterTouch commit' "$bad"
+
+# ------------------------------------------------------------------------------------------------
 # Archive mode.
 # ------------------------------------------------------------------------------------------------
 valid_archive="$fixture_root/valid.zip"
@@ -595,11 +668,15 @@ valid_archive="$fixture_root/valid.zip"
 "$verifier" --archive "$valid_archive" >/dev/null
 "$verifier" --archive "$valid_archive" "${all_lane_args[@]}" --complete --version 1.2.3 >/dev/null
 
-touch_archive_dir="$(clone_payload touch-copy-archive)"
-printf 'fixture\n' > "$touch_archive_dir/CouchCoop.BetterTouch.dll"
-(cd "$(dirname "$touch_archive_dir")" && zip -X -q -r "$fixture_root/touch-copy.zip" couchcoop)
-expect_reject_saying touch-copy-in-archive 'touch mod copy of a development build' \
-  "$verifier" --archive "$fixture_root/touch-copy.zip" "${all_lane_args[@]}" --complete --version 1.2.3
+"$verifier" --archive "$valid_archive" --require-touch-mod >/dev/null
+before_touch_archive="$fixture_root/before-touch-mod.zip"
+(cd "$(dirname "$before_touch")" && zip -X -q -r "$before_touch_archive" couchcoop)
+"$verifier" --archive "$before_touch_archive" "${all_lane_args[@]}" --complete --version 1.2.3 >/dev/null
+expect_reject_saying touch-required-archive 'require-touch-mod asks for the touch mod' \
+  "$verifier" --archive "$before_touch_archive" --require-touch-mod
+(cd "$(dirname "$unrecorded_touch")" && zip -X -q -r "$fixture_root/touch-unrecorded.zip" couchcoop)
+expect_reject_saying touch-unrecorded-archive 'records no betterTouch commit' \
+  "$verifier" --archive "$fixture_root/touch-unrecorded.zip"
 missing_checksum="$fixture_root/missing-entry.SHA256SUMS"
 printf '%s  %s\n%s  %s\n' \
   "$(release_sha256 "$valid_archive")" "$(basename "$valid_archive")" \

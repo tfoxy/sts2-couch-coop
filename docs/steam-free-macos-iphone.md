@@ -68,8 +68,8 @@ scripts/test-macos-iphone-workflow-policy.sh
 ```
 
 The package command itself is `scripts/package-release.sh --snapshot`. It requires a Linux x86_64 build host for
-the Linux and Windows render capture targets, plus clean CouchCoop, `spirectl`, and `godot-scene-web` checkouts.
-It creates a local `dist/` archive. Do not commit that generated archive.
+the Linux and Windows render capture targets, plus clean checkouts of CouchCoop, `spirectl`, `godot-scenewire`,
+`godot-scene-web`, `godot-couch-client` and `sts2-better-touch`. It creates a local `dist/` archive. Do not commit that generated archive.
 
 ### Optional real-server WebKit observation
 

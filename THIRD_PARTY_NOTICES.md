@@ -10,6 +10,7 @@ file.
 | spirectl | revision pinned in `release-dependencies.json` | Apache-2.0 (including NOTICE) |
 | godot-scenewire | revision pinned in `release-dependencies.json` | MIT (including NOTICE) |
 | godot-scene-web | revision pinned in `release-dependencies.json` | MIT (including NOTICE) |
+| Better Touch (`CouchCoop.BetterTouch.dll`) | sts2-better-touch revision pinned in `release-dependencies.json` | Apache-2.0 |
 | Scenewire optional host audio module (`libgrc_fmod`) | revision pinned in `release-dependencies.json` | MIT; host-game FMOD use notice |
 | godot-couch-client, the shared host library (`couch-host/<system>/`) | revision pinned in `release-dependencies.json` | Apache-2.0 (including NOTICE) |
 | Shared host library Rust dependencies (cfg-if, getrandom, itoa, libc, memchr, qrcodegen, serde_core, serde_json, zmij; windows-link and windows-sys on Windows) and Rust standard library (statically linked) | versions pinned in godot-couch-client `host/Cargo.lock` | per-component terms and full texts in `licenses/couch-host/<system>/THIRD_PARTY_LICENSES.txt` |

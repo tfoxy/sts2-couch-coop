@@ -17,8 +17,8 @@ usage() {
   cat >&2 <<'EOF'
 usage: scripts/cut-release.sh major|minor|patch
 
-Runs the full CouchCoop release: verifies spirectl, godot-scenewire, godot-scene-web and godot-couch-client
-have pushed main, re-pins release-dependencies.json to their tips, drafts the CHANGELOG.md section (pausing for
+Runs the full CouchCoop release: verifies spirectl, godot-scenewire, godot-scene-web, godot-couch-client and
+sts2-better-touch have pushed main, re-pins release-dependencies.json to their tips, drafts the CHANGELOG.md section (pausing for
 your review), bumps src/CouchCoop.Mod.Loader/couchcoop.json, commits, tags, builds and
 verifies the release archive locally, pushes, waits for the release workflow, and finally runs
 scripts/upload-workshop-release.sh (which asks its own confirmation before publishing to the
@@ -88,7 +88,7 @@ verify_sibling_pushed() {
   printf '%s' "$local_sha"
 }
 
-echo "Verifying spirectl, godot-scenewire, godot-scene-web and godot-couch-client have pushed main..."
+echo "Verifying spirectl, godot-scenewire, godot-scene-web, godot-couch-client and sts2-better-touch have pushed main..."
 if [[ "$repo_root/../godot-scenewire" -ef "$repo_root/../godot-scene-web" ]]; then
   echo "godot-scenewire and godot-scene-web must be separate checkouts to cut a release." >&2
   exit 1
@@ -98,6 +98,8 @@ godot_scenewire_commit="$(verify_sibling_pushed godot-scenewire "$repo_root/../g
 godot_scene_web_commit="$(verify_sibling_pushed godot-scene-web "$repo_root/../godot-scene-web")"
 # godot-couch-client uses the SHA-256 object format, so this pin has 64 hex digits.
 godot_couch_client_commit="$(verify_sibling_pushed godot-couch-client "$repo_root/../godot-couch-client")"
+# sts2-better-touch also uses SHA-256 object ids.
+better_touch_commit="$(verify_sibling_pushed sts2-better-touch "$repo_root/../sts2-better-touch")"
 
 # ---- 3. compute the new version ------------------------------------------------------------
 current_version="$(jq -er '.version' "$MANIFEST")"
@@ -122,11 +124,12 @@ echo "Cutting $tag (bump: $bump_kind, from $current_version)"
 # ---- 4. re-pin release-dependencies.json ---------------------------------------------------
 deps_tmp="$work_dir/release-dependencies.json"
 jq --arg spirectl "$spirectl_commit" --arg scenewire "$godot_scenewire_commit" --arg scene_web "$godot_scene_web_commit" \
-  --arg couch_client "$godot_couch_client_commit" \
+  --arg couch_client "$godot_couch_client_commit" --arg better_touch "$better_touch_commit" \
   '.dependencies.spirectl.commit = $spirectl
    | .dependencies["godot-scenewire"].commit = $scenewire
    | .dependencies["godot-scene-web"].commit = $scene_web
-   | .dependencies["godot-couch-client"].commit = $couch_client' \
+   | .dependencies["godot-couch-client"].commit = $couch_client
+   | .dependencies["sts2-better-touch"].commit = $better_touch' \
   release-dependencies.json > "$deps_tmp"
 mv "$deps_tmp" release-dependencies.json
 

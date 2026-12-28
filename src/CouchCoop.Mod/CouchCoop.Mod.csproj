@@ -118,7 +118,8 @@
 
   <!--
     The copy of the touch mod that a development build carries beside CouchCoop.Mod.dll, built from the mod's
-    checkout when there is one. A release build never has it. Every folder the build writes is redirected under
+    checkout when there is one. A release build does not build it here: scripts/package-release.sh builds the
+    pinned commit with the mod's own release gate and puts that beside every lane's assembly. Every folder the build writes is redirected under
     this project, so the checkout stays untouched and two worktrees cannot collide. It is not a
     ProjectReference because a restore does not pass those folders on and would write into the checkout.
   -->

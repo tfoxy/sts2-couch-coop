@@ -78,7 +78,7 @@ git -C "$scratch/scenewire-worktree" -c user.name=fixture -c user.email=fixture@
   mkdir -p "$source_parent"
   export COUCHCOOP_SCENEWIRE_ROOT="$scratch/scenewire-worktree"
   snapshot=1
-  sibling_repos=(godot-scenewire)
+  staged_sibling_repos=(godot-scenewire)
   source "$scratch/snapshot-siblings.sh"
   [[ "$sibling_commit_godot_scenewire" == "$(git -C "$COUCHCOOP_SCENEWIRE_ROOT" rev-parse HEAD)" ]] || {
     echo 'snapshot sourced the wrong Scenewire commit' >&2; exit 1;
@@ -323,4 +323,104 @@ for file in "$scratch/couch/.sts2/couch-host/linux/libcouch_host.so" \
   cp "$scratch/kept-library" "$file"
 done
 stage_host
-echo 'test-package-release-macos: 36 cases passed'
+# The included touch mod is built once and copied beside the Mod in every packaged lane. Run the packager's
+# own blocks with a fixture build of the mod.
+awk '/^# The touch mod is built once/ { selected = 1 }
+  selected && /^$/ { exit }
+  selected { print }
+' "$repo_root/scripts/package-release.sh" > "$scratch/touch-lanes.sh"
+awk '/^# The included copy of the touch mod/ { selected = 1 }
+  selected && /^$/ { exit }
+  selected { print }
+' "$repo_root/scripts/package-release.sh" > "$scratch/touch-build.sh"
+cat > "$scratch/touch-run.sh" <<'SHRUN'
+set -euo pipefail
+repo_root="$1" fixture="$2"
+source "$repo_root/scripts/lib/release-lanes.sh"
+read -ra lanes <<< "$3"
+sdk_root_dir="$fixture/reference-sdk"
+source_parent="$fixture/sources"
+payload_dir="$fixture/payload"
+build_reference_sdk() {
+  printf '%s\n' "$1" >> "$fixture/built"
+  mkdir -p "$sdk_root_dir/$1"
+  : > "$sdk_root_dir/$1/sts2.dll"
+}
+mkdir -p "$source_parent/sts2-better-touch/scripts"
+cat > "$source_parent/sts2-better-touch/scripts/build.sh" <<'SHTOUCH'
+set -euo pipefail
+[[ "$*" == --release && "$GameAssembliesV111" == /* && -f "$GameAssembliesV111/sts2.dll" ]]
+[[ "${TOUCH_NO_ASSEMBLY:-0}" == 0 ]] || exit 0
+out="$(dirname "$0")/../dist/included"
+mkdir -p "$out"
+printf 'touch mod\n' > "$out/CouchCoop.BetterTouch.dll"
+SHTOUCH
+# The lane loop leaves an SDK for each packaged lane.
+for lane in "${lanes[@]}"; do
+  build_reference_sdk "$lane"
+  mkdir -p "$payload_dir/lanes/$(release_lane_dir_name "$lane")"
+done
+: > "$fixture/built"
+source "$4/touch-lanes.sh"
+printf '%s\n' "${audited_lanes[@]}" > "$fixture/audited"
+source "$4/touch-build.sh"
+SHRUN
+run_touch() { bash "$scratch/touch-run.sh" "$repo_root" "$1" "$2" "$scratch"; }
+run_touch "$scratch/touch-all" 'public-beta beta-v113'
+[[ "$(find "$scratch/touch-all/payload/lanes" -name CouchCoop.BetterTouch.dll | wc -l)" -eq 2 ]]
+for copy in "$scratch"/touch-all/payload/lanes/*/CouchCoop.BetterTouch.dll; do
+  cmp "$copy" "$scratch/touch-all/sources/sts2-better-touch/dist/included/CouchCoop.BetterTouch.dll"
+done
+[[ ! -s "$scratch/touch-all/built" ]]
+# Packaging only the other lane still audits and builds the oldest lane's SDK, for the mod alone.
+run_touch "$scratch/touch-one" beta-v113
+[[ "$(cat "$scratch/touch-one/audited")" == $'beta-v113\npublic-beta' ]]
+[[ "$(cat "$scratch/touch-one/built")" == public-beta ]]
+[[ "$(find "$scratch/touch-one/payload/lanes" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ]]
+[[ "$(find "$scratch/touch-one/payload/lanes" -name CouchCoop.BetterTouch.dll | wc -l)" -eq 1 ]]
+run_reject touch-missing 'package-release: the touch mod build gave no CouchCoop.BetterTouch.dll' \
+  env TOUCH_NO_ASSEMBLY=1 bash "$scratch/touch-run.sh" "$repo_root" "$scratch/touch-none" public-beta "$scratch"
+# The mod ships, so its licence does too.
+sed -n '/^cp "\$source_parent\/sts2-better-touch\/LICENSE"/p' "$repo_root/scripts/package-release.sh" \
+  > "$scratch/touch-license.sh"
+mkdir -p "$source_parent/sts2-better-touch"
+printf 'sts2-better-touch licence\n' > "$source_parent/sts2-better-touch/LICENSE"
+source "$scratch/touch-license.sh"
+cmp "$source_parent/sts2-better-touch/LICENSE" "$license_dir/sts2-better-touch-LICENSE"
+# A release stages and records the pinned commit, not the repository's HEAD.
+pin_repo="$scratch/pin/sts2-better-touch"
+git init -q --object-format=sha256 "$pin_repo"
+for revision in pinned later; do
+  printf '%s\n' "$revision" > "$pin_repo/revision"
+  git -C "$pin_repo" add revision
+  git -C "$pin_repo" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm "$revision"
+done
+pinned_commit="$(git -C "$pin_repo" rev-parse 'HEAD~1')"
+jq -n --arg repository "file://$pin_repo" --arg commit "$pinned_commit" \
+  '{dependencies: {"sts2-better-touch": {repository: $repository, commit: $commit}}}' > "$scratch/pin/deps.json"
+sed -n '/^  better_touch_commit="\$(jq/p' "$repo_root/scripts/package-release.sh" > "$scratch/touch-record.sh"
+(
+  snapshot=0
+  deps="$scratch/pin/deps.json"
+  source_parent="$scratch/pin/staged"
+  mkdir -p "$source_parent"
+  staged_sibling_repos=(sts2-better-touch)
+  source "$scratch/snapshot-siblings.sh"
+  [[ "$(cat "$source_parent/sts2-better-touch/revision")" == pinned ]]
+  [[ "$sibling_commit_sts2_better_touch" == "$pinned_commit" ]]
+  source "$scratch/touch-record.sh"
+  [[ "$better_touch_commit" == "$pinned_commit" ]]
+)
+# A linked worktree has no checkout beside it and takes the one beside the main checkout.
+git init -q "$scratch/linked/couch"
+git -C "$scratch/linked/couch" -c user.name=fixture -c user.email=fixture@example.invalid \
+  commit -qm main --allow-empty
+git -C "$scratch/linked/couch" worktree add -qb round "$scratch/linked/couch/.worktrees/round"
+mkdir -p "$scratch/linked/sts2-better-touch"
+(
+  source "$repo_root/scripts/lib/renderer-source-roots.sh"
+  unset CouchCoopBetterTouchRoot
+  [[ "$(couchcoop_better_touch_root "$scratch/linked/couch/.worktrees/round")" -ef "$scratch/linked/sts2-better-touch" ]]
+  [[ "$(CouchCoopBetterTouchRoot="$scratch/chosen" couchcoop_better_touch_root "$scratch/linked/couch")" == "$scratch/chosen" ]]
+)
+echo 'test-package-release-macos: 42 cases passed'

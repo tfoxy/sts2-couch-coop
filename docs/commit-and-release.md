@@ -110,9 +110,10 @@ Whoever lands the branch writes the squash message, with the whole branch diff i
 
 Run `scripts/cut-release.sh major|minor|patch` from the root checkout. It verifies that the local
 `main` of each sibling matches its `origin/main` after fetching, then updates
-`release-dependencies.json` with all four commits. This pins spirectl's STS2 tooling, Scenewire's
-stream stack, godot-scene-web's scene packages and the Couch Client tools that build the client pack
-(a 64-digit SHA-256 commit id). The script drafts the changelog and pauses for
+`release-dependencies.json` with all five commits. This pins spirectl's STS2 tooling, Scenewire's
+stream stack, godot-scene-web's scene packages, the Couch Client tools that build the client pack and
+the Better Touch mod whose included copy ships in the payload (the last two have 64-digit SHA-256
+commit ids). The script drafts the changelog and pauses for
 review before committing, tagging, building the archive and publishing. Its local build signs the
 client pack, so it refuses to start unless `COUCH_PACK_SIGNING_KEY` names the release key file.
 
@@ -140,8 +141,8 @@ The manual steps use the same pins and release checks.
 2. Rewrite the draft in the reader's voice under a new `## [x.y.z] - YYYY-MM-DD` heading in
    `CHANGELOG.md`, and move `[Unreleased]` above it.
 
-3. Fetch `origin/main` in `spirectl`, `godot-scenewire`, `godot-scene-web` and `godot-couch-client`, and verify that each
-   local `main` matches the fetched tip. Record those commits in `release-dependencies.json` and
+3. Fetch `origin/main` in `spirectl`, `godot-scenewire`, `godot-scene-web`, `godot-couch-client` and
+   `sts2-better-touch`, and verify that each local `main` matches the fetched tip. Record those commits in `release-dependencies.json` and
    bump `src/CouchCoop.Mod.Loader/couchcoop.json`. Commit the pins, version and changelog together.
 
    ```bash
@@ -197,7 +198,7 @@ The two lanes are `public-beta` (v0.111.0 floor, serving Steam stable v0.111.x) 
 (v0.113.0 floor, serving v0.113.0 and newer), shipping under `lanes/0.111.0/` and `lanes/0.113.0/`.
 The loader picks the highest floor at or below the running game version. Lane names stay unchanged.
 
-`scripts/package-release.sh` builds every lane in one invocation — it clones the four pinned sibling
+`scripts/package-release.sh` builds every lane in one invocation — it clones the five pinned sibling
 repositories once and then stages the lanes into one payload — because the workflow calls it once and
 publishes `dist/*` and attests `dist/*.zip` wholesale. That same wholesale publish is why it refuses
 to start while `dist/` still holds a lane-suffixed `.zip` or `.SHA256SUMS` from the retired
@@ -287,6 +288,23 @@ envelope signature over the exact inner manifest bytes, a key of at least 3072 b
 and hash, no other file in `client-pack/`, and the `clientPack` record. With
 `COUCHCOOP_EXPECTED_PACK_FINGERPRINT` set (the release workflow reads the repository variable of
 that name) it also pins the publisher key; without it the gate prints a note.
+
+### The included touch mod
+
+Every payload carries the included copy of [Better Touch](https://github.com/tfoxy/sts2-better-touch) as
+`CouchCoop.BetterTouch.dll` beside `CouchCoop.Mod.dll`, so one in each `couchcoop/lanes/<floor>/`, and
+its licence as `licenses/sts2-better-touch-LICENSE`.
+
+- **One build serves every game version.** `package-release.sh` builds the pinned commit once, with the
+  mod's own release gate (`scripts/build.sh --release`), against the reference SDK of the lane with the
+  lowest floor, and copies the same DLL into every lane. When that lane is not being packaged, its pins
+  are still audited and its SDK built for the mod alone.
+- **A snapshot** builds the current commit of the local checkout (`CouchCoopBetterTouchRoot` selects
+  another); a release clones the pin. `build-info.txt` records it as `dependencies.betterTouch`.
+- **The archive check** requires, when that field is present, an identical copy in every lane with no
+  development code and the licence; without the field it refuses both, so archives from before the mod
+  was included still pass. `package-release.sh` also passes `--require-touch-mod`, so a new build
+  cannot pass as an older one.
 
 ### `min_game_version`, and what it cannot do
 

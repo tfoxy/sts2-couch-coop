@@ -62,7 +62,8 @@ allowlisted=(
 )
 for lane in public-beta beta-v113; do
   directory="$(release_lane_dir_name "$lane")"
-  allowlisted+=("lanes/$directory/CouchCoop.Mod.dll" "lanes/$directory/CouchCoop.Spirectl.dll")
+  allowlisted+=("lanes/$directory/CouchCoop.Mod.dll" "lanes/$directory/CouchCoop.Spirectl.dll"
+    "lanes/$directory/$RELEASE_TOUCH_ASSEMBLY")
 done
 for relative in "${allowlisted[@]}"; do
   path="$(release_exact_path "$mod" "$relative" 2>/dev/null || true)"

@@ -17,13 +17,15 @@ At a clean vMAJOR.MINOR.PATCH tag, builds ONE archive carrying every pinned STS2
   dist/couchcoop-vMAJOR.MINOR.PATCH.SHA256SUMS
 --snapshot permits a clean untagged commit and builds couchcoop-snapshot-<short-sha>.zip with
 version <manifest version>+snapshot.<short-sha>. It sources spirectl, godot-scenewire,
-godot-scene-web and godot-couch-client from local checkouts at their current commits. Each must
-have a clean working tree. Tagged releases use the commits pinned in release-dependencies.json.
+godot-scene-web, godot-couch-client and sts2-better-touch from local checkouts at their current
+commits. Each must have a clean working tree. Tagged releases use the commits pinned in
+release-dependencies.json.
 
 Environment:
   COUCHCOOP_MACOS_CAPTURE_DIR prebuilt macOS bundle (required for releases; optional for snapshots).
   COUCHCOOP_SCENEWIRE_ROOT     select a clean Scenewire checkout for snapshots.
   COUCHCOOP_COUCH_CLIENT_ROOT  select a clean Couch Client checkout for snapshots.
+  CouchCoopBetterTouchRoot     select a clean Better Touch checkout for snapshots.
   COUCH_PACK_SIGNING_KEY       path of the client pack signing key (required for releases). A
                                 snapshot without it signs with a throwaway key as the development
                                 publisher.
@@ -43,6 +45,8 @@ source "$repo_root/scripts/lib/renderer-source-roots.sh"
 source "$repo_root/scripts/lib/client-pack.sh"
 
 sibling_repos=(spirectl godot-scenewire godot-scene-web godot-couch-client)
+# sts2-better-touch ships too, but has no NOTICE, so its licence is copied on its own.
+staged_sibling_repos=("${sibling_repos[@]}" sts2-better-touch)
 sdk_root="$repo_root/eng/Sts2.ReferenceSdk"
 sts2_package_id="FuYnAloft.Sts2.References"
 lane_project() { printf '%s/%s/Sts2.ReferenceSdk.%s.csproj\n' "$sdk_root" "$1" "$1"; }
@@ -193,7 +197,8 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
   sibling_commit_godot_scenewire=""
   sibling_commit_godot_scene_web=""
   sibling_commit_godot_couch_client=""
-  for name in "${sibling_repos[@]}"; do
+  sibling_commit_sts2_better_touch=""
+  for name in "${staged_sibling_repos[@]}"; do
     if [[ "$snapshot" == "1" ]]; then
       # A snapshot stages each sibling's current commit into the build workspace.
       sibling_repo="$repo_root/../$name"
@@ -201,6 +206,8 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
         sibling_repo="$(couchcoop_scenewire_root "$repo_root")"
       elif [[ "$name" == godot-couch-client ]]; then
         sibling_repo="$(couchcoop_couch_client_root "$repo_root")"
+      elif [[ "$name" == sts2-better-touch ]]; then
+        sibling_repo="$(couchcoop_better_touch_root "$repo_root")"
       fi
       [[ -e "$sibling_repo/.git" ]] || { echo "no sibling checkout at $sibling_repo" >&2; exit 1; }
       sibling_repo="$(cd "$sibling_repo" && pwd -P)"
@@ -216,12 +223,12 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
           || { echo "snapshot clone of $name did not resolve to $commit" >&2; exit 1; }
       else
         mkdir -p "$source_parent/$name"
-        git -C "$sibling_repo" archive --format=tar HEAD | tar -x -C "$source_parent/$name"
+        git -C "$sibling_repo" archive --format=tar "$commit" | tar -x -C "$source_parent/$name"
       fi
     else
       url="$(jq -er --arg name "$name" '.dependencies[$name].repository' "$deps")"
       commit="$(jq -er --arg name "$name" '.dependencies[$name].commit' "$deps")"
-      # godot-couch-client uses the SHA-256 object format, so its commit ids have 64 digits.
+      # godot-couch-client and sts2-better-touch use the SHA-256 object format, so their commit ids have 64 digits.
       [[ "$commit" =~ ^[0-9a-f]{40}$|^[0-9a-f]{64}$ ]] || { echo "invalid locked commit for $name" >&2; exit 1; }
       git clone --quiet "$url" "$source_parent/$name"
       git -C "$source_parent/$name" checkout --quiet --detach "$commit"
@@ -232,6 +239,7 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
       godot-scenewire) sibling_commit_godot_scenewire="$commit" ;;
       godot-scene-web) sibling_commit_godot_scene_web="$commit" ;;
       godot-couch-client) sibling_commit_godot_couch_client="$commit" ;;
+      sts2-better-touch) sibling_commit_sts2_better_touch="$commit" ;;
     esac
   done
 
@@ -246,6 +254,7 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
   COUCHCOOP_RELEASE_GODOT_SCENEWIRE_COMMIT="$sibling_commit_godot_scenewire" \
   COUCHCOOP_RELEASE_GODOT_SCENE_WEB_COMMIT="$sibling_commit_godot_scene_web" \
   COUCHCOOP_RELEASE_GODOT_COUCH_CLIENT_COMMIT="$sibling_commit_godot_couch_client" \
+  COUCHCOOP_RELEASE_STS2_BETTER_TOUCH_COMMIT="$sibling_commit_sts2_better_touch" \
   COUCHCOOP_RELEASE_SOURCE_COMMIT="$source_commit" \
   COUCHCOOP_RELEASE_TAG="$tag" \
   COUCHCOOP_RELEASE_VERSION="$version" \
@@ -301,7 +310,7 @@ deps="$repo_root/release-dependencies.json"
 
 if [[ "$snapshot" != "1" ]]; then
   # Snapshots use the current local commits recorded by the outer pass.
-  for name in "${sibling_repos[@]}"; do
+  for name in "${staged_sibling_repos[@]}"; do
     expected="$(jq -er --arg name "$name" '.dependencies[$name].commit' "$deps")"
     actual="$(git -C "$source_parent/$name" rev-parse HEAD)"
     [[ "$actual" == "$expected" ]] || { echo "$name does not match release-dependencies.json" >&2; exit 1; }
@@ -316,9 +325,15 @@ references_dir="$work_dir/references"
 payload_dir="$work_dir/payload/couchcoop"
 mkdir -p "$sdk_root_dir" "$publish_root" "$references_dir" "$payload_dir" "$output_dir"
 
+# The touch mod is built once, against the oldest game, even when that lane is not packaged. Its pins
+# are then audited like the others.
+touch_lane="$(release_lane_oldest)"
+audited_lanes=("${lanes[@]}")
+[[ " ${lanes[*]} " == *" $touch_lane "* ]] || audited_lanes+=("$touch_lane")
+
 # Every lane's pins are audited before ANY of them is built: a four-minute build that dies on the
 # second lane's unreviewed pin has already cost the first lane's build.
-"$repo_root/scripts/verify-sts2-reference-sdk.sh" "${lanes[@]}"
+"$repo_root/scripts/verify-sts2-reference-sdk.sh" "${audited_lanes[@]}"
 
 # ------------------------------------------------------------------------------------------------
 # Lane-INDEPENDENT work, hoisted out of the lane loop. The frontend, the licence texts and the npm
@@ -421,7 +436,8 @@ client_pack_summary="$(couchcoop_client_pack_summary "$payload_dir/client-pack/m
 
 # ------------------------------------------------------------------------------------------------
 # The lane loop. Each lane is a clean-room compile against its own pinned STS2 references; only the
-# two lane-varying assemblies reach the payload, under lanes/<floor>/.
+# two lane-varying assemblies reach the payload, under lanes/<floor>/. The touch mod's copy joins them
+# after the loop.
 # ------------------------------------------------------------------------------------------------
 
 # The assertion that keeps the shared tree shared. Everything a lane publishes other than the lane
@@ -449,6 +465,19 @@ assert_shared_publish_matches() {
   }
 }
 
+# <lane> -> its pinned STS2 reference assemblies, in $sdk_root_dir/<lane>/.
+build_reference_sdk() {
+  local lane="$1" sdk_dir="$sdk_root_dir/$1" assembly
+  mkdir -p "$sdk_dir"
+  DOTNET_ROLL_FORWARD=Major dotnet build "$(lane_project "$lane")" \
+    -c Release -o "$sdk_dir" -p:RestoreLockedMode=true -p:ContinuousIntegrationBuild=true \
+    -p:DebugSymbols=false -p:DebugType=None
+
+  for assembly in sts2.dll GodotSharp.dll 0Harmony.dll; do
+    [[ -f "$sdk_dir/$assembly" ]] || { echo "lane $lane compile SDK did not produce $assembly" >&2; exit 1; }
+  done
+}
+
 first_lane="${lanes[0]}"
 for lane in "${lanes[@]}"; do
   # Each lane compiles against a different set of STS2 reference assemblies, so no lane may inherit
@@ -457,14 +486,8 @@ for lane in "${lanes[@]}"; do
 
   sdk_dir="$sdk_root_dir/$lane"
   lane_publish="$publish_root/$lane"
-  mkdir -p "$sdk_dir" "$lane_publish"
-  DOTNET_ROLL_FORWARD=Major dotnet build "$(lane_project "$lane")" \
-    -c Release -o "$sdk_dir" -p:RestoreLockedMode=true -p:ContinuousIntegrationBuild=true \
-    -p:DebugSymbols=false -p:DebugType=None
-
-  for assembly in sts2.dll GodotSharp.dll 0Harmony.dll; do
-    [[ -f "$sdk_dir/$assembly" ]] || { echo "lane $lane compile SDK did not produce $assembly" >&2; exit 1; }
-  done
+  mkdir -p "$lane_publish"
+  build_reference_sdk "$lane"
 
   # The bridge resolves its game API lane from the install's release_info.json, and a staged
   # reference SDK has none — so a release build has to say which lane it is, or the bridge refuses
@@ -515,6 +538,18 @@ for lane in "${lanes[@]}"; do
                 minGameVersion: $minGameVersion, bridgeGameApi: $bridgeGameApi,
                 laneDirectory: $laneDirectory, nugetLockSha256: $nugetLock}}' \
     > "$references_dir/$lane.json"
+done
+
+# The included copy of the touch mod: one build for every game version, then the same bytes beside
+# CouchCoop.Mod.dll in every lane. The mod's own release build also checks that it holds no development code.
+[[ -f "$sdk_root_dir/$touch_lane/sts2.dll" ]] || build_reference_sdk "$touch_lane"
+touch_source="$source_parent/sts2-better-touch"
+DOTNET_ROLL_FORWARD=Major GameAssembliesV111="$(cd "$sdk_root_dir/$touch_lane" && pwd -P)" \
+  bash "$touch_source/scripts/build.sh" --release
+touch_assembly="$touch_source/dist/included/$RELEASE_TOUCH_ASSEMBLY"
+[[ -s "$touch_assembly" ]] || { echo "package-release: the touch mod build gave no $RELEASE_TOUCH_ASSEMBLY" >&2; exit 1; }
+for lane in "${lanes[@]}"; do
+  cp "$touch_assembly" "$payload_dir/lanes/$(release_lane_dir_name "$lane")/"
 done
 
 # The shared tree, emitted once, from the lane every other lane was just held identical to.
@@ -582,6 +617,8 @@ for name in "${sibling_repos[@]}"; do
   cp "$source_parent/$name/LICENSE" "$license_dir/$name-LICENSE"
   cp "$source_parent/$name/NOTICE" "$license_dir/$name-NOTICE"
 done
+# The included touch mod ships too; its repository has no NOTICE.
+cp "$source_parent/sts2-better-touch/LICENSE" "$license_dir/sts2-better-touch-LICENSE"
 cp "$source_parent/godot-scene-web/packages/hb-gpu/vendor/LICENSE-harfbuzz" "$license_dir/HarfBuzz-LICENSE"
 cp "$source_parent/godot-scene-web/packages/hb-gpu/vendor/LICENSE-emscripten" "$license_dir/Emscripten-LICENSE"
 cp "$source_parent/godot-scene-web/packages/html/vendor/LICENSE-OpenSans" "$license_dir/OpenSans-LICENSE"
@@ -666,11 +703,13 @@ if [[ "$snapshot" == "1" ]]; then
   godot_scenewire_commit="${COUCHCOOP_RELEASE_GODOT_SCENEWIRE_COMMIT:?missing godot-scenewire commit}"
   godot_scene_web_commit="${COUCHCOOP_RELEASE_GODOT_SCENE_WEB_COMMIT:?missing godot-scene-web commit}"
   godot_couch_client_commit="${COUCHCOOP_RELEASE_GODOT_COUCH_CLIENT_COMMIT:?missing godot-couch-client commit}"
+  better_touch_commit="${COUCHCOOP_RELEASE_STS2_BETTER_TOUCH_COMMIT:?missing sts2-better-touch commit}"
 else
   spirectl_commit="$(jq -r '.dependencies.spirectl.commit' "$deps")"
   godot_scenewire_commit="$(jq -r '.dependencies["godot-scenewire"].commit' "$deps")"
   godot_scene_web_commit="$(jq -r '.dependencies["godot-scene-web"].commit' "$deps")"
   godot_couch_client_commit="$(jq -r '.dependencies["godot-couch-client"].commit' "$deps")"
+  better_touch_commit="$(jq -r '.dependencies["sts2-better-touch"].commit' "$deps")"
 fi
 
 # `dependencies.sts2References` is a SET KEYED BY LANE, in the order the lanes were built: a merged
@@ -701,6 +740,7 @@ jq -n \
   --arg godotScenewire "$godot_scenewire_commit" \
   --arg godotSceneWeb "$godot_scene_web_commit" \
   --arg godotCouchClient "$godot_couch_client_commit" \
+  --arg betterTouch "$better_touch_commit" \
   --argjson clientPack "$client_pack_summary" \
   --argjson sts2References "$sts2_references" \
   --argjson captureRecords "$(jq -s 'map({key: .engineId, value: {gameBuildsSeen, exeSha256, recordSha256}}) | from_entries' "${capture_sources[@]}")" \
@@ -712,12 +752,12 @@ jq -n \
   --arg spirectlLock "$(release_sha256 "$source_parent/spirectl/presentation/web/pnpm-lock.yaml")" \
   --arg godotScenewireLock "$(release_sha256 "$COUCHCOOP_SCENEWIRE_ROOT/pnpm-lock.yaml")" \
   --arg godotSceneWebLock "$(release_sha256 "$source_parent/godot-scene-web/pnpm-lock.yaml")" \
-  '{schemaVersion: $schema, sourceCommit: $sourceCommit, tag: ($tag | if length > 0 then . else null end), version: $version, dependencies: {spirectl: $spirectl, godotScenewire: $godotScenewire, godotSceneWeb: $godotSceneWeb, godotCouchClient: $godotCouchClient, sts2References: $sts2References}, clientPack: $clientPack, toolchain: {dotnet: $dotnet, node: $node, pnpm: $pnpm}, renderCapture: ({windows: {llvmMingw: $llvmMingw, rustc: $rustc, rustTarget: "x86_64-pc-windows-gnullvm", records: $captureRecords} } + (if $macosCapture == null then {} else {macos: $macosCapture} end)), lockfileSha256: {frontendPackageLock: $frontendLock, spirectlPresentationPnpmLock: $spirectlLock, godotScenewirePnpmLock: $godotScenewireLock, godotSceneWebPnpmLock: $godotSceneWebLock}}' > "$build_info"
+  '{schemaVersion: $schema, sourceCommit: $sourceCommit, tag: ($tag | if length > 0 then . else null end), version: $version, dependencies: {spirectl: $spirectl, godotScenewire: $godotScenewire, godotSceneWeb: $godotSceneWeb, godotCouchClient: $godotCouchClient, betterTouch: $betterTouch, sts2References: $sts2References}, clientPack: $clientPack, toolchain: {dotnet: $dotnet, node: $node, pnpm: $pnpm}, renderCapture: ({windows: {llvmMingw: $llvmMingw, rustc: $rustc, rustTarget: "x86_64-pc-windows-gnullvm", records: $captureRecords} } + (if $macosCapture == null then {} else {macos: $macosCapture} end)), lockfileSha256: {frontendPackageLock: $frontendLock, spirectlPresentationPnpmLock: $spirectlLock, godotScenewirePnpmLock: $godotScenewireLock, godotSceneWebPnpmLock: $godotSceneWebLock}}' > "$build_info"
 
 # The payload is complete here, build-info.txt included, so the gate sees exactly what ships. The
 # lane expectations are stated, not inferred: every lane built must be present, and a full release
 # must additionally carry every lane that exists (--complete).
-verify_args=()
+verify_args=(--require-touch-mod)
 for lane in "${lanes[@]}"; do verify_args+=(--lane "$lane"); done
 if [[ "$complete" == "1" ]]; then verify_args+=(--complete); fi
 "$repo_root/scripts/verify-release-archive.sh" \

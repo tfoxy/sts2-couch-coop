@@ -163,6 +163,14 @@ after="$(snapshot)"
 beta_checkpoints="$(grep -E '^(\[ERROR\] )?\[couchcoop\]' <<< "$beta_output" || true)"
 [[ "$beta_checkpoints" == "$approved_beta" ]] || { echo "beta checkpoint allowlist mismatch" >&2; exit 1; }
 ! grep -F "$fixture" <<< "$beta_output" >/dev/null || { echo "support output leaked a beta fixture path" >&2; exit 1; }
+# The touch mod's copy is printed when the install has it; an install from before it keeps the same layout status.
+layout_line() { grep '^package_layout ' <<< "$1"; }
+printf fixture > "$mod/lanes/0.113.0/CouchCoop.BetterTouch.dll"
+touch_output="$("$repo_root/scripts/macos-support-diagnostics.sh" --app "$app" --mod "$mod" --log "$log")"
+grep -E '^file lanes/0\.113\.0/CouchCoop\.BetterTouch\.dll +sha256=' <<< "$touch_output" >/dev/null
+! grep -F 'CouchCoop.BetterTouch.dll' <<< "$output" >/dev/null
+[[ "$(layout_line "$touch_output")" == "$(layout_line "$output")" ]] \
+  || { echo "the touch mod changed package_layout" >&2; exit 1; }
 rm "$mod/lanes/0.113.0/CouchCoop.Spirectl.dll"
 missing_output="$("$repo_root/scripts/macos-support-diagnostics.sh" --app "$app" --mod "$mod" --log "$log")"
 grep -F 'missing-or-wrong-case:lanes/0.113.0/CouchCoop.Spirectl.dll' <<< "$missing_output" >/dev/null

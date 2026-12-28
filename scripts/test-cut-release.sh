@@ -10,12 +10,12 @@ cp "$repo_root/scripts/cut-release.sh" "$fixture/scripts/"
 printf '{"version":"1.2.3"}\n' > "$fixture/src/CouchCoop.Mod.Loader/couchcoop.json"
 printf '## [1.2.4] - 2026-01-01\n' > "$fixture/CHANGELOG.md"
 printf 'echo "fixture changelog"\n' > "$fixture/scripts/collect-changelog.sh"
-names=(spirectl godot-scenewire godot-scene-web godot-couch-client)
+names=(spirectl godot-scenewire godot-scene-web godot-couch-client sts2-better-touch)
 for name in "${names[@]}"; do
   mkdir -p "$scratch/$name/.git"
 done
 cat > "$scratch/pins.json" <<'JSON'
-{"dependencies":{"spirectl":{"commit":"old"},"godot-scenewire":{"commit":"old"},"godot-scene-web":{"commit":"old"},"godot-couch-client":{"commit":"old"}}}
+{"dependencies":{"spirectl":{"commit":"old"},"godot-scenewire":{"commit":"old"},"godot-scene-web":{"commit":"old"},"godot-couch-client":{"commit":"old"},"sts2-better-touch":{"commit":"old"}}}
 JSON
 cat > "$scratch/bin/git" <<'SH'
 #!/usr/bin/env bash
@@ -26,11 +26,12 @@ if [[ "$1" == -C ]]; then
     godot-scenewire) digit=2 ;;
     godot-scene-web) digit=3 ;;
     godot-couch-client) digit=4 ;;
+    sts2-better-touch) digit=5 ;;
     *) exit 88 ;;
   esac
-  # godot-couch-client uses SHA-256 object ids.
+  # godot-couch-client and sts2-better-touch use SHA-256 object ids.
   width=40
-  [[ "${2##*/}" != godot-couch-client ]] || width=64
+  [[ "${2##*/}" != godot-couch-client && "${2##*/}" != sts2-better-touch ]] || width=64
   if [[ "${*:3}" == 'fetch origin main --quiet' ]]; then
     [[ "${2##*/}" != "${FAILED_FETCH:-}" ]] || { echo 'fixture fetch failed' >&2; exit 1; }
     exit 0
@@ -82,11 +83,12 @@ cmp "$scratch/pins.json" "$fixture/release-dependencies.json"
 
 run_reject 'Aborted. CHANGELOG.md and release-dependencies.json may already hold this release' env
 jq -e '.dependencies | [.spirectl.commit, .["godot-scenewire"].commit, .["godot-scene-web"].commit,
-  .["godot-couch-client"].commit] == [
+  .["godot-couch-client"].commit, .["sts2-better-touch"].commit] == [
   "0000000000000000000000000000000000000001",
   "0000000000000000000000000000000000000002",
   "0000000000000000000000000000000000000003",
-  "0000000000000000000000000000000000000000000000000000000000000004"
+  "0000000000000000000000000000000000000000000000000000000000000004",
+  "0000000000000000000000000000000000000000000000000000000000000005"
 ]' "$fixture/release-dependencies.json" >/dev/null
 mv "$scratch/godot-scene-web" "$scratch/scene-web-original"
 ln -s godot-scenewire "$scratch/godot-scene-web"
@@ -99,4 +101,4 @@ run_reject 'COUCH_PACK_SIGNING_KEY must name the client pack release key file' e
 cmp "$scratch/pins.json" "$fixture/release-dependencies.json"
 run_reject 'unset COUCH_PACK_DEV_PUBLISHER to cut a release' env COUCH_PACK_DEV_PUBLISHER=1
 cmp "$scratch/pins.json" "$fixture/release-dependencies.json"
-echo 'test-cut-release: 10 cases passed'
+echo 'test-cut-release: 11 cases passed'

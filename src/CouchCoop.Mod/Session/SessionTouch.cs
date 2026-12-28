@@ -15,7 +15,7 @@ public static class SessionTouch
     /// <summary>The standalone mod's id, which is also its assembly's name.</summary>
     internal const string InstalledModId = "bettertouch";
 
-    /// <summary>The copy a development build carries beside this assembly.</summary>
+    /// <summary>The included copy, carried beside this assembly.</summary>
     internal const string IncludedAssembly = "CouchCoop.BetterTouch";
 
     private static int _decisionScheduled;
