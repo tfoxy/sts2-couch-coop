@@ -365,6 +365,12 @@ if (args is [SessionUdpForwardHarness.Verb, var forwardPort])
     return;
 }
 
+if (args is ["session-leave"])
+{
+    await BrowserServerRouteTests.RunSessionLeaveAsync();
+    return;
+}
+
 if (args is ["session-v1", ..])
 {
     await BrowserServerRouteTests.RunSessionRoutesAsync(args.ElementAtOrDefault(1));
@@ -1356,6 +1362,7 @@ RunGroup(RenderCaptureAvailabilityTests.Run);
 RunGroup(StreamTextureLaunchTests.Run);
 await RunGroupAsync(RenderStreamPairingTests.RunAsync);
 await RunGroupAsync(() => BrowserServerRouteTests.RunSessionRoutesAsync(null));
+await RunGroupAsync(BrowserServerRouteTests.RunSessionLeaveAsync);
 RunGroup(HandTargetEnvelopeTests.Run);
 RunGroup(HandTargetReporterTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunRenderStreamDescriptorRoutesAsync);

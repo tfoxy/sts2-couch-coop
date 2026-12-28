@@ -71,8 +71,12 @@ public sealed partial class CouchCoopWebSocketConnection
         try
         {
             if (allowed is not null && !allowed()) return;
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(HttpResponseWriter.NetworkWriteTimeout);
+            // Cancelling a send aborts the whole socket: the viewer would get neither a denial's reason nor a close.
+            // A record that has started leaving gets a short time to finish after the view has ended.
+            token.ThrowIfCancellationRequested();
+            using var deadline = new CancellationTokenSource(HttpResponseWriter.NetworkWriteTimeout);
+            using var ended = token.UnsafeRegister(static state =>
+                ((CancellationTokenSource)state!).CancelAfter(TimeSpan.FromSeconds(2)), deadline);
             await _socket!.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, deadline.Token).ConfigureAwait(false);
         }
         finally { _sendGate.Release(); }
