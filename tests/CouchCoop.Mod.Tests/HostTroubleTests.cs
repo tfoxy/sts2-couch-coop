@@ -1,0 +1,216 @@
+using System.Net;
+using System.Reflection;
+using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.HostUi;
+using CouchCoop.Mod.Localization;
+
+// The rows for devices that found this PC and could not connect: the registry's, the panel's words for them, and
+// the way an accepted connection gets from the watch to the library that drops them.
+internal static class HostTroubleTests
+{
+    private const string A = "192.168.1.9";
+    private const string B = "192.168.1.10";
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+
+    public static async Task RunAsync()
+    {
+        TheRowsAreThoseOfTheState();
+        ADismissedRowStaysHiddenUntilTheLibraryDropsIt();
+        TheReportHasTheSameFacts();
+        ThePanelSaysItInEveryLanguage();
+        await AConnectionDropsItsOwnRow(holdTheReader: false);
+        await AConnectionDropsItsOwnRow(holdTheReader: true);
+        await NothingIsToldWhileNothingAnnounces();
+        await TakingTheSinkAwayWaitsForACallInIt();
+        Console.WriteLine("HostTroubleTests: ok");
+    }
+
+    // The announcer closes its queue after this, so an address handed over later would be lost.
+    private static async Task TakingTheSinkAwayWaitsForACallInIt()
+    {
+        var watch = new HostReachabilityWatch(new ConnectionRegistry());
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var given = 0;
+        void Sink(IPAddress address)
+        {
+            entered.Set();
+            release.Wait(Limit);
+            given++;
+        }
+
+        watch.SendAcceptedTo(Sink);
+        var accept = Task.Run(() => watch.NoteInboundConnection(IPAddress.Parse(A)));
+        Expect(entered.Wait(Limit), "the accepted address is being handed over");
+        var stop = Task.Run(() => watch.StopSendingAcceptedTo(Sink));
+        Expect(await Task.WhenAny(stop, Task.Delay(300)) != stop, "the sink is not gone while a call is in it");
+        release.Set();
+        await Task.WhenAll(accept, stop).WaitAsync(Limit);
+        watch.NoteInboundConnection(IPAddress.Parse(B));
+        Expect(given == 1, "and is given nothing afterwards");
+    }
+
+    private static void TheRowsAreThoseOfTheState()
+    {
+        var registry = new ConnectionRegistry();
+        var read = HostAnnouncer.ReadTrouble(
+            $$"""{"announcing":true,"trouble":[{"address":"{{A}}","code":"timeout","age_s":4},{"address":"{{B}}","code":"refused","age_s":1}]}""");
+        Expect(read.SequenceEqual([new(A, false), new(B, true)]), "the state's rows are read");
+        Expect(HostAnnouncer.ReadTrouble("{}").Count == 0, "a state without rows has none");
+
+        registry.SetDeviceTrouble(read);
+        var rows = registry.Snapshot();
+        Expect(Addresses(registry).SequenceEqual([A, B]), "one row per address");
+        Expect(rows.Rows.Select(row => row.Issue!.Code).SequenceEqual([DeviceTrouble.TimeoutCode, DeviceTrouble.RefusedCode]),
+            "each with the code of its trouble");
+        Expect(rows.Rows.All(row => row is { IsLive: false, Issue.Outcome: ConnectionIssueOutcome.Failed, DeviceLabel: not null }),
+            "a failed attempt, not a connected device");
+
+        registry.SetDeviceTrouble(read);
+        Expect(registry.Snapshot().Revision == rows.Revision, "the same state changes nothing");
+        registry.SetDeviceTrouble([new(A, true), new(B, true)]);
+        var updated = registry.Snapshot();
+        Expect(updated.Rows[0].Issue!.Code == DeviceTrouble.RefusedCode && updated.Rows[0].Id == rows.Rows[0].Id,
+            "a later message changes the row's code, not the row");
+        registry.SetDeviceTrouble([new(B, true)]);
+        Expect(Addresses(registry).SequenceEqual([B]), "a dropped address loses its row");
+        registry.EndDeviceTrouble();
+        Expect(registry.Snapshot().Rows.Count == 0, "no row outlives the announcing, and none is kept as history");
+    }
+
+    private static void ADismissedRowStaysHiddenUntilTheLibraryDropsIt()
+    {
+        var registry = new ConnectionRegistry();
+        registry.SetDeviceTrouble([new(A, false), new(B, false)]);
+        var first = registry.Snapshot().Rows[0].Id;
+        Expect(registry.Dismiss(first), "a trouble row can be dismissed");
+        registry.SetDeviceTrouble([new(A, true), new(B, false)]);
+        Expect(Addresses(registry).SequenceEqual([B]), "it stays hidden while the library lists the address");
+        registry.EndDeviceTrouble();
+        registry.SetDeviceTrouble([new(A, false)]);
+        Expect(Addresses(registry).Length == 0, "also into the next announcing");
+        registry.SetDeviceTrouble([]);
+        registry.SetDeviceTrouble([new(A, false)]);
+        Expect(Addresses(registry).SequenceEqual([A]) && registry.Snapshot().Rows[0].Id != first,
+            "a later new trouble of the address shows again, as a new problem");
+    }
+
+    private static void TheReportHasTheSameFacts()
+    {
+        var registry = new ConnectionRegistry();
+        foreach (var refused in new[] { false, true })
+        {
+            var device = new DeviceTrouble(refused ? B : A, refused);
+            registry.SetDeviceTrouble([device]);
+            var id = registry.Snapshot().Rows.Single().Id;
+            var report = registry.BuildReport(id)!;
+            Expect(report.Contains($"report id: {id:N}", StringComparison.Ordinal), $"the report has the row's id: {report}");
+            foreach (var fact in new[] { device.Address, device.Code, device.Summary, device.Action })
+                Expect(report.Contains(fact, StringComparison.Ordinal), $"the report has '{fact}': {report}");
+            foreach (var unknown in new[] { "client id", "started", "elapsed", "stage elapsed", "progress" })
+                Expect(report.ReplaceLineEndings("\n").Contains($"\n{unknown}: unknown\n", StringComparison.Ordinal),
+                    $"the report invents no {unknown}: {report}");
+        }
+    }
+
+    private static void ThePanelSaysItInEveryLanguage()
+    {
+        var registry = new ConnectionRegistry();
+        var english = CouchCoopLocalization.CatalogFor("eng");
+        try
+        {
+            foreach (var language in CouchCoopLocalization.SupportedLanguages)
+            {
+                CouchCoopLocalization.SetLanguageForTests(language);
+                foreach (var (refused, key) in new[] { (false, "device_timeout"), (true, "device_refused") })
+                {
+                    var device = new DeviceTrouble(A, refused);
+                    registry.SetDeviceTrouble([]);
+                    registry.SetDeviceTrouble([device]);
+                    var row = registry.Snapshot().Rows.Single();
+                    foreach (var member in new[] { "Summary", "Action" })
+                    {
+                        var name = $"couchcoop_connection_error_{key}_{member.ToLowerInvariant()}";
+                        var expected = CouchCoopLocalization.CatalogFor(language)[name].Replace("{address}", A);
+                        var actual = Panel(member, row.Issue!);
+                        Expect(actual == expected, $"{language} {name}: {actual}");
+                        Expect(member == "Action" || actual.Contains(A, StringComparison.Ordinal), $"{language} {name} names the device");
+                        if (language != "eng")
+                            Expect(CouchCoopLocalization.CatalogFor(language)[name] != english[name], $"{language} translates {name}");
+                        else
+                            Expect(expected == (member == "Action" ? device.Action : device.Summary), $"the report says the same: {name}");
+                    }
+
+                    Expect(Panel("RowText", row).Contains(A, StringComparison.Ordinal), $"{language}: the row names the device");
+                }
+            }
+        }
+        finally { CouchCoopLocalization.SetLanguageForTests("eng"); }
+    }
+
+    // Rows for A and B after C has connected: A's connection takes A's row and leaves B's.
+    private static async Task AConnectionDropsItsOwnRow(bool holdTheReader)
+    {
+        var registry = new ConnectionRegistry();
+        var watch = new HostReachabilityWatch(registry);
+        var library = new FakeTroubleLibrary();
+        using var held = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim(!holdTheReader);
+        var announcer = new HostAnnouncer(() => library, null, _ => { }, state =>
+        {
+            registry.SetDeviceTrouble(HostAnnouncer.ReadTrouble(state));
+            if (registry.Snapshot().Rows.Count == 2)
+            {
+                held.Set();
+                release.Wait(Limit);
+            }
+        }, watch, registry.EndDeviceTrouble);
+
+        // The sink is attached as the announcing is asked for: a connection made before that is not told.
+        Until(() => { watch.NoteInboundConnection(IPAddress.Parse("192.168.1.11")); return !library.Connected.IsEmpty; }, "C connects");
+        Expect(watch.SawInboundConnection, "C was the first connection ever");
+        library.Trouble(A);
+        library.Trouble(B);
+        Expect(held.Wait(Limit), "both rows are shown");
+        watch.NoteInboundConnection(IPAddress.Parse(A));
+        // With the reader held back, the registry still shows A when the library is told.
+        Until(() => library.Connected.Contains(A), "the library is told while the reading thread is held back");
+        if (holdTheReader) Expect(Addresses(registry).SequenceEqual([A, B]), "and the rows are still the last state's");
+        release.Set();
+        Until(() => Addresses(registry).SequenceEqual([B]), "A's row goes and B's stays");
+
+        await announcer.DisposeAsync().AsTask().WaitAsync(Limit);
+        Expect(announcer.Join(TimeSpan.Zero), "no thread is left");
+        Expect(registry.Snapshot().Rows.Count == 0, "the rows end with the announcing");
+        var told = library.Connected.Count;
+        watch.NoteInboundConnection(IPAddress.Parse(B));
+        Expect(library.Connected.Count == told, "and no connection is told after it");
+    }
+
+    private static async Task NothingIsToldWhileNothingAnnounces()
+    {
+        var registry = new ConnectionRegistry();
+        var watch = new HostReachabilityWatch(registry);
+        // The mod's own code: no handle.
+        var announcer = new HostAnnouncer(() => null, null, _ => { }, _ => Expect(false, "no state"), watch);
+        Expect(announcer.Join(Limit), "the thread ends at once");
+        watch.NoteInboundConnection(IPAddress.Parse(A));
+        Expect(watch.SawInboundConnection && registry.Snapshot().Rows.Count == 0, "the watch goes on as before, with no row");
+        await announcer.DisposeAsync().AsTask().WaitAsync(Limit);
+    }
+
+    private static string?[] Addresses(ConnectionRegistry registry)
+        => registry.Snapshot().Rows.Select(row => row.Issue?.DeviceAddress).ToArray();
+
+    private static string Panel(string member, object argument)
+        => (string)typeof(CouchCoopConnectionPanel).GetMethod(member, BindingFlags.Static | BindingFlags.NonPublic)!
+            .Invoke(null, [argument])!;
+
+    private static void Until(Func<bool> condition, string because)
+        => Expect(SpinWait.SpinUntil(condition, Limit), because);
+
+    private static void Expect(bool condition, string because)
+    {
+        if (!condition) throw new InvalidOperationException($"HostTroubleTests failed: {because}");
+    }
+}

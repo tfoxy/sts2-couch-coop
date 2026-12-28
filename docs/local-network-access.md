@@ -141,7 +141,7 @@ host. Leave the setting unset until the separate site is ready. See [Dedicated H
 
 | Method | QR and copied link with the setting unset | Effect of setting it |
 | --- | --- | --- |
-| LAN address | `http://192.168.1.5:13337/` | Same link |
+| LAN address | `http://192.168.1.5:13337/`. The QR may also list the PC's [other addresses](security.md#other-addresses-in-the-join-code) after `#a=`. | Same link |
 | Direct address (HTTPS) | `https://192.168.1.5:13337/` when the host's certificate is ready. Devices must trust its CA. | Same link |
 | Website | `https://sts2-couch.pages.dev/?h=192.168.1.5:13337`. If the tunnel is available, the QR also carries `f`. | QR and copy use `https://client.example/#host=http://192.168.1.5:13337` for an eligible local IPv4 address without a tunnel fingerprint. Otherwise the links stay unchanged. |
 | Domain name | `https://192-168-1-5.local-ip.co:13337/` once hostname HTTPS is ready | QR and copy use `https://client.example/#host=https://192-168-1-5.local-ip.co:13337` |

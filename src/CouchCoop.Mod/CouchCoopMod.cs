@@ -969,6 +969,7 @@ public static class CouchCoopMod
                 runtime,
                 preferredPort: ResolvePreferredPort(),
                 deferDiscoveryServices: !IsHeadlessClient,
+                announceToPlayers: !IsHeadlessClient,
                 // A spawned seat has no display lobby and must not impersonate the host's support trail.
                 checkpoints: IsHeadlessClient ? null : LobbyCheckpoints);
             _hostUiStartupFailure = null;

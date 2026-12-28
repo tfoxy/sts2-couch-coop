@@ -1,3 +1,4 @@
+using System.Net;
 using QRCoder;
 
 namespace CouchCoop.Mod.HostUi;
@@ -95,8 +96,24 @@ public sealed class OfflineQrCode
         {
             Path = string.IsNullOrEmpty(joinBaseUri.AbsolutePath) ? "/" : joinBaseUri.AbsolutePath,
             Query = PreservedQuery(joinBaseUri),
-            Fragment = ClientHostFragment(joinBaseUri)
+            Fragment = ClientHostFragment(joinBaseUri) is { Length: > 0 } client
+                ? client : OtherAddressesFragment(joinBaseUri)
         }.Uri.ToString();
+
+    // A plain address link may list this PC's other LAN addresses for the app (the host library's join link):
+    // plain HTTP, path "/", no query, one to three canonical private IPv4 addresses. Anything else is dropped.
+    private static string OtherAddressesFragment(Uri link)
+    {
+        const string prefix = "#a=";
+        if (link.Scheme != Uri.UriSchemeHttp || link.AbsolutePath != "/" || link.Query.Length != 0
+            || !link.Fragment.StartsWith(prefix, StringComparison.Ordinal))
+            return string.Empty;
+        var value = link.Fragment[prefix.Length..];
+        var addresses = value.Split(',');
+        return addresses.Length <= 3 && Array.TrueForAll(addresses, text => IPAddress.TryParse(text, out var address)
+            && address.ToString() == text && LanAddressRanking.IsRfc1918(address))
+            ? "a=" + value : string.Empty;
+    }
 
     // Only a bare HTTPS or local HTTP authority can be carried to the dedicated client.
     private static string ClientHostFragment(Uri link)

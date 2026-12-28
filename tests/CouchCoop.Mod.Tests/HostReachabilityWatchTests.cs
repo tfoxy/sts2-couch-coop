@@ -87,7 +87,7 @@ internal static class HostReachabilityWatchTests
         watch.Arm("http://192.168.0.9:13337/", 90);
         Expect(delay.WaitForPending(1), "the wait is scheduled");
 
-        watch.NoteInboundConnection();
+        watch.NoteInboundConnection(null);
         Expect(!watch.IsArmed, "an accepted connection disarms the watch");
         Expect(watch.SawInboundConnection, "…and latches the fact for the rest of the process");
 
@@ -105,7 +105,7 @@ internal static class HostReachabilityWatchTests
         Release(delay, watch);
         Expect(registry.Snapshot().Rows.Count == 1, "the warning is standing");
 
-        watch.NoteInboundConnection();
+        watch.NoteInboundConnection(null);
         Expect(registry.Snapshot().Rows.Count == 0,
             "the first connection to arrive withdraws it — the sentence is no longer true about this session");
         Expect(watch.RaisedIssueId is null, "and the watch forgets the row it withdrew");
@@ -116,7 +116,7 @@ internal static class HostReachabilityWatchTests
         // The listener is up from mod init, long before any lobby. Something that reached it at the main menu
         // is still proof that inbound packets arrive here, so the question is already answered.
         var (registry, delay, watch) = Harness();
-        watch.NoteInboundConnection();
+        watch.NoteInboundConnection(null);
         watch.Arm("http://192.168.0.9:13337/", 90);
         Expect(!watch.IsArmed, "a watch is not armed once anything has already connected");
         Expect(watch.PendingWatch is null, "no wait is scheduled");

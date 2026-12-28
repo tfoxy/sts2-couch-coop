@@ -15,7 +15,8 @@ namespace CouchCoop.Mod.HostUi;
 /// </para>
 /// <para>
 /// The holder takes one handle and gives it back at <see cref="Release"/> (mod shutdown). A later use takes a new
-/// one. This class never starts the host, so it has no thread, socket or timer.
+/// one. This class never starts the host, so it has no thread, socket or timer: <see cref="HostAnnouncer"/> does,
+/// with a handle of its own.
 /// </para>
 /// </remarks>
 internal sealed class HostLibrary
@@ -134,6 +135,25 @@ internal sealed class HostLibrary
 
         _log($"host-library call failed status={(int)status}");
         return "";
+    }
+
+    /// <summary>
+    /// A further handle, which the caller disposes, for a holder that waits on it. Null where the mod's own code
+    /// runs.
+    /// </summary>
+    public CouchHostSession? AcquireOwn()
+    {
+        if (Session() is null)
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            CouchHostSession? own = null;
+            _native?.TryAcquire(out own, _abiVersion);
+            return own;
+        }
     }
 
     /// <summary>Gives the handle back. The decision stands.</summary>

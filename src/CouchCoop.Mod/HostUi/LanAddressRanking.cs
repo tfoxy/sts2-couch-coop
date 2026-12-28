@@ -118,7 +118,7 @@ public static class LanAddressRanking
     }
 
     // Rule 4: RFC1918 private space is what a couch-co-op LAN actually looks like.
-    private static bool IsRfc1918(IPAddress address)
+    internal static bool IsRfc1918(IPAddress address)
     {
         Span<byte> octets = stackalloc byte[4];
         if (!address.TryWriteBytes(octets, out var written) || written != 4)

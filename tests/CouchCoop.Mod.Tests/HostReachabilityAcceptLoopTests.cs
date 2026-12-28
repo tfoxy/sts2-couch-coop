@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using Spirectl.Sts2.Core.Artifacts;
@@ -28,6 +29,7 @@ internal static class HostReachabilityAcceptLoopTests
     public static async Task RunAsync()
     {
         await ARawConnectionToTheHotReloadableHostIsSeenByTheWatchAsync();
+        await ARawConnectionDropsThatDevicesTroubleRowAsync();
         Console.WriteLine("HostReachabilityAcceptLoopTests: ok");
     }
 
@@ -79,6 +81,50 @@ internal static class HostReachabilityAcceptLoopTests
         }
         finally
         {
+            HostReachabilityWatch.Shared.ResetForTests();
+        }
+    }
+
+    // The accept loop also hands the device's address on while this PC is announced, after any number of earlier
+    // connections: the library then drops that device's trouble row, and only that one.
+    private static async Task ARawConnectionDropsThatDevicesTroubleRowAsync()
+    {
+        const string other = "192.168.1.10";
+        HostReachabilityWatch.Shared.ResetForTests();
+        HostReachabilityWatch.Shared.NoteInboundConnection(null);
+        var registry = new ConnectionRegistry();
+        var library = new FakeTroubleLibrary();
+        var announcer = new HostAnnouncer(() => library, null, _ => { },
+            state => registry.SetDeviceTrouble(HostAnnouncer.ReadTrouble(state)),
+            HostReachabilityWatch.Shared, registry.EndDeviceTrouble);
+        try
+        {
+            using var root = new TempSpaRoot();
+            var runtime = new StubRuntimeSource();
+            await using var host = new HotReloadableBrowserServerHost(
+                new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(
+                    runtime, runtime, null!, null!, null!, null!, null!, null!, null!),
+                    _ => { }),
+                root.Path,
+                IPAddress.Loopback,
+                preferredPort: TestPorts.ReserveEphemeralPort(),
+                log: _ => { });
+            var baseUri = await host.StartAsync();
+
+            string?[] Rows() => registry.Snapshot().Rows.Select(row => row.Issue?.DeviceAddress).ToArray();
+            library.Trouble("127.0.0.1");
+            library.Trouble(other);
+            Expect(SpinWait.SpinUntil(() => Rows().Length == 2, TimeSpan.FromSeconds(10)), "both rows are shown");
+
+            using var probe = new TcpClient();
+            await probe.ConnectAsync(IPAddress.Loopback, baseUri.Port).WaitAsync(TimeSpan.FromSeconds(5));
+            Expect(SpinWait.SpinUntil(() => Rows().SequenceEqual([other]), TimeSpan.FromSeconds(10)),
+                $"the connection's row goes and the other stays: {string.Join(" ", Rows())}");
+            Expect(library.Connected.SequenceEqual(["127.0.0.1"]), "the library is told the device's address");
+        }
+        finally
+        {
+            await announcer.DisposeAsync();
             HostReachabilityWatch.Shared.ResetForTests();
         }
     }

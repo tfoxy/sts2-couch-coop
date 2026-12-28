@@ -657,9 +657,10 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
             // arrival log recorded, because ConnectionArrivalLog is written deeper, inside the generation's
             // request handling. A false "nobody can reach this host" is the exact wrong signal this whole
             // diagnostic exists to delete, so HostReachabilityAcceptLoopTests pins the call from outside.
-            CouchCoop.Mod.Connections.HostReachabilityWatch.Shared.NoteInboundConnection();
+            var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+            CouchCoop.Mod.Connections.HostReachabilityWatch.Shared.NoteInboundConnection(remote);
 
-            var lease = Admission.TryAcquireHttp((client.Client.RemoteEndPoint as IPEndPoint)?.Address);
+            var lease = Admission.TryAcquireHttp(remote);
             if (lease is null)
             {
                 client.Dispose();

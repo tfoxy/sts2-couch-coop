@@ -35,6 +35,14 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
     private HotReloadableBrowserServerHost? _browserServer;
     private HostDiscoveryResponder? _discovery;
     private MdnsResponder? _mdns;
+    private HostAnnouncer? _announcer;
+    private readonly bool _announceToPlayers;
+    /// <summary>Test seam; null takes the announcer's handle from the host library.</summary>
+    internal Func<IAnnouncerHandle?>? AcquireAnnouncerHandle { get; set; }
+    internal HostAnnouncer? Announcer
+    {
+        get { lock (_discoveryGate) return _announcer; }
+    }
     private LanRtcHost? _lanRtc;
     internal string? LanRtcIdentityStorageRoot { get; set; }
     internal LanRtcModuleFactory? CreateLanRtcModule { get; set; }
@@ -76,13 +84,17 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
 
     /// <param name="deferDiscoveryServices">
     /// When <see langword="true"/>, <see cref="StartAsync"/> brings up ONLY the browser listener and leaves
-    /// the LAN discovery responder and the mDNS name for
+    /// the LAN discovery responder, the mDNS name and the announcements for
     /// <see cref="StartDiscoveryServices"/>. See that method for why.
     /// <para>
     /// Defaults to <see langword="false"/> so every existing caller — the test suites, the hosted harness,
     /// and a headless SEAT, which is spawned only when co-op is already in use and enables its secure
     /// listener on demand when a TLS viewer needs it.
     /// </para>
+    /// </param>
+    /// <param name="announceToPlayers">
+    /// Whether the discovery services also announce this PC on the LAN (<see cref="HostAnnouncer"/>). Off unless
+    /// asked for, so that no test or harness broadcasts, and never asked for by a headless seat.
     /// </param>
     public CouchCoopHostUiServices(
         CouchCoopRuntimeHost runtime,
@@ -92,7 +104,8 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
         Action<string>? log = null,
         bool deferDiscoveryServices = false,
         LobbySupportCheckpoints? checkpoints = null,
-        Func<SecureOriginCertificates>? createCertificates = null)
+        Func<SecureOriginCertificates>? createCertificates = null,
+        bool announceToPlayers = false)
     {
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         _staticRoot = staticRoot ?? DefaultStaticRoot();
@@ -100,6 +113,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
         _preferredPort = preferredPort;
         _log = log ?? CouchCoopLog.Stderr;
         _deferDiscoveryServices = deferDiscoveryServices;
+        _announceToPlayers = announceToPlayers;
         _checkpoints = checkpoints;
         _createCertificates = createCertificates ?? (() => new SecureOriginCertificates(log: _log));
     }
@@ -263,15 +277,25 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
         // address is unreachable from off-box by definition, so the only prober that can still reach us is on
         // THIS machine — and 127.0.0.1 is exactly right for it. The lobby QR stays `Available: false` with the
         // `no-advertisable-host-address` diagnostic; we do not paint loopback onto a QR a phone might scan.
-        _discovery = new HostDiscoveryResponder(
-            listenerBaseUri!.Port,
-            () => new HostDiscoveryReply(
-                joinBaseUri?.Host ?? DiscoveryFallbackHost,
-                listenerBaseUri.Port,
-                joinBaseUri?.ToString(),
-                Environment.MachineName,
-                HostDiscovery.ProtocolVersion),
-            _log);
+        HostDiscoveryReply Reply() => new(
+            joinBaseUri?.Host ?? DiscoveryFallbackHost,
+            listenerBaseUri.Port,
+            joinBaseUri?.ToString(),
+            Environment.MachineName,
+            HostDiscovery.ProtocolVersion);
+        _discovery = new HostDiscoveryResponder(listenerBaseUri!.Port, Reply, _log);
+
+        // The same facts as the replies, so that both say one thing about this PC.
+        if (_announceToPlayers)
+        {
+            // This runs on the game thread: the announcer's own thread builds the request.
+            var settingsDirectory = _discovery.SettingsDirectory;
+            _announcer = new HostAnnouncer(AcquireAnnouncerHandle ?? HostAnnouncer.FromLibrary,
+                () => HostDiscoveryResponder.ConfigureRequest(Reply(), settingsDirectory), _log,
+                state => Connections.ConnectionRegistry.Shared.SetDeviceTrouble(HostAnnouncer.ReadTrouble(state)),
+                Connections.HostReachabilityWatch.Shared,
+                Connections.ConnectionRegistry.Shared.EndDeviceTrouble);
+        }
 
         // Session clients reach their seats through this socket while the host's choice says so, live changes included.
         if (_browserServer is { IsHeadlessClient: false })
@@ -542,6 +566,8 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
             var lanRtc = _lanRtc;
             _lanRtc = null;
             lanRtc?.Stop();
+            var announcer = _announcer;
+            _announcer = null;
             var stop = _discoveryStop;
             var secureTask = _secureOriginTask;
             _mdns = null;
@@ -550,7 +576,8 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
             _secureOriginTask = Task.CompletedTask;
             stop?.Cancel();
             // Dispose detached instances only. A late completion cannot touch a later session's fields.
-            _discoveryNetworkTeardown = Task.WhenAll(DisposeOneAsync(mdns), DisposeLanRtcAndDiscoveryAsync(lanRtc, discovery));
+            _discoveryNetworkTeardown = Task.WhenAll(DisposeOneAsync(mdns), DisposeOneAsync(announcer),
+                DisposeLanRtcAndDiscoveryAsync(lanRtc, discovery));
             _discoveryTeardown = DisposeDiscoveryAsync(
                 _discoveryNetworkTeardown, secureTask, stop, _discoveryTeardown);
             return new ValueTask(_discoveryTeardown);

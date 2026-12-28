@@ -36,6 +36,24 @@ if (args is [MultiplayerNameStoreTests.ReadChildVerb, ..])
     return;
 }
 
+if (args is [HostAnnouncerTests.RealLibraryChildVerb, ..])
+{
+    await HostAnnouncerTests.RunRealLibraryAsync();
+    return;
+}
+
+if (args is ["host-announcer", ..])
+{
+    await HostAnnouncerTests.RunAsync();
+    return;
+}
+
+if (args is ["host-trouble", ..])
+{
+    await HostTroubleTests.RunAsync();
+    return;
+}
+
 if (args is ["connection-control-routes", ..])
 {
     await ConnectionControlRouteTests.RunAsync();
@@ -836,6 +854,7 @@ if (args is ["host-library", ..])
 {
     HostLibraryTests.Run();
     LanAddressesTests.Run();
+    QrJoinLinkTests.Run();
     MdnsResponderTests.Run();
     return;
 }
@@ -877,6 +896,10 @@ if (args is ["host-ui", ..])
     CouchCoopLobbyHostGateTests.Run();
     CouchCoopPauseMenuGateTests.Run();
     CouchPlayDiscoveryDemandTests.Run();
+    // …and what that demand turns on and off: the announcements of this PC.
+    await HostAnnouncerTests.RunAsync();
+    // …and the rows for the devices that heard them and could not connect.
+    await HostTroubleTests.RunAsync();
     // What those gates decide on and when it is read: the typed facts front, the assignment record, and the cache
     // that makes the panel's heartbeat tick reuse the last read instead of asking the game again.
     CouchCoopGameFactsTests.Run();
@@ -1549,6 +1572,8 @@ RunGroup(LanAddressRankingTests.Run);
 RunGroup(HostLibraryTests.Run);
 // …and its address list against the mod's own: the shared cases, the mDNS pick and this PC.
 RunGroup(LanAddressesTests.Run);
+// …and the list its join link puts in the picture of a plain address, and nowhere else.
+RunGroup(QrJoinLinkTests.Run);
 // QR dialog: the option list the dialog offers (adapter x method cross product, tier-first grouping,
 // mdns always last, per-adapter link rows, disabled-with-blocker availability, selection restore, .local
 // derivation, payload parity).
@@ -1604,6 +1629,8 @@ RunGroup(CouchCoopLobbyHostGateTests.Run);
 // purpose: it shares those snapshot builders, and it asserts the two gates never answer yes at once.
 RunGroup(CouchCoopPauseMenuGateTests.Run);
 RunGroup(CouchPlayDiscoveryDemandTests.Run);
+await RunGroupAsync(HostAnnouncerTests.RunAsync);
+await RunGroupAsync(HostTroubleTests.RunAsync);
 // …and what they decide on: the typed gate facts, when they are read, and the assignment hooks' contract.
 RunGroup(CouchCoopGameFactsTests.Run);
 // Who is in the lobby or the run: the roster facts and their parity with the retired snapshot, the observer that reads

@@ -1,3 +1,4 @@
+using System.Net;
 namespace CouchCoop.Mod.Connections;
 
 /// <summary>
@@ -102,6 +103,10 @@ public sealed class HostReachabilityWatch
     // Read without the lock on every accepted connection, which is the only hot path here.
     private volatile bool _sawInbound;
 
+    // Set only while this PC is announced. Read on every accepted connection, like the latch above.
+    private volatile Action<IPAddress>? _accepted;
+    private readonly object _sinkGate = new();
+
     private bool _armed;
     private Guid? _issueId;
     private CancellationTokenSource? _cancellation;
@@ -203,14 +208,24 @@ public sealed class HostReachabilityWatch
     /// A TCP connection reached this host's listener. Proof that inbound packets arrive here at all — which is
     /// precisely what a Local Network refusal or a firewall block makes impossible.
     /// </summary>
+    /// <param name="address">
+    /// The device's. It is given to the sink of <see cref="SendAcceptedTo"/> for every connection, also after
+    /// the first one ever.
+    /// </param>
     /// <remarks>
-    /// Called once per accepted socket, so the already-seen path is one volatile read and a return. It counts
+    /// Called once per accepted socket, so the already-seen path is two volatile reads and a return. It counts
     /// the raw accept rather than a completed WebSocket join on purpose: a connection refused by our own
     /// admission limiter, or one that only ever fetched the SPA, still proves reachability, which is the single
     /// thing this watch is asking about.
     /// </remarks>
-    public void NoteInboundConnection()
+    public void NoteInboundConnection(IPAddress? address)
     {
+        if (_accepted is not null && address is not null)
+        {
+            // Under the lock, so that a sink that is being taken away has got this address or never will.
+            lock (_sinkGate) _accepted?.Invoke(address);
+        }
+
         if (_sawInbound)
         {
             return;
@@ -238,6 +253,27 @@ public sealed class HostReachabilityWatch
             // longer true about a session that is now working.
             _registry.Dismiss(issueId);
             _log?.Invoke("host-reachability cleared — a connection reached the browser listener");
+        }
+    }
+
+    /// <summary>
+    /// Gives <paramref name="sink"/> the address of each accepted connection, on the accept loop's thread, so it
+    /// must neither block nor throw.
+    /// </summary>
+    public void SendAcceptedTo(Action<IPAddress> sink)
+    {
+        lock (_sinkGate) _accepted = sink;
+    }
+
+    /// <summary>
+    /// Ends <see cref="SendAcceptedTo"/>, unless another sink has taken its place. Waits for a call that is
+    /// running: after this, <paramref name="sink"/> is given nothing more.
+    /// </summary>
+    public void StopSendingAcceptedTo(Action<IPAddress> sink)
+    {
+        lock (_sinkGate)
+        {
+            if (_accepted == sink) _accepted = null;
         }
     }
 

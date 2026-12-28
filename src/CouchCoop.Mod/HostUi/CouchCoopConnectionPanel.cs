@@ -522,6 +522,8 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
         // player's own log. NOT the existing "mod_mismatch" key — that one is two copies of CouchCoop installed.
         Session.HeadlessDisconnectReason.GameContentMismatchCode => "seat_content_mismatch",
         Session.HeadlessDisconnectReason.ModMismatchCode => "seat_mod_mismatch",
+        Connections.DeviceTrouble.TimeoutCode => "device_timeout",
+        Connections.DeviceTrouble.RefusedCode => "device_refused",
         "browser-view-slow" => "slow",
         "browser-render-failed" or "browser-transport-lost" => "browser",
         "host-service-failed" or "host-service-stopped" => "service",
@@ -539,7 +541,8 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
         Session.HeadlessClientManager.SeatPortOccupiedCode => "seat_port_occupied",
         _ => "join"
     };
-    private static string Summary(ConnectionIssue issue) => CouchCoopLocalization.Resolve($"couchcoop_connection_error_{IssueKey(issue)}_summary");
+    private static string Summary(ConnectionIssue issue) => CouchCoopLocalization.Resolve($"couchcoop_connection_error_{IssueKey(issue)}_summary",
+        issue.DeviceAddress is { } address ? Args("address", address) : Args());
     private static string Action(ConnectionIssue issue) => CouchCoopLocalization.Resolve($"couchcoop_connection_error_{(issue.Code == "process-exited" ? "launch" : IssueKey(issue))}_action");
     private static string Outcome(ConnectionIssue issue) => CouchCoopLocalization.Resolve($"couchcoop_connection_outcome_{issue.Outcome.ToString().ToLowerInvariant()}");
     private static string OutcomeMarker(ConnectionIssueOutcome outcome) => outcome switch

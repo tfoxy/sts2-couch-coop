@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 
@@ -37,6 +38,66 @@ internal static class LanAddresses
         => HostLibrary.Current.TryCall(RankRequest(candidates), out var response)
             ? Read(response, null)
             : LanAddressRanking.Rank(candidates);
+
+    /// <summary>
+    /// The library's link to the game at <paramref name="host"/>, which lists this PC's other addresses for a
+    /// device that cannot reach that one. Null where the mod's own code runs or the library gives no link.
+    /// </summary>
+    public static string? JoinLink(string host, int port)
+    {
+        var request = JsonSerializer.Serialize(new { join_link = new { address = host, port } });
+        if (!HostLibrary.Current.TryCall(request, out var response) || response.Length == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(response);
+            var link = document.RootElement.GetProperty("link").GetString();
+            return Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttp ? link : null;
+        }
+        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="JoinLink"/> for the rows of one building of the QR dialog's list, on the game thread. Each call reads this
+    /// PC's adapters, and there can be a row for each of many, so the list is asked for once and reused. The library
+    /// leaves only the address in front out of it, so an address that is not listed gets the list as it is; a listed
+    /// one, and a front that is not an IPv4 address, is asked for itself.
+    /// </summary>
+    /// <param name="ask">Test seam; null is <see cref="JoinLink"/>.</param>
+    public static Func<string, int, string?> JoinLinks(Func<string, int, string?>? ask = null)
+    {
+        ask ??= JoinLink;
+        var asked = false;
+        // What follows the address: "" with nothing else to list, null where there is no link.
+        string? list = null;
+        return (host, port) =>
+        {
+            if (!asked)
+            {
+                // A name, so that the list leaves out none of this PC's addresses.
+                list = ask("list.invalid", port) is { } link
+                    ? link.IndexOf('#') is var at and >= 0 ? link[at..] : ""
+                    : null;
+                asked = true;
+            }
+
+            if (list is null)
+            {
+                return null;
+            }
+
+            return IPAddress.TryParse(host, out var address) && address.AddressFamily == AddressFamily.InterNetwork
+                && address.ToString() == host && !list.Split('=', ',').Contains(host)
+                ? $"http://{host}:{port}/{list}"
+                : ask(host, port);
+        };
+    }
 
     internal static string RankRequest(IReadOnlyList<LanAddressCandidate> candidates)
     {

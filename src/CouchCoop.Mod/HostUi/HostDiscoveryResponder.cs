@@ -25,11 +25,13 @@ public sealed class HostDiscoveryResponder : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(replyFactory);
         var directory = settingsDirectory ?? DefaultSettingsDirectory();
+        SettingsDirectory = directory;
         UdpSocket = new BrowserPortUdpSocket(listenPort,
             datagram => CreateReply(datagram, replyFactory, directory), log);
     }
 
     public BrowserPortUdpSocket UdpSocket { get; }
+    internal string SettingsDirectory { get; }
     public int Port => UdpSocket.Port;
     public bool IsListening => UdpSocket.IsListening;
 
@@ -52,7 +54,7 @@ public sealed class HostDiscoveryResponder : IAsyncDisposable
             : HostDiscovery.EncodeReply(reply);
     }
 
-    private static string ConfigureRequest(HostDiscoveryReply reply, string settingsDirectory)
+    internal static string ConfigureRequest(HostDiscoveryReply reply, string settingsDirectory)
         => Request("configure", writer =>
         {
             writer.WriteString("name", reply.Name ?? "");

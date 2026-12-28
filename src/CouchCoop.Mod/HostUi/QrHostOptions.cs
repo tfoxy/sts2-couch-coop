@@ -100,6 +100,11 @@ public static class QrHostOptions
     /// either way — it only decides whether the row carries a "didn't answer" warning. Defaults to
     /// TRUE: an unrun probe must not badge a working name.
     /// </param>
+    /// <param name="joinLink">
+    /// The link to the game at a host and port that also lists this PC's other addresses
+    /// (<see cref="LanAddresses.JoinLinks"/>). Asked for the plain address rows only, and only their picture
+    /// encodes it. Null, or a null answer, leaves the picture as the shown address.
+    /// </param>
     public static IReadOnlyList<QrHostOption> Build(
         string? machineName,
         string? advertisedOverride,
@@ -113,7 +118,8 @@ public static class QrHostOptions
         bool secureOriginEnabled = true,
         DirectIpHttpsState? directIpHttps = null,
         bool? lanRtcAvailable = null,
-        string? lanRtcFingerprint = null)
+        string? lanRtcFingerprint = null,
+        Func<string, int, string?>? joinLink = null)
     {
         var options = new List<QrHostOption>();
         var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -133,7 +139,8 @@ public static class QrHostOptions
         var trimmedOverride = advertisedOverride?.Trim();
         if (!string.IsNullOrEmpty(trimmedOverride) && seenHosts.Add(trimmedOverride))
         {
-            TryAdd(new QrHostOption(trimmedOverride, port, QrHostOptionKind.Override, Adapter: null));
+            TryAdd(new QrHostOption(trimmedOverride, port, QrHostOptionKind.Override, Adapter: null,
+                JoinLink: port > 0 ? joinLink?.Invoke(trimmedOverride, port) : null));
         }
 
         foreach (var candidate in BestPerAdapter(candidates))
@@ -147,7 +154,8 @@ public static class QrHostOptions
             {
                 TryAdd(new QrHostOption(adapter.Address.ToString(), port, QrHostOptionKind.Interface, adapter,
                     Enabled: port > 0,
-                    DisabledReason: port > 0 ? (CouchCoopText?)null : ServerNotListeningText));
+                    DisabledReason: port > 0 ? (CouchCoopText?)null : ServerNotListeningText,
+                    JoinLink: port > 0 ? joinLink?.Invoke(adapter.Address.ToString(), port) : null));
             }
 
             if (DescribeWebFor(adapter, port, webOrigin, lanRtcAvailable, lanRtcFingerprint) is { } webRow)
@@ -490,6 +498,10 @@ public enum QrHostOptionKind
 /// Mdns rows only: whether the startup self-check saw the name answer. False swaps the detail line for
 /// a warning; it never moves or disables the row.
 /// </param>
+/// <param name="JoinLink">
+/// Plain address rows only: what the picture encodes in place of the address, the same link with this PC's
+/// other addresses after <c>#a=</c>. The shown and copied text never carries it.
+/// </param>
 public sealed record QrHostOption(
     string Host,
     int Port,
@@ -499,32 +511,33 @@ public sealed record QrHostOption(
     bool Enabled = true,
     CouchCoopText? DisabledReason = null,
     bool MdnsTrusted = true,
-    bool CanSelectWhenUnavailable = false)
+    bool CanSelectWhenUnavailable = false,
+    string? JoinLink = null)
 {
     /// <summary>Whether the row can be activated, including secure setup and retry states.</summary>
     public bool Selectable => Enabled || CanSelectWhenUnavailable;
 
     /// <summary>
-    /// The exact payload the QR encodes, including the optional tunnel fingerprint.
+    /// The exact payload the QR encodes, including the optional tunnel fingerprint or address list.
     /// </summary>
     /// <remarks>
     /// The scheme is derived from <see cref="Kind"/> rather than passed in, so a caller cannot construct a
     /// <see cref="QrHostOptionKind.Secure"/> option that advertises <c>http://</c> (which would fail the
     /// certificate's whole purpose) or a LAN option that advertises <c>https://</c> (which nothing is
-    /// listening for). <see cref="AbsoluteUri"/> is the single sanctioned exception, and only
-    /// <see cref="QrHostOptions.DescribeWebFor"/> sets it.
+    /// listening for). The two exceptions are <see cref="AbsoluteUri"/>, which only
+    /// <see cref="QrHostOptions.DescribeWebFor"/> sets, and <see cref="JoinLink"/>.
     /// </remarks>
-    public Uri ToUri() => AbsoluteUri is { Length: > 0 } explicitUri
+    public Uri ToUri() => (JoinLink ?? AbsoluteUri) is { Length: > 0 } explicitUri
         ? new Uri(explicitUri)
         : new UriBuilder(
             Kind is QrHostOptionKind.Secure or QrHostOptionKind.DirectIpSecure ? Uri.UriSchemeHttps : Uri.UriSchemeHttp,
             Host,
             Port) { Path = "/" }.Uri;
 
-    /// <summary>The typed and copied Website fallback omits the QR's tunnel fingerprint.</summary>
+    /// <summary>The typed and copied text omits the QR's tunnel fingerprint and address list.</summary>
     public Uri ToDisplayUri()
     {
-        var uri = ToUri();
+        var uri = (this with { JoinLink = null }).ToUri();
         if (Kind != QrHostOptionKind.Web) return uri;
         return new UriBuilder(uri)
         {

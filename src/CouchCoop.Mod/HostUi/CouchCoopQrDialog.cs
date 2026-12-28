@@ -434,7 +434,9 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
             // starts, which can easily be after this dialog was first constructed.
             CouchCoopHostUiNotices.MdnsRowTrusted(),
             secureOriginEnabled: SecureOriginCertificates.Enabled,
-            directIpHttps: snapshot.DirectIpHttps);
+            directIpHttps: snapshot.DirectIpHttps,
+            // Taken anew with the adapters above: an open dialog rebuilds after this PC's addresses have changed.
+            joinLink: LanAddresses.JoinLinks());
 
         // Keep the player's pick across a reopen when it is still on offer (so re-scanning after a
         // failed attempt does not silently switch them back to the default), falling back to the pick

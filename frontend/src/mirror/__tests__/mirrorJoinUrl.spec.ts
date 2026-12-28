@@ -1167,6 +1167,56 @@ describe("MirrorApp — join state in the page URL", () => {
     expect(window.location.search).toBe("?name=");
   });
 
+  // The host's join code lists its other addresses after `#a=`, for the app. A browser that scans it gets this
+  // page with the fragment, which nothing here reads.
+  it("starts the same with the join link's address list", async () => {
+    const started = async (url: string) => {
+      MockWebSocket.instances = [];
+      mountAt(url);
+      await settle();
+      latest().emit(sessionMessage());
+      await settle();
+      const seen = { sockets: MockWebSocket.instances.map((ws) => ws.url), page: app!.html() };
+      app!.unmount();
+      app = null;
+      return seen;
+    };
+
+    const plain = await started("");
+    const listed = await started("#a=10.0.0.3,172.16.0.4");
+
+    expect(listed).toEqual(plain);
+  });
+
+  it("keeps working after the address list in its own URL changes", async () => {
+    mountAt("#a=10.0.0.3");
+    await settle();
+    latest().emit(sessionMessage());
+    await settle();
+    await rows()[1].trigger("click");
+    await settle();
+    latest().emit(sessionMessage({ headlessMirrorPort: 14000 }));
+    await settle();
+    expect(window.location.search + window.location.hash).toBe("?name=Alice#a=10.0.0.3");
+    const sockets = MockWebSocket.instances.length;
+    // A real WebSocket refuses a URL with a fragment.
+    for (const ws of MockWebSocket.instances) expect(new URL(ws.url).hash).toBe("");
+
+    // A real fragment navigation, which fires popstate as a browser does.
+    const popped = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+    window.location.hash = "a=172.16.0.4";
+    await popped;
+    await settle();
+
+    expect(reloadPage).not.toHaveBeenCalled();
+    expect(MockWebSocket.instances).toHaveLength(sockets);
+    expect(latest().readyState).toBe(MockWebSocket.OPEN);
+
+    // Back off the seat still reloads, with the list still there.
+    navigateTo("#a=10.0.0.3");
+    expect(reloadPage).toHaveBeenCalledTimes(1);
+  });
+
   // The listener is per-app: an unmounted mirror must not keep reloading the page from under whatever mounted next.
   it("stops listening for popstate after unmount", async () => {
     mountAt("?name=Alice");

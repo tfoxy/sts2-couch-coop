@@ -107,9 +107,10 @@ public sealed partial class CouchCoopBrowserServer
 
             // Before admission, deliberately: even a connection our own limiter turns away proves that inbound
             // packets reach this listener, which is the single thing HostReachabilityWatch is asking about.
-            CouchCoop.Mod.Connections.HostReachabilityWatch.Shared.NoteInboundConnection();
+            var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+            CouchCoop.Mod.Connections.HostReachabilityWatch.Shared.NoteInboundConnection(remote);
 
-            var lease = _admission.TryAcquireHttp((client.Client.RemoteEndPoint as IPEndPoint)?.Address);
+            var lease = _admission.TryAcquireHttp(remote);
             if (lease is null)
             {
                 client.Dispose();

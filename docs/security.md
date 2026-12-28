@@ -133,6 +133,32 @@ These controls reduce file disclosure, privileged browser commands, and unbounde
 make the LAN service private, prevent all gameplay interference, or promise uninterrupted play during an active
 network attack. Files and networks outside the configured service boundaries remain the operator's responsibility.
 
+## Announcements on the LAN
+
+While players can join, the PC announces itself, so that a device can find it even when the PC's firewall drops the
+device's own probe. That is while a multiplayer game is hosted and, with couch play on for solo, from the moment its
+single player lobby or pause menu entry is shown until couch play is turned off. Announcing ends with hosting. A
+headless seat never announces, and neither does a game that runs without the shared host library.
+
+Every 2 s two UDP datagrams go to port 13336 from each wired or Wi-Fi adapter that has a private address in a
+subnet with a prefix of 1 to 30 bits: one to `255.255.255.255` and one to the subnet's directed broadcast address.
+Virtual adapters are left out. Anyone on that network can read them. Each holds the message type and version, the
+installation's identifier (random, not derived from hardware or accounts), the adapter's own address, the game's port
+and this PC's name, and nothing about the game, its players or their accounts.
+
+A device that could not connect may send a trouble message back to the announcing socket: the identifier, the port and
+`timeout` or `refused`, with no free text and no names. It counts only when the identifier and port are the announced
+ones and it comes from a private address in that adapter's subnet, at most once per source and second, with at most
+eight sources kept, in memory, for two minutes each. **A trouble message is never answered**, so it cannot be used to
+amplify traffic. It proves nothing about its sender, who could be any device on that network.
+
+## Other addresses in the join code
+
+The QR code of a plain address link (**Direct address**, not the `.local` name) also lists up to three other private
+addresses of this PC after `#a=`, so that the app can still join from a code made for the wrong adapter. Anyone who
+scans or photographs the code learns them. The text shown and the copied link do not carry them, and a game that runs
+without the shared host library adds none.
+
 ## New renderer over the LAN
 
 Normal new-renderer traffic enters through CouchCoop's existing browser endpoint. The host resolves an opaque

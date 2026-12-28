@@ -113,9 +113,14 @@
     suites run on it and HostLibraryTests can copy it. Rebuilt only when its sources changed; not on Windows, where
     this project has no build of it.
   -->
-  <!-- The library's own ranking cases, which LanAddressesTests replays through the library and the mod's code. -->
+  <!--
+    The library's own cases: the ranking ones, which LanAddressesTests replays through the library and the mod's
+    code, and the pasted join links, one of which QrJoinLinkTests finds in the picture.
+  -->
   <ItemGroup Condition="'$(CouchCoopBetaTargetsMode)' != 'metadata'">
     <None Include="$(CouchCoopCouchClientRoot)/docs/vectors/net/adapters.json" Link="host-vectors/adapters.json"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CouchCoopCouchClientRoot)/docs/vectors/session/scan-links.json" Link="host-vectors/scan-links.json"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildCouchHostForTests" AfterTargets="Build"

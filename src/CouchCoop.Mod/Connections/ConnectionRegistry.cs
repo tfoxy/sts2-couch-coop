@@ -19,6 +19,9 @@ public sealed class ConnectionRegistry
     private readonly Dictionary<Guid, Entry> _clients = [];
     private readonly Dictionary<Guid, Entry> _issues = [];
     private readonly Queue<Guid> _issueOrder = [];
+    // The host library's trouble rows, by address. Never archived: each goes when the library drops it.
+    private readonly Dictionary<string, Entry> _trouble = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _dismissedTrouble = new(StringComparer.Ordinal);
     private long _revision;
     private int _overflow;
 
@@ -38,9 +41,60 @@ public sealed class ConnectionRegistry
             var now = _time.GetTimestamp();
             var shown = new HashSet<Guid>(_clients.Values.Where(e => e.IssueId is not null).Select(e => e.IssueId!.Value));
             var rows = _clients.Values.OrderBy(e => e.StartedAtUtc)
+                .Concat(_trouble.Values.OrderBy(e => e.StartedAtUtc))
                 .Concat(_issues.Where(pair => !shown.Contains(pair.Key)).Select(pair => pair.Value).OrderByDescending(e => e.StartedAtUtc))
                 .Select(e => Row(e, now)).ToArray();
             return new(_revision, rows, _overflow);
+        }
+    }
+
+    /// <summary>
+    /// Makes the trouble rows those of the library's state, one per address. A dismissed address stays hidden
+    /// until a state no longer lists it.
+    /// </summary>
+    public void SetDeviceTrouble(IReadOnlyList<DeviceTrouble> devices)
+    {
+        lock (_gate)
+        {
+            var listed = devices.Select(device => device.Address).ToHashSet(StringComparer.Ordinal);
+            _dismissedTrouble.IntersectWith(listed);
+            var changed = false;
+            foreach (var gone in _trouble.Keys.Where(address => !listed.Contains(address)).ToArray())
+                changed |= _trouble.Remove(gone);
+            foreach (var device in devices)
+            {
+                if (_dismissedTrouble.Contains(device.Address)) continue;
+                if (_trouble.TryGetValue(device.Address, out var entry) && entry.Issue?.Code == device.Code) continue;
+                var now = _time.GetUtcNow();
+                if (entry is null)
+                {
+                    var id = Guid.NewGuid();
+                    entry = new Entry(id, id, now, _time.GetTimestamp())
+                    {
+                        DeviceLabel = device.Address, Stage = ConnectionStage.Failed, FailedStage = ConnectionStage.Connecting,
+                    };
+                    _trouble.Add(device.Address, entry);
+                }
+
+                entry.Issue = new ConnectionIssue(device.Code, device.Summary, device.Action, null,
+                    Timing: new(ConnectionStage.Connecting, 0, 0, now), DeviceAddress: device.Address);
+                changed = true;
+            }
+
+            if (changed) Changed();
+        }
+    }
+
+    /// <summary>
+    /// The trouble rows end with the announcing. A dismissal stands: the library keeps its rows for the next.
+    /// </summary>
+    public void EndDeviceTrouble()
+    {
+        lock (_gate)
+        {
+            if (_trouble.Count == 0) return;
+            _trouble.Clear();
+            Changed();
         }
     }
 
@@ -432,6 +486,13 @@ public sealed class ConnectionRegistry
                 Changed();
                 return true;
             }
+            if (_trouble.FirstOrDefault(pair => pair.Value.Id == id) is { Key: { } address })
+            {
+                _trouble.Remove(address);
+                _dismissedTrouble.Add(address);
+                Changed();
+                return true;
+            }
             if (!_issues.Remove(id)) return false;
             Changed();
             return true;
@@ -485,7 +546,11 @@ public sealed class ConnectionRegistry
 
     public void Clear()
     {
-        lock (_gate) { _clients.Clear(); _issues.Clear(); _issueOrder.Clear(); _overflow = 0; Changed(); }
+        lock (_gate)
+        {
+            _clients.Clear(); _issues.Clear(); _issueOrder.Clear(); _trouble.Clear(); _dismissedTrouble.Clear();
+            _overflow = 0; Changed();
+        }
     }
 
     public void RecordDiagnostic(Guid id, string key, string? value)
@@ -549,6 +614,9 @@ public sealed class ConnectionRegistry
                 Summary = e.Issue?.Summary, Action = e.Issue?.Action, Detail = e.Issue?.Detail,
                 Timeline = e.Timeline.ToArray(), Facts = facts, Logs = e.Logs.Values.ToArray()
             };
+            // Such an attempt was the device's own: this PC knows no client, start, duration or progress of it.
+            if (e.Issue?.DeviceAddress is not null)
+                report = report with { ClientId = Guid.Empty, StartedAtUtc = default, ElapsedMs = -1, StageElapsedMs = -1, Total = 0 };
         }
 
         // Folded in AFTER this registry's lock is released: the arrival log has a lock of its own, and these
@@ -575,6 +643,7 @@ public sealed class ConnectionRegistry
     private bool TryEntry(Guid id, out Entry entry)
     {
         if (_clients.TryGetValue(id, out entry!) || _issues.TryGetValue(id, out entry!)) return true;
+        if (_trouble.Values.FirstOrDefault(e => e.Id == id) is { } trouble) { entry = trouble; return true; }
         entry = _issues.Values.LastOrDefault(e => e.ClientId == id)!;
         return entry is not null;
     }
@@ -793,7 +862,8 @@ public sealed record ConnectionIssueTiming(ConnectionStage Stage, long StageElap
 /// </summary>
 public enum ConnectionIssueOutcome { Waiting, Failed, Recovered, Ended, Degraded }
 public sealed record ConnectionIssue(string Code, string Summary, string Action, string? Detail, bool IsWarning = false,
-    ConnectionIssueTiming? Timing = null, ConnectionIssueOutcome Outcome = ConnectionIssueOutcome.Failed);
+    ConnectionIssueTiming? Timing = null, ConnectionIssueOutcome Outcome = ConnectionIssueOutcome.Failed,
+    string? DeviceAddress = null);
 public sealed record ConnectionStatusRow(Guid Id, ConnectionStage Stage, long ElapsedMs, string? DisplayName,
     string? DeviceLabel, int StepCount, int StepTotal, ConnectionIssue? Issue, long StageElapsedMs,
     bool IsLive = true, bool Dismissed = false, int IssueHistoryOverflow = 0, ConnectionStage? FailedStage = null, ConnectionAttemptSnapshot? Attempt = null);
