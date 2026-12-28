@@ -72,6 +72,8 @@ public sealed class CouchCoopRosterObserver : IDisposable
     /// <summary>How many observers have ever started: the cumulative twin of <see cref="LiveCount"/>, for windows that compare deltas.</summary>
     public static long StartedCount => Interlocked.Read(ref _startedTotal);
 
+    internal bool Stopped => Volatile.Read(ref _disposed) != 0;
+
     /// <summary>How many roster reads this observer has made: the count QA and the tests compare against the signals.</summary>
     internal long Reads => Interlocked.Read(ref _reads);
 

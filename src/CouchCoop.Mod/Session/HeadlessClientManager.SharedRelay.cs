@@ -192,6 +192,12 @@ public sealed partial class HeadlessClientManager
         }
     }
 
+    /// <summary>
+    /// Lets a test remove a seat's status folder between the check for it and the watch on it. It gets the folder and
+    /// the seat's roster subscription.
+    /// </summary>
+    internal static Action<string, IDisposable>? BeforeSeatStatusWatchForTest;
+
     private sealed class SharedSeatSignals : IDisposable
     {
         private readonly Func<RosterFacts?, bool> _isMember;
@@ -211,18 +217,28 @@ public sealed partial class HeadlessClientManager
             };
             HeadlessConnectionControl.Shared.StatusChanged += _onStatus;
             _roster = CouchCoopRosterObserver.Subscribe(OnRoster);
-            if (owned.Process is IHeadlessProcessExitSignal process)
-                _ = WatchExitAsync(process);
-            if (owned.SeatStatusFilePath is { } path && Directory.Exists(Path.GetDirectoryName(path)))
+            // Nobody can dispose an object whose constructor threw, and the seat's folder can go away at any moment.
+            try
             {
-                _watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
+                if (owned.Process is IHeadlessProcessExitSignal process)
+                    _ = WatchExitAsync(process);
+                if (owned.SeatStatusFilePath is { } path && Directory.Exists(Path.GetDirectoryName(path)))
                 {
-                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
-                    EnableRaisingEvents = true
-                };
-                _watcher.Changed += OnFile;
-                _watcher.Created += OnFile;
-                _watcher.Renamed += OnRename;
+                    BeforeSeatStatusWatchForTest?.Invoke(Path.GetDirectoryName(path)!, _roster);
+                    _watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
+                    {
+                        NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size
+                    };
+                    _watcher.Changed += OnFile;
+                    _watcher.Created += OnFile;
+                    _watcher.Renamed += OnRename;
+                    _watcher.EnableRaisingEvents = true;
+                }
+            }
+            catch
+            {
+                Dispose();
+                throw;
             }
         }
 

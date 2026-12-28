@@ -30,6 +30,7 @@ internal static class HeadlessConnectionLifecycleTests
         await RunFinishedIsNotAConnectionFailure(sharedRelay: true, detached: true);
         await RunFinishedIsNotAConnectionFailure(sharedRelay: false, viaFile: true, detached: true);
         await RunFinishedIsNotAConnectionFailure(sharedRelay: true, viaFile: true, detached: true);
+        await AVanishedSeatFolderLeavesNoRosterListener();
         await ALateRunInProgressReasonRefinesTheGenericRejection();
         await AHandshakeRefusalInTheGenericReportIsNamed();
         await ALateModMismatchReasonRefinesTheGenericRejection();
@@ -277,6 +278,57 @@ internal static class HeadlessConnectionLifecycleTests
                 "the native failure detail remains the primary diagnostic after cleanup");
         }
         finally { CleanupControl(id); ConnectionRegistry.Shared.Clear(); }
+    }
+
+    // A seat's folder can be removed while its monitor starts. The monitor then ends, with its roster subscription.
+    private static async Task AVanishedSeatFolderLeavesNoRosterListener()
+    {
+        var id = BeginAttempt();
+        var dir = Path.Combine(Path.GetTempPath(), "couch-seat-vanished-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, HeadlessUserDirSeeder.CouchCoopDirName));
+        var folder = Path.Combine(dir, HeadlessUserDirSeeder.CouchCoopDirName);
+        var vanished = new TaskCompletionSource<CouchCoop.Mod.Runtime.CouchCoopRosterObserver>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var facts = new CouchCoopGameFactsTests.FakeFacts
+        {
+            RosterRead = () => new CouchCoop.Mod.Contracts.RosterFacts(
+                CouchCoop.Mod.Contracts.RosterRootScenes.CharacterSelect,
+                new CouchCoop.Mod.Contracts.RosterLobby("host", "p:1", false,
+                    [new CouchCoop.Mod.Contracts.RosterLobbySeat("p:1002", "vanished", null, true)], []),
+                null),
+        };
+        using var manager = new HeadlessClientManager(_ => new FakeProcess(46), (_, _) => Task.FromResult(true),
+            sharedRelay: true, registerProcessExit: false);
+        manager.ConfigureConnectionMonitoring(_ => true, () => 12345);
+        try
+        {
+            HeadlessClientManager.BeforeSeatStatusWatchForTest = (watched, roster) =>
+            {
+                if (watched != folder) return;
+                Directory.Delete(dir, recursive: true);
+                vanished.TrySetResult((CouchCoop.Mod.Runtime.CouchCoopRosterObserver)roster);
+            };
+            await CouchCoopGameFactsTests.WithSourceAsync(facts, async () =>
+            {
+                var pending = manager.EnsureHeadlessAsync(id, "vanished", CancellationToken.None);
+                var control = await WaitForControlAsync(id);
+                var seat = manager.CaptureSeatStatusFile(control.Slot, dir)!.Value;
+                HeadlessConnectionControl.Shared.Observe(seat.Token, control.Generation, new HeadlessConnectionStatus(1,
+                    "Connecting", null, null, 1, HeadlessClientManager.SlotToPort(control.Slot),
+                    CloudSaveIsolated: true, RelayReady: true));
+                await pending.WaitAsync(TimeSpan.FromSeconds(5));
+                var listener = await vanished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                for (var waited = Stopwatch.StartNew(); waited.ElapsedMilliseconds < 5000 && !listener.Stopped;)
+                    await Task.Delay(10);
+                Assert(listener.Stopped, "a monitor that could not start keeps no roster listener");
+            });
+        }
+        finally
+        {
+            HeadlessClientManager.BeforeSeatStatusWatchForTest = null;
+            CleanupControl(id);
+            ConnectionRegistry.Shared.Clear();
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
     }
 
     private static async Task RunFinishedIsNotAConnectionFailure(bool sharedRelay, bool viaFile = false, bool detached = false)
