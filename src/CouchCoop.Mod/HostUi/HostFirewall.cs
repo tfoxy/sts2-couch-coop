@@ -8,7 +8,7 @@ namespace CouchCoop.Mod.HostUi;
 /// accepts requests only while announcing. Its state notifications carry the answer, including later changes.
 /// </summary>
 internal sealed class HostFirewall(ConnectionRegistry registry, bool isWindows,
-    Func<CancellationToken, Task<WindowsFirewallReading?>>? probe = null)
+    Func<CancellationToken, Task<WindowsFirewallReading?>>? probe = null, string? account = null)
 {
     internal static bool Enabled => WindowsFirewallProbe.IsEnabled(
         Environment.GetEnvironmentVariable(WindowsFirewallProbe.EnabledEnvironmentVariable));
@@ -114,9 +114,8 @@ internal sealed class HostFirewall(ConnectionRegistry registry, bool isWindows,
             string? result = null;
             if (_announcing && isWindows && Enabled && root.TryGetProperty("firewall", out var firewall))
             {
-                var verdict = firewall.GetProperty("verdict").GetString();
                 var busy = firewall.GetProperty("busy").GetString() != "" || (_requester is not null && !_submitted);
-                reading = new(verdict is "blocked" or "not_allowed" or "managed" or "allowed" ? verdict : "unknown", busy);
+                reading = HostFirewallReading.FromState(firewall, busy, account);
                 if (!busy && _requester is not null)
                 {
                     completed = _requester;

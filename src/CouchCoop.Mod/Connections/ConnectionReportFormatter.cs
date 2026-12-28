@@ -103,7 +103,7 @@ public static partial class ConnectionReportFormatter
     private static void Block(StringBuilder text, string label, string value) { text.Append(label).AppendLine(":"); text.AppendLine(Sanitize(value)); }
     private static string Value(string? value) => string.IsNullOrWhiteSpace(value) ? "unknown" : value;
 
-    private static string Sanitize(string? value)
+    internal static string Sanitize(string? value)
     {
         var result = Value(value);
         result = Authorization().Replace(result, "[redacted authorization]");

@@ -55,6 +55,7 @@ internal static class HostTroubleTests
         try
         {
             Environment.SetEnvironmentVariable(variable, null);
+            FirewallDetailsReachBothReports();
             await ReplayReadings(watchFirst: true);
             await ReplayReadings(watchFirst: false);
             foreach (var (value, enabled) in new (string?, bool)[]
@@ -77,6 +78,86 @@ internal static class HostTroubleTests
             Environment.SetEnvironmentVariable(variable, saved);
             CouchCoopLocalization.SetLanguageForTests("eng");
         }
+    }
+
+    private static void FirewallDetailsReachBothReports()
+    {
+        var registry = new ConnectionRegistry();
+        var watch = registry.ReportHostIssue(HostReachabilityWatch.IssueCode, "No connection", "Retry", "Watch detail.");
+        var firewall = new HostFirewall(registry, isWindows: true, account: "John Smith");
+        firewall.Begin(() => { }, () => { });
+
+        void Check(string reading, string expected)
+        {
+            var state = $$"""{"announcing":true,"trouble":[{"address":"{{A}}","code":"timeout"}],"firewall":{{reading}}}""";
+            var before = registry.Snapshot();
+            firewall.StateChanged(state);
+            var snapshot = registry.Snapshot();
+            Expect(snapshot.Rows.Count == 2 && snapshot.Rows.Any(row => row.Id == watch), "watch and device rows");
+            foreach (var row in snapshot.Rows)
+            {
+                var detail = (row.Id == watch ? "Watch detail. " : "") + "Windows Firewall: " + expected;
+                Expect(row.Issue!.Detail == detail, $"technical detail for {row.Issue.Code} should be {detail}");
+                Expect(registry.BuildReport(row.Id)!.ReplaceLineEndings("\n").Contains($"\ndetail:\n{detail}\nreport id:"),
+                    $"copied detail for {row.Issue.Code} should be {detail}");
+            }
+            if (before.Rows.Single(row => row.Id == watch).Issue!.Detail != $"Watch detail. Windows Firewall: {expected}")
+                Expect(snapshot.Revision > before.Revision, "new facts refresh the rows even for the same verdict");
+            firewall.StateChanged(state);
+            Expect(registry.Snapshot().Revision == snapshot.Revision, "an identical reading changes nothing");
+        }
+
+        Check("""{"allowed":[],"blocking":[],"busy":"","networks":["private"],"result":"","verdict":"not_allowed"}""",
+            "not_allowed. This PC is on a private network; the game is allowed on: none.");
+        Check("""{"allowed":["domain","public"],"blocking":[],"busy":"","networks":["private"],"result":"","verdict":"not_allowed"}""",
+            "not_allowed. This PC is on a private network; the game is allowed on: domain, public.");
+        Check("""{"allowed":["domain","private"],"blocking":[],"busy":"","networks":["private"],"result":"","verdict":"allowed"}""",
+            "allowed. Windows Firewall is not the cause. Look at other security software, a guest Wi-Fi or one that keeps devices apart, or a VPN on the phone.");
+        Check("""{"allowed":["domain","private","public"],"blocking":["Slay the Spire 2"],"busy":"","networks":["private"],"result":"","verdict":"blocked"}""",
+            """blocked. Blocked by the rule "Slay the Spire 2".""");
+        var longName = new string('例', 128);
+        Check($$"""{"allowed":[],"blocking":["q \"a\"   C:\\Users\\VM\\x","{{longName}}"],"busy":"","networks":["private"],"result":"","verdict":"blocked"}""",
+            $"""blocked. Blocked by the rules a rule with a private name, "{longName}".""");
+        Check("""{"verdict":"blocked","busy":"","blocking":["one","two"]}""",
+            """blocked. Blocked by the rules "one", "two".""");
+        Check("""{"verdict":"blocked","busy":"","blocking":[" ","Game block"]}""",
+            """blocked. Blocked by the rule "Game block".""");
+        Check("""{"verdict":"blocked","busy":"","blocking":["Game block"," "]}""",
+            """blocked. Blocked by the rule "Game block".""");
+        Check("""{"verdict":"blocked","busy":"","blocking":[" "]}""", "blocked.");
+        Check("""{"verdict":"blocked","busy":"","blocking":["","one","\u0000","two"]}""",
+            """blocked. Blocked by the rules "one", "two".""");
+        Check("""{"verdict":"managed","busy":"","blocking":["q \"a\"\r\nb"]}""",
+            """managed. Blocked by the rule "q "a" b".""");
+        Check("""{"verdict":"managed","busy":"","blocking":["a/b"]}""",
+            "managed. Blocked by a rule with a private name.");
+        Check("""{"verdict":"blocked","busy":"","blocking":["prefix JOHN SMITH suffix"]}""",
+            "blocked. Blocked by a rule with a private name.");
+        Check("""{"verdict":"blocked","busy":"","blocking":["Policy JOHN\u2028SMITH"]}""",
+            "blocked. Blocked by a rule with a private name.");
+        foreach (var name in new[] { "?token=secret", "?token=secret&n=1", "Authorization: Bearer xyz", "Windows Authorization" })
+        {
+            var quoted = JsonSerializer.Serialize(name);
+            Check($$"""{"verdict":"blocked","busy":"","blocking":[{{quoted}}]}""",
+                "blocked. Blocked by a rule with a private name.");
+            Check($$"""{"verdict":"blocked","busy":"","blocking":[{{quoted}},"second"]}""",
+                """blocked. Blocked by the rules a rule with a private name, "second".""");
+        }
+
+        Check("""{"verdict":"blocked","busy":""}""", "blocked.");
+        Check("""{"verdict":"blocked","busy":"","blocking":"one"}""", "blocked.");
+        Check("""{"verdict":"blocked","busy":"","blocking":["one",null]}""", "blocked.");
+        Check("""{"verdict":"blocked","busy":"","blocking":["\ud800"]}""", "blocked.");
+        Check("""{"verdict":"blocked","busy":"","blocking":["a","b","c","d","e"]}""", "blocked.");
+        Check("""{"verdict":"managed","busy":"","blocking":[]}""", "managed.");
+        Check("""{"verdict":"not_allowed","busy":"","networks":["private","public"],"allowed":["domain"]}""",
+            "not_allowed. This PC is on a private, public network; the game is allowed on: domain.");
+        Check("""{"verdict":"not_allowed","busy":"","allowed":[],"networks":[]}""", "not_allowed.");
+        Check("""{"verdict":"not_allowed","busy":"","networks":["private"]}""", "not_allowed.");
+        Check("""{"verdict":"not_allowed","busy":"","networks":["private"],"allowed":false}""", "not_allowed.");
+        Check("""{"verdict":"not_allowed","busy":"","networks":["other"],"allowed":[]}""", "not_allowed.");
+        Check("""{"verdict":"not_allowed","busy":"","networks":["private"],"allowed":["public","public"]}""", "not_allowed.");
+        Check("""{"verdict":"unknown","busy":"","blocking":["one"],"networks":["private"],"allowed":[]}""", "unknown.");
     }
 
     private static string Configure() => HostDiscoveryResponder.ConfigureRequest(
