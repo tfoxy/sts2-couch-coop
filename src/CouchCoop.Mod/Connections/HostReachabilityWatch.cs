@@ -52,9 +52,8 @@ public sealed class HostReachabilityWatch
     /// <remarks>
     /// A separate code rather than a differently-worded detail because the two need opposite actions from the
     /// player: the ambiguous row's is "wait, or go and look at your network", and this one's is "there is a
-    /// rule on this computer, change it". Only <see cref="WindowsFirewallVerdict.BlockRule"/>,
-    /// <see cref="WindowsFirewallVerdict.NoAllowRule"/> and <see cref="WindowsFirewallVerdict.ProfileMismatch"/>
-    /// earn it; everything else, including every failure to ask, keeps the honest ambiguous row.
+    /// rule on this computer, change it". The host library's <see cref="HostFirewallReading.Blocks"/> or a
+    /// decisive reading from the old probe earns it. A failure to ask keeps the ambiguous row.
     /// </remarks>
     public const string FirewallIssueCode = "host-firewall-blocked";
 
@@ -97,6 +96,7 @@ public sealed class HostReachabilityWatch
     private readonly ConnectionRegistry _registry;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<CancellationToken, Task<WindowsFirewallReading?>> _firewall;
+    internal HostUi.HostFirewall Firewall { get; }
     private readonly Action<string>? _log;
     private readonly object _gate = new();
 
@@ -124,11 +124,13 @@ public sealed class HostReachabilityWatch
         ConnectionRegistry? registry,
         Func<TimeSpan, CancellationToken, Task>? delay,
         Action<string>? log,
-        Func<CancellationToken, Task<WindowsFirewallReading?>>? firewall)
+        Func<CancellationToken, Task<WindowsFirewallReading?>>? firewall,
+        bool? isWindows = null)
     {
         _registry = registry ?? ConnectionRegistry.Shared;
         _delay = delay ?? Task.Delay;
-        _firewall = firewall ?? WindowsFirewallProbe.ReadAsync;
+        Firewall = new HostUi.HostFirewall(_registry, isWindows ?? OperatingSystem.IsWindows());
+        _firewall = firewall ?? Firewall.ReadForWatchAsync;
         _log = log;
     }
 
@@ -349,9 +351,8 @@ public sealed class HostReachabilityWatch
             }
         }
 
-        // Asked only now, and only on Windows: the query costs a process, and a host whose join works never
-        // gets here. A null reading (switched off, another OS, or anything that could not be answered) leaves
-        // the copy exactly as it was.
+        // The old probe returns its answer here. The library supplies it through the announcer, so the
+        // registry can update this same warning even when the reading arrives after the warning.
         var firewall = await _firewall(token).ConfigureAwait(false);
         var accuses = firewall?.Verdict is WindowsFirewallVerdict.BlockRule
             or WindowsFirewallVerdict.NoAllowRule

@@ -136,6 +136,11 @@ internal sealed class HostAnnouncer : IAsyncDisposable
                 }
 
                 if (!announcing) return;
+                if (_configure is not null) _accepts?.Firewall.Begin(() =>
+                {
+                    var result = handle.Call("""{"firewall":"read"}""", out _);
+                    if (result != Status.Ok) _log($"host-announce firewall read failed status={(int)result}");
+                });
             }
 
             // The release in End() answers Status.Handle, which is what ends this loop.
@@ -158,7 +163,12 @@ internal sealed class HostAnnouncer : IAsyncDisposable
     internal static IReadOnlyList<DeviceTrouble> ReadTrouble(string state)
     {
         using var document = JsonDocument.Parse(state);
-        if (!document.RootElement.TryGetProperty("trouble", out var rows)) return [];
+        return ReadTrouble(document.RootElement);
+    }
+
+    internal static IReadOnlyList<DeviceTrouble> ReadTrouble(JsonElement state)
+    {
+        if (!state.TryGetProperty("trouble", out var rows)) return [];
         return [.. rows.EnumerateArray().Select(row => new DeviceTrouble(
             row.GetProperty("address").GetString()!, row.GetProperty("code").GetString() == "refused"))];
     }
@@ -229,6 +239,7 @@ internal sealed class HostAnnouncer : IAsyncDisposable
 
         try
         {
+            _accepts?.Firewall.End();
             // Off before the sink goes: a connection accepted while the library still announces is told.
             try
             {

@@ -1,5 +1,7 @@
 using System.Net;
 using System.Reflection;
+using System.Text.Json;
+using CouchCoop.MirrorProtocol.Discovery;
 using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Localization;
@@ -18,11 +20,190 @@ internal static class HostTroubleTests
         ADismissedRowStaysHiddenUntilTheLibraryDropsIt();
         TheReportHasTheSameFacts();
         ThePanelSaysItInEveryLanguage();
+        await OnlyTheOldPathUsesTheProbe();
+        await TheWatchAndTroubleShareTheReading();
         await AConnectionDropsItsOwnRow(holdTheReader: false);
         await AConnectionDropsItsOwnRow(holdTheReader: true);
         await NothingIsToldWhileNothingAnnounces();
         await TakingTheSinkAwayWaitsForACallInIt();
         Console.WriteLine("HostTroubleTests: ok");
+    }
+
+    private static async Task OnlyTheOldPathUsesTheProbe()
+    {
+        foreach (var setting in new[] { "off", null })
+        {
+            var holder = new HostLibrary(AppContext.BaseDirectory, setting, _ => { });
+            using var scope = HostLibrary.UseForTest(holder);
+            var probes = 0;
+            var firewall = new HostFirewall(new ConnectionRegistry(), true, _ =>
+            {
+                probes++;
+                return Task.FromResult<WindowsFirewallReading?>(null);
+            });
+            try { await firewall.ReadForWatchAsync(default); }
+            finally { holder.Release(); }
+            Expect(probes == (setting == "off" ? 1 : 0), "without an announcer only a library-free host probes");
+        }
+    }
+
+    private static async Task TheWatchAndTroubleShareTheReading()
+    {
+        const string variable = WindowsFirewallProbe.EnabledEnvironmentVariable;
+        var saved = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+            await ReplayReadings(watchFirst: true);
+            await ReplayReadings(watchFirst: false);
+            foreach (var (value, enabled) in new (string?, bool)[]
+                     {
+                         (null, true), ("  ", true), ("off", false), ("FALSE", false), ("no", false),
+                         ("0", false), ("-3", false), ("1", true), ("yes please", true),
+                     })
+            {
+                Environment.SetEnvironmentVariable(variable, value);
+                using var request = JsonDocument.Parse(Configure());
+                Expect(request.RootElement.GetProperty("configure").GetProperty("firewall").GetBoolean() == enabled,
+                    $"the library's configure respects '{value}'");
+                await CheckRequest(enabled, isWindows: true);
+            }
+
+            await CheckRequest(false, isWindows: false);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, saved);
+            CouchCoopLocalization.SetLanguageForTests("eng");
+        }
+    }
+
+    private static string Configure() => HostDiscoveryResponder.ConfigureRequest(
+        new HostDiscoveryReply("127.0.0.1", 13337, null, "test-host", HostDiscovery.ProtocolVersion), AppContext.BaseDirectory);
+
+    private static HostAnnouncer Announce(FakeTroubleLibrary library, HostReachabilityWatch watch,
+        ConnectionRegistry registry, SemaphoreSlim seen)
+        => new(() => library, Configure, _ => { }, state =>
+        {
+            watch.Firewall.StateChanged(state);
+            seen.Release();
+        }, watch, registry.EndDeviceTrouble);
+
+    private static async Task CheckRequest(bool enabled, bool isWindows)
+    {
+        var registry = new ConnectionRegistry();
+        var watch = new HostReachabilityWatch(registry, (_, _) => Task.CompletedTask, null, null, isWindows);
+        var library = new FakeTroubleLibrary();
+        using var seen = new SemaphoreSlim(0);
+        await using var announcer = Announce(library, watch, registry, seen);
+        library.Firewall("unknown", announcing: false);
+        Expect(await seen.WaitAsync(Limit), "the end of an announcement");
+        library.Trouble(A);
+        Expect(await seen.WaitAsync(Limit) && library.FirewallRequests.IsEmpty, "no reading while nothing announces");
+        watch.Arm(null, 90);
+        await watch.PendingWatch!.WaitAsync(Limit);
+        Expect(library.FirewallRequests.IsEmpty, "the watch also needs an active announcement");
+        watch.Disarm();
+        library.Firewall("blocked");
+        Expect(await seen.WaitAsync(Limit), "a state with trouble");
+        watch.Arm(null, 90);
+        await watch.PendingWatch!.WaitAsync(Limit);
+        Expect(library.FirewallRequests.Count == (enabled ? 1 : 0), "both triggers respect the firewall switch and OS");
+        Expect(registry.Snapshot().Rows.All(row => (row.Issue!.Firewall?.Blocks == true) == enabled),
+            "a disabled reading cannot accuse even with a stale verdict");
+    }
+
+    private static async Task ReplayReadings(bool watchFirst)
+    {
+        var registry = new ConnectionRegistry();
+        var watch = new HostReachabilityWatch(registry, (_, _) => Task.CompletedTask, null, null, isWindows: true);
+        var library = new FakeTroubleLibrary();
+        using var seen = new SemaphoreSlim(0);
+        await using var announcer = Announce(library, watch, registry, seen);
+        await library.Waiting.Task.WaitAsync(Limit);
+        Expect(library.FirewallRequests.IsEmpty, "announcing alone never asks");
+
+        async Task Warn()
+        {
+            watch.Arm(null, 90);
+            await watch.PendingWatch!.WaitAsync(Limit);
+        }
+
+        if (watchFirst) await Warn();
+        else
+        {
+            library.Trouble(A);
+            Expect(await seen.WaitAsync(Limit), "first trouble");
+        }
+        Expect(library.FirewallRequests.SequenceEqual(["read"]), $"the first trigger asks once (watch first: {watchFirst})");
+        library.Firewall("unknown", "read");
+        Expect(await seen.WaitAsync(Limit), "the reading started");
+        if (watchFirst)
+        {
+            library.Trouble(A);
+            Expect(await seen.WaitAsync(Limit), "trouble during the reading");
+        }
+        else await Warn();
+        library.Trouble(B, "refused");
+        Expect(await seen.WaitAsync(Limit), "a second device");
+
+        var ids = registry.Snapshot().Rows.Select(row => row.Id).ToArray();
+        Expect(ids.Length == 3, "the warning and both device rows");
+        foreach (var verdict in new[] { "blocked", "not_allowed", "managed", "allowed", "unknown" })
+        {
+            var previous = registry.Snapshot().Revision;
+            library.Firewall(verdict);
+            Expect(await seen.WaitAsync(Limit), $"the {verdict} state arrived");
+            var snapshot = registry.Snapshot();
+            Expect(snapshot.Revision > previous && snapshot.Rows.Select(row => row.Id).SequenceEqual(ids),
+                "a changed reading refreshes the same rows");
+            foreach (var row in snapshot.Rows) CheckReading(registry, row, verdict);
+        }
+        Expect(library.FirewallRequests.SequenceEqual(["read"]), "no repeat or automatic fix");
+
+        watch.Disarm();
+        await announcer.DisposeAsync().AsTask().WaitAsync(Limit);
+        var next = new FakeTroubleLibrary();
+        await using var again = Announce(next, watch, registry, seen);
+        next.Firewall("allowed");
+        Expect(await seen.WaitAsync(Limit), "the next lobby's state arrived");
+        await Warn();
+        Expect(next.FirewallRequests.IsEmpty && registry.Snapshot().Rows.Single().Issue?.Firewall?.Verdict == "allowed",
+            "a later lobby uses the session's reading without another request");
+    }
+
+    private static void CheckReading(ConnectionRegistry registry, ConnectionStatusRow row, string verdict)
+    {
+        var issue = row.Issue!;
+        var blocks = verdict is "blocked" or "not_allowed";
+        var code = issue.DeviceAddress switch
+        {
+            A => DeviceTrouble.TimeoutCode,
+            B => DeviceTrouble.RefusedCode,
+            _ => blocks ? HostReachabilityWatch.FirewallIssueCode : HostReachabilityWatch.IssueCode,
+        };
+        var report = registry.BuildReport(row.Id)!;
+        foreach (var fact in new[] { $"issue: {code}", issue.Summary, issue.Action, $"Windows Firewall: {verdict}." })
+            Expect(report.Contains(fact, StringComparison.Ordinal), $"the report includes {fact}");
+        Expect(issue.Summary.Contains("is blocking", StringComparison.Ordinal) == blocks, $"accusation for {verdict}");
+        if (!blocks && issue.DeviceAddress is not null)
+            Expect(issue.Summary.Contains("may be blocking", StringComparison.Ordinal), "trouble keeps the uncertainty");
+
+        var key = issue.DeviceAddress is null ? (blocks ? "firewall" : "reachability")
+            : (blocks ? "device_firewall" : "device_timeout");
+        foreach (var language in CouchCoopLocalization.SupportedLanguages)
+        {
+            CouchCoopLocalization.SetLanguageForTests(language);
+            var catalog = CouchCoopLocalization.CatalogFor(language);
+            var summary = catalog[$"couchcoop_connection_error_{key}_summary"].Replace("{address}", issue.DeviceAddress);
+            var actionKey = issue.DeviceAddress is null ? key : "device_timeout";
+            Expect(Panel("Summary", issue) == summary
+                && Panel("Action", issue) == catalog[$"couchcoop_connection_error_{actionKey}_action"],
+                $"{language} maps {code} with {verdict}");
+            if (language == "eng") Expect(summary == issue.Summary, "the report and panel agree");
+            var text = Panel("RowText", row);
+            Expect(!text.Contains(code, StringComparison.Ordinal) && !text.Contains('…'), "no code or ellipsis on a failed row");
+        }
     }
 
     // The announcer closes its queue after this, so an address handed over later would be lost.

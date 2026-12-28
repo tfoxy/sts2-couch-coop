@@ -486,6 +486,8 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
     };
     private static string IssueKey(ConnectionIssue issue) => issue.Code switch
     {
+        _ when issue.Firewall?.Blocks == true => issue.DeviceAddress is null ? "firewall" : "device_firewall",
+        _ when issue.Firewall is not null && issue.DeviceAddress is not null => "device_timeout",
         "process-exited" => "process_exit",
         Session.HeadlessClientManager.SeatBuildMismatchCode => "mod_mismatch",
         Session.HeadlessClientManager.SeatCaptureRefusedCode => "seat_capture_refused",
@@ -548,7 +550,12 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
     };
     private static string Summary(ConnectionIssue issue) => CouchCoopLocalization.Resolve($"couchcoop_connection_error_{IssueKey(issue)}_summary",
         issue.DeviceAddress is { } address ? Args("address", address) : Args());
-    private static string Action(ConnectionIssue issue) => CouchCoopLocalization.Resolve($"couchcoop_connection_error_{(issue.Code == "process-exited" ? "launch" : IssueKey(issue))}_action");
+    private static string Action(ConnectionIssue issue)
+    {
+        var key = issue.Code == "process-exited" ? "launch" : IssueKey(issue);
+        if (key == "device_firewall") key = "device_timeout";
+        return CouchCoopLocalization.Resolve($"couchcoop_connection_error_{key}_action");
+    }
     private static string Outcome(ConnectionIssue issue) => CouchCoopLocalization.Resolve($"couchcoop_connection_outcome_{issue.Outcome.ToString().ToLowerInvariant()}");
     private static string OutcomeMarker(ConnectionIssueOutcome outcome) => outcome switch
     {

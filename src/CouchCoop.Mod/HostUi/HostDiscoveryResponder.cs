@@ -63,8 +63,7 @@ public sealed class HostDiscoveryResponder : IAsyncDisposable
             writer.WriteNumber("port", reply.Port);
             writer.WriteString("executable", Environment.ProcessPath ?? Path.GetFullPath(AppContext.BaseDirectory));
             writer.WriteString("settings_dir", settingsDirectory);
-            // The mod's own probe reads the firewall; false keeps the library from querying or changing it.
-            writer.WriteBoolean("firewall", false);
+            writer.WriteBoolean("firewall", HostFirewall.Enabled);
         });
 
     private static string Request(string name, Action<Utf8JsonWriter> members)

@@ -22,6 +22,7 @@ public sealed class ConnectionRegistry
     // The host library's trouble rows, by address. Never archived: each goes when the library drops it.
     private readonly Dictionary<string, Entry> _trouble = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dismissedTrouble = new(StringComparer.Ordinal);
+    private HostFirewallReading? _firewall;
     private long _revision;
     private int _overflow;
 
@@ -53,12 +54,16 @@ public sealed class ConnectionRegistry
     /// until a state no longer lists it.
     /// </summary>
     public void SetDeviceTrouble(IReadOnlyList<DeviceTrouble> devices)
+        => SetDeviceTrouble(devices, null);
+
+    internal void SetDeviceTrouble(IReadOnlyList<DeviceTrouble> devices, HostFirewallReading? firewall)
     {
         lock (_gate)
         {
             var listed = devices.Select(device => device.Address).ToHashSet(StringComparer.Ordinal);
             _dismissedTrouble.IntersectWith(listed);
-            var changed = false;
+            var changed = _firewall != firewall;
+            _firewall = firewall;
             foreach (var gone in _trouble.Keys.Where(address => !listed.Contains(address)).ToArray())
                 changed |= _trouble.Remove(gone);
             foreach (var device in devices)
@@ -92,7 +97,8 @@ public sealed class ConnectionRegistry
     {
         lock (_gate)
         {
-            if (_trouble.Count == 0) return;
+            if (_trouble.Count == 0 && _firewall is null) return;
+            _firewall = null;
             _trouble.Clear();
             Changed();
         }
@@ -549,6 +555,7 @@ public sealed class ConnectionRegistry
         lock (_gate)
         {
             _clients.Clear(); _issues.Clear(); _issueOrder.Clear(); _trouble.Clear(); _dismissedTrouble.Clear();
+            _firewall = null;
             _overflow = 0; Changed();
         }
     }
@@ -610,8 +617,8 @@ public sealed class ConnectionRegistry
                 ReportId = e.IssueId ?? e.Id, ClientId = e.ClientId, DeviceLabel = e.DeviceLabel,
                 Stage = (e.Issue?.Timing?.Stage ?? (e.Stage == ConnectionStage.Failed ? e.FailedStage : e.Stage)).ToString(), Step = row.StepCount, Total = row.StepTotal,
                 StartedAtUtc = e.StartedAtUtc, ElapsedMs = row.ElapsedMs, StageElapsedMs = row.StageElapsedMs,
-                RecordedAtUtc = e.Issue?.Timing?.RecordedAtUtc ?? default, Outcome = e.Issue?.Outcome, IssueCode = e.Issue?.Code,
-                Summary = e.Issue?.Summary, Action = e.Issue?.Action, Detail = e.Issue?.Detail,
+                RecordedAtUtc = e.Issue?.Timing?.RecordedAtUtc ?? default, Outcome = e.Issue?.Outcome, IssueCode = row.Issue?.Code,
+                Summary = row.Issue?.Summary, Action = row.Issue?.Action, Detail = row.Issue?.Detail,
                 Timeline = e.Timeline.ToArray(), Facts = facts, Logs = e.Logs.Values.ToArray()
             };
             // Such an attempt was the device's own: this PC knows no client, start, duration or progress of it.
@@ -781,10 +788,13 @@ public sealed class ConnectionRegistry
     private ConnectionStatusRow Row(Entry e, long now)
     {
         var timing = e.Issue?.Timing;
+        // The reading can arrive before or after either row. Keep the original issue for later verdicts
+        // and apply the current one to both the panel and the copied report under the same lock.
+        var issue = e.Issue is not null && _firewall is not null ? _firewall.Apply(e.Issue) : e.Issue;
         return new(e.Id, e.Stage,
         timing?.AttemptElapsedMs ?? Math.Max(0, (long)_time.GetElapsedTime(e.StartedTicks, e.IsLive ? now : e.EndedTicks).TotalMilliseconds), e.DisplayName,
         e.DeviceLabel, ConnectionStageSteps.Current(timing?.Stage ?? (e.Stage == ConnectionStage.Failed ? e.FailedStage : e.Stage), e.StepTotal),
-        e.StepTotal, e.Issue, timing?.StageElapsedMs ?? (e.Stage == ConnectionStage.Failed || !e.IsLive ? 0 : Elapsed(e.StageStartedTicks)),
+        e.StepTotal, issue, timing?.StageElapsedMs ?? (e.Stage == ConnectionStage.Failed || !e.IsLive ? 0 : Elapsed(e.StageStartedTicks)),
         e.IsLive, false, _overflow, e.Stage == ConnectionStage.Failed ? e.FailedStage : null,
         new(e.ClientId, e.AttemptId, e.StartedAtUtc, e.StageStartedTicks, e.IsLive,
             e.ProcessId, e.ProcessGeneration, e.Facts.GetValueOrDefault("transport"), e.IssueId));
@@ -863,7 +873,10 @@ public sealed record ConnectionIssueTiming(ConnectionStage Stage, long StageElap
 public enum ConnectionIssueOutcome { Waiting, Failed, Recovered, Ended, Degraded }
 public sealed record ConnectionIssue(string Code, string Summary, string Action, string? Detail, bool IsWarning = false,
     ConnectionIssueTiming? Timing = null, ConnectionIssueOutcome Outcome = ConnectionIssueOutcome.Failed,
-    string? DeviceAddress = null);
+    string? DeviceAddress = null)
+{
+    internal HostFirewallReading? Firewall { get; init; }
+}
 public sealed record ConnectionStatusRow(Guid Id, ConnectionStage Stage, long ElapsedMs, string? DisplayName,
     string? DeviceLabel, int StepCount, int StepTotal, ConnectionIssue? Issue, long StageElapsedMs,
     bool IsLive = true, bool Dismissed = false, int IssueHistoryOverflow = 0, ConnectionStage? FailedStage = null, ConnectionAttemptSnapshot? Attempt = null);

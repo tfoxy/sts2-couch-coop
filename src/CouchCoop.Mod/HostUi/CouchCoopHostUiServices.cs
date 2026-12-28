@@ -292,7 +292,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
             var settingsDirectory = _discovery.SettingsDirectory;
             _announcer = new HostAnnouncer(AcquireAnnouncerHandle ?? HostAnnouncer.FromLibrary,
                 () => HostDiscoveryResponder.ConfigureRequest(Reply(), settingsDirectory), _log,
-                state => Connections.ConnectionRegistry.Shared.SetDeviceTrouble(HostAnnouncer.ReadTrouble(state)),
+                Connections.HostReachabilityWatch.Shared.Firewall.StateChanged,
                 Connections.HostReachabilityWatch.Shared,
                 Connections.ConnectionRegistry.Shared.EndDeviceTrouble);
         }

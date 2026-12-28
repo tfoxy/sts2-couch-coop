@@ -10,11 +10,28 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
     private readonly object _gate = new();
     private readonly List<(string Address, string Code)> _rows = [];
     private readonly SemaphoreSlim _wake = new(0);
-    private bool _changed;
+    private string _verdict = "unknown";
+    private string _busy = "";
+    private bool _announcing = true;
+    private readonly HashSet<string> _changed = [];
     private volatile bool _released;
 
     /// <summary>The addresses of the <c>connected</c> requests, in the order they came.</summary>
     public ConcurrentQueue<string> Connected { get; } = new();
+    public ConcurrentQueue<string> FirewallRequests { get; } = new();
+    public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void Firewall(string verdict, string busy = "", bool announcing = true)
+    {
+        lock (_gate)
+        {
+            _verdict = verdict;
+            _busy = busy;
+            _announcing = announcing;
+        }
+
+        Change("firewall");
+    }
 
     public void Trouble(string address, string code = "timeout")
     {
@@ -27,9 +44,9 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
         Change();
     }
 
-    private void Change()
+    private void Change(string name = "trouble")
     {
-        lock (_gate) _changed = true;
+        lock (_gate) _changed.Add(name);
         _wake.Release();
     }
 
@@ -51,14 +68,19 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
             Connected.Enqueue(address);
             if (dropped) Change();
         }
+        else if (document.RootElement.TryGetProperty("firewall", out var requestKind))
+        {
+            FirewallRequests.Enqueue(requestKind.GetString()!);
+        }
         else if (document.RootElement.TryGetProperty("state", out _))
         {
             lock (_gate)
             {
                 response = JsonSerializer.Serialize(new
                 {
-                    announcing = true,
+                    announcing = _announcing,
                     trouble = _rows.Select(row => new { address = row.Address, code = row.Code, age_s = 1 }),
+                    firewall = new { verdict = _verdict, busy = _busy, result = "" },
                 });
             }
         }
@@ -68,6 +90,7 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
 
     public Status Wait(uint timeoutMs)
     {
+        Waiting.TrySetResult();
         _wake.Wait();
         return _released ? Status.Handle : Status.Ok;
     }
@@ -76,8 +99,8 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
     {
         lock (_gate)
         {
-            changes = _changed ? """{"changed":["trouble"]}""" : null;
-            _changed = false;
+            changes = _changed.Count == 0 ? null : JsonSerializer.Serialize(new { changed = _changed });
+            _changed.Clear();
         }
 
         return Status.Ok;

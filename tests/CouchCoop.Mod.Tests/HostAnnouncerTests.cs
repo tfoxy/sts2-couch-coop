@@ -316,7 +316,9 @@ internal static class HostAnnouncerTests
                 var facts = document.RootElement.GetProperty("configure");
                 Expect(facts.GetProperty("port").GetInt32() == fixture.Port, $"{change}: the game's port: {configure}");
                 Expect(facts.GetProperty("name").GetString() == Environment.MachineName, $"{change}: this PC's name");
-                Expect(!facts.GetProperty("firewall").GetBoolean(), $"{change}: no firewall query");
+                Expect(facts.GetProperty("firewall").GetBoolean() == HostFirewall.Enabled,
+                    $"{change}: the firewall switch");
+                Expect(!hosts.Last().Calls.Contains("""{"firewall":"read"}"""), $"{change}: no firewall query");
             }
             else if (announcer is not null)
             {
