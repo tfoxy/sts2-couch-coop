@@ -695,7 +695,7 @@ jobs:
           cleanup_harness() {
             kill "$harness_pid" >/dev/null 2>&1 || true
             wait "$harness_pid" >/dev/null 2>&1 || true
-            sed -E 's/visit=[0-9a-f]{32}/visit=<redacted>/g; s#https?://[^[:space:]"<>]+#<redacted-url>#g' "$harness_err" >"$harness_err.redacted"
+            sed -E 's/visit=[0-9a-f]{32}/visit=<redacted>/g; s#[Hh][Tt][Tt][Pp][Ss]?://[^[:space:]"<>]*#<redacted-url>#g; s/[0-9A-Fa-f]{32}/<redacted-id>/g' "$harness_err" >"$harness_err.redacted"
             mv "$harness_err.redacted" "$harness_err"
             if [ ! -f "$artifact_dir/iphone-safari-result.json" ]; then
               node scripts/run-iphone-safari-simulator.mjs --recordFailure true \

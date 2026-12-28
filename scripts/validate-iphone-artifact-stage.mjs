@@ -63,7 +63,12 @@ for (const entry of entries) {
   if (info.size > maximum) throw new Error(`oversized iPhone artifact: ${entry.name}`);
   if (entry.name === "iphone-safari-host.log") {
     const content = await readFile(path, "utf8");
-    if (/https?:\/\/|\b[0-9a-f]{32}\b/i.test(content)) throw new Error("unredacted iPhone host log");
+    const unsafe = /https?:\/\/|\b[0-9a-f]{32}\b/i.exec(content);
+    if (unsafe) {
+      // Where and which kind, never the text: this message is public.
+      const line = content.slice(0, unsafe.index).split("\n").length;
+      throw new Error(`unredacted iPhone host log: ${/^http/i.test(unsafe[0]) ? "address" : "identifier"} in line ${line}`);
+    }
   }
   if (entry.name.endsWith(".png")) {
     const bytes = await readFile(path);

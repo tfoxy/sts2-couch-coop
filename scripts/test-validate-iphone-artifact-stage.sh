@@ -57,16 +57,20 @@ for (const [label, content] of [
   writeFileSync(hostLogPath, content);
   assert.throws(validate, undefined, `artifact validator accepted ${label}`);
 }
+// The refusal says where and which kind, without repeating what it found.
+assert.throws(validate, error => /identifier in line 1/.test(error.stderr) && !error.stderr.includes(nonce));
 writeFileSync(hostLogPath, "synthetic harness started\nGET / -> shell visit=<redacted>\nGET /ws\n");
 validate();
-writeFileSync(hostLogPath, `{"baseUrl":"${rawUrl}"}\nGET / -> shell visit=${nonce}\nGET /ws\n`);
+writeFileSync(hostLogPath, `{"baseUrl":"${rawUrl}"}\nGET / -> shell visit=${nonce}\nGET /ws\n`
+  + `client=${nonce} session ${nonce.toUpperCase()} HTTPS://localhost/ http://"\n`);
 const redactCommand = readFileSync(join(root, ".github/workflows/macos-check.yml"), "utf8")
   .split("\n").find(line => line.includes("sed -E") && line.includes("visit=<redacted>"));
 assert.ok(redactCommand, "workflow host log redaction is missing");
 execFileSync("bash", ["-c", `${redactCommand}\nmv "$harness_err.redacted" "$harness_err"`],
   { env: { ...process.env, harness_err: hostLogPath } });
 assert.equal(readFileSync(hostLogPath, "utf8"),
-  '{"baseUrl":"<redacted-url>"}\nGET / -> shell visit=<redacted>\nGET /ws\n');
+  '{"baseUrl":"<redacted-url>"}\nGET / -> shell visit=<redacted>\nGET /ws\n'
+  + 'client=<redacted-id> session <redacted-id> <redacted-url> <redacted-url>"\n');
 validate();
 const mutations = [
   ["raw result URL", value => { value.url = rawUrl; }],

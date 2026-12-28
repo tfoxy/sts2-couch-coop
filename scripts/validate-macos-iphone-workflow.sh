@@ -306,7 +306,7 @@ require_fixed 'harness_err="$artifact_dir/iphone-safari-host.log"' \
 arm_cleanup="$(job_source macos_arm | sed -n '/^          cleanup_harness() {$/,/^          }$/p' \
   | sed -n '/wait "\$harness_pid"/,$p')"
 for required in \
-  "sed -E 's/visit=[0-9a-f]{32}/visit=<redacted>/g; s#https?://[^[:space:]\"<>]+#<redacted-url>#g' \"\$harness_err\" >\"\$harness_err.redacted\"" \
+  "sed -E 's/visit=[0-9a-f]{32}/visit=<redacted>/g; s#[Hh][Tt][Tt][Pp][Ss]?://[^[:space:]\"<>]*#<redacted-url>#g; s/[0-9A-Fa-f]{32}/<redacted-id>/g' \"\$harness_err\" >\"\$harness_err.redacted\"" \
   'mv "$harness_err.redacted" "$harness_err"'; do
   if ! grep -Fq -- "$required" <<< "$arm_cleanup"; then
     fail "ARM Simulator must redact visit identifiers after stopping the host"
