@@ -26,7 +26,7 @@ public sealed partial class CouchCoopWebSocketConnection
         _choices.Clear();
     }
 
-    private string[] AvailableSessionSeats()
+    private string[] AvailableSessionSeats(bool allowNamedReturn = false)
     {
         if (!_profile || _headlessManager is not { SupportsSessionRelay: true } manager) return [];
         var join = _lobby.DescribeJoin();
@@ -34,7 +34,8 @@ public sealed partial class CouchCoopWebSocketConnection
         if (context.IsSingleplayerLobby || context.IsSingleplayerRun || context.IsMainMenu ||
             string.Equals(context.HostName, _viewerName?.Trim(), StringComparison.OrdinalIgnoreCase)) return [];
         var available = manager.DescribeSeats(join.Seats.MaxCouchSeats)
-            .Where(seat => !seat.RunFinished && manager.SessionSeatFree(seat.NetId)
+            .Where(seat => !seat.RunFinished && (manager.SessionSeatFree(seat.NetId)
+                || (allowNamedReturn && manager.CanReturnToSessionSeat(seat.NetId, _viewerName)))
                 && (context.SpawnAllowed || context.MayRejoinNetId(seat.NetId))
                 && (!join.Seats.RunInProgress || seat.ProcessLive)
                 && _envelopeFactory.RefuseSeatJoin(seat.NetId) is null)

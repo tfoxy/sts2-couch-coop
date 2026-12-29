@@ -219,7 +219,14 @@ public sealed partial class CouchCoopWebSocketConnection
                             if (wantsStream)
                                 await SetSceneStreamingAsync(false, AccessState.Generation, Interlocked.Read(ref _watchEpoch)).ConfigureAwait(false);
                         }
-                        if (_rendererSwapHost is not null) RequestPageRenderer(wantsStream, aspect);
+                        if (_rendererSwapHost is not null)
+                        {
+                            if (!RequestPageRenderer(wantsStream, aspect))
+                            {
+                                _rendererPageReason = "shader-policy";
+                                await ResendSessionAsync(null, cancellationToken).ConfigureAwait(false);
+                            }
+                        }
                         else
                         {
                             _fallbackRendererState = wantsStream ? new("failed", "no-capture") : new("mirror");

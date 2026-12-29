@@ -16,6 +16,14 @@ internal static class HeadlessClientManagerTests
         await AllocatesDistinctSlotsAndPorts();
         await SameNameReusesSlotWithoutSpawning();
         await SameNameReuseIsTrimAndCaseInsensitive();
+        await SharedSessionSeatsPreserveNameAndReturn(originalFirst: true);
+        await SharedSessionSeatsPreserveNameAndReturn(originalFirst: false);
+        await SharedSessionSeatMoveTransfersNameWhenAlone();
+        await SeatInGraceKeepsNameWhenAnotherSeatIsPicked();
+        await LegacySeatMoveTransfersName(firstInGrace: false, firstIsSession: false);
+        await LegacySeatMoveTransfersName(firstInGrace: true, firstIsSession: false);
+        await LegacySeatMoveTransfersName(firstInGrace: true, firstIsSession: true);
+        await SharedSeatDisconnectsRetireBindingsBeforeArmingGrace();
         await ReleaseHardKillsFreesSlotAndReturnsFreedNetId();
         await ReleaseReturnsNullWhenNoSession();
         await RepeatedLobbyRefreshReusesDuringGrace();
@@ -758,6 +766,204 @@ internal static class HeadlessClientManagerTests
         Assert(
             await h.Manager.EnsureHeadlessAsync(Guid.NewGuid(), "Dee", default) == HeadlessClientManager.SlotToPort(5),
             "the same player gets slot 5 once the lobby cap is raised");
+    }
+
+    private static async Task SharedSessionSeatsPreserveNameAndReturn(bool originalFirst)
+    {
+        var previous = SessionRenderer.SharingEnabled;
+        SessionRenderer.SharingEnabled = true;
+        try
+        {
+            var spawned = new List<FakeProcess>();
+            using var manager = new HeadlessClientManager(slot =>
+            {
+                var child = new FakeProcess(slot, false);
+                spawned.Add(child);
+                return child;
+            }, (_, _) => Task.FromResult(true), sharedRelay: true, registerProcessExit: false);
+            var first = Guid.NewGuid();
+            var moving = Guid.NewGuid();
+            var originalPort = HeadlessClientManager.SlotToPort(2);
+            var secondPort = HeadlessClientManager.SlotToPort(3);
+            async Task<int?> Join(Guid id, ulong? seat = null)
+            {
+                manager.BeginSessionClaim(id);
+                return await manager.EnsureHeadlessAsync(id, " Ann ", default, targetNetId: seat);
+            }
+            void Leave(Guid id)
+            {
+                manager.EndSessionClaim(id);
+                BrowserDisconnectSeat.Apply(manager, id, () => false,
+                    _ => throw new Exception("a shared or grace seat must remain live"), _ => { });
+            }
+            MirrorSeatDescription Seat(ulong id) => manager.DescribeSeats().Single(seat => seat.NetId == id);
+
+            Assert(await Join(first) == originalPort && await Join(moving) == originalPort,
+                "two session devices with the same name share one seat");
+            Assert(spawned.Count == 1 && !manager.SessionSeatFree(1002),
+                "the shared seat launches once and stays out of the picker");
+            Assert(await Join(moving, 1003) == secondPort, "one device can move alone");
+            Assert(manager.NetIdForClaimedName("ann") == 1002 && Seat(1003).ClaimedName == "Ann",
+                "the original seat keeps the name claim and the new seat remembers the name");
+            Assert(!manager.SessionSeatFree(1002) && !manager.SessionSeatFree(1003),
+                "both occupied seats stay out of the picker");
+            var stranger = Guid.NewGuid();
+            manager.BeginSessionClaim(stranger);
+            Assert(await manager.EnsureHeadlessAsync(stranger, "Bea", default, targetNetId: 1003) is null,
+                "an occupied seat is only joinable by its remembered name");
+            manager.EndSessionClaim(stranger);
+
+            var additional = Guid.NewGuid();
+            Assert(await Join(additional) == originalPort, "a plain name join follows the claim");
+            Leave(additional);
+            Assert(!Seat(1002).Detached && !manager.SessionSeatFree(1002),
+                "leaving a shared seat does not start grace");
+            Leave(first);
+            Leave(moving);
+            Assert(Seat(1002).Detached && Seat(1003).Detached,
+                "the last device on each seat starts its own grace");
+            Assert(!manager.SessionSeatFree(1002) && !manager.SessionSeatFree(1003),
+                "grace seats remain unavailable in the picker");
+
+            var returningFirst = Guid.NewGuid();
+            var returningMoved = Guid.NewGuid();
+            if (originalFirst)
+                Assert(await Join(returningFirst, 1002) == originalPort, "the original device can return during grace");
+            else
+                Assert(await Join(returningMoved, 1003) == secondPort, "the moved device can return during grace");
+
+            var plain = Guid.NewGuid();
+            Assert(await Join(plain) == originalPort && manager.NetIdForClaimedName("ann") == 1002,
+                "a name join between the two returns reaches the original seat");
+            if (originalFirst)
+                Assert(await Join(returningMoved, 1003) == secondPort, "the moved device returns to its remembered seat");
+            else
+                Assert(await Join(returningFirst, 1002) == originalPort, "the original device returns to its claimed seat");
+            Assert(manager.NetIdForClaimedName("ann") == 1002 && !Seat(1002).Detached && !Seat(1003).Detached,
+                "returning by seat id leaves the name claim intact and cancels both grace periods");
+            Assert(manager.Release(first) is null && manager.Release(moving) is null,
+                "late cleanup of the departed owners cannot release either returned seat");
+            Leave(plain);
+            Assert(!Seat(1002).Detached && spawned.Count == 2 && spawned.All(process => !process.Exited),
+                "each seat has exactly one live process throughout both returns");
+            Leave(returningFirst);
+            Leave(returningMoved);
+            Assert(Seat(1002).Detached && Seat(1003).Detached,
+                "both returned devices start grace only when their seat empties");
+        }
+        finally { SessionRenderer.SharingEnabled = previous; }
+    }
+
+    private static async Task SharedSessionSeatMoveTransfersNameWhenAlone()
+    {
+        var previous = SessionRenderer.SharingEnabled;
+        SessionRenderer.SharingEnabled = true;
+        try
+        {
+            using var manager = new HeadlessClientManager(slot => new FakeProcess(slot, false),
+                (_, _) => Task.FromResult(true), sharedRelay: true, registerProcessExit: false);
+            var device = Guid.NewGuid();
+            manager.BeginSessionClaim(device);
+            Assert(await manager.EnsureHeadlessAsync(device, "Ann", default) == HeadlessClientManager.SlotToPort(2),
+                "one device claims the first seat");
+            Assert(await manager.EnsureHeadlessAsync(device, "Ann", default, targetNetId: 1003)
+                == HeadlessClientManager.SlotToPort(3), "the device can move to a free seat");
+            Assert(manager.NetIdForClaimedName("Ann") == 1003 && manager.SessionSeatFree(1002),
+                "the name moves when no device remains on the original seat");
+        }
+        finally { SessionRenderer.SharingEnabled = previous; }
+    }
+
+    private static async Task SeatInGraceKeepsNameWhenAnotherSeatIsPicked()
+    {
+        var previous = SessionRenderer.SharingEnabled;
+        SessionRenderer.SharingEnabled = true;
+        try
+        {
+            using var manager = new HeadlessClientManager(slot => new FakeProcess(slot, false),
+                (_, _) => Task.FromResult(true), sharedRelay: true, registerProcessExit: false);
+            var original = Guid.NewGuid();
+            manager.BeginSessionClaim(original);
+            Assert(await manager.EnsureHeadlessAsync(original, "Ann", default) == HeadlessClientManager.SlotToPort(2),
+                "one device claims the original seat");
+            manager.EndSessionClaim(original);
+            BrowserDisconnectSeat.Apply(manager, original, () => false,
+                _ => throw new Exception("the original seat must remain in grace"), _ => { });
+            var device = Guid.NewGuid();
+            manager.BeginSessionClaim(device);
+            Assert(await manager.EnsureHeadlessAsync(device, "Ann", default, targetNetId: 1003)
+                == HeadlessClientManager.SlotToPort(3), "a different device picks the free seat");
+            Assert(manager.NetIdForClaimedName("Ann") == 1002
+                && manager.DescribeSeats().Single(seat => seat.NetId == 1003).ClaimedName == "Ann",
+                "the seat in grace holds the original name claim");
+            var returning = Guid.NewGuid();
+            manager.BeginSessionClaim(returning);
+            Assert(await manager.EnsureHeadlessAsync(returning, "Ann", default)
+                == HeadlessClientManager.SlotToPort(2), "the original device returns to the reserved name");
+        }
+        finally { SessionRenderer.SharingEnabled = previous; }
+    }
+
+    private static async Task LegacySeatMoveTransfersName(bool firstInGrace, bool firstIsSession)
+    {
+        var previous = SessionRenderer.SharingEnabled;
+        SessionRenderer.SharingEnabled = true;
+        try
+        {
+            using var manager = new HeadlessClientManager(slot => new FakeProcess(slot, false),
+                (_, _) => Task.FromResult(true), sharedRelay: true, registerProcessExit: false);
+            var first = Guid.NewGuid();
+            if (firstIsSession) manager.BeginSessionClaim(first);
+            Assert(await manager.EnsureHeadlessAsync(first, "Ann", default) == HeadlessClientManager.SlotToPort(2),
+                "the first device claims the original seat");
+            if (firstInGrace)
+            {
+                if (firstIsSession) manager.EndSessionClaim(first);
+                BrowserDisconnectSeat.Apply(manager, first, () => false,
+                    _ => throw new Exception("the original seat must remain in grace"), _ => { });
+            }
+            Assert(await manager.EnsureHeadlessAsync(Guid.NewGuid(), "Ann", default, targetNetId: 1003)
+                == HeadlessClientManager.SlotToPort(3), "a legacy device picks another seat");
+            var expectedSlot = firstIsSession ? 2 : 3;
+            Assert(manager.NetIdForClaimedName("Ann") == HeadlessClientManager.SlotToNetId(expectedSlot),
+                "the name stays on the original seat only when a session device is involved");
+            Assert(await manager.EnsureHeadlessAsync(Guid.NewGuid(), "Ann", default)
+                == HeadlessClientManager.SlotToPort(expectedSlot), "a plain join follows the name claim");
+            if (firstIsSession)
+            {
+                Assert(await manager.EnsureHeadlessAsync(Guid.NewGuid(), "Ann", default, targetNetId: 1004)
+                    == HeadlessClientManager.SlotToPort(4) && manager.NetIdForClaimedName("Ann") == 1004,
+                    "replacing the grace binding with a legacy page retires the session device kind");
+            }
+        }
+        finally { SessionRenderer.SharingEnabled = previous; }
+    }
+
+    private static async Task SharedSeatDisconnectsRetireBindingsBeforeArmingGrace()
+    {
+        var previous = SessionRenderer.SharingEnabled;
+        SessionRenderer.SharingEnabled = true;
+        try
+        {
+            using var manager = new HeadlessClientManager(slot => new FakeProcess(slot, false),
+                (_, _) => Task.FromResult(true), sharedRelay: true, registerProcessExit: false);
+            var first = Guid.NewGuid();
+            var second = Guid.NewGuid();
+            manager.BeginSessionClaim(first);
+            manager.BeginSessionClaim(second);
+            Assert(await manager.EnsureHeadlessAsync(first, "Ann", default)
+                == await manager.EnsureHeadlessAsync(second, "Ann", default), "two devices share a live seat");
+            manager.EndSessionClaim(first);
+            manager.EndSessionClaim(second);
+            // Both sockets can have reached grace admission before either fallback cleanup runs.
+            Assert(manager.RetainForBrowserReconnect(first, _ => throw new Exception("first viewer has left"))
+                && !manager.DescribeSeats().Single(seat => seat.NetId == 1002).Detached,
+                "the first disconnect handles retirement without falling through to cleanup");
+            Assert(manager.RetainForBrowserReconnect(second, _ => { })
+                && manager.DescribeSeats().Single(seat => seat.NetId == 1002).Detached,
+                "the second disconnect sees that it was the last owner and arms grace");
+        }
+        finally { SessionRenderer.SharingEnabled = previous; }
     }
 
     private static async Task NetIdBoundJoinTakesTheSeatsSlotNotTheAllocatorsChoice()

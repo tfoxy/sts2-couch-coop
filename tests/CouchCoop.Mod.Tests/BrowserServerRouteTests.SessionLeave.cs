@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Server;
+using CouchCoop.Mod.Session;
 using CouchCoop.Mod.Tests;
 using static TestAssert.InvalidOperation;
 
@@ -20,6 +21,21 @@ internal sealed partial class BrowserServerRouteTests
         try
         {
             await SessionLeaveAsync(token, failures);
+            var priorSharing = SessionRenderer.SharingEnabled;
+            var priorProfile = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_B");
+            try
+            {
+                SessionRenderer.SharingEnabled = true;
+                Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", null);
+                using var sharedDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await SessionSeatsAsync(sharedDeadline.Token, profile: true, sharedReturns: true);
+                Console.WriteLine("session leave: shared seat returns passed");
+            }
+            finally
+            {
+                SessionRenderer.SharingEnabled = priorSharing;
+                Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", priorProfile);
+            }
         }
         finally { Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, previousOrigin); }
         Expect(failures.Count == 0, string.Join("; ", failures));

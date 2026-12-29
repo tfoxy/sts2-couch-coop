@@ -163,7 +163,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 {
                     _viewerName = name;
                     var seatId = requested.GetString()!;
-                    Require(AvailableSessionSeats().Contains(seatId));
+                    Require(AvailableSessionSeats(allowNamedReturn: true).Contains(seatId));
                     playerId = MirrorSeatNetIds.ToPlayerId(SessionProfile.Seats[seatId]);
                 }
                 var joining = RunJoinAsync(session, new("join", "session", name, PlayerId: playerId,

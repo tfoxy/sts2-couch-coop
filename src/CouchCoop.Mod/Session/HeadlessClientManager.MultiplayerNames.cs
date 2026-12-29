@@ -62,7 +62,8 @@ public sealed partial class HeadlessClientManager
             entries = BuildMultiplayerNameEntries(
                 joiningNetId: newSlot >= MinSlot ? SlotToNetId(newSlot) : null,
                 joiningName: newName,
-                claimedSlotNames: _nameToSlot.Select(kv => (SlotToNetId(kv.Value), kv.Key)).ToList(),
+                claimedSlotNames: _nameToSlot.Select(kv => (SlotToNetId(kv.Value), kv.Key))
+                    .Concat(_unclaimedSeatNames.Select(kv => (SlotToNetId(kv.Key), kv.Value))).ToList(),
                 publishedNames: _publishedNames,
                 existingEntries: path is null ? new Dictionary<ulong, string>() : ReadMultiplayerNames());
 
@@ -175,9 +176,13 @@ public sealed partial class HeadlessClientManager
         return null;
     }
 
+    private string? SeatNameForSlotLocked(int slot)
+        => ClaimedNameForSlotLocked(slot) ?? _unclaimedSeatNames.GetValueOrDefault(slot);
+
     private void RemoveNameForSlotLocked(int slot)
     {
         var name = ClaimedNameForSlotLocked(slot);
         if (name is not null) _nameToSlot.Remove(name);
+        _unclaimedSeatNames.Remove(slot);
     }
 }

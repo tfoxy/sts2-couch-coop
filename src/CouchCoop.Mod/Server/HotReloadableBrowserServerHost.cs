@@ -76,6 +76,13 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
     private volatile bool _rendererDisposed;
     private event Action? RendererChanged;
     internal Func<Action, RenderStreamSwap> CreateRendererSwap { get; set; } = RenderStreamSwap.CreateForSeat;
+    private RenderStreamSwap GetRendererSwap()
+    {
+        if (_rendererSwap is not null) return _rendererSwap;
+        _rendererSwap = CreateRendererSwap(PublishRenderer);
+        _rendererSwap.RendererOwners = _sessionRenderer;
+        return _rendererSwap;
+    }
 
     public (string State, string? Reason,
         (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? Snapshot) RendererStatus
@@ -153,8 +160,8 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
             var page = new PresentationPage(owner, watch, stream ?? prior.Stream,
                 stream is null ? prior.Aspect : aspect);
             _presentationPages[pageId] = page;
-            _rendererSwap ??= CreateRendererSwap(PublishRenderer);
-            _rendererSwap.UpdatePage(pageId, page.Stream, page.Watch, page.Aspect, stream is not null);
+            if (!GetRendererSwap().UpdatePage(pageId, page.Stream, page.Watch, page.Aspect, stream is not null))
+                _presentationPages[pageId] = prior;
             return true;
         });
     }
@@ -188,8 +195,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
         GameMainThread.Invoke(() =>
         {
             if (_rendererDisposed) return false;
-            _rendererSwap ??= CreateRendererSwap(PublishRenderer);
-            _rendererSwap.Request(pageId, wantsStream, aspect);
+            GetRendererSwap().Request(pageId, wantsStream, aspect);
             return true;
         });
     }

@@ -1379,6 +1379,25 @@ describe.each([
     expectReturn();
   });
 
+  it("waits through texture delay and returns a still held card on fresh empty patches", async () => {
+    const f = fixture();
+    f.drag();
+    f.reply();
+    f.draw(W - 2, "held", 200);
+    f.draw(W, "held", 201);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+    // The same picture is no longer retransmitted under capture frame numbering.
+    f.draw(W + 1, "held", 202);
+    f.draw(W + 1, "held", null);
+    await Promise.resolve();
+    expect(right()).toEqual([]);
+    // A new snapshot of the still scene is sufficient, even with no changed items.
+    f.draw(W + 2, "held", 203);
+    await Promise.resolve();
+    expectReturn();
+  });
+
   it("uses only distinct applied frames after the release has settled", async () => {
     const f = fixture();
     f.drag();

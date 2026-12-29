@@ -157,6 +157,9 @@ public sealed partial class HeadlessClientManager : IDisposable
     // instead of consuming another slot and duplicating the lobby player. Keyed case-insensitively /
     // trimmed (NormalizeName) so "Bob" and " bob " resolve to the same instance.
     private readonly Dictionary<string, int> _nameToSlot = new(StringComparer.OrdinalIgnoreCase);
+    // A seat reached by a device moving away from a shared seat remembers its display name,
+    // without taking the name-to-slot claim from the original seat.
+    private readonly Dictionary<int, string> _unclaimedSeatNames = [];
     // netId → display name as the host resolves it. PublishRosterNames merges these into the durable roster
     // and pushes it to ready seats. _nameToSlot tracks seat allocations separately.
     private readonly Dictionary<ulong, string> _publishedNames = [];
@@ -377,18 +380,14 @@ public sealed partial class HeadlessClientManager : IDisposable
     }
 
     /// <summary>
-    /// Whether a name still reserves this netId. Keep its live name override while the claim exists
-    /// because the durable roster may still name a previous occupant.
+    /// Whether the seat still has a name reserved for reconnect. Keep its live name override while that
+    /// name is remembered because the durable roster may still name a previous occupant.
     /// </summary>
     public bool HasClaimForNetId(ulong netId)
     {
         lock (_lock)
         {
-            foreach (var claimedSlot in _nameToSlot.Values)
-            {
-                if (SlotToNetId(claimedSlot) == netId) return true;
-            }
-            return false;
+            return TryNetIdToSlot(netId, SlotCeiling, out var slot) && SeatNameForSlotLocked(slot) is not null;
         }
     }
 
@@ -416,11 +415,7 @@ public sealed partial class HeadlessClientManager : IDisposable
             var seats = new List<MirrorSeatDescription>(maxSlot - MinSlot + 1);
             for (var slot = MinSlot; slot <= maxSlot; slot++)
             {
-                string? claimedName = null;
-                foreach (var kv in _nameToSlot)
-                {
-                    if (kv.Value == slot) { claimedName = kv.Key; break; }
-                }
+                var claimedName = SeatNameForSlotLocked(slot);
 
                 var processLive = false;
                 if (_processBySlot.TryGetValue(slot, out var proc))

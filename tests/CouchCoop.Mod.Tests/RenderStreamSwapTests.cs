@@ -9,10 +9,12 @@ internal static class RenderStreamSwapTests
         Action[] tests =
         [
             ParametersOnlyArm,
+            FrameRecordsForEveryViewer,
             ForcedTrimBypassesIdleAndIntervalGates,
             IdleTrimRetainsItsGates,
             MissingTrimSymbolLatchesOffBothPaths,
             MixedRendererJoinOrders,
+            SharedSessionKeepsMirrorReady,
             PendingPageDoesNotResizeUntilItChoosesMirror,
             HiddenAndDisconnectedMirrorReleaseConstraint,
             SquarestStreamAndNewestTargetWin,
@@ -530,6 +532,35 @@ internal static class RenderStreamSwapTests
             Assert(f.Swap.State == "armed" && f.Swap.PresentationReady && f.Swap.MirrorRestoreComplete,
                 "capture remains armed while the mirror is ready at base dimensions");
         }
+    }
+
+    private static void SharedSessionKeepsMirrorReady()
+    {
+        var previous = SessionRenderer.SharingEnabled;
+        SessionRenderer.SharingEnabled = true;
+        try
+        {
+            foreach (var newMirror in new[] { false, true })
+            {
+                using var f = new Fixture();
+                f.Swap.RendererOwners = new SessionRenderer();
+                f.Swap.Request("wide", true, 2340d / 1080);
+                f.Capture.EmitArmed(Snapshot("wide") with { RootSize = "2340x1080" });
+                Assert(f.Swap.PresentationWidth == 2340, "the initial legacy stream is wide");
+                Assert(f.Swap.RendererOwners.Claim("owner", parametersOnly: false), "session joins host shaders");
+                f.Swap.Request(SessionRenderer.PagePrefix + "owner" + SessionRenderer.HostShadersSuffix, true);
+                Assert(f.Capture.PresentationSizes.SequenceEqual([(1920, 1080)]) && !f.Swap.PresentationReady,
+                    "joining the session requests base width before admitting its view");
+                f.Capture.EmitPresentationChanged(1920);
+                var revision = f.Swap.PresentationRevision;
+                f.Swap.Request(newMirror ? "mirror" : "wide", false);
+                Assert(f.Swap.PresentationWidth == 1920 && f.Swap.PresentationReady && f.Swap.MirrorRestoreComplete
+                    && f.Swap.PresentationRevision == revision && f.Capture.ArmCalls == 1 && f.Capture.DisarmCalls == 0
+                    && f.Capture.PresentationSizes.Count == 1,
+                    "a mirror request preserves the ready shared presentation and capture");
+            }
+        }
+        finally { SessionRenderer.SharingEnabled = previous; }
     }
 
     private static void PendingPageDoesNotResizeUntilItChoosesMirror()
@@ -1383,21 +1414,47 @@ internal static class RenderStreamSwapTests
             f.Swap.Request(second, true);
             Assert(f.Capture.DisarmCalls == (rearms ? 1 : 0), "only a different shader policy replaces a retained capture");
         }
-        using (var f = new Fixture())
-        {
-            f.Capture.SupportsCaptureFrames = true;
-            f.Swap.Request("legacy", true);
-            f.Capture.EmitArmed(Snapshot("first"));
-            f.Swap.Release("legacy");
-            f.Swap.Request(SessionRenderer.ProfilePagePrefix + "x" + SessionRenderer.HostShadersSuffix, true);
-            Assert(f.Capture.DisarmCalls == 1, "extra controls need a capture that reports frames");
-            f.Capture.EmitDisarmed();
-            Assert(f.Capture.Options!.ContainsKey("GRC_CAPTURE_FRAMES")
-                && !f.Capture.Options.ContainsKey("GRC_SHADER_POLICY"), "the new arm reports frames and keeps the shaders");
-        }
         using var legacy = new Fixture();
         legacy.Arm();
         Assert(!legacy.Capture.Options!.ContainsKey("GRC_SHADER_POLICY"), "legacy arm keeps its defaults");
+    }
+
+    private static void FrameRecordsForEveryViewer()
+    {
+        foreach (var first in new[] { "legacy", "session:plain:host-shaders" })
+        {
+            using var f = new Fixture();
+            f.Capture.SupportsCaptureFrames = true;
+            f.Swap.Request(first, true);
+            Assert(f.Capture.Options!.ContainsKey("GRC_CAPTURE_FRAMES")
+                && !f.Capture.Options.ContainsKey("GRC_SHADER_POLICY"), "the first viewer arms frame records with host shaders");
+            f.Capture.EmitArmed(Snapshot("first"));
+            var revision = f.Swap.PresentationRevision;
+            var second = SessionRenderer.ProfilePagePrefix + "x" + SessionRenderer.HostShadersSuffix;
+            f.Swap.Request(second, true);
+            Assert(f.Capture.ArmCalls == 1 && f.Capture.DisarmCalls == 0
+                && f.Swap.PresentationRevision == revision && f.Swap.WantingPages.Length == 2,
+                "a profile viewer shares the arm with a plain viewer");
+            f.Swap.Release(first);
+            Assert(f.Capture.DisarmCalls == 0 && f.Swap.WantingPages.SequenceEqual([second]),
+                "the remaining profile viewer keeps the capture");
+        }
+
+        using var missing = new Fixture();
+        missing.Capture.SupportsParametersOnly = true;
+        missing.Swap.Request("session:plain", true);
+        Assert(missing.Capture.ArmCalls == 1 && !missing.Capture.Options!.ContainsKey("GRC_CAPTURE_FRAMES"),
+            "a capture without frame records still serves C");
+        missing.Capture.EmitArmed(Snapshot("first") with { ShaderMode = "parametersOnly" });
+        missing.Swap.Request(SessionRenderer.ProfilePagePrefix + "x", true);
+        Assert(missing.Capture.DisarmCalls == 0 && missing.Swap.State == "armed",
+            "an unsupported profile viewer cannot interrupt the plain viewer");
+
+        using var profileOnly = new Fixture();
+        profileOnly.Capture.SupportsParametersOnly = true;
+        profileOnly.Swap.Request(SessionRenderer.ProfilePagePrefix + "x", true);
+        Assert(profileOnly.Capture.ArmCalls == 0 && profileOnly.Swap.Reason == "capture-frames-unavailable",
+            "a profile viewer still requires frame records");
     }
 
     private static RenderStreamSnapshot Snapshot(string arm) => new(

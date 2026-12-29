@@ -365,7 +365,7 @@ public sealed partial class HeadlessClientManager
                 if (IsCurrent(owned))
                 {
                     ClearQuarantineLocked(owned);
-                    foreach (var id in _sessionToSlot.Where(p => p.Value == owned.Slot).Select(p => p.Key).ToArray()) _sessionToSlot.Remove(id);
+                    foreach (var id in _sessionToSlot.Where(p => p.Value == owned.Slot).Select(p => p.Key).ToArray()) RemoveSeatBindingLocked(id);
                     RemoveNameForSlotLocked(owned.Slot);
                     ShutdownSlotLocked(owned.Slot, graceful: false);
                 }
@@ -383,7 +383,7 @@ public sealed partial class HeadlessClientManager
                 if (runFinished) BeginRunFinishedLocked(slot);
                 else ShutdownSlotLocked(slot, graceful: false);
             }
-            _sessionToSlot.Clear(); _nameToSlot.Clear(); _detachedSlots.Clear(); _browserAttempts.Clear();
+            _sessionToSlot.Clear(); _sessionSeatBindings.Clear(); _nameToSlot.Clear(); _unclaimedSeatNames.Clear(); _detachedSlots.Clear(); _browserAttempts.Clear();
             _pendingPeerCleanup.Clear();
         }
     }

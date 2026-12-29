@@ -31,7 +31,7 @@ public sealed partial class HeadlessClientManager
             CouchCoopLog.Stderr($"reaping stuck headless (up but not connected) slot={slot} netId={netId}");
             // A reap DROPS the claim, unlike Release.
             foreach (var sk in _sessionToSlot.Where(p => p.Value == slot).Select(p => p.Key).ToList())
-                _sessionToSlot.Remove(sk);
+                RemoveSeatBindingLocked(sk);
             _detachedSlots.Remove(slot);
             RemoveNameForSlotLocked(slot);
             // Slot reuse needs immediate termination; a graceful stop would delay it while holding _lock.
@@ -54,7 +54,7 @@ public sealed partial class HeadlessClientManager
             _browserAttempts.Remove(sessionId);
             if (!_sessionToSlot.TryGetValue(sessionId, out var slot)) return null;
             CancelBrowserReconnectGraceLocked(slot);
-            _sessionToSlot.Remove(sessionId);
+            RemoveSeatBindingLocked(sessionId);
             // Only kill the process if no other session has taken over this slot.
             if (_sessionToSlot.ContainsValue(slot))
             {
@@ -142,7 +142,7 @@ public sealed partial class HeadlessClientManager
             _browserAttempts.Remove(sessionId);
             if (!_sessionToSlot.TryGetValue(sessionId, out var slot)) return;
             CancelBrowserReconnectGraceLocked(slot);
-            _sessionToSlot.Remove(sessionId);
+            RemoveSeatBindingLocked(sessionId);
             ConnectionRegistry.Shared.RecordDiagnostic(sessionId, "cleanup", "Healthy game retained during the run so this browser can reconnect.");
             // Another live session still owns this slot → it's not detached; leave it owned.
             if (_sessionToSlot.ContainsValue(slot)) return;
@@ -166,7 +166,7 @@ public sealed partial class HeadlessClientManager
             var freed = new List<ulong>();
             foreach (var slot in _finishedSlots)
             {
-                if (_nameToSlot.ContainsValue(slot))
+                if (SeatNameForSlotLocked(slot) is not null)
                 {
                     RemoveNameForSlotLocked(slot);
                     freed.Add(SlotToNetId(slot));
@@ -180,7 +180,7 @@ public sealed partial class HeadlessClientManager
                 if (ShutdownSlotLocked(slot, graceful: false))
                 {
                     foreach (var session in _sessionToSlot.Where(pair => pair.Value == slot).Select(pair => pair.Key).ToList())
-                        _sessionToSlot.Remove(session);
+                        RemoveSeatBindingLocked(session);
                     freed.Add(SlotToNetId(slot));
                 }
             }
@@ -210,7 +210,7 @@ public sealed partial class HeadlessClientManager
         {
             // The owning host socket can still deliver completion after the seat view or run roster is gone.
             SeatNoticeHub.Shared.Publish(id, new SeatNotice(BrowserSeatNoticeCauses.RunFinished, null));
-            _sessionToSlot.Remove(id);
+            RemoveSeatBindingLocked(id);
             _browserAttempts.Remove(id);
         }
         _runFinishedCleanup[slot] = Task.Run(() => FinishRunFinishedAsync(slot, process));
@@ -416,7 +416,9 @@ public sealed partial class HeadlessClientManager
             _disposed = true;
             _processBySlot.Clear();
             _nameToSlot.Clear();
+            _unclaimedSeatNames.Clear();
             _sessionToSlot.Clear();
+            _sessionSeatBindings.Clear();
             _detachedSlots.Clear();
             _finishedSlots.Clear();
             _pendingPeerCleanup.Clear();
@@ -459,7 +461,7 @@ public sealed partial class HeadlessClientManager
             // Drop any sessions still pointing at this dead slot so their later Release is a no-op. The name
             // claim is intentionally retained so the player keeps the same netId on reconnect.
             foreach (var sk in _sessionToSlot.Where(p => p.Value == slot).Select(p => p.Key).ToList())
-                _sessionToSlot.Remove(sk);
+                RemoveSeatBindingLocked(sk);
             ShutdownSlotLocked(slot, graceful: false); // already exited; just dispose the handle
         }
     }

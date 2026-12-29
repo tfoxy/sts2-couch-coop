@@ -660,7 +660,7 @@ public sealed partial class CouchCoopWebSocketConnection
         }
     }
 
-    private void RequestPageRenderer(bool stream, double? aspect)
+    private bool RequestPageRenderer(bool stream, double? aspect)
     {
         if (!stream)
         {
@@ -678,6 +678,8 @@ public sealed partial class CouchCoopWebSocketConnection
         else _rendererSwapHost?.RequestRenderer(RendererPageId, stream, aspect);
         if (!stream) SyncHandTargets();
         _onStaticBgChanged?.Invoke(_wantsStaticBg);
+        return !stream || !SessionRenderer.SharingEnabled || _layered || _rendererSwapHost is not ISessionRenderer
+            || _rendererSwapHost.WantsRenderStream(RendererPageId);
     }
 
     private void SyncPresentationPage()

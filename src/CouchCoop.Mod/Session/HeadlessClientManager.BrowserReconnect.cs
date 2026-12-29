@@ -18,8 +18,9 @@ public sealed partial class HeadlessClientManager
     }
 
     /// <summary>
-    /// Hold the last lobby browser's live seat across a transient disconnect. Keep the session binding until
-    /// expiry so the existing release path can retire it, while a reconnect transfers that binding normally.
+    /// Hold the last lobby browser's live seat across a transient disconnect. With shared devices, retire a
+    /// departing binding immediately if another browser remains. Keep the last binding until expiry so the
+    /// existing release path can retire it, while a reconnect transfers that binding normally.
     /// The detached marker also lets the host's existing menu/run-end reaction reap it without waiting.
     /// </summary>
     internal bool RetainForBrowserReconnect(Guid sessionId, Action<long> expire)
@@ -30,8 +31,17 @@ public sealed partial class HeadlessClientManager
                 || !_processBySlot.TryGetValue(slot, out var process)) return false;
             try { if (process.HasExited) return false; }
             catch { return false; }
-            // Another browser still owns this seat: normal release already preserves that process.
-            if (_sessionToSlot.Any(pair => pair.Value == slot && pair.Key != sessionId)) return false;
+            if (_sessionToSlot.Any(pair => pair.Value == slot && pair.Key != sessionId))
+            {
+                if (!SessionRenderer.SharingEnabled) return false;
+                // Retire the departing binding under the same lock as grace admission. Concurrent
+                // disconnects must see the last device on the seat and give it the normal grace period.
+                RemoveSeatBindingLocked(sessionId);
+                _browserAttempts.Remove(sessionId);
+                ConnectionRegistry.Shared.RecordDiagnostic(sessionId, "cleanup",
+                    "Healthy game retained for another browser using the same seat.");
+                return true;
+            }
             if (_browserReconnectPending.TryGetValue(slot, out var existing)
                 && existing.SessionId == sessionId && ReferenceEquals(existing.Process, process)) return true;
             CancelBrowserReconnectGraceLocked(slot);

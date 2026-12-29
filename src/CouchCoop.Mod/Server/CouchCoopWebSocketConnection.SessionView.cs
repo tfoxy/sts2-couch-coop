@@ -20,7 +20,7 @@ public sealed partial class CouchCoopWebSocketConnection
         if (!HasSelfRenderStream || _rendererSwapHost is not ISessionRenderer host
             || _rendererSwapHost is not IHotRenderStreamRelayHost { SupportsRenderStreamRelay: true } relay
             || !StreamingSeatDescriptor.IsSeatRoute(relay.RenderStreamSeatRoute)
-            || PresentationHost is not { } presentation || !host.SessionRenderer.Claim(owner))
+            || PresentationHost is not { } presentation || !host.SessionRenderer.Claim(owner, !_hostShaders))
         {
             await DenyAsync("The stream relay is unavailable or this seat is busy.").ConfigureAwait(false);
             return;

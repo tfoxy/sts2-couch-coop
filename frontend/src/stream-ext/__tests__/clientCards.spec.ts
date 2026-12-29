@@ -640,6 +640,25 @@ describe("client card state and handover", () => {
     expect(f.shown()[4]).toBeCloseTo(last + 100);
   });
 
+  it("waits for the captured frame of a delayed release, then settles on an unchanged picture", () => {
+    const f = fixture();
+    f.drag();
+    f.release();
+    const last = f.shown();
+    f.controller.inputResult({ requestId: "release", success: true, frame: 10 });
+    f.holder.parent = CONTAINER;
+    f.card.pose = at(30, 1000);
+    // These transactions arrive after delivery callback 10, but were captured earlier.
+    f.draw(3, 200, 8);
+    f.draw(4, 220, 10);
+    f.drawThrough(500);
+    expectPose(f.shown(), last);
+    // Even when no item changes, a fresh captured frame advances the applied watermark.
+    f.draw(5, 520, 11);
+    f.drawUntilReleased();
+    expectPose(f.shown(), f.card.pose);
+  });
+
   it("settles a release refused at the watermark even after a later picture", () => {
     const f = fixture();
     f.drag();

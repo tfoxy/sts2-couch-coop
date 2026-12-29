@@ -6,6 +6,9 @@ namespace CouchCoop.Mod.Session;
 public sealed partial class HeadlessClientManager
 {
     private readonly HashSet<Guid> _sessionClaims = [];
+    // The control claim ends before disconnect handling. Retain the device kind with the
+    // seat binding, including during reconnect grace, until that binding is retired.
+    private readonly HashSet<Guid> _sessionSeatBindings = [];
     public bool SupportsSessionRelay => _supportsSharedRelay;
 
     public bool SessionSeatFree(ulong netId)
@@ -15,6 +18,16 @@ public sealed partial class HeadlessClientManager
                 && !_sessionToSlot.ContainsValue(slot) && !_runFinishedCleanup.ContainsKey(slot)
                 && !_browserReconnectPending.ContainsKey(slot) && !_finishedSlots.Contains(slot)
                 && !_hostExiting;
+    }
+
+    public bool CanReturnToSessionSeat(ulong netId, string? displayName)
+    {
+        var name = NormalizeName(displayName);
+        lock (_lock)
+            return SessionRenderer.SharingEnabled && name is not null
+                && TryNetIdToSlot(netId, SlotCeiling, out var slot)
+                && !_hostExiting && !_finishedSlots.Contains(slot) && !_runFinishedCleanup.ContainsKey(slot)
+                && string.Equals(SeatNameForSlotLocked(slot), name, StringComparison.OrdinalIgnoreCase);
     }
 
     public void BeginSessionClaim(Guid sessionId)
@@ -195,6 +208,7 @@ public sealed partial class HeadlessClientManager
             if (_sessionToSlot.TryGetValue(sessionId, out slot)
                 && (targetNetId is null || SlotToNetId(slot) == targetNetId.Value))
             {
+                SetSeatBindingLocked(sessionId, slot);
                 CancelBrowserReconnectGraceLocked(slot);
                 _detachedSlots.Remove(slot);
                 return new(SlotToPort(slot), NewProcess: false);
@@ -218,45 +232,51 @@ public sealed partial class HeadlessClientManager
                 }
 
                 if (_runFinishedCleanup.ContainsKey(seatSlot)) return null;
-                if (_sessionClaims.Contains(sessionId) && !SessionSeatFree(wantedNetId)) return null;
+                if (_sessionClaims.Contains(sessionId) && !SessionSeatFree(wantedNetId)
+                    && !CanReturnToSessionSeat(wantedNetId, name)) return null;
                 boundSlot = seatSlot;
             }
 
-            // A stream session owns one controller until its control link drains. Keep legacy tab sharing
-            // between legacy viewers, but never transfer a live session underneath queued game work.
+            // A live session cannot be taken over underneath queued game work. Shared sessions must
+            // use the name of the seat they are joining.
             var claimed = boundSlot ?? (name is not null && _nameToSlot.TryGetValue(name, out var named) ? named : -1);
             if (_sessionClaims.Contains(sessionId) && !_supportsSharedRelay) return null;
             if (!_browserReconnectPending.ContainsKey(claimed) && _sessionToSlot.Any(pair => pair.Value == claimed
-                && pair.Key != sessionId && (_sessionClaims.Contains(sessionId) || _sessionClaims.Contains(pair.Key)))) return null;
+                && pair.Key != sessionId && (_sessionClaims.Contains(sessionId) || _sessionClaims.Contains(pair.Key)))
+                && !CanReturnToSessionSeat(SlotToNetId(claimed), name)) return null;
 
-            // Same display name → reuse that player's claimed slot (→ same netId). Take over this session.
+            // Same display name → reuse that player's claimed slot (→ same netId).
             var reusingClaim = false;
             if (boundSlot is int seatBoundSlot)
             {
-                // Keep the requested slot and update its name claim so a later name-based reconnect finds it.
                 slot = seatBoundSlot;
-                foreach (var sk in _sessionToSlot.Where(p => p.Value == slot && p.Key != sessionId).Select(p => p.Key).ToList())
-                    _sessionToSlot.Remove(sk);
-                _sessionToSlot[sessionId] = slot;
-                CancelBrowserReconnectGraceLocked(slot);
-                _detachedSlots.Remove(slot);
+                var returning = CanReturnToSessionSeat(SlotToNetId(slot), name);
 
-                // Only an unclaimed slot needs allowNewSlot. The active-run launch gate below still applies.
-                var seatAlreadyClaimed = _nameToSlot.ContainsValue(slot);
+                // Only a seat without a remembered name needs allowNewSlot. The active-run launch gate still applies.
+                var seatAlreadyClaimed = SeatNameForSlotLocked(slot) is not null;
+                BindSeatLocked(sessionId, slot);
                 if (!seatAlreadyClaimed && !allowNewSlot)
                 {
-                    _sessionToSlot.Remove(sessionId);
+                    RemoveSeatBindingLocked(sessionId);
                     return null;
                 }
 
                 reusingClaim = seatAlreadyClaimed;
-                if (name is not null)
+                if (name is not null && !returning)
                 {
-                    // Re-point the claim: drop any OTHER slot this name held, and any OTHER name holding this slot,
-                    // so the name↔slot map stays a bijection (RemoveNameForSlotLocked / the dictionary do one each).
-                    _nameToSlot.Remove(name);
                     RemoveNameForSlotLocked(slot);
-                    _nameToSlot[name] = slot;
+                    // When a session device is involved in a move, keep the name on the original seat
+                    // while a device still holds it. The destination remembers the name for returns.
+                    if (SessionRenderer.SharingEnabled && _nameToSlot.TryGetValue(name, out var oldSlot)
+                        && (_sessionToSlot.ContainsValue(oldSlot) || _browserReconnectPending.ContainsKey(oldSlot))
+                        && (_sessionClaims.Contains(sessionId) || _sessionToSlot.Any(pair =>
+                            pair.Value == oldSlot && _sessionSeatBindings.Contains(pair.Key))))
+                        _unclaimedSeatNames[slot] = name;
+                    else
+                    {
+                        _nameToSlot.Remove(name);
+                        _nameToSlot[name] = slot;
+                    }
                 }
 
                 if (_processBySlot.ContainsKey(slot))
@@ -273,13 +293,7 @@ public sealed partial class HeadlessClientManager
             {
                 slot = claimedSlot;
                 if (_runFinishedCleanup.ContainsKey(slot)) return null;
-                // Detach any OTHER session bound to this slot so its WS-close doesn't kill our (re)used process.
-                foreach (var sk in _sessionToSlot.Where(p => p.Value == slot && p.Key != sessionId).Select(p => p.Key).ToList())
-                    _sessionToSlot.Remove(sk);
-                _sessionToSlot[sessionId] = slot;
-                CancelBrowserReconnectGraceLocked(slot);
-                // The browser is back: this slot is no longer "browser-gone, kept alive mid-run".
-                _detachedSlots.Remove(slot);
+                BindSeatLocked(sessionId, slot);
 
                 if (_processBySlot.ContainsKey(slot))
                 {
@@ -326,7 +340,7 @@ public sealed partial class HeadlessClientManager
                     // about: close a window, or raise the lobby cap.
                     return null;
                 }
-                _sessionToSlot[sessionId] = slot;
+                SetSeatBindingLocked(sessionId, slot);
                 if (name is not null) _nameToSlot[name] = slot;
             }
 
@@ -345,7 +359,7 @@ public sealed partial class HeadlessClientManager
                     + "is not already connected once a run has begun, so no new one was launched.");
                 // Unwind exactly as the port-owner refusal below does: drop this session, and keep a claim we did
                 // not create — the player's seat stays theirs for the rejoin once the host reloads the save.
-                _sessionToSlot.Remove(sessionId);
+                RemoveSeatBindingLocked(sessionId);
                 if (!reusingClaim) RemoveNameForSlotLocked(slot);
                 return null;
             }
@@ -377,7 +391,7 @@ public sealed partial class HeadlessClientManager
                 // Unwind exactly as the launch-refused path does: drop this session, and only forget the claim if
                 // WE just created it — a reconnect's pre-existing claim stays so the player can retry on the same
                 // netId once the port is freed.
-                _sessionToSlot.Remove(sessionId);
+                RemoveSeatBindingLocked(sessionId);
                 if (!reusingClaim) RemoveNameForSlotLocked(slot);
                 return null;
             }
@@ -387,7 +401,7 @@ public sealed partial class HeadlessClientManager
                 ConnectionRegistry.Shared.Fail(sessionId, "seat-cleanup-pending",
                     "A previous client still owns this network seat.",
                     "Retry after the host removes that peer, or restart the host.", pendingCleanup.Reason);
-                _sessionToSlot.Remove(sessionId);
+                RemoveSeatBindingLocked(sessionId);
                 if (!reusingClaim) RemoveNameForSlotLocked(slot);
                 return null;
             }
@@ -413,7 +427,7 @@ public sealed partial class HeadlessClientManager
                     "The game process could not be launched.", "Check the game installation and retry. Copy this report if it fails again.", launchError.ToString());
                 ForgetConnectionLocked(slot);
                 // Unwind a thrown launch so a retry cannot reuse a binding with no listening process.
-                _sessionToSlot.Remove(sessionId);
+                RemoveSeatBindingLocked(sessionId);
                 if (!reusingClaim) RemoveNameForSlotLocked(slot);
                 throw; // the join handler converts this into a visible `joinRejection: "join-failed"`
             }
@@ -438,7 +452,7 @@ public sealed partial class HeadlessClientManager
                 ForgetConnectionLocked(slot);
                 // Spawn failed: drop this session. Only forget the claim if WE just created it (a new name) —
                 // a reconnect's pre-existing claim is left intact so the player can retry on the same netId.
-                _sessionToSlot.Remove(sessionId);
+                RemoveSeatBindingLocked(sessionId);
                 if (!reusingClaim) RemoveNameForSlotLocked(slot);
                 return null;
             }
@@ -460,6 +474,34 @@ public sealed partial class HeadlessClientManager
         }
 
         return new(SlotToPort(slot), NewProcess: true);
+    }
+
+    private void BindSeatLocked(Guid sessionId, int slot)
+    {
+        // A return replaces the grace binding. A legacy page still replaces an earlier legacy page.
+        if (_browserReconnectPending.TryGetValue(slot, out var pending) && pending.SessionId != sessionId
+            && _sessionToSlot.GetValueOrDefault(pending.SessionId) == slot)
+            RemoveSeatBindingLocked(pending.SessionId);
+        foreach (var id in _sessionToSlot.Where(pair => pair.Value == slot && pair.Key != sessionId
+            && (!SessionRenderer.SharingEnabled || (!_sessionClaims.Contains(sessionId) && !_sessionClaims.Contains(pair.Key))))
+            .Select(pair => pair.Key).ToArray())
+            RemoveSeatBindingLocked(id);
+        SetSeatBindingLocked(sessionId, slot);
+        CancelBrowserReconnectGraceLocked(slot);
+        _detachedSlots.Remove(slot);
+    }
+
+    private void SetSeatBindingLocked(Guid sessionId, int slot)
+    {
+        _sessionToSlot[sessionId] = slot;
+        if (_sessionClaims.Contains(sessionId)) _sessionSeatBindings.Add(sessionId);
+        else _sessionSeatBindings.Remove(sessionId);
+    }
+
+    private void RemoveSeatBindingLocked(Guid sessionId)
+    {
+        _sessionToSlot.Remove(sessionId);
+        _sessionSeatBindings.Remove(sessionId);
     }
 
     /// <summary>
@@ -495,7 +537,7 @@ public sealed partial class HeadlessClientManager
 
     private int PickSlotForNewNameLocked(int maxSlot, Func<int, bool> acceptable)
     {
-        var claimed = _nameToSlot.Values.ToHashSet();
+        var claimed = _nameToSlot.Values.Concat(_unclaimedSeatNames.Keys).ToHashSet();
         for (var s = MinSlot; s <= maxSlot; s++)
             if (!_processBySlot.ContainsKey(s) && !claimed.Contains(s) && acceptable(s)) return s;
         for (var s = MinSlot; s <= maxSlot; s++)

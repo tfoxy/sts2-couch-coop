@@ -96,7 +96,7 @@ public sealed partial class HeadlessClientManager
                     CouchCoopLog.Stderr($"headless exited early slot={slot} exitCode={exitCode}");
                     RemoveNameForSlotLocked(slot);
                     ShutdownSlotLocked(slot, graceful: false);
-                    _sessionToSlot.Remove(sessionId);
+                    RemoveSeatBindingLocked(sessionId);
                     return null;
                 }
             }
@@ -113,7 +113,7 @@ public sealed partial class HeadlessClientManager
         CouchCoopLog.Stderr($"headless startup timeout slot={slot} port={port} — killing.");
         lock (_lock)
         {
-            _sessionToSlot.Remove(sessionId);
+            RemoveSeatBindingLocked(sessionId);
             RemoveNameForSlotLocked(slot);
             ShutdownSlotLocked(slot, graceful: false);
         }

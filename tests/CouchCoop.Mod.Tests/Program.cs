@@ -533,6 +533,7 @@ if (args is ["seats", ..])
     await BrowserServerRouteTests.RunRosterObserverRoutesAsync();
     await BrowserServerRouteTests.RunSessionEnvelopeReadRoutesAsync();
     await BrowserServerRouteTests.RunJoinRoutesAsync();
+    await BrowserServerRouteTests.RunSharedLegacyAsync(seat: true);
     await JoinFactsTests.RunAsync();
     ConnectionHostingDemandTests.Run();
     ConnectionHostingTrackerStateTests.Run();

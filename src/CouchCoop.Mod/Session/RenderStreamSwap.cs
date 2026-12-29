@@ -50,6 +50,7 @@ internal sealed class RenderStreamSwap : IDisposable
     private int _graceGeneration;
     private int _armGeneration;
     private bool _disposed;
+    internal SessionRenderer? RendererOwners { get; set; }
 
     internal string[] WantingPages => _pages.Where(p => p.Value.Stream == true && p.Value.Connected).Select(p => p.Key).ToArray();
 
@@ -93,15 +94,21 @@ internal sealed class RenderStreamSwap : IDisposable
     internal void Request(string pageId, bool wantsStream, double? aspect = null)
         => UpdatePage(pageId, wantsStream, true, aspect, explicitRequest: true);
 
-    internal void UpdatePage(string pageId, bool? wantsStream, bool watching, double? aspect, bool explicitRequest = false)
+    internal bool UpdatePage(string pageId, bool? wantsStream, bool watching, double? aspect, bool explicitRequest = false)
     {
-        if (_disposed) return;
+        if (_disposed) return false;
         _pages.TryGetValue(pageId, out var prior);
         var stream = wantsStream ?? prior?.Stream;
+        if (SessionRenderer.SharingEnabled && !SessionRenderer.IsSessionPage(pageId) && RendererOwners is { } owners)
+        {
+            if (stream == true && !owners.ClaimLegacy(pageId)) return false;
+            if (stream != true && prior?.Stream == true) owners.ReleaseLegacy(pageId);
+        }
         var order = stream == true && prior?.Stream != true ? ++_requestOrder : prior?.Order ?? 0;
         _pages[pageId] = new(stream, watching, wantsStream is null ? prior?.Aspect : aspect, order);
         if (explicitRequest || watching) _dormant = false;
         Recompute(explicitMirror: explicitRequest && wantsStream == false);
+        return true;
     }
 
     internal void Release(string pageId)
@@ -109,6 +116,7 @@ internal sealed class RenderStreamSwap : IDisposable
         if (_disposed) return;
         if (_pages.TryGetValue(pageId, out var page))
         {
+            if (SessionRenderer.SharingEnabled && !SessionRenderer.IsSessionPage(pageId)) RendererOwners?.ReleaseLegacy(pageId);
             _pages[pageId] = page with { Connected = false, Watch = false, ReleasedOrder = ++_releaseOrder };
             var retired = _pages.Where(p => !p.Value.Connected).OrderByDescending(p => p.Value.ReleasedOrder)
                 .Skip(MaxRetainedPages).Select(p => p.Key).ToArray();
@@ -139,13 +147,6 @@ internal sealed class RenderStreamSwap : IDisposable
                     && SessionRenderer.RequiresParametersOnly(pair.Key) == _parametersOnly))
                 {
                     Disarm("shader-policy");
-                    return;
-                }
-                if (RequiresFrames != _captureFrames && !_pages.Any(pair =>
-                    pair.Value is { Connected: true, Stream: true }
-                    && pair.Key.StartsWith(SessionRenderer.ProfilePagePrefix, StringComparison.Ordinal) == _captureFrames))
-                {
-                    Disarm("capture-frames");
                     return;
                 }
                 if (_phase == Phase.Armed && _pendingResizeWidth is null && width != _armedWidth) Resize(width);
@@ -226,7 +227,6 @@ internal sealed class RenderStreamSwap : IDisposable
         && SessionRenderer.RequiresParametersOnly(pair.Key));
     private bool RequiresFrames => _pages.Any(pair => pair.Value is { Connected: true, Stream: true }
         && pair.Key.StartsWith(SessionRenderer.ProfilePagePrefix, StringComparison.Ordinal));
-    private bool _captureFrames;
     private bool _parametersOnly;
 
     private void Arm()
@@ -262,8 +262,10 @@ internal sealed class RenderStreamSwap : IDisposable
             }
         }
         _parametersOnly = RequiresParametersOnly;
-        _captureFrames = RequiresFrames;
-        if (_captureFrames && !_capture.SupportsCaptureFrames)
+        // A later viewer may need frame association. Negotiate it on the first arm
+        // whenever available, even if that viewer only needs the stream.
+        var captureFrames = _capture.SupportsCaptureFrames;
+        if (RequiresFrames && !captureFrames)
         {
             ArmFailed("capture-frames-unavailable");
             return;
@@ -293,7 +295,7 @@ internal sealed class RenderStreamSwap : IDisposable
                 : $"presentation:{_armedWidth.ToString(CultureInfo.InvariantCulture)}x1080",
         };
         if (_parametersOnly) options["GRC_SHADER_POLICY"] = "parametersOnly";
-        if (_captureFrames) options["GRC_CAPTURE_FRAMES"] = "1";
+        if (captureFrames) options["GRC_CAPTURE_FRAMES"] = "1";
         var result = _capture.Arm(options);
         if (result != 0) ArmFailed($"arm-refused:{result.ToString(CultureInfo.InvariantCulture)}");
     }
@@ -478,6 +480,8 @@ internal sealed class RenderStreamSwap : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (SessionRenderer.SharingEnabled && RendererOwners is { } owners)
+            foreach (var page in _pages.Keys.Where(page => !SessionRenderer.IsSessionPage(page))) owners.ReleaseLegacy(page);
         _setStreamSpinesArmed(false);
         CancelGrace();
         _signals?.Dispose();

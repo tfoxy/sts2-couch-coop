@@ -17,7 +17,8 @@ internal sealed partial class BrowserServerRouteTests
         Func<(ClientWebSocket Socket, JsonElement? First), (ClientWebSocket Socket, JsonElement? First), Task>? instead = null,
         (string Request, Action Release)? early = null,
         // Takes over the first viewer once it has its stream and attempt, with the public host and its seat.
-        Func<ClientWebSocket, string, SessionHost, SessionHost, Task>? joined = null)
+        Func<ClientWebSocket, string, SessionHost, SessionHost, Task>? joined = null,
+        bool sharedReturns = false)
     {
         var join = profile ? ProfileJoinText : SessionJoinText;
         // The seat parses the relayed join itself, so its stream shows that it accepted `minor`.
@@ -155,12 +156,78 @@ internal sealed partial class BrowserServerRouteTests
             var toldA = await PresentAsync(viewerA, launchA.Id, first);
             if (joined is not null) return;
 
+            const string leave = """{"type":"leave","viewGeneration":1}""";
+            async Task<(ClientWebSocket Socket, Task Done)> OpenSharedAsync(string request, SessionHost renderer)
+            {
+                var link = await ConnectSessionAsync(server, token, secure);
+                try
+                {
+                    await SendControlAsync(link.Socket, request);
+                    using var stream = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(link.Socket, "stream"));
+                    Expect(stream.RootElement.GetProperty("descriptor").GetProperty("resourceBase").GetString()
+                        == "/render-stream/" + renderer.RenderStreamSeatRoute, "shared join reuses the requested seat stream");
+                    _ = await NextSettingsAsync(link.Socket);
+                    return link;
+                }
+                catch
+                {
+                    link.Socket.Dispose();
+                    throw;
+                }
+            }
+
+            async Task LeaveSharedAsync((ClientWebSocket Socket, Task Done) link)
+            {
+                await SendControlAsync(link.Socket, leave);
+                await link.Done.WaitAsync(token);
+            }
+
+            if (sharedReturns)
+            {
+                var shared = await OpenSharedAsync(join, first);
+                using var sharedSocket = shared.Socket;
+                Expect(!launched.Reader.TryPeek(out _) && first.Pages.Length == 2,
+                    "two session pages share the first launched seat");
+                using var choices = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(sharedSocket, "choices"));
+                Expect(!choices.RootElement.GetProperty("seats").EnumerateArray().Any(item => item.GetString() == "seat-2"),
+                    "the occupied seat stays out of the picker");
+                await LeaveSharedAsync(shared);
+                Expect(manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute)
+                    && !manager.DescribeSeats().Single(seat => seat.NetId == 1002).Detached,
+                    "the moving viewer's leave keeps the original seat owned");
+            }
+
             var b = await ConnectSessionAsync(server, token, secure);
             using var viewerB = b.Socket;
-            await SendControlAsync(viewerB, (profile ? join[..^1] + ",\"seatId\":\"seat-3\"}" : join).Replace("Alex", "Bea"));
+            var secondJoin = profile ? join[..^1] + ",\"seatId\":\"seat-3\"}" : join;
+            await SendControlAsync(viewerB, sharedReturns ? secondJoin : secondJoin.Replace("Alex", "Bea"));
             var launchB = await StartPipeAsync(second, seatB);
             await using var pipeB = launchB.Pipe;
             var toldB = await PresentAsync(viewerB, launchB.Id, second);
+            if (sharedReturns)
+            {
+                Expect(manager.NetIdForClaimedName("Alex") == 1002,
+                    "the original seat remains the name's claim after the move");
+                await LeaveSharedAsync(a);
+                await LeaveSharedAsync(b);
+                Expect(manager.DescribeSeats().Where(seat => seat.NetId is 1002 or 1003).All(seat => seat.Detached),
+                    "each seat retains its process in grace after its last viewer leaves");
+                var movedReturn = await OpenSharedAsync(secondJoin, second);
+                using var movedSocket = movedReturn.Socket;
+                var plainReturn = await OpenSharedAsync(join, first);
+                using var plainSocket = plainReturn.Socket;
+                var originalReturn = await OpenSharedAsync(join[..^1] + ",\"seatId\":\"seat-2\"}", first);
+                using var originalSocket = originalReturn.Socket;
+                Expect(!launched.Reader.TryPeek(out _) && manager.CountLiveSeatProcesses() == 2
+                    && manager.NetIdForClaimedName("Alex") == 1002,
+                    "the named return and explicit seat returns reuse both processes and preserve the name claim");
+                await LeaveSharedAsync(plainReturn);
+                Expect(!manager.DescribeSeats().Single(seat => seat.NetId == 1002).Detached,
+                    "the first remaining viewer still owns the original seat");
+                await LeaveSharedAsync(originalReturn);
+                await LeaveSharedAsync(movedReturn);
+                return;
+            }
             Expect(host.Receipts == 2 && first.Receipts == 0 && second.Receipts == 0,
                 "only the public host records one receipt per seat");
             Expect(manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute)
@@ -202,7 +269,6 @@ internal sealed partial class BrowserServerRouteTests
             Expect(manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute) && !launched.Reader.TryPeek(out _),
                 "a competing claim cannot replace the owner or launch another seat");
 
-            const string leave = """{"type":"leave","viewGeneration":1}""";
             await SendControlAsync(viewerA, leave);
             await Task.WhenAll(a.Done, first.Released.Task).WaitAsync(token);
             Expect(!manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute) && first.Releases == 1
