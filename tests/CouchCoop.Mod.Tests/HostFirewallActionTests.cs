@@ -10,7 +10,7 @@ internal static class HostFirewallActionTests
 
     public static async Task RunAsync()
     {
-        const string variable = WindowsFirewallProbe.EnabledEnvironmentVariable;
+        const string variable = HostFirewall.EnabledEnvironmentVariable;
         var saved = Environment.GetEnvironmentVariable(variable);
         try
         {
@@ -22,6 +22,7 @@ internal static class HostFirewallActionTests
                     await Replay(verdict, result, watchRow: verdict == "not_allowed");
             }
             await AnswersStayOnTheirRows();
+            AnswersBelongToTheConfiguredHost();
             await RowRemovedDuringPrompt();
             await LobbyClosedDuringPrompt();
             await AnnouncingEndedDuringPrompt();
@@ -138,6 +139,148 @@ internal static class HostFirewallActionTests
         }
     }
 
+    private static void AnswersBelongToTheConfiguredHost()
+    {
+        foreach (var watchRow in new[] { true, false })
+        foreach (var stateFirst in new[] { true, false })
+        {
+            foreach (var result in new[] { "done", "refused" })
+            {
+                using var host = new ConfiguredHost();
+                var row = host.Row(watchRow).Id;
+                host.Fix(watchRow);
+                host.State(result == "done" ? "allowed" : "blocked", result: result);
+                Assert(host.Row(watchRow).Issue!.Firewall!.Result == result, "the old network has its answer");
+
+                host.Configure(Address);
+                host.DispatchState();
+                Assert(!host.HostChanged && host.Row(watchRow).Issue!.Firewall!.Result == result,
+                    "the same configured address keeps the answer");
+
+                host.Configure("192.168.2.9");
+                Assert(host.HostChanged, "another configured address");
+                if (stateFirst) host.DispatchState();
+                var revision = host.Registry.Snapshot().Revision;
+                host.DispatchHostChanged();
+                Assert(host.Registry.Snapshot().Revision > revision, "forgetting an answer publishes a row change");
+                if (!stateFirst) host.DispatchState();
+                host.State("blocked");
+                host.AssertFreshBlock(watchRow, row);
+            }
+
+            using var inFlight = new ConfiguredHost();
+            var requester = inFlight.Row(watchRow).Id;
+            var other = inFlight.Row(!watchRow).Id;
+            inFlight.Fix(!watchRow);
+            inFlight.State("blocked", result: "refused");
+            inFlight.Fix(watchRow);
+            inFlight.Configure("192.168.2.9");
+            if (stateFirst)
+            {
+                inFlight.DispatchState();
+                inFlight.State("unknown");
+                Assert(inFlight.Row(watchRow).Issue!.Firewall!.Result is null,
+                    "an empty completion is no answer, even before the host-change notification");
+                inFlight.DispatchHostChanged();
+            }
+            else
+            {
+                var revision = inFlight.Registry.Snapshot().Revision;
+                inFlight.DispatchHostChanged();
+                Assert(inFlight.Registry.Snapshot().Revision > revision &&
+                    inFlight.Row(!watchRow).Issue!.Firewall!.Result is null &&
+                    inFlight.Library.ReadHosts.Count == 1,
+                    "an earlier answer is forgotten while the library is still busy");
+                inFlight.DispatchState();
+                inFlight.State("unknown");
+            }
+
+            inFlight.State("blocked");
+            inFlight.AssertFreshBlock(watchRow, requester);
+            inFlight.AssertFreshBlock(!watchRow, other);
+            inFlight.Fix(watchRow);
+            Assert(inFlight.Row(watchRow).Issue!.Firewall!.Busy, "a new fix can start for the new host");
+        }
+    }
+
+    // Deliver the stand-in's two notifications explicitly so neither order depends on thread scheduling.
+    private sealed class ConfiguredHost : IDisposable
+    {
+        public ConnectionRegistry Registry { get; } = new();
+        public FakeTroubleLibrary Library { get; } = new();
+        public bool HostChanged { get; private set; }
+        private readonly HostFirewall _firewall;
+
+        public ConfiguredHost()
+        {
+            _firewall = new HostFirewall(Registry, isWindows: true);
+            Library.HostChanged += () => HostChanged = true;
+            Configure(Address);
+            Registry.ReportHostIssue(HostReachabilityWatch.IssueCode, "No connection", "Retry", "Watch detail.");
+            Library.Trouble(Address);
+            _firewall.Begin(previous => Library.ReadFirewall(previous, _ => { }), () =>
+            {
+                Assert(_firewall.SubmitFix(), "submit the change");
+                Assert(Library.Call("""{"firewall":"fix"}""", out _) == CouchHost.Status.Ok, "start the change");
+            });
+            State("blocked");
+        }
+
+        public void Configure(string host)
+        {
+            var request = HostDiscoveryResponder.ConfigureRequest(
+                new CouchCoop.MirrorProtocol.Discovery.HostDiscoveryReply(host, 13337, null, "test-host", 1),
+                AppContext.BaseDirectory);
+            Assert(Library.Configure(request, out _) == CouchHost.Status.Ok, "configure the stand-in");
+        }
+
+        public void DispatchHostChanged()
+        {
+            Assert(HostChanged, "host-change notification");
+            HostChanged = false;
+            _firewall.HostChanged();
+        }
+
+        public void DispatchState()
+        {
+            Assert(Library.Call("""{"state":{}}""", out var state) == CouchHost.Status.Ok, "read the stand-in state");
+            _firewall.StateChanged(state);
+        }
+
+        public void State(string verdict, string result = "")
+        {
+            Library.Firewall(verdict, result: result);
+            DispatchState();
+        }
+
+        public ConnectionStatusRow Row(bool watch) =>
+            Registry.Snapshot().Rows.Single(row => (row.Issue!.DeviceAddress is null) == watch);
+
+        public void Fix(bool watch)
+        {
+            Assert(_firewall.TryFix(Row(watch).Id, "blocked"), "request a change for the blocked host");
+            DispatchState();
+        }
+
+        public void AssertFreshBlock(bool watch, Guid id)
+        {
+            var row = Row(watch);
+            Assert(row.Id == id && row.Issue!.Firewall is { Verdict: "blocked", Result: null, CanFix: true },
+                "the same row has only the new network's reading");
+            var action = FirewallAction.For(row.Issue!.Firewall);
+            Assert(action is { Button: "Allow through firewall", Enabled: true } &&
+                !action.Explanation.Contains(Text("done")) && !action.Explanation.Contains(Text("refused")),
+                "the button is ready with no earlier answer");
+            Assert(!Registry.BuildReport(id)!.Contains("Firewall change:"), "no earlier answer in the report");
+        }
+
+        public void Dispose()
+        {
+            _firewall.End();
+            Library.Dispose();
+        }
+    }
+
     private static async Task RowRemovedDuringPrompt()
     {
         await using var host = new Host();
@@ -227,7 +370,7 @@ internal static class HostFirewallActionTests
     private sealed class Host(bool windows = true) : IAsyncDisposable
     {
         public ConnectionRegistry Registry { get; } = new();
-        public HostReachabilityWatch Watch => _watch ??= new(Registry, (_, _) => Task.CompletedTask, null, null, windows);
+        public HostReachabilityWatch Watch => _watch ??= new(Registry, (_, _) => Task.CompletedTask, null, windows);
         public FakeTroubleLibrary Library { get; private set; } = new();
         private HostReachabilityWatch? _watch;
         private HostAnnouncer? _announcer;

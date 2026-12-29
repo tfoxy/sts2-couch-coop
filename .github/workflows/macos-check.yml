@@ -660,9 +660,9 @@ jobs:
             codesign --verify --strict --all-architectures "$library"
           done
 
-      # The shipped library against the mod's own code on this Mac: it loads, both give the same address list
-      # and discovery reply, and a browser client joins the hosted harness with each.
-      - name: Check the shared host library against the mod's own code
+      # The shipped library loads and advertises its first address. A browser joins with and without it,
+      # and discovery stays silent when it is missing.
+      - name: Check the shared host library and QR fallback
         timeout-minutes: 10
         working-directory: sources/sts2-couch-coop
         run: |
@@ -1031,9 +1031,9 @@ jobs:
             codesign --verify --strict --all-architectures "$library"
           done
 
-      # The shipped library against the mod's own code on this Mac: it loads, both give the same address list
-      # and discovery reply, and a browser client joins the hosted harness with each.
-      - name: Check the shared host library against the mod's own code
+      # The shipped library loads and advertises its first address. A browser joins with and without it,
+      # and discovery stays silent when it is missing.
+      - name: Check the shared host library and QR fallback
         timeout-minutes: 10
         working-directory: sources/sts2-couch-coop
         run: |

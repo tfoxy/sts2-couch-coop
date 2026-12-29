@@ -11,7 +11,7 @@ internal static class HostDiscoveryResponderTests
     public static async Task RunAsync()
     {
         HostLibraryTests.RequireBuiltLibrary();
-        await TheLibraryAnswersLikeTheModsOwnCodeAndAddsItsIdentifier();
+        await TheLibraryAnswersAndKeepsItsIdentifier();
         await DiscoveryAddressTests.RunAsync();
         await RepliesToProbe();
         await IgnoresNonProbeTraffic();
@@ -64,28 +64,22 @@ internal static class HostDiscoveryResponderTests
         await client.SendAsync(probe, probe.Length, new IPEndPoint(IPAddress.Loopback, port));
 
         var buffer = await ReceiveWithTimeout(client, TimeSpan.FromSeconds(3));
-        Expect(buffer is not null && HostDiscovery.TryDecodeReply(buffer!)?.Name == "dup-bind",
+        Expect(buffer is not null && DiscoveryTestReply.Read(buffer!)?.Name == "dup-bind",
             "one of the two co-bound responders answers the probe");
         Expect(await ReceiveWithTimeout(client, TimeSpan.FromMilliseconds(400)) is null,
             "and only one of them does — a reuseport group delivers a datagram once");
     }
 
-    /// <summary>
-    /// The same probes, sent to the same responder, with the shared library and with
-    /// <c>COUCHCOOP_HOST_LIBRARY=off</c>: the same ones are answered, and the library's reply is the mod's own
-    /// bytes with only <c>id</c> added.
-    /// </summary>
-    private static async Task TheLibraryAnswersLikeTheModsOwnCodeAndAddsItsIdentifier()
+    // All accepted probes retain their reply fields and the identifier across a restart.
+    private static async Task TheLibraryAnswersAndKeepsItsIdentifier()
     {
         var settings = Directory.CreateTempSubdirectory("couch-host-discovery-tests-").FullName;
         try
         {
             var logs = new List<string>();
-            var withLibrary = new HostLibrary(AppContext.BaseDirectory, null, logs.Add);
-            var ownCode = new HostLibrary(AppContext.BaseDirectory, "off", logs.Add);
-            Expect(withLibrary.Available && !ownCode.Available, "one holder runs the library, one the mod's own code");
+            var withLibrary = new HostLibrary(AppContext.BaseDirectory, logs.Add);
+            Expect(withLibrary.Available, "the shared library is available");
 
-            var old = await Exchange(ownCode, settings);
             var shared = await Exchange(withLibrary, settings);
             // A responder that stopped, and one after it on a released and reacquired holder (P45).
             withLibrary.Release();
@@ -98,15 +92,15 @@ internal static class HostDiscoveryResponderTests
             Expect(identifier.Length == 32 && identifier.All(c => char.IsAsciiHexDigitLower(c)),
                 $"the identifier is kept in the settings folder: {identifier}");
 
-            Expect(old.Count == shared.Count && old.Count == again.Count, "every case ran on each path");
-            foreach (var (label, answer) in old)
+            Expect(shared.Count == again.Count, "every case ran both times");
+            foreach (var (label, answer) in shared)
             {
-                var expected = answer is null ? null : $"{answer[..^1]},\"id\":\"{identifier}\"}}";
-                Expect(shared[label] == expected, $"{label}: expected {expected ?? "silence"}, got {shared[label]}");
-                Expect(again[label] == expected, $"{label}, after a restart: got {again[label]}");
+                Expect(again[label] == answer, $"{label}, after a restart: got {again[label]}");
+                if (answer is not null)
+                    Expect(answer.EndsWith($",\"id\":\"{identifier}\"}}", StringComparison.Ordinal), $"{label}: includes the identifier");
             }
 
-            Expect(old.Values.Count(answer => answer is null) == SilentProbes().Count,
+            Expect(shared.Values.Count(answer => answer is null) == SilentProbes().Count,
                 "exactly the probes that are not discovery went unanswered");
             Expect(!logs.Exists(line => line.Contains("failed", StringComparison.Ordinal)),
                 $"no call failed: {string.Join(" | ", logs)}");
@@ -176,9 +170,21 @@ internal static class HostDiscoveryResponderTests
                 await witness.SendAsync(HostDiscovery.EncodeProbe(), destination);
                 Expect(await ReceiveWithTimeout(witness, TimeSpan.FromSeconds(3)) is not null,
                     $"{label}: the responder goes on answering");
-                replies[$"facts {index}, {label}"] = client.Available > 0
+                var answer = client.Available > 0
                     ? System.Text.Encoding.UTF8.GetString((await client.ReceiveAsync()).Buffer)
                     : null;
+                var expected = HostDiscovery.TryDecodeProbe(datagram);
+                Expect(expected == (answer is not null), $"{label}: only valid probes are answered");
+                if (answer is not null)
+                {
+                    var prefix = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        t = "couchcoop-host", v = current.Version, host = current.Host,
+                        port = current.Port, url = current.Url, name = current.Name,
+                    })[..^1];
+                    Expect(answer.Length < 512 && answer.StartsWith(prefix + ",\"id\":", StringComparison.Ordinal), $"{label}: reply fields are unchanged");
+                }
+                replies[$"facts {index}, {label}"] = answer;
             }
         }
 
@@ -202,7 +208,7 @@ internal static class HostDiscoveryResponderTests
         var buffer = await ReceiveWithTimeout(client, TimeSpan.FromSeconds(3));
         Expect(buffer is not null, "responder answered the probe within the timeout");
 
-        var decoded = HostDiscovery.TryDecodeReply(buffer!);
+        var decoded = DiscoveryTestReply.Read(buffer!);
         Expect(decoded is not null, "the reply decodes");
         Expect(decoded!.Host == "127.0.0.1", "reply carries the advertised host");
         Expect(decoded.Port == 13337, "reply carries the connect-ready port");
@@ -231,7 +237,7 @@ internal static class HostDiscoveryResponderTests
         var probe = HostDiscovery.EncodeProbe();
         await client.SendAsync(probe, probe.Length, new IPEndPoint(IPAddress.Loopback, port));
         var replyBuffer = await ReceiveWithTimeout(client, TimeSpan.FromSeconds(3));
-        Expect(replyBuffer is not null && HostDiscovery.TryDecodeReply(replyBuffer!) is not null,
+        Expect(replyBuffer is not null && DiscoveryTestReply.Read(replyBuffer!) is not null,
             "responder still answers a valid probe after ignoring junk");
     }
 

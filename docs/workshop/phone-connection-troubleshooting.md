@@ -71,12 +71,14 @@ Checked on a stock Windows 11 install with the game installed through Steam:
 - **The host cannot see a block from the network side.** With an inbound Block rule for the game, the host still
   reached its own LAN address while a phone or another PC timed out. Loopback and the host's own address are not
   filtered, so "it opens on the host" says nothing about the firewall.
-- **The host asks its own firewall instead.** When no phone has connected for a while,
-  `WindowsFirewallProbe` reads the inbound rules for the game executable and the active networks' profiles once,
-  and the **Connections** panel names the result: an enabled Block rule, no enabled Allow rule (including rules
-  that exist but are switched off), or Allow rules that do not cover the profile of any active network. When the
-  game *is* allowed, the row says so, which points the player at the router, the phone or a security suite instead.
-  Any shape the query cannot read is reported as unknown rather than as a block.
+- **The host asks its own firewall instead.** The shared host library reads the firewall rules for the game
+  executable when a device reports trouble or no phone has connected for a while. It checks the network
+  profile (Domain, Private or Public) of the address advertised to players, or the first offered address
+  if that address is unavailable. A later advertised host change triggers a fresh check.
+  The **Connections** panel reports the result, including a blocking rule or missing permission. When the
+  game *is* allowed, the row points the player at the router, the phone or other security software instead.
+  An unreadable result or an unidentified active network is reported as unknown. Without the library, automatic discovery and the firewall
+  check are unavailable, and players can still join with the QR code.
 
 ### Localized menu names
 

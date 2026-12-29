@@ -12,6 +12,8 @@ internal interface IAnnouncerHandle : IDisposable
     Status Stop();
     Status Call(string request, out string response);
     Status Configure(string request, out string response) => Call(request, out response);
+    event Action? HostChanged { add { } remove { } }
+    long? ReadFirewall(long? previous, Action<string> log) => HostAnnouncer.ReadFirewall(this, previous, 0, log);
     Status Poll(out string? changes);
     Status Wait(uint timeoutMs);
 }
@@ -31,7 +33,7 @@ internal interface IAnnouncerHandle : IDisposable
 /// </para>
 /// <para>
 /// Every library call is off the caller's thread, the first of which may load the library. Where
-/// <see cref="HostLibrary"/> says the mod's own code runs, there is no handle and nothing is announced.
+/// <see cref="HostLibrary"/> is unavailable, there is no handle and nothing is announced.
 /// </para>
 /// <para>
 /// From just before it asks to announce until it has asked to stop, the address of each accepted connection goes
@@ -97,7 +99,7 @@ internal sealed class HostAnnouncer : IAsyncDisposable
         _thread.Start();
     }
 
-    /// <summary>A handle from the process's library, or null where the mod's own code runs.</summary>
+    /// <summary>A handle from the process's library, or null when the library is unavailable.</summary>
     public static IAnnouncerHandle? FromLibrary()
     {
         var library = HostLibrary.Current;
@@ -140,11 +142,11 @@ internal sealed class HostAnnouncer : IAsyncDisposable
                 }
 
                 if (!announcing) return;
-                if (_configure is not null) _accepts?.Firewall.Begin(() =>
+                if (_configure is not null && _accepts is not null)
                 {
-                    var result = handle.Call("""{"firewall":"read"}""", out _);
-                    if (result != Status.Ok) _log($"host-announce firewall read failed status={(int)result}");
-                }, () => Task.Run(FixFirewall));
+                    handle.HostChanged += HostChanged;
+                    _accepts.Firewall.Begin(previous => handle.ReadFirewall(previous, _log), () => Task.Run(FixFirewall));
+                }
             }
 
             // The release in End() answers Status.Handle, which is what ends this loop.
@@ -164,6 +166,32 @@ internal sealed class HostAnnouncer : IAsyncDisposable
             // An exception that leaves a thread of its own would end the game.
             _log($"host-announce failed: {exception.GetType().Name}: {exception.Message}");
         }
+    }
+
+    // A configure can forget an already unknown reading without changing the library's visible state.
+    // Queue this signal independently of its waiter, so the UDP thread takes no firewall or announcer lock.
+    private void HostChanged() => Task.Run(() =>
+    {
+        lock (_gate)
+        {
+            if (_stopping) return;
+            try { _accepts?.Firewall.HostChanged(); }
+            catch (Exception exception)
+            {
+                _log($"host-announce firewall read failed: {exception.GetType().Name}: {exception.Message}");
+            }
+        }
+    });
+
+    internal static long? ReadFirewall(IAnnouncerHandle handle, long? previous, long revision, Action<string> log)
+    {
+        if (previous == revision) return previous;
+        if (handle.Call(StateRequest, out var state) != Status.Ok) return previous;
+        using var document = JsonDocument.Parse(state);
+        if (document.RootElement.GetProperty("firewall").GetProperty("busy").GetString() != "") return previous;
+        var result = handle.Call("""{"firewall":"read"}""", out _);
+        if (result != Status.Ok) log($"host-announce firewall read failed status={(int)result}");
+        return revision;
     }
 
     // Order the request with state delivery and handle release. The library returns immediately, even
@@ -275,6 +303,7 @@ internal sealed class HostAnnouncer : IAsyncDisposable
 
         try
         {
+            if (handle is not null) handle.HostChanged -= HostChanged;
             _accepts?.Firewall.End();
             // Off before the sink goes: a connection accepted while the library still announces is told.
             try
@@ -320,6 +349,12 @@ internal sealed class HostAnnouncer : IAsyncDisposable
         public Status Stop() => session.Stop();
         public Status Call(string request, out string response) => session.Call(request, out response);
         public Status Configure(string request, out string response) => library.ConfigureAnnouncer(session, request, out response);
+        public event Action? HostChanged
+        {
+            add => library.HostChanged += value;
+            remove => library.HostChanged -= value;
+        }
+        public long? ReadFirewall(long? previous, Action<string> log) => library.ReadFirewall(this, previous, log);
         public Status Poll(out string? changes) => session.Poll(out changes);
         public Status Wait(uint timeoutMs) => session.Wait(timeoutMs);
         public void Dispose() => session.Dispose();

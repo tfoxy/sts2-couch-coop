@@ -1,4 +1,5 @@
 using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.HostUi;
 
 // A host whose inbound connections are refused by the macOS Local Network permission or by the application
 // firewall binds, listens, and produces NOTHING — the
@@ -27,7 +28,13 @@ internal static class HostReachabilityWatchTests
         DisarmWithdrawsAStandingRow();
         ADisabledThresholdNeverArms();
         TheCopyNamesBothMacOsGatesAndNeverAccuses();
-        OnlyADecisiveFirewallReadingChangesTheRow();
+        var saved = Environment.GetEnvironmentVariable(HostFirewall.EnabledEnvironmentVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(HostFirewall.EnabledEnvironmentVariable, null);
+            OnlyADecisiveFirewallReadingChangesTheRow();
+        }
+        finally { Environment.SetEnvironmentVariable(HostFirewall.EnabledEnvironmentVariable, saved); }
         Console.WriteLine("HostReachabilityWatchTests: ok");
     }
 
@@ -224,47 +231,30 @@ internal static class HostReachabilityWatchTests
 
     private static void OnlyADecisiveFirewallReadingChangesTheRow()
     {
-        // On Windows the row can do better than "this host cannot tell": WindowsFirewallProbe asks the OS
-        // whether a rule for this game exists and covers the active network. Three answers earn the accusing
-        // row; everything else — including every way of failing to get an answer — keeps the honest one.
-        foreach (var verdict in new[]
-                 {
-                     WindowsFirewallVerdict.BlockRule,
-                     WindowsFirewallVerdict.NoAllowRule,
-                     WindowsFirewallVerdict.ProfileMismatch,
-                 })
+        foreach (var verdict in new[] { "blocked", "not_allowed", "managed", "allowed", "unknown" })
         {
-            var (registry, delay, watch) = Harness(new WindowsFirewallReading(verdict, $"Windows Firewall: {verdict} sentence."));
+            var (registry, delay, watch) = Harness();
+            var requests = 0;
+            watch.Firewall.Begin(previous => previous ?? requests++, () => { });
             watch.Arm("http://192.168.0.9:13337/", 90);
             Release(delay, watch);
 
-            var row = registry.Snapshot().Rows.Single();
-            Expect(row.Issue?.Code == HostReachabilityWatch.FirewallIssueCode,
-                $"{verdict} raises the firewall row, not the ambiguous one");
-            Expect(row.Issue?.IsWarning == true, "…still as a warning: co-op has not failed, it has not started");
-            Expect(row.Issue?.Detail?.Contains($"Windows Firewall: {verdict} sentence.", StringComparison.Ordinal) == true,
-                "…and the probe's own sentence is carried into the copyable report");
-        }
+            var initial = registry.Snapshot().Rows.Single();
+            Expect(initial.Issue?.Code == HostReachabilityWatch.IssueCode && requests == 1,
+                "the warning stands while the reading is requested");
 
-        foreach (var reading in new WindowsFirewallReading?[]
-                 {
-                     null,
-                     new WindowsFirewallReading(WindowsFirewallVerdict.Unknown, "Windows Firewall: could not be queried."),
-                     new WindowsFirewallReading(WindowsFirewallVerdict.Allowed, "Windows Firewall: this game IS allowed inbound."),
-                 })
-        {
-            var (registry, delay, watch) = Harness(reading);
-            watch.Arm("http://192.168.0.9:13337/", 90);
-            Release(delay, watch);
-
-            var row = registry.Snapshot().Rows.Single();
-            Expect(row.Issue?.Code == HostReachabilityWatch.IssueCode,
-                $"a {reading?.Verdict.ToString() ?? "missing"} reading keeps the row that accuses nobody");
-            if (reading is not null)
+            watch.Firewall.StateChanged(System.Text.Json.JsonSerializer.Serialize(new
             {
-                Expect(row.Issue?.Detail?.Contains(reading.Detail, StringComparison.Ordinal) == true,
-                    "…and still carries what the firewall said, because exonerating it is worth as much");
-            }
+                announcing = true,
+                trouble = Array.Empty<object>(),
+                firewall = new { verdict, busy = "", result = "" },
+            }));
+            var row = registry.Snapshot().Rows.Single();
+            var expected = verdict is "blocked" or "not_allowed"
+                ? HostReachabilityWatch.FirewallIssueCode : HostReachabilityWatch.IssueCode;
+            Expect(row.Id == initial.Id && row.Issue?.Code == expected && row.Issue.IsWarning,
+                $"{verdict} updates the standing warning");
+            Expect(row.Issue?.Firewall?.Verdict == verdict, "the report carries the library's reading");
         }
 
         // The two codes are separate strings, and BOTH have to be mapped in CouchCoopConnectionPanel.IssueKey —
@@ -278,14 +268,11 @@ internal static class HostReachabilityWatchTests
 
     // ---- harness --------------------------------------------------------------------------------------------
 
-    private static (ConnectionRegistry Registry, ControlledDelay Delay, HostReachabilityWatch Watch) Harness(
-        WindowsFirewallReading? firewall = null)
+    private static (ConnectionRegistry Registry, ControlledDelay Delay, HostReachabilityWatch Watch) Harness()
     {
         var registry = new ConnectionRegistry(new FakeTime());
         var delay = new ControlledDelay();
-        // The firewall reading is stubbed even in the default case: a unit suite must never spawn the real
-        // query, which on a Windows developer box would make these legs depend on that machine's rules.
-        return (registry, delay, new HostReachabilityWatch(registry, delay.Delay, null, _ => Task.FromResult(firewall)));
+        return (registry, delay, new HostReachabilityWatch(registry, delay.Delay, null, isWindows: true));
     }
 
     private static void Release(ControlledDelay delay, HostReachabilityWatch watch)

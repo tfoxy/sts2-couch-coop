@@ -29,21 +29,6 @@ if (options.Mode == HarnessMode.IphoneBurstSelfTest)
     Console.WriteLine("iphone-burst-self-test: ok");
     return;
 }
-// scripts/check-couch-host.mjs: the shared host library's address list beside the mod's own, on this machine.
-if (options.Mode == HarnessMode.HostAddresses)
-{
-    var loaded = HostLibrary.Current.Available;
-    Console.WriteLine($"library {(loaded ? "loaded" : "off")}");
-    if (loaded)
-    {
-        foreach (var candidate in LanAddressRanking.Rank(LanAddressRanking.GatherFromOs(Console.Error.WriteLine)))
-            Console.WriteLine($"old {LanAddressRanking.Describe(candidate)}");
-        foreach (var candidate in LanAddresses.Ranked(Console.Error.WriteLine))
-            Console.WriteLine($"new {LanAddressRanking.Describe(candidate)}");
-    }
-    HostLibrary.Current.Release();
-    return;
-}
 if (!Directory.Exists(options.StaticRoot))
 {
     throw new DirectoryNotFoundException($"Static root does not exist: {options.StaticRoot}");
@@ -70,9 +55,12 @@ Console.CancelKeyPress += (_, eventArgs) =>
 AppDomain.CurrentDomain.ProcessExit += (_, _) => RequestStop();
 
 var diagnostics = options.ArtifactDirectory is null ? null : new BrowserLifecycleDiagnostics(options.ArtifactDirectory, workload: FakeSpirectlRuntime.IphoneWorkload(options.IphoneProfile));
-var runtime = new FakeSpirectlRuntime(options.Mode == HarnessMode.IphoneBurst
-    ? HarnessMode.IphoneBurstControl
-    : options.Mode, options.IphoneProfile);
+var runtime = new FakeSpirectlRuntime(options.Mode switch
+{
+    HarnessMode.IphoneBurst => HarnessMode.IphoneBurstControl,
+    HarnessMode.HostLibraryCheck => HarnessMode.Lobby,
+    _ => options.Mode,
+}, options.IphoneProfile);
 // The offline harness has no game transport. Give failure reports that fact directly instead of asking
 // CouchCoopHostTransport to inspect game assemblies, which are intentionally absent here.
 CouchSeatAvailability.UnavailableDetail = "Offline harness has no game transport.";
@@ -118,12 +106,19 @@ var seatUri = seatServer is null ? null : await seatServer.StartAsync(stop.Token
 if (seatUri is not null) server.SyntheticSeatPort = seatUri.Port;
 // Host-discovery leg: also answer UDP discovery probes on the same port the TCP server chose, so a
 // no-args native client on the Connect screen can find this harness at 127.0.0.1:<port>.
+// In the host-library check, advertise the first address from the library, while the browser still uses
+// the loopback listener. Normal harness modes advertise loopback for the native client's direct join.
+var checkingHostLibrary = options.Mode == HarnessMode.HostLibraryCheck;
+var libraryAvailable = checkingHostLibrary && HostLibrary.Current.Available;
+IReadOnlyList<LanAddressCandidate> addresses = checkingHostLibrary ? LanAddresses.Ranked(Console.Error.WriteLine) : [];
+var advertisedHost = addresses.FirstOrDefault()?.Address.ToString() ?? "127.0.0.1";
+var advertisedUrl = checkingHostLibrary ? new UriBuilder(baseUri) { Host = advertisedHost }.Uri : baseUri;
 await using var discovery = new HostDiscoveryResponder(
     baseUri.Port,
-    () => new HostDiscoveryReply("127.0.0.1", baseUri.Port, baseUri.ToString(), "harness", HostDiscovery.ProtocolVersion),
+    () => new HostDiscoveryReply(advertisedHost, baseUri.Port, advertisedUrl.ToString(), "harness", HostDiscovery.ProtocolVersion),
     Console.Error.WriteLine);
 // The ready line, after both listeners are bound: a reader may probe or join as soon as it has it.
-Console.WriteLine(JsonSerializer.Serialize(new { baseUrl = baseUri.ToString(), exportedRoot, seatBaseUrl = seatUri?.ToString(), mode = options.Mode.ToString().ToLowerInvariant(), iphoneProfile = options.IphoneProfile.ToString().ToLowerInvariant(), artifactDirectory = options.ArtifactDirectory }));
+Console.WriteLine(JsonSerializer.Serialize(new { baseUrl = baseUri.ToString(), exportedRoot, seatBaseUrl = seatUri?.ToString(), mode = options.Mode.ToString().ToLowerInvariant(), iphoneProfile = options.IphoneProfile.ToString().ToLowerInvariant(), artifactDirectory = options.ArtifactDirectory, libraryAvailable, addresses = addresses.Select(candidate => candidate.Address.ToString()) }));
 Console.Out.Flush();
 
 _ = Task.Run(async () =>
@@ -249,7 +244,7 @@ internal sealed record HarnessOptions(string StaticRoot, int Port, HarnessMode M
             "singleplayer-safe" => HarnessMode.SingleplayerSafe,
             "iphone-burst" => HarnessMode.IphoneBurst,
             "iphone-burst-self-test" => HarnessMode.IphoneBurstSelfTest,
-            "host-addresses" => HarnessMode.HostAddresses,
+            "host-library-check" => HarnessMode.HostLibraryCheck,
             _ => throw new ArgumentException($"Unknown harness mode: {value}")
         };
 
@@ -279,7 +274,7 @@ internal enum HarnessMode
     IphoneBurst,
     IphoneBurstControl,
     IphoneBurstSelfTest,
-    HostAddresses
+    HostLibraryCheck
 }
 
 internal sealed class FakeAssetAdapter : ICouchCoopAssetHttpAdapter

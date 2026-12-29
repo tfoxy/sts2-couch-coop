@@ -42,7 +42,7 @@
     <Compile Include="../CouchCoop.Mod.Tests/HostReachabilityWatchTests.cs" Link="HostReachabilityWatchTests.cs" />
     <Compile Include="../CouchCoop.Mod.Tests/HostReachabilityAcceptLoopTests.cs" Link="HostReachabilityAcceptLoopTests.cs" />
     <Compile Include="../CouchCoop.Mod.Tests/FakeTroubleLibrary.cs" Link="FakeTroubleLibrary.cs" />
-    <Compile Include="../CouchCoop.Mod.Tests/WindowsFirewallProbeTests.cs" Link="WindowsFirewallProbeTests.cs" />
+    <Compile Include="../CouchCoop.Mod.Tests/HostFirewallTests.cs" Link="HostFirewallTests.cs" />
     <Compile Include="../CouchCoop.Mod.Tests/NativeLogLatchTests.cs" Link="NativeLogLatchTests.cs" />
     <Compile Include="../CouchCoop.Mod.Tests/ConnectionDeviceLabelTests.cs" Link="ConnectionDeviceLabelTests.cs" />
     <Compile Include="../CouchCoop.Mod.Tests/ClientVitalsReceiptTests.cs" Link="ClientVitalsReceiptTests.cs" />

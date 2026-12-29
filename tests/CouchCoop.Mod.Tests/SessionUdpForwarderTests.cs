@@ -552,7 +552,7 @@ internal static class SessionUdpForwarderTests
     }
 
     private static BrowserPortUdpSocket Owner(IPAddress? bind = null)
-        => new(0, datagram => HostDiscovery.TryDecodeProbe(datagram.Span) ? HostDiscovery.EncodeReply(Reply) : null,
+        => new(0, datagram => HostDiscovery.TryDecodeProbe(datagram.Span) ? """{"t":"couchcoop-host","v":1,"host":"127.0.0.1","port":13337,"url":null,"name":"forwarder"}"""u8.ToArray() : null,
             Console.WriteLine, bind ?? IPAddress.Loopback);
 
     private static IPEndPoint Host(BrowserPortUdpSocket owner) => new(IPAddress.Loopback, owner.Port);
@@ -602,7 +602,7 @@ internal static class SessionUdpForwarderTests
     private static void Probe(Peer prober, BrowserPortUdpSocket owner)
     {
         prober.Send(HostDiscovery.EncodeProbe(), Host(owner));
-        Expect(HostDiscovery.TryDecodeReply(prober.Receive().Data) == Reply, "discovery is answered");
+        Expect(DiscoveryTestReply.Read(prober.Receive().Data) == Reply, "discovery is answered");
     }
 
     private static void Expect(bool condition, string label)

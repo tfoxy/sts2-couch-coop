@@ -145,9 +145,13 @@ amplify traffic. It proves nothing about its sender, who could be any device on 
 
 While this PC announces a game, the shared host library can check whether Windows Firewall allows the
 game's TCP and UDP traffic. The first device trouble report or 90 seconds without an incoming connection
-triggers one read-only check per session. The panel and the copied connection report share the result.
-Without the library the host only runs its older read-only check after the 90-second wait. Set
-`COUCHCOOP_FIREWALL_PROBE=off` to disable both checks and the button below.
+triggers a read-only check. The library checks the Windows network profile (Domain, Private or Public)
+of the advertised address if it is still offered, or the first offered address otherwise. Other network
+profiles have no bearing on the verdict. If no active network can be identified, the result is unknown.
+After the first check, a change of advertised host triggers another check once the library is idle.
+The panel and the copied connection report share the result.
+Without the library the check and firewall button are unavailable, and the host still reports the lack
+of incoming connections after the wait. Set `COUCHCOOP_FIREWALL_PROBE=off` to disable the check and button.
 
 Only a blocking rule or a missing permission makes **Allow through firewall** appear in the affected
 row's details in **Connections**. Only a press by the host asks Windows for administrator approval.
@@ -155,9 +159,9 @@ The prompt names **Windows PowerShell**. Declining leaves the firewall unchanged
 library make these changes, which persist after the game closes.
 
 - Create or replace an inbound TCP rule and an inbound UDP rule for this installation's game executable.
-  They allow connections from the local subnet on any local port, on the active network profiles and
-  any profiles already covered by these rules.
-- Disable matching local rules that block the game on an active profile. This disables each whole rule
+  They allow connections from the local subnet on any local port, on the selected active network profile
+  and any profiles already covered by these rules.
+- Disable matching local rules that block the game on the selected active profile. This disables each whole rule
   across all network types it covers. The library leaves the rules in place and skips narrower blocks
   for specific addresses or unrelated ports.
 

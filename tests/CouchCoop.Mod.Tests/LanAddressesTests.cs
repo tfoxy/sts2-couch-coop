@@ -3,55 +3,23 @@ using System.Net.NetworkInformation;
 using System.Text.Json;
 using CouchCoop.Mod.HostUi;
 
-// The shared host library's address list against the mod's own (LanAddressRanking): the library's published cases,
-// and the mDNS responder's per-interface pick. CompareThisPc is the console mode `host-addresses`; what it reads
-// depends on the machine, so it is not part of the suite.
+// The library's published address cases, the machine's actual list, and the mDNS per-interface pick.
 internal static class LanAddressesTests
 {
     public static void Run()
     {
         HostLibraryTests.RequireBuiltLibrary();
-        SharedCasesAgree();
-        foreach (var setting in new[] { null, "off" })
+        WithLibrary(1, () =>
         {
-            WithLibrary(setting, () => MdnsPick(setting ?? "library"));
-        }
+            SharedCasesAgree();
+            PrintRealMachineRanking();
+            VirtualAdapterTierAndDescription();
+        });
+        WithLibrary(1, () => MdnsPick("library"));
+        WithLibrary(2, () => MdnsPick("unavailable"));
         Console.WriteLine("LanAddressesTests: ok");
     }
 
-    // Prints the mod's own list and the library's side by side; true when they are the same, line for line.
-    public static bool CompareThisPc(TextWriter output)
-    {
-        var library = new HostLibrary(AppContext.BaseDirectory,
-            Environment.GetEnvironmentVariable(HostLibrary.EnvironmentVariable), output.WriteLine);
-        using var scope = HostLibrary.UseForTest(library);
-        try
-        {
-            if (!library.Available)
-            {
-                output.WriteLine("host-addresses: there is no library list to compare");
-                return false;
-            }
-
-            var old = Lines(LanAddressRanking.Rank(LanAddressRanking.GatherFromOs(output.WriteLine)));
-            var updated = Lines(LanAddresses.Ranked(output.WriteLine));
-            for (var index = 0; index < Math.Max(old.Length, updated.Length); index++)
-            {
-                var left = index < old.Length ? old[index] : "(none)";
-                var right = index < updated.Length ? updated[index] : "(none)";
-                output.WriteLine($"{(left == right ? "same  " : "DIFFER")} rank={index}");
-                output.WriteLine($"  old {left}");
-                output.WriteLine($"  new {right}");
-            }
-
-            var same = old.SequenceEqual(updated);
-            output.WriteLine($"host-addresses: {(same ? "equal" : "DIFFERENT")} old={old.Length} new={updated.Length}");
-            return same;
-        }
-        finally { library.Release(); }
-    }
-
-    // The library's cases through `rank` and through the old code: the same order, scores and log lines.
     private static void SharedCasesAgree()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "host-vectors", "adapters.json");
@@ -59,32 +27,58 @@ internal static class LanAddressesTests
         var cases = document.RootElement.GetProperty("cases").EnumerateObject().ToArray();
         Expect(cases.Length > 0, "the shared cases are there");
 
-        WithLibrary(null, () =>
+        foreach (var shared in cases)
         {
-            foreach (var shared in cases)
+            LanAddressCandidate[] candidates = [.. shared.Value.GetProperty("adapters").EnumerateArray().Select(Candidate)];
+            var updated = LanAddresses.Rank(candidates);
+            var expected = shared.Value.GetProperty("expected").EnumerateArray().ToArray();
+            Expect(updated.Select(candidate => candidate.Address.ToString())
+                    .SequenceEqual(expected.Select(entry => entry.GetProperty("address").GetString())),
+                $"{shared.Name}: the case's own order");
+            Expect(updated.Select(candidate => candidate.Score)
+                    .SequenceEqual(expected.Select(entry => (int?)entry.GetProperty("score").GetInt32())),
+                $"{shared.Name}: the case's own scores");
+            Expect(updated.Select(candidate => candidate.InterfaceName)
+                    .SequenceEqual(expected.Select(entry => entry.GetProperty("adapter").GetString())),
+                $"{shared.Name}: the case's adapters");
+            for (var i = 0; i < updated.Count; i++)
             {
-                LanAddressCandidate[] candidates = [.. shared.Value.GetProperty("adapters").EnumerateArray().Select(Candidate)];
-                var request = LanAddresses.RankRequest(candidates);
-                Expect(HostLibrary.Current.TryCall(request, out var response), "the library answers");
-
-                using var answer = JsonDocument.Parse(response);
-                var scores = answer.RootElement.GetProperty("addresses").EnumerateArray()
-                    .Select(entry => entry.GetProperty("score").GetInt32()).ToArray();
-                var old = LanAddressRanking.Rank(candidates);
-                var updated = LanAddresses.Rank(candidates);
-                var expected = shared.Value.GetProperty("expected").EnumerateArray()
-                    .Select(entry => entry.GetProperty("address").GetString()).ToArray();
-
-                Expect(updated.Select(candidate => candidate.Address.ToString()).SequenceEqual(expected),
-                    $"{shared.Name}: the case's own order");
-                Expect(scores.SequenceEqual(old.Select(LanAddressRanking.ScoreOf)),
-                    $"{shared.Name}: the library's scores {string.Join(",", scores)} are the old ones "
-                        + string.Join(",", old.Select(LanAddressRanking.ScoreOf)));
-                Expect(Lines(old).SequenceEqual(Lines(updated)),
-                    $"{shared.Name}: the same log lines\nold {string.Join("\n    ", Lines(old))}"
-                        + $"\nnew {string.Join("\n    ", Lines(updated))}");
+                var candidate = updated[i];
+                var entry = expected[i];
+                Expect(LanAddressFacts.IsEligible(candidate), $"{shared.Name}: eligible");
+                Expect(LanAddressFacts.IsRfc1918(candidate.Address) == entry.GetProperty("private").GetBoolean(),
+                    $"{shared.Name}: private address");
+                Expect(LanAddressFacts.Describe(candidate).Contains($"score={entry.GetProperty("score").GetInt32()} ",
+                    StringComparison.Ordinal), $"{shared.Name}: the log carries the library score");
             }
-        });
+        }
+    }
+
+    private static void PrintRealMachineRanking()
+    {
+        var gathered = LanAddresses.Gather(Console.WriteLine);
+        var ranked = LanAddresses.Rank(gathered);
+        var reversed = LanAddresses.Rank(gathered.Reverse().ToArray());
+        Console.WriteLine("  LAN address ranking on this machine:");
+        for (var i = 0; i < ranked.Count; i++)
+            Console.WriteLine($"    #{i} {LanAddressFacts.Describe(ranked[i])}");
+        Expect(ranked.Count == gathered.Count && reversed.Count == gathered.Count, "reranking keeps all eligible addresses");
+        Expect(gathered.FirstOrDefault()?.Score == ranked.FirstOrDefault()?.Score &&
+            ranked.FirstOrDefault()?.Score == reversed.FirstOrDefault()?.Score,
+            "the best score survives reversing enumeration order");
+    }
+
+    private static void VirtualAdapterTierAndDescription()
+    {
+        var vpn = new LanAddressCandidate("vpn", NetworkInterfaceType.Ethernet, OperationalStatus.Up,
+            false, IPAddress.Parse("192.168.193.165"), PrefixOrigin.Manual, true, VirtualAdapterSignal.Description);
+        var wifi = new LanAddressCandidate("wifi", NetworkInterfaceType.Wireless80211, OperationalStatus.Up,
+            false, IPAddress.Parse("192.168.1.17"), PrefixOrigin.Dhcp, true);
+        var ranked = LanAddresses.Rank([vpn, wifi]);
+        Expect(ranked[0].InterfaceName == "wifi", "a gatewayed virtual adapter loses to Wi-Fi");
+        Expect(LanAddressFacts.TierOf(ranked[1]) == 0, "a virtual adapter is tier 0 whatever type it reports");
+        Expect(LanAddressFacts.Describe(ranked[1]).EndsWith("virtual=desc", StringComparison.Ordinal), "the log says why");
+        Expect(LanAddressFacts.Describe(ranked[0]).EndsWith("virtual=0", StringComparison.Ordinal), "a real NIC logs virtual=0");
     }
 
     private static void MdnsPick(string code)
@@ -112,14 +106,14 @@ internal static class LanAddressesTests
         Expect(MdnsResponder.PickInterfaceAddress([]) is null, $"{code}: no address, no pick");
     }
 
-    private static void WithLibrary(string? setting, Action body)
+    private static void WithLibrary(uint version, Action body)
     {
         var logs = new List<string>();
-        var library = new HostLibrary(AppContext.BaseDirectory, setting, logs.Add);
+        var library = new HostLibrary(AppContext.BaseDirectory, logs.Add, version);
         using var scope = HostLibrary.UseForTest(library);
         try
         {
-            Expect(library.Available == (setting is null), $"setting={setting}: {string.Join(" | ", logs)}");
+            Expect(library.Available == (version == 1), $"ABI={version}: {string.Join(" | ", logs)}");
             body();
         }
         finally { library.Release(); }
@@ -140,9 +134,6 @@ internal static class LanAddressesTests
                 "name" => VirtualAdapterSignal.Description,
                 _ => VirtualAdapterSignal.None,
             });
-
-    private static string[] Lines(IReadOnlyList<LanAddressCandidate> ranked)
-        => [.. ranked.Select(LanAddressRanking.Describe)];
 
     private static void Expect(bool condition, string because)
     {

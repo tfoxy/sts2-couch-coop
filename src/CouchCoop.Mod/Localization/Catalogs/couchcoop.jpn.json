@@ -135,6 +135,8 @@
   "couchcoop_connection_error_shared_profile_action": "協力プレイは引き続き利用できます。他のプレイヤーが接続している間は、ゲーム設定を変更しないでください。",
   "couchcoop_connection_error_reachability_summary": "このPCにはまだスマートフォンもブラウザも接続していません。",
   "couchcoop_connection_error_reachability_action": "まだ誰も試していない場合は正常です。誰かが接続を試みてタイムアウトする場合は、その端末が同じネットワークに接続されているか確認し、このゲームが受信接続を受け入れられるようにしてください。macOSでは System Settings > Privacy & Security > Local Network と System Settings > Network > Firewall、Windowsでは Windows セキュリティ > ファイアウォールとネットワーク保護 > ファイアウォールによるアプリケーションの許可 で許可します。ゲーム名の左のチェックと、このネットワークのチェックの両方が必要です。",
+  "couchcoop_connection_error_host_library_unavailable_summary": "プレイヤーはこのゲームを自動で見つけられません。",
+  "couchcoop_connection_error_host_library_unavailable_action": "QR コードを使えば引き続き参加できます。修正するには、MOD を再インストールしてゲームを再起動してください。",
   "couchcoop_connection_error_host_firewall_summary": "この PC のファイアウォールがプレイヤーの接続を遮断しています。",
   "couchcoop_connection_error_host_firewall_action": "Windows ファイアウォールで Slay the Spire 2 を（ポートではなく）プログラムとして、[プライベート] にチェックを入れて許可し、以前の確認画面で作られたブロック規則があれば削除してください。この PC が見つけた規則の詳細はレポートをコピーすると確認できます。",
   "couchcoop_connection_error_firewall_summary": "この PC のファイアウォールがプレイヤーの接続を遮断しています。",

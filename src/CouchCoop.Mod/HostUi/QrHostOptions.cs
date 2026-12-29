@@ -24,11 +24,8 @@ namespace CouchCoop.Mod.HostUi;
 /// self-check went. The FIRST ENABLED entry is the dialog's default selection.
 /// </para>
 /// <para>
-/// The ordering is <see cref="LanAddressRanking.ScoreOf"/>, the same one
-/// <see cref="LanAddressRanking.Rank"/> uses for the address advertised unattended: GATEWAY first,
-/// then the adapter tier, then range. So the default QR is always the advertised address. It used to
-/// lead with the tier, which let a gateway-less VM bridge, or a VPN that Windows reports as Ethernet,
-/// take the default and push a reachable wifi off the list (issue #11).
+/// The list follows the address order from <see cref="LanAddresses"/>, so the default QR is always
+/// the advertised address.
 /// </para>
 /// <para>
 /// A method that cannot work right now is still LISTED with its blocker in the detail line. HTTPS
@@ -68,11 +65,11 @@ public static class QrHostOptions
     /// <param name="machineName">Usually <see cref="Environment.MachineName"/>; may be blank.</param>
     /// <param name="advertisedOverride">
     /// A validated <c>COUCHCOOP_ADVERTISED_HOST</c> value (see
-    /// <see cref="LanAddressRanking.ValidateAdvertisedHostOverride"/>). When an operator has pinned the
+    /// <see cref="AdvertisedHostOverride.Validate"/>). When an operator has pinned the
     /// advertised host, that pin wins the default slot here too — the dialog must not disagree with
     /// the address the rest of the mod is handing out.
     /// </param>
-    /// <param name="candidates">Raw OS candidates; filtered by <see cref="LanAddressRanking.IsEligible"/>.</param>
+    /// <param name="candidates">Ranked candidates; filtered by <see cref="LanAddressFacts.IsEligible"/>.</param>
     /// <param name="port">
     /// ALWAYS the browser server's real listening port (<c>ListenerBaseUri.Port</c>), never the
     /// configured port. The host fails startup if that port is occupied, so the QR never advertises
@@ -208,52 +205,17 @@ public static class QrHostOptions
     }
 
     /// <summary>
-    /// One winner per adapter: the best-scored eligible IPv4 of each interface, groups ordered by
-    /// <see cref="LanAddressRanking.ScoreOf"/>, then OS enumeration order (stable), duplicate addresses
-    /// collapsed, capped at <see cref="MaxAdapterGroups"/>.
+    /// One winner per adapter: the first eligible candidate in ranked order, duplicate addresses collapsed,
+    /// capped at <see cref="MaxAdapterGroups"/>.
     /// </summary>
-    /// <remarks>
-    /// The same shape <c>MdnsResponder.GatherInterfaces</c> uses for its per-interface answers: an
-    /// adapter is one thing to a player ("my wifi"), so an adapter with three addresses must not cost
-    /// three groups of the dialog.
-    /// </remarks>
     public static IReadOnlyList<LanAddressCandidate> BestPerAdapter(IEnumerable<LanAddressCandidate>? candidates)
     {
-        var winners = new List<LanAddressCandidate>();
-        var indexByInterface = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var candidate in (candidates ?? []).Where(LanAddressRanking.IsEligible))
-        {
-            var name = candidate.InterfaceName ?? string.Empty;
-            if (indexByInterface.TryGetValue(name, out var index))
-            {
-                if (LanAddressRanking.ScoreOf(candidate) > LanAddressRanking.ScoreOf(winners[index]))
-                {
-                    winners[index] = candidate;
-                }
-            }
-            else
-            {
-                indexByInterface[name] = winners.Count;
-                winners.Add(candidate);
-            }
-        }
-
+        var seenInterfaces = new HashSet<string>(StringComparer.Ordinal);
         var seenAddresses = new HashSet<string>(StringComparer.Ordinal);
-        var result = new List<LanAddressCandidate>();
-        foreach (var winner in winners.OrderByDescending(LanAddressRanking.ScoreOf))
-        {
-            if (result.Count >= MaxAdapterGroups)
-            {
-                break;
-            }
-
-            if (seenAddresses.Add(winner.Address.ToString()))
-            {
-                result.Add(winner);
-            }
-        }
-
-        return result;
+        return [.. (candidates ?? []).Where(LanAddressFacts.IsEligible)
+            .Where(candidate => seenInterfaces.Add(candidate.InterfaceName ?? string.Empty)
+                && seenAddresses.Add(candidate.Address.ToString()))
+            .Take(MaxAdapterGroups)];
     }
 
     public static QrHostOption DescribeDirectIpSecureFor(QrAdapterInfo adapter, int port, DirectIpHttpsState? state)
@@ -362,7 +324,7 @@ public static class QrHostOptions
     }
 
     private static QrAdapterKind AdapterKindOf(LanAddressCandidate candidate)
-        => LanAddressRanking.TierOf(candidate) switch
+        => LanAddressFacts.TierOf(candidate) switch
         {
             2 => QrAdapterKind.Ethernet,
             1 => QrAdapterKind.Wifi,

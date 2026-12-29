@@ -257,7 +257,7 @@ internal static class BrowserPortUdpSocketTests
     {
         await client.SendAsync(HostDiscovery.EncodeProbe(), destination);
         var reply = await Receive(client);
-        Expect(HostDiscovery.TryDecodeReply(reply.Buffer) == Reply, "discovery reply is unchanged");
+        Expect(DiscoveryTestReply.Read(reply.Buffer) == Reply, "discovery reply is unchanged");
         Expect(System.Text.Encoding.UTF8.GetString(reply.Buffer).Contains(",\"id\":\"", StringComparison.Ordinal),
             "and it came from the shared library, which adds the identifier");
     }

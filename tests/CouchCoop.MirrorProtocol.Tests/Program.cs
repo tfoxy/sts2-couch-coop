@@ -98,7 +98,7 @@ ScalePackReplayProbe.Run(); // optional; env-gated (COUCHCOOP_MIRROR_{MAP,PILES,
 NodeChangeDifferTests.Run();
 
 // Host-discovery wire codec.
-HostDiscoveryCodecTests.Run();
+HostDiscoveryProbeTests.Run();
 // Disk asset cache helpers (token composition, sha/prune path math) + shared percentile math.
 AssetCacheTokenTests.Run();
 AssetCachePathsTests.Run();

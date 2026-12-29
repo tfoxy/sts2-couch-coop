@@ -46,8 +46,8 @@ The mod compiles the shared host library's declarations from godot-couch-client,
 `release-dependencies.json` pins. Give `couch_client_commit` a full commit id to run the checks against another one.
 
 Each Mac job then runs `scripts/check-couch-host.mjs` on the shipped `libcouch_host.dylib`: the library loads, it
-and the mod's own code give the same address list and the same discovery reply (the library's adds `id`), and a
-browser client joins the hosted harness with each. The same script runs on Linux against a built harness and a
+lists an address, answers discovery with that address and its `id`, and a browser joins the hosted harness.
+With the library removed, another browser join succeeds and discovery receives no reply. The same script runs on Linux against a built harness and a
 library from `scripts/build-couch-host.sh`:
 
 ```bash

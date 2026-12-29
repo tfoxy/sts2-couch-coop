@@ -26,7 +26,7 @@ internal static class QrJoinLinkTests
         TheReusedListGivesTheLibrarysLinks();
         ARebuiltListHasThePcsPresentAddresses();
         TheDialogTakesANewListForEachRebuild();
-        TheOldCodeAndALibraryErrorLeaveThePictureAsItWas();
+        AnUnavailableLibraryOrErrorLeavesThePictureAsItWas();
         TheLibrarysOwnLinkSurvivesTheEncoder();
         TheLongestLinkStaysReadable();
         Console.WriteLine("QrJoinLinkTests: ok");
@@ -199,20 +199,20 @@ internal static class QrJoinLinkTests
         Expect(dialog.Split("LanAddresses.JoinLinks(").Length == 2, "and nowhere else, so none is kept between rebuilds");
     }
 
-    private static void TheOldCodeAndALibraryErrorLeaveThePictureAsItWas()
+    private static void AnUnavailableLibraryOrErrorLeavesThePictureAsItWas()
     {
         var empty = Directory.CreateTempSubdirectory("couch-join-link-");
         try
         {
             foreach (var library in new[]
             {
-                new HostLibrary(AppContext.BaseDirectory, "off", _ => { }),
-                new HostLibrary(empty.FullName, null, _ => { }),
+                new HostLibrary(AppContext.BaseDirectory, _ => { }, abiVersion: 2),
+                new HostLibrary(empty.FullName, _ => { }),
             })
             {
                 using var scope = HostLibrary.UseForTest(library);
-                Expect(LanAddresses.JoinLink(Front, Port) is null, "the mod's own code has no link");
-                SameAsWithout(LanAddresses.JoinLink, "the mod's own code");
+                Expect(LanAddresses.JoinLink(Front, Port) is null, "an unavailable library has no link");
+                SameAsWithout(LanAddresses.JoinLink, "an unavailable library");
             }
         }
         finally { empty.Delete(recursive: true); }
@@ -266,7 +266,7 @@ internal static class QrJoinLinkTests
     {
         // Windows has no test build of the library.
         if (OperatingSystem.IsWindows()) return;
-        var library = new HostLibrary(AppContext.BaseDirectory, null, _ => { });
+        var library = new HostLibrary(AppContext.BaseDirectory, _ => { });
         using var scope = HostLibrary.UseForTest(library);
         try
         {

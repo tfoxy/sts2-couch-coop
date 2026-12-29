@@ -46,7 +46,7 @@ internal sealed class DiscoveryAddress(
                     if (candidates.Count == 0) log("lan-address none found");
                     // Include the losers, so a report of the wrong IP has the whole ranked list.
                     for (var index = 0; index < candidates.Count; index++)
-                        log($"lan-address candidate rank={index} {LanAddressRanking.Describe(candidates[index])}");
+                        log($"lan-address candidate rank={index} {LanAddressFacts.Describe(candidates[index])}");
                     _joinBaseUri = host is null ? null : UriFor(listenerBaseUri, host);
                 }
 

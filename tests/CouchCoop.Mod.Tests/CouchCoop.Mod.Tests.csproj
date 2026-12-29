@@ -114,8 +114,7 @@
     this project has no build of it.
   -->
   <!--
-    The library's own cases: the ranking ones, which LanAddressesTests replays through the library and the mod's
-    code, and the pasted join links, one of which QrJoinLinkTests finds in the picture.
+    The library's own cases: the ranking ones, which LanAddressesTests replays through the library, and the pasted join links, one of which QrJoinLinkTests finds in the picture.
   -->
   <ItemGroup Condition="'$(CouchCoopBetaTargetsMode)' != 'metadata'">
     <None Include="$(CouchCoopCouchClientRoot)/docs/vectors/net/adapters.json" Link="host-vectors/adapters.json"

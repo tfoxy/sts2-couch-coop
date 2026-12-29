@@ -276,6 +276,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
         var joinBaseUri = _joinBaseUri;
         _discoveryStarted = true;
         _discoveryStop = new CancellationTokenSource();
+        HostLibrary.Current.ReportUnavailable(Connections.ConnectionRegistry.Shared);
 
         // Probes name the current address and the TCP listener's actual port. The UDP thread calls the
         // factory; the startup URI is still used by the other services below.
@@ -659,9 +660,9 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
     {
         // The env override is a safety valve: it wins over the ranking AND over an explicit bind address, because
         // its whole purpose is to rescue a machine whose topology we read wrong.
-        if (LanAddressRanking.ReadAdvertisedHostOverride(LogAddressSelection) is { } overridden)
+        if (AdvertisedHostOverride.Read(LogAddressSelection) is { } overridden)
         {
-            LogAddressSelection($"advertised-host override host={overridden} source={LanAddressRanking.AdvertisedHostEnvironmentVariable}");
+            LogAddressSelection($"advertised-host override host={overridden} source={AdvertisedHostOverride.EnvironmentVariable}");
             return overridden;
         }
 

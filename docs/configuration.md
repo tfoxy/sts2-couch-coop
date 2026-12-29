@@ -28,7 +28,7 @@ For the local build wrapper, run `CouchClientPredictor=false scripts/build-local
 
 Keep `spirectl`, `godot-scenewire` and `godot-scene-web` beside your CouchCoop checkout. A snapshot build also needs `godot-couch-client` and `sts2-better-touch`, found beside the main checkout from a linked worktree too; `COUCHCOOP_COUCH_CLIENT_ROOT` and `CouchCoopBetterTouchRoot` select other checkouts. A development build takes its copy of the touch mod from `CouchCoopBetterTouchRoot` (default `../sts2-better-touch`) and carries none without it. `COUCHCOOP_SCENEWIRE_ROOT` selects the stream sources and defaults to `../godot-scenewire`. `COUCHCOOP_SCENE_WEB_ROOT` selects the scene sources and defaults to `../godot-scene-web`. `COUCHCOOP_SPIRECTL_ROOT` selects the spirectl presentation sources the dev server aliases and defaults to `../spirectl`. Frontend typechecking resolves these sibling paths from `frontend/tsconfig.json`.
 
-The mod also compiles the shared host library's C# declarations from a godot-couch-client checkout that has `host/`: `COUCHCOOP_COUCH_CLIENT_ROOT`, or `../godot-couch-client`. `scripts/build-local-mod.sh` builds the library itself when its sources changed (cargo, with its crates already fetched) and deploys it as `couch-host/<system>/` in the mod folder. The mod reads this PC's addresses through it and answers LAN discovery probes with it; its reply adds the host's identifier `id`, kept in `couch-host.json` in the mod's folder in the game's user data. When the library is missing, does not load or has another interface version, or with `COUCHCOOP_HOST_LIBRARY=off`, the mod logs the reason once (`host-library off reason=…`) and uses its own code.
+The mod also compiles the shared host library's C# declarations from a godot-couch-client checkout that has `host/`: `COUCHCOOP_COUCH_CLIENT_ROOT`, or `../godot-couch-client`. `scripts/build-local-mod.sh` builds the library itself when its sources changed (cargo, with its crates already fetched) and deploys it as `couch-host/<system>/` in the mod folder. The mod reads this PC's addresses through it and answers LAN discovery probes with it; its reply adds the host's identifier `id`, kept in `couch-host.json` in the mod's folder in the game's user data. When the library is missing, does not load or has another interface version, the mod logs the reason once (`host-library off reason=…`). Automatic discovery is unavailable, and **Connections** explains why. Players can still join by QR code using a private IPv4 address of this PC. Addresses on adapters with an IPv4 gateway are offered first.
 
 LAN discovery replies use the highest-ranked current IPv4 address when the browser listener binds to all
 interfaces. The initial reading is made at listener startup, then refreshed on demand off the game thread.
@@ -439,8 +439,13 @@ blocker, select that row and press **Allow through firewall**. Windows will ask 
 **Windows PowerShell** to make changes. Approving adds rules for the game and can disable existing blocks across
 network types. See [Windows Firewall](security.md#windows-firewall) for the scope of those changes.
 
+The check concerns the network profile (Domain, Private or Public) of the address offered to players.
+If the configured address is unavailable, the library uses its first offered address. Without an
+identifiable active network, the verdict is unknown. Once triggered, the check runs again when the
+advertised host changes.
+
 Set `COUCHCOOP_FIREWALL_PROBE=off` to disable the firewall check and hide the button. Without the shared
-host library the check is read-only and the button is unavailable.
+host library both the check and the button are unavailable.
 
 For name resolution the host firewall must allow **inbound UDP 5353** for the game executable. Windows
 blocks it by default on the Public profile, and a firewall prompt answered for the game's TCP listener

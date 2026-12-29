@@ -52,8 +52,7 @@ internal static class SecureOriginHarness
             // This machine's real advertised LAN IPv4 — the same one the QR would use. Loopback is
             // deliberately NOT usable here: SecureOriginHost refuses it (a phone can never reach it), so the
             // harness has to bind the address a phone would actually dial, which makes this a truer test.
-            var advertised = CouchCoop.Mod.HostUi.LanAddressRanking
-                .Best(CouchCoop.Mod.HostUi.LanAddressRanking.GatherFromOs())?.Address;
+            var advertised = CouchCoop.Mod.HostUi.LanAddresses.Ranked().FirstOrDefault()?.Address;
             var hostName = SecureOriginHost.ToHostName(advertised, provider.Domain);
             if (hostName is null)
             {

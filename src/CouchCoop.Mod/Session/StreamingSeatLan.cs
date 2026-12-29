@@ -98,7 +98,7 @@ internal static class StreamingSeatLan
         IReadOnlyList<IPAddress> addresses;
         try
         {
-            addresses = [.. LanAddresses.Gather().Where(LanAddressRanking.IsEligible)
+            addresses = [.. LanAddresses.Gather().Where(LanAddressFacts.IsEligible)
                 .Select(candidate => candidate.Address).Distinct()];
         }
         catch (Exception exception) when (exception is System.Net.NetworkInformation.NetworkInformationException

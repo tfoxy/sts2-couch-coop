@@ -21,7 +21,7 @@ internal static class HostTroubleTests
         TheReportHasTheSameFacts();
         TheFirewallRuleIsCalledAfterTheGame();
         ThePanelSaysItInEveryLanguage();
-        await OnlyTheOldPathUsesTheProbe();
+        MissingAnnouncerDoesNotRead();
         await TheWatchAndTroubleShareTheReading();
         await HostFirewallActionTests.RunAsync();
         await AConnectionDropsItsOwnRow(holdTheReader: false);
@@ -31,27 +31,20 @@ internal static class HostTroubleTests
         Console.WriteLine("HostTroubleTests: ok");
     }
 
-    private static async Task OnlyTheOldPathUsesTheProbe()
+    private static void MissingAnnouncerDoesNotRead()
     {
-        foreach (var setting in new[] { "off", null })
-        {
-            var holder = new HostLibrary(AppContext.BaseDirectory, setting, _ => { });
-            using var scope = HostLibrary.UseForTest(holder);
-            var probes = 0;
-            var firewall = new HostFirewall(new ConnectionRegistry(), true, _ =>
-            {
-                probes++;
-                return Task.FromResult<WindowsFirewallReading?>(null);
-            });
-            try { await firewall.ReadForWatchAsync(default); }
-            finally { holder.Release(); }
-            Expect(probes == (setting == "off" ? 1 : 0), "without an announcer only a library-free host probes");
-        }
+        var registry = new ConnectionRegistry();
+        var watch = new HostReachabilityWatch(registry, (_, _) => Task.CompletedTask, null, isWindows: true);
+        watch.Arm(null, 90);
+        watch.PendingWatch!.GetAwaiter().GetResult();
+        var row = registry.Snapshot().Rows.Single();
+        Expect(row.Issue?.Code == HostReachabilityWatch.IssueCode && row.Issue.Firewall is null,
+            "without an announcer the watch raises the ambiguous warning immediately");
     }
 
     private static async Task TheWatchAndTroubleShareTheReading()
     {
-        const string variable = WindowsFirewallProbe.EnabledEnvironmentVariable;
+        const string variable = HostFirewall.EnabledEnvironmentVariable;
         var saved = Environment.GetEnvironmentVariable(variable);
         try
         {
@@ -59,6 +52,11 @@ internal static class HostTroubleTests
             FirewallDetailsReachBothReports();
             await ReplayReadings(watchFirst: true);
             await ReplayReadings(watchFirst: false);
+            await ReadAgainWhenHostChanges("allowed", "");
+            await ReadAgainWhenHostChanges("unknown", "");
+            await ReadAgainWhenHostChanges("unknown", "read");
+            await ReadAgainWhenHostChanges("blocked", "fix");
+            await HostChangesBeforeTheFirstTrigger();
             foreach (var (value, enabled) in new (string?, bool)[]
                      {
                          (null, true), ("  ", true), ("off", false), ("FALSE", false), ("no", false),
@@ -86,7 +84,7 @@ internal static class HostTroubleTests
         var registry = new ConnectionRegistry();
         var watch = registry.ReportHostIssue(HostReachabilityWatch.IssueCode, "No connection", "Retry", "Watch detail.");
         var firewall = new HostFirewall(registry, isWindows: true, account: "John Smith");
-        firewall.Begin(() => { }, () => { });
+        firewall.Begin(previous => previous ?? 0, () => { });
 
         void Check(string reading, string expected)
         {
@@ -169,8 +167,10 @@ internal static class HostTroubleTests
         Expect(facts.GetProperty("name").GetString() == "test-host", "players still see the PC's name");
     }
 
-    private static string Configure() => HostDiscoveryResponder.ConfigureRequest(
-        new HostDiscoveryReply("127.0.0.1", 13337, null, "test-host", HostDiscovery.ProtocolVersion), AppContext.BaseDirectory);
+    private static string Configure() => ConfigureAt("127.0.0.1");
+
+    private static string ConfigureAt(string host) => HostDiscoveryResponder.ConfigureRequest(
+        new HostDiscoveryReply(host, 13337, null, "test-host", HostDiscovery.ProtocolVersion), AppContext.BaseDirectory);
 
     private static HostAnnouncer Announce(FakeTroubleLibrary library, HostReachabilityWatch watch,
         ConnectionRegistry registry, SemaphoreSlim seen)
@@ -183,7 +183,7 @@ internal static class HostTroubleTests
     private static async Task CheckRequest(bool enabled, bool isWindows)
     {
         var registry = new ConnectionRegistry();
-        var watch = new HostReachabilityWatch(registry, (_, _) => Task.CompletedTask, null, null, isWindows);
+        var watch = new HostReachabilityWatch(registry, (_, _) => Task.CompletedTask, null, isWindows);
         var library = new FakeTroubleLibrary();
         using var seen = new SemaphoreSlim(0);
         await using var announcer = Announce(library, watch, registry, seen);
@@ -202,12 +202,18 @@ internal static class HostTroubleTests
         Expect(library.FirewallRequests.Count == (enabled ? 1 : 0), "both triggers respect the firewall switch and OS");
         Expect(registry.Snapshot().Rows.All(row => (row.Issue!.Firewall?.Blocks == true) == enabled),
             "a disabled reading cannot accuse even with a stale verdict");
+        if (!enabled)
+        {
+            library.Configure(ConfigureAt(B), out _);
+            Expect(await seen.WaitAsync(Limit), "changed host");
+            Expect(library.FirewallRequests.IsEmpty, "a changed host also respects the firewall switch and OS");
+        }
     }
 
     private static async Task ReplayReadings(bool watchFirst)
     {
         var registry = new ConnectionRegistry();
-        var watch = new HostReachabilityWatch(registry, (_, _) => Task.CompletedTask, null, null, isWindows: true);
+        var watch = new HostReachabilityWatch(registry, (_, _) => Task.CompletedTask, null, isWindows: true);
         var library = new FakeTroubleLibrary();
         using var seen = new SemaphoreSlim(0);
         await using var announcer = Announce(library, watch, registry, seen);
@@ -261,6 +267,75 @@ internal static class HostTroubleTests
         await Warn();
         Expect(next.FirewallRequests.IsEmpty && registry.Snapshot().Rows.Single().Issue?.Firewall?.Verdict == "allowed",
             "a later lobby uses the session's reading without another request");
+    }
+
+    private static async Task ReadAgainWhenHostChanges(string verdict, string busy)
+    {
+        var registry = new ConnectionRegistry();
+        var watch = new HostReachabilityWatch(registry, (_, _) => Task.CompletedTask, null, isWindows: true);
+        var library = new FakeTroubleLibrary();
+        using var seen = new SemaphoreSlim(0);
+        await using var announcer = Announce(library, watch, registry, seen);
+        await library.Waiting.Task.WaitAsync(Limit);
+        watch.Arm(null, 90);
+        await watch.PendingWatch!.WaitAsync(Limit);
+        Expect(await library.ReadRequested.WaitAsync(Limit), "first reading");
+        library.Firewall(verdict, busy == "read" ? busy : "");
+        Expect(await seen.WaitAsync(Limit), "first reading state");
+        if (busy == "fix")
+        {
+            var row = registry.Snapshot().Rows.Single();
+            Expect(watch.Firewall.TryFix(row.Id, verdict), "start a firewall change");
+            Expect(await seen.WaitAsync(Limit), "the fix is in flight");
+        }
+
+        // The unknown verdict can be forgotten without a library state notification. Fail the new read
+        // as well, to ensure that an unknown result cannot cause a retry loop.
+        library.ReadStatus = CouchHost.Status.Io;
+        library.Configure(ConfigureAt(A), out _);
+        if (busy != "")
+        {
+            // Make the busy state observable even if configure had no changed fields.
+            if (verdict == "unknown") library.Firewall("unknown", busy);
+            Expect(await seen.WaitAsync(Limit), "host changed while busy");
+            Expect(library.ReadHosts.Count == 1, "a running request must finish before the next reading");
+            library.Firewall("unknown");
+            Expect(await seen.WaitAsync(Limit), "the old request finished");
+        }
+        else if (verdict != "unknown")
+            Expect(await seen.WaitAsync(Limit), "the reading was forgotten");
+
+        Expect(await library.ReadRequested.WaitAsync(Limit), "new host gets a reading even from unknown");
+        Expect(library.ReadHosts.SequenceEqual(["127.0.0.1", A]), "one reading for each host");
+        library.Configure(ConfigureAt(A), out _);
+        library.Firewall("unknown");
+        Expect(await seen.WaitAsync(Limit), "unknown after a failed reading");
+        Expect(library.ReadHosts.Count == 2, "same host and unknown verdict do not ask again");
+
+        library.Configure(ConfigureAt(B), out _);
+        Expect(await library.ReadRequested.WaitAsync(Limit), "another address gets a reading");
+        await announcer.DisposeAsync().AsTask().WaitAsync(Limit);
+        watch.Firewall.HostChanged();
+        watch.Firewall.ReadForWatch();
+        Expect(library.ReadHosts.SequenceEqual(["127.0.0.1", A, B]), "no reading after End");
+        watch.Disarm();
+    }
+
+    private static async Task HostChangesBeforeTheFirstTrigger()
+    {
+        var registry = new ConnectionRegistry();
+        var watch = new HostReachabilityWatch(registry, (_, _) => Task.CompletedTask, null, isWindows: true);
+        var library = new FakeTroubleLibrary();
+        using var seen = new SemaphoreSlim(0);
+        await using var announcer = Announce(library, watch, registry, seen);
+        await library.Waiting.Task.WaitAsync(Limit);
+        library.Configure(ConfigureAt(A), out _);
+        library.Firewall("unknown");
+        Expect(await seen.WaitAsync(Limit), "host changed before the trigger");
+        Expect(library.ReadHosts.IsEmpty, "configure alone must not start a reading");
+        library.Trouble(B);
+        Expect(await seen.WaitAsync(Limit), "first trouble");
+        Expect(library.ReadHosts.SequenceEqual([A]), "the first trigger reads the current host");
     }
 
     private static void CheckReading(ConnectionRegistry registry, ConnectionStatusRow row, string verdict)

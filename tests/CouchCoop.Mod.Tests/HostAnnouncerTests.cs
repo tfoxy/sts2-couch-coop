@@ -37,7 +37,7 @@ internal static class HostAnnouncerTests
         await EndsWhenTurningOffFails();
         await FollowsEveryDemandChange();
         await OnlyWhenAskedFor();
-        await TheOwnCodeAnnouncesNothing();
+        await AnUnavailableLibraryAnnouncesNothing();
         TheModAsksForItExceptOnASeat();
         RunRealLibraryChild();
         Console.WriteLine("HostAnnouncerTests: ok");
@@ -376,18 +376,20 @@ internal static class HostAnnouncerTests
         Expect(fixture.Services.Announcer is null && taken == 0, "announcing is off unless the caller asks for it");
     }
 
-    private static async Task TheOwnCodeAnnouncesNothing()
+    private static async Task AnUnavailableLibraryAnnouncesNothing()
     {
         var logs = new ConcurrentQueue<string>();
-        var library = new HostLibrary(AppContext.BaseDirectory, "off", logs.Enqueue);
+        var library = new HostLibrary(AppContext.BaseDirectory, logs.Enqueue, abiVersion: 2);
         using var scope = HostLibrary.UseForTest(library);
         using var fixture = new Fixture(announceToPlayers: true);
         await fixture.Services.StartAsync();
         fixture.Services.StartDiscoveryServices();
         var announcer = fixture.Services.Announcer!;
-        Expect(announcer.Join(Limit), "with the mod's own code the thread ends at once");
+        Expect(announcer.Join(Limit), "without a compatible library the thread ends at once");
         Expect(!library.Available && !library.Holding, "and no handle is taken");
         await fixture.Services.DisposeAsync();
+        var warning = ConnectionRegistry.Shared.Snapshot().Rows.Single(row => row.Issue?.Code == HostLibrary.UnavailableCode);
+        ConnectionRegistry.Shared.Dismiss(warning.Id);
     }
 
     private static void TheModAsksForItExceptOnASeat()
@@ -420,7 +422,6 @@ internal static class HostAnnouncerTests
             start.ArgumentList.Add(Assembly.GetEntryAssembly()!.Location);
         }
         start.ArgumentList.Add(RealLibraryChildVerb);
-        start.Environment.Remove(HostLibrary.EnvironmentVariable);
 
         using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not start the child.");
         var output = child.StandardOutput.ReadToEndAsync();

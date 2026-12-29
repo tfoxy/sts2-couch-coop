@@ -599,6 +599,7 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
         "host-service-failed" or "host-service-stopped" => "service",
         Connections.CouchCoopPatchHealth.IssueCode => "patch",
         Connections.HostReachabilityWatch.IssueCode => "reachability",
+        HostLibrary.UnavailableCode => "host_library_unavailable",
         // Split out of `reachability` because the two rows are opposite news. That one says "this may just be
         // nobody having scanned yet"; this one is raised only once this computer's own firewall has been asked
         // and has said it is the blocker, and its action is a thing to go and change here.

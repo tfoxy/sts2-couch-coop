@@ -29,7 +29,7 @@ internal static class MdnsResponderHarness
             ? pinned
             : (MdnsResponderMode?)null;
 
-        var fallback = LanAddressRanking.Best(LanAddressRanking.GatherFromOs(Console.WriteLine))?.Address;
+        var fallback = LanAddresses.Ranked(Console.WriteLine).FirstOrDefault()?.Address;
         Console.WriteLine($"[harness] machine={Environment.MachineName} publish={name ?? "<none>"} fallback={fallback?.ToString() ?? "<none>"}");
         Console.WriteLine($"[harness] platformDefault={(MdnsResponder.PublishesByDefault ? "publishing" : "selfcheck-only")} "
             + $"resolved={MdnsResponder.ResolveModeFromEnvironment()} pinned={mode?.ToString() ?? "<none>"}");

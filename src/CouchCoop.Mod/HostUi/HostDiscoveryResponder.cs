@@ -37,12 +37,12 @@ public sealed class HostDiscoveryResponder : IAsyncDisposable
 
     /// <summary>
     /// The answer to a datagram, or null for one that is not the probe. The shared host library writes it, adding
-    /// the host's identifier; where <see cref="HostLibrary"/> says the mod's own code runs, that writes it.
+    /// the host's identifier. If the library is unavailable, there is no reply.
     /// </summary>
     internal static byte[]? CreateReply(ReadOnlyMemory<byte> datagram, Func<HostDiscoveryReply> replyFactory,
         string settingsDirectory)
     {
-        if (!HostDiscovery.TryDecodeProbe(datagram.Span))
+        if (!HostDiscovery.TryDecodeProbe(datagram.Span) || !HostLibrary.Current.Available)
         {
             return null;
         }
@@ -51,7 +51,7 @@ public sealed class HostDiscoveryResponder : IAsyncDisposable
         return HostLibrary.Current.TryCallConfigured(ConfigureRequest(reply, settingsDirectory), ProbeRequest,
                 out var response)
             ? ReadReply(response)
-            : HostDiscovery.EncodeReply(reply);
+            : null;
     }
 
     internal static string ConfigureRequest(HostDiscoveryReply reply, string settingsDirectory)

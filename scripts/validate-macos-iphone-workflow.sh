@@ -91,7 +91,7 @@ grep -Fq "(inputs.run_intel == true || inputs.couch_client_commit != '')" <<< "$
   || fail "a replacement client commit must run the Intel job"
 for job in macos_arm macos_intel; do
   check_source="$(job_source "$job" | awk '
-    /^      - name:/ { selected = ($0 == "      - name: Check the shared host library against the mod\047s own code") }
+    /^      - name:/ { selected = ($0 == "      - name: Check the shared host library and QR fallback") }
     selected { print }
   ')"
   for required in \

@@ -135,6 +135,8 @@
   "couchcoop_connection_error_shared_profile_action": "联机仍可正常进行。其他玩家连接期间请勿更改游戏设置。",
   "couchcoop_connection_error_reachability_summary": "还没有手机或浏览器连接到这台电脑。",
   "couchcoop_connection_error_reachability_action": "如果还没有人尝试连接，这是正常的。如果有人尝试但连接超时，请确认对方的手机与本机在同一网络，然后允许本游戏接受传入连接：在 macOS 上，前往“系统设置”>“隐私与安全”>“本地网络”以及“系统设置”>“网络”>“防火墙”；在 Windows 上，前往“Windows 安全中心 > 防火墙和网络保护 > 允许应用通过防火墙”，游戏名称前的复选框和当前网络的复选框都必须勾选。",
+  "couchcoop_connection_error_host_library_unavailable_summary": "玩家无法自动找到这局游戏。",
+  "couchcoop_connection_error_host_library_unavailable_action": "他们仍然可以通过二维码加入。要解决此问题，请重新安装模组并重启游戏。",
   "couchcoop_connection_error_host_firewall_summary": "这台电脑的防火墙正在阻止玩家连接。",
   "couchcoop_connection_error_host_firewall_action": "在 Windows 防火墙中以程序（而不是端口）方式允许 Slay the Spire 2，并勾选“专用”，同时删除以前的提示留下的阻止规则。复制此报告可查看这台电脑找到的具体规则。",
   "couchcoop_connection_error_firewall_summary": "这台电脑的防火墙正在阻止玩家连接。",

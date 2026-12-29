@@ -14,12 +14,18 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
     private string _busy = "";
     private string _result = "";
     private bool _announcing = true;
+    private string? _host;
+    private long _hostRevision;
     private readonly HashSet<string> _changed = [];
     private volatile bool _released;
 
     /// <summary>The addresses of the <c>connected</c> requests, in the order they came.</summary>
     public ConcurrentQueue<string> Connected { get; } = new();
     public ConcurrentQueue<string> FirewallRequests { get; } = new();
+    public ConcurrentQueue<string?> ReadHosts { get; } = new();
+    public SemaphoreSlim ReadRequested { get; } = new(0);
+    public Status ReadStatus { get; set; } = Status.Ok;
+    public event Action? HostChanged;
     public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public Thread? FixThread { get; private set; }
@@ -59,6 +65,33 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
 
     public Status Stop() => Status.Ok;
 
+    public Status Configure(string request, out string response)
+    {
+        response = "{}";
+        using var document = JsonDocument.Parse(request);
+        if (!document.RootElement.TryGetProperty("configure", out var configure) ||
+            !configure.TryGetProperty("host", out var host)) return Status.Ok;
+        lock (_gate)
+        {
+            if (host.GetString() == _host) return Status.Ok;
+            var hadHost = _host is not null;
+            _host = host.GetString();
+            _hostRevision++;
+            if (!hadHost) return Status.Ok;
+            var changed = _verdict != "unknown" || _result != "";
+            _verdict = "unknown";
+            _result = "";
+            HostChanged?.Invoke();
+            if (changed) Change("firewall");
+        }
+        return Status.Ok;
+    }
+
+    public long? ReadFirewall(long? previous, Action<string> log)
+    {
+        lock (_gate) return HostAnnouncer.ReadFirewall(this, previous, _hostRevision, log);
+    }
+
     public Status Call(string request, out string response)
     {
         response = "";
@@ -76,6 +109,12 @@ internal sealed class FakeTroubleLibrary : IAnnouncerHandle
         else if (document.RootElement.TryGetProperty("firewall", out var requestKind))
         {
             FirewallRequests.Enqueue(requestKind.GetString()!);
+            if (requestKind.GetString() == "read")
+            {
+                ReadHosts.Enqueue(_host);
+                ReadRequested.Release();
+                return ReadStatus;
+            }
             if (requestKind.GetString() == "fix" && !IgnoreFix)
             {
                 lock (_gate)

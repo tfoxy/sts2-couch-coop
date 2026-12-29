@@ -17,13 +17,13 @@ internal static class MdnsResponderTests
 
     public static void Run()
     {
-        // With the shared host library ranking each interface's addresses, then with the mod's own code.
+        // With the shared host library ranking each interface's addresses, then without a compatible library.
         HostLibraryTests.RequireBuiltLibrary();
-        foreach (var setting in new[] { null, "off" })
+        foreach (var version in new uint[] { 1, 2 })
         {
-            var library = new HostLibrary(AppContext.BaseDirectory, setting, _ => { });
+            var library = new HostLibrary(AppContext.BaseDirectory, _ => { }, version);
             using var scope = HostLibrary.UseForTest(library);
-            Expect(library.Available == (setting is null), $"setting={setting ?? "none"}");
+            Expect(library.Available == (version == 1), $"ABI={version}");
             try { RunAll(); }
             finally { library.Release(); }
         }

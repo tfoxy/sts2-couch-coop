@@ -32,6 +32,7 @@ internal static class ConnectionUiTests
                  {
                      CouchCoopPatchHealth.IssueCode,
                      HostReachabilityWatch.IssueCode,
+                     HostLibrary.UnavailableCode,
                      // Its sibling, raised instead of it once this computer's own firewall has been asked and
                      // has answered. Unmapped it would render the join copy on a row about a rule the player
                      // has to go and change — and, worse, would be indistinguishable from the ambiguous row
@@ -72,7 +73,7 @@ internal static class ConnectionUiTests
             var unmapped = new ConnectionIssue("something-nobody-mapped", "", "", null);
             foreach (var code in new[]
                      {
-                         "seat-relay-unavailable", "seat-relay-not-ready", "host-browser-port-occupied",
+                         HostLibrary.UnavailableCode, "seat-relay-unavailable", "seat-relay-not-ready", "host-browser-port-occupied",
                          CouchCoop.Mod.Session.HeadlessDisconnectReason.GameContentMismatchCode,
                          CouchCoop.Mod.Session.HeadlessDisconnectReason.ModMismatchCode,
                      })

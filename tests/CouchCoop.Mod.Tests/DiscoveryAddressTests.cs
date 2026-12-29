@@ -16,29 +16,28 @@ internal static class DiscoveryAddressTests
 
     public static async Task RunAsync()
     {
-        var previous = Environment.GetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable);
+        var previous = Environment.GetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable);
         var cacheRoot = Environment.GetEnvironmentVariable("COUCHCOOP_CACHE_ROOT");
         var root = Directory.CreateTempSubdirectory("couch-discovery-address-").FullName;
         try
         {
             if (cacheRoot is null)
                 Environment.SetEnvironmentVariable("COUCHCOOP_CACHE_ROOT", Path.Combine(root, "cache"));
-            Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, null);
-            foreach (var setting in new[] { null, "off" })
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, null);
             {
-                var library = new HostLibrary(AppContext.BaseDirectory, setting, _ => { });
+                var library = new HostLibrary(AppContext.BaseDirectory, _ => { });
                 using var scope = HostLibrary.UseForTest(library);
                 try
                 {
-                    Expect(library.Available == (setting is null), "the intended reply path is used");
-                    if (library.Available) DelayedAnnouncerDoesNotLeaveRepliesStale(root);
+                    Expect(library.Available, "the library is available");
+                    DelayedAnnouncerDoesNotLeaveRepliesStale(root);
                     await WildcardRefreshes(root);
                     await WildcardStartsWithoutAnAddress(root);
                     await FixedAddressNeverReads(root, IPAddress.Loopback, Fallback);
-                    Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, First);
+                    Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, First);
                     await FixedAddressNeverReads(root, IPAddress.Any, First);
                     await FixedAddressNeverReads(root, IPAddress.Loopback, First);
-                    Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, null);
+                    Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, null);
                 }
                 finally { library.Release(); }
             }
@@ -46,11 +45,11 @@ internal static class DiscoveryAddressTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, previous);
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, previous);
             Environment.SetEnvironmentVariable("COUCHCOOP_CACHE_ROOT", cacheRoot);
             Directory.Delete(root, recursive: true);
         }
-        Console.WriteLine("DiscoveryAddressTests: ok (library and mod reply paths)");
+        Console.WriteLine("DiscoveryAddressTests: ok (library reply path)");
     }
 
     private static async Task WildcardRefreshes(string root)
@@ -145,7 +144,7 @@ internal static class DiscoveryAddressTests
         await fixture.Probe(expected);
         Expect(fixture.Reads == 0, "neither startup nor expired probes read adapters for a fixed address");
         if (expected == First)
-            fixture.ExpectLogs($"advertised-host override host={First} source={LanAddressRanking.AdvertisedHostEnvironmentVariable}");
+            fixture.ExpectLogs($"advertised-host override host={First} source={AdvertisedHostOverride.EnvironmentVariable}");
         else
             fixture.ExpectLogs();
     }
@@ -184,7 +183,7 @@ internal static class DiscoveryAddressTests
 
         time.Advance(Lifetime);
         host = Second;
-        HostDiscoveryReply? Probe() => HostDiscovery.TryDecodeReply(
+        HostDiscoveryReply? Probe() => DiscoveryTestReply.Read(
             HostDiscoveryResponder.CreateReply(HostDiscovery.EncodeProbe(), address.Reply, root)!);
         Expect(Probe()?.Host == Second, "the probe tells the library the new address");
         Expect(announcer.Configure(staleConfigure, out _) == Status.Ok, "the delayed announcer configures the old facts");
@@ -194,7 +193,7 @@ internal static class DiscoveryAddressTests
     private static LanAddressCandidate Candidate(string host) => new("test-adapter", NetworkInterfaceType.Ethernet,
         OperationalStatus.Up, false, IPAddress.Parse(host), PrefixOrigin.Dhcp, true);
 
-    private static string RankLog(int rank, string host) => $"lan-address candidate rank={rank} {LanAddressRanking.Describe(Candidate(host))}";
+    private static string RankLog(int rank, string host) => $"lan-address candidate rank={rank} {LanAddressFacts.Describe(Candidate(host))}";
 
     private sealed class Fixture
     {
@@ -237,7 +236,7 @@ internal static class DiscoveryAddressTests
             await client.SendAsync(HostDiscovery.EncodeProbe(), new IPEndPoint(IPAddress.Loopback, _port));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var response = await client.ReceiveAsync(timeout.Token);
-            var reply = HostDiscovery.TryDecodeReply(response.Buffer);
+            var reply = DiscoveryTestReply.Read(response.Buffer);
             Expect(reply?.Host == expected && reply.Port == _port && reply.Url == $"http://{expected}:{_port}/",
                 $"probe names {expected} in both host and URL, got {reply}");
         }

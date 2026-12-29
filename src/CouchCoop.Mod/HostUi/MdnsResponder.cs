@@ -134,7 +134,7 @@ public sealed class MdnsResponder : IAsyncDisposable
     /// leaves the responder inert.
     /// </param>
     /// <param name="fallbackAddress">
-    /// The ranked LAN IPv4 (see <c>LanAddressRanking.Rank</c>), used only when the arrival interface of a
+    /// The ranked LAN IPv4 (see <c>LanAddresses.Ranked</c>), used only when the arrival interface of a
     /// query cannot be determined. May be null.
     /// </param>
     /// <param name="mode">
@@ -453,7 +453,7 @@ public sealed class MdnsResponder : IAsyncDisposable
                 or ObjectDisposedException
                 or NotSupportedException)
             {
-                // One flaky adapter must not cost us the rest of the list (same rule as LanAddressRanking).
+                // One flaky adapter must not cost us the rest of the list.
             }
         }
 
@@ -474,9 +474,18 @@ public sealed class MdnsResponder : IAsyncDisposable
 
         // The ranking leaves out what cannot be offered (the loopback interface, 127/8), which mDNS still answers
         // with. The library has no score for those, so such an interface is picked by the mod's own.
-        return unranked.All(LanAddressRanking.IsEligible)
+        return HostLibrary.Current.Available && unranked.All(LanAddressFacts.IsEligible)
             ? LanAddresses.Rank(unranked) is [var best, ..] ? best : null
-            : unranked.MaxBy(LanAddressRanking.ScoreOf);
+            : unranked.MaxBy(candidate => (Unpenalised(candidate.Address), LanAddressFacts.IsRfc1918(candidate.Address)));
+    }
+
+    private static bool Unpenalised(IPAddress address)
+    {
+        var octets = address.GetAddressBytes();
+        return octets.Length == 4
+            && !(octets[0] == 100 && octets[1] is >= 64 and <= 127)
+            && !(octets[0] == 169 && octets[1] == 254)
+            && !(octets[0] == 172 && octets[1] == 17);
     }
 
     private bool TryAddMembership(Socket socket, IPAddress interfaceAddress)

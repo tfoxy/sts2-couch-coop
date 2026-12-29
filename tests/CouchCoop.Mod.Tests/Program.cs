@@ -48,6 +48,12 @@ if (args is ["host-announcer", ..])
     return;
 }
 
+if (args is ["host-firewall", ..])
+{
+    HostFirewallTests.Run(requireLibrary: true);
+    return;
+}
+
 if (args is ["host-trouble", ..])
 {
     await HostTroubleTests.RunAsync();
@@ -643,7 +649,7 @@ if (args is ["qr-host-options", ..])
 
 if (args is ["network", ..])
 {
-    LanAddressRankingTests.Run();
+    AdvertisedHostOverrideTests.Run();
     QrHostOptionsTests.Run();
     QrSelectionModelTests.Run();
     DirectIpSetupFlowTests.Run();
@@ -659,7 +665,7 @@ if (args is ["network", ..])
     await BrowserPortUdpSocketTests.RunAsync();
     await NetworkHardeningTests.RunAsync();
     HostReachabilityWatchTests.Run();
-    WindowsFirewallProbeTests.Run();
+    HostFirewallTests.Run();
     // The TLS listener over a real loopback handshake. Hoisted in here because it is the one suite that drives
     // an accept loop end to end, and the accept loops are where the reachability watch is notified from — and
     // because it is otherwise registered only in the full sequence below, which does not reach it.
@@ -730,7 +736,7 @@ if (args is ["connections", ..])
     // …and the other host-condition row, which is raised from the networking layer but lands in this panel.
     HostReachabilityWatchTests.Run();
     // …and the local question that row can answer on Windows instead of listing two causes it cannot separate.
-    WindowsFirewallProbeTests.Run();
+    HostFirewallTests.Run();
     ConnectionDeviceLabelTests.Run();
     // The browser's own resource census — the one piece of client evidence that survives the web view being
     // killed, because it is pushed while the page is still alive rather than as it dies.
@@ -842,14 +848,7 @@ if (args is [SpirectlEmbeddedAssemblyBoundaryTests.Verb, ..])
     return;
 }
 
-// The old and the new address list of this PC, side by side. Exit 1 when they differ.
-if (args is ["host-addresses", ..])
-{
-    Environment.ExitCode = LanAddressesTests.CompareThisPc(Console.Out) ? 0 : 1;
-    return;
-}
-
-// The shared host library's own suites: the switch, the address list, the mDNS pick on both.
+// The shared host library's own suites.
 if (args is ["host-library", ..])
 {
     HostLibraryTests.Run();
@@ -1506,7 +1505,7 @@ await RunGroupAsync(NetworkHardeningTests.RunAsync);
 // On macOS, an active listener with no successful connections is the only signal a host has when
 // the macOS Local Network permission or the application firewall is silently eating inbound connections.
 RunGroup(HostReachabilityWatchTests.Run);
-RunGroup(WindowsFirewallProbeTests.Run);
+RunGroup(HostFirewallTests.Run);
 // The live lobby's player cap, and the notice for when it will not read. Unknown is ORDINARY at lobby open
 // (issue #2 saw -1 from a healthy macOS host), so the notice has to survive being told that without crying
 // wolf, and has to retract when the cap comes back.
@@ -1567,10 +1566,10 @@ RunGroup(MirrorSeatRosterTests.Run);
 RunGroup(PlayerNameRosterTests.Run);
 RunGroup(MultiplayerNameStoreTests.Run);
 // Advertised LAN IPv4 ranking (tunnel/docker/APIPA demotion) + the COUCHCOOP_ADVERTISED_HOST override.
-RunGroup(LanAddressRankingTests.Run);
-// The shared host library: the switch, both payload layouts, and the handle given back at shutdown.
+RunGroup(AdvertisedHostOverrideTests.Run);
+// The shared host library: unavailable-library fallback, both payload layouts, and shutdown.
 RunGroup(HostLibraryTests.Run);
-// …and its address list against the mod's own: the shared cases, the mDNS pick and this PC.
+// …and its address list: shared cases, the mDNS pick and this PC.
 RunGroup(LanAddressesTests.Run);
 // …and the list its join link puts in the picture of a plain address, and nowhere else.
 RunGroup(QrJoinLinkTests.Run);

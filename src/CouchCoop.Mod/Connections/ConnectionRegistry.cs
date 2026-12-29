@@ -85,6 +85,26 @@ public sealed class ConnectionRegistry
         }
     }
 
+    internal void ClearFirewallResults()
+    {
+        lock (_gate)
+        {
+            if (ClearFirewallResultsLocked()) Changed();
+        }
+    }
+
+    private bool ClearFirewallResultsLocked()
+    {
+        var changed = false;
+        foreach (var row in _issues.Values.Concat(_trouble.Values))
+        {
+            if (row.FirewallResult is null) continue;
+            row.FirewallResult = null;
+            changed = true;
+        }
+        return changed;
+    }
+
     internal void SetDeviceTrouble(IReadOnlyList<DeviceTrouble> devices, HostFirewallReading? firewall,
         Guid? requester = null, string? result = null)
     {
@@ -97,8 +117,7 @@ public sealed class ConnectionRegistry
             if (requester is not null && firewall is { Blocks: false })
             {
                 // A completed change supersedes earlier failures, even if the requesting row has gone.
-                foreach (var entry in _issues.Values) entry.FirewallResult = null;
-                foreach (var entry in _trouble.Values) entry.FirewallResult = null;
+                ClearFirewallResultsLocked();
                 changed = true;
             }
             if (requester is { } requestedId && FirewallRow(requestedId) is { } row)

@@ -52,8 +52,8 @@ public sealed class HostReachabilityWatch
     /// <remarks>
     /// A separate code rather than a differently-worded detail because the two need opposite actions from the
     /// player: the ambiguous row's is "wait, or go and look at your network", and this one's is "there is a
-    /// rule on this computer, change it". The host library's <see cref="HostFirewallReading.Blocks"/> or a
-    /// decisive reading from the old probe earns it. A failure to ask keeps the ambiguous row.
+    /// rule on this computer, change it". The host library's <see cref="HostFirewallReading.Blocks"/> earns it.
+    /// A failure to ask keeps the ambiguous row.
     /// </remarks>
     public const string FirewallIssueCode = "host-firewall-blocked";
 
@@ -95,7 +95,6 @@ public sealed class HostReachabilityWatch
 
     private readonly ConnectionRegistry _registry;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
-    private readonly Func<CancellationToken, Task<WindowsFirewallReading?>> _firewall;
     internal HostUi.HostFirewall Firewall { get; }
     private readonly Action<string>? _log;
     private readonly object _gate = new();
@@ -115,22 +114,20 @@ public sealed class HostReachabilityWatch
         ConnectionRegistry? registry = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Action<string>? log = null)
-        : this(registry, delay, log, firewall: null)
+        : this(registry, delay, log, OperatingSystem.IsWindows())
     {
     }
 
-    /// <summary>Test seam for the firewall reading, which a unit test must never take from the real OS.</summary>
+    /// <summary>Test seam for the platform on which the host library is used.</summary>
     internal HostReachabilityWatch(
         ConnectionRegistry? registry,
         Func<TimeSpan, CancellationToken, Task>? delay,
         Action<string>? log,
-        Func<CancellationToken, Task<WindowsFirewallReading?>>? firewall,
-        bool? isWindows = null)
+        bool isWindows)
     {
         _registry = registry ?? ConnectionRegistry.Shared;
         _delay = delay ?? Task.Delay;
-        Firewall = new HostUi.HostFirewall(_registry, isWindows ?? OperatingSystem.IsWindows());
-        _firewall = firewall ?? Firewall.ReadForWatchAsync;
+        Firewall = new HostUi.HostFirewall(_registry, isWindows);
         _log = log;
     }
 
@@ -351,18 +348,9 @@ public sealed class HostReachabilityWatch
             }
         }
 
-        // The old probe returns its answer here. The library supplies it through the announcer, so the
-        // registry can update this same warning even when the reading arrives after the warning.
-        var firewall = await _firewall(token).ConfigureAwait(false);
-        var accuses = firewall?.Verdict is WindowsFirewallVerdict.BlockRule
-            or WindowsFirewallVerdict.NoAllowRule
-            or WindowsFirewallVerdict.ProfileMismatch;
-
-        var detail = Describe(warnSeconds, endpoint, OperatingSystem.IsMacOS(), OperatingSystem.IsWindows(), firewall?.Detail);
+        var detail = Describe(warnSeconds, endpoint, OperatingSystem.IsMacOS(), OperatingSystem.IsWindows());
         // Outside the lock: the registry takes its own, and reporting kicks off a log read.
-        var issueId = accuses
-            ? _registry.ReportHostIssue(FirewallIssueCode, FirewallIssueSummary, FirewallIssueAction, detail, isWarning: true)
-            : _registry.ReportHostIssue(IssueCode, IssueSummary, IssueAction, detail, isWarning: true);
+        var issueId = _registry.ReportHostIssue(IssueCode, IssueSummary, IssueAction, detail, isWarning: true);
 
         var stale = false;
         lock (_gate)
@@ -383,9 +371,9 @@ public sealed class HostReachabilityWatch
             return;
         }
 
-        var code = accuses ? FirewallIssueCode : IssueCode;
-        var verdict = firewall is null ? "not-asked" : firewall.Verdict.ToString();
-        _log?.Invoke($"host-ui diagnostic code={code} detail=no-inbound-connection-in-{warnSeconds}s firewall={verdict}");
+        // The registry updates this row when the announcer supplies the firewall reading.
+        Firewall.ReadForWatch();
+        _log?.Invoke($"host-ui diagnostic code={IssueCode} detail=no-inbound-connection-in-{warnSeconds}s firewall=not-asked");
     }
 
     /// <summary>
@@ -422,9 +410,9 @@ public sealed class HostReachabilityWatch
     /// short sentence in fourteen languages.
     /// </summary>
     /// <param name="firewallSentence">
-    /// What this computer's own firewall said when it was asked (<c>WindowsFirewallProbe</c>), or null when
+    /// What this computer's own firewall said when it was asked (the shared host library), or null when
     /// there was nothing to ask or no answer. A STRING rather than the verdict type so this method — which is
-    /// public, and mirrored into the hot-reload assembly — does not publish the probe's internals.
+    /// public, and mirrored into the hot-reload assembly — does not publish the library's internals.
     /// </param>
     public static string Describe(int warnSeconds, string? endpoint, bool isMacOS, bool isWindows, string? firewallSentence = null)
     {

@@ -111,7 +111,7 @@ public sealed class OfflineQrCode
         var value = link.Fragment[prefix.Length..];
         var addresses = value.Split(',');
         return addresses.Length <= 3 && Array.TrueForAll(addresses, text => IPAddress.TryParse(text, out var address)
-            && address.ToString() == text && LanAddressRanking.IsRfc1918(address))
+            && address.ToString() == text && LanAddressFacts.IsRfc1918(address))
             ? "a=" + value : string.Empty;
     }
 

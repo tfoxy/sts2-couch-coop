@@ -145,7 +145,7 @@ internal static class QrHostOptionsTests
         string? machine = "my-machine",
         string? advertised = null,
         params LanAddressCandidate[] candidates)
-        => QrHostOptions.Build(machine, advertised, candidates, Port, Origin, null, SecurePort, null);
+        => QrHostOptions.Build(machine, advertised, LanAddresses.Rank(candidates), Port, Origin, null, SecurePort, null);
 
     // ---- ordering -------------------------------------------------------------------------------------------
 
@@ -233,13 +233,13 @@ internal static class QrHostOptionsTests
         var gatewayedWifi = Wifi("192.168.5.20", gateway: true);
         LanAddressCandidate[] nics = [gatewaylessEthernet, gatewayedWifi];
 
-        var dialog = QrHostOptions.BestPerAdapter(nics);
+        var dialog = QrHostOptions.BestPerAdapter(LanAddresses.Rank(nics));
         Expect(dialog[0].Address.ToString() == "192.168.5.20", "the dialog leads with the gatewayed wifi");
         Expect(dialog[1].Address.ToString() == "192.168.5.10", "and still lists the gateway-less ethernet");
-        Expect(LanAddressRanking.Rank(nics)[0].Address.ToString() == "192.168.5.20", "exactly as Rank does");
+        Expect(LanAddresses.Rank(nics)[0].Address.ToString() == "192.168.5.20", "exactly as Rank does");
 
         var gatewayedEthernet = Ethernet("192.168.5.11", gateway: true);
-        Expect(QrHostOptions.BestPerAdapter([gatewayedWifi, gatewayedEthernet])[0].Address.ToString() == "192.168.5.11",
+        Expect(QrHostOptions.BestPerAdapter(LanAddresses.Rank([gatewayedWifi, gatewayedEthernet]))[0].Address.ToString() == "192.168.5.11",
             "between two routable adapters the wired one still leads");
     }
 
@@ -262,7 +262,7 @@ internal static class QrHostOptionsTests
         ];
 
         var nics = Topology(detected: true);
-        var order = QrHostOptions.BestPerAdapter(nics).Select(candidate => candidate.InterfaceName).ToArray();
+        var order = QrHostOptions.BestPerAdapter(LanAddresses.Rank(nics)).Select(candidate => candidate.InterfaceName).ToArray();
         Expect(order.SequenceEqual(["Wi-Fi", "ZeroTier One [network]", "Radmin VPN", "Ethernet 2", "Ethernet 4"]),
             $"the wifi leads, the VPNs follow and the VM networks come last: {string.Join(", ", order)}");
 
@@ -271,40 +271,21 @@ internal static class QrHostOptionsTests
         Expect(options[^1].Kind == QrHostOptionKind.Mdns, "and mdns is still last");
         Expect(options.First(option => option.Host == "192.168.193.165").Adapter?.Kind == QrAdapterKind.Other,
             "a VPN that Windows types as Ethernet is grouped and labelled as Other");
-        Expect(LanAddressRanking.Best(nics)?.InterfaceName == "Wi-Fi", "the unattended address is the wifi too");
+        Expect(LanAddresses.Rank(nics).FirstOrDefault()?.InterfaceName == "Wi-Fi", "the unattended address is the wifi too");
 
-        var undetected = QrHostOptions.BestPerAdapter(Topology(detected: false));
+        var undetected = QrHostOptions.BestPerAdapter(LanAddresses.Rank(Topology(detected: false)));
         Expect(undetected.Any(candidate => candidate.InterfaceName == "Wi-Fi"),
             "even when no adapter is recognised as virtual, the cap no longer cuts the wifi");
     }
 
-    /// <summary>
-    /// The macOS shapes, which this file did not have — it held Windows and Linux topologies only.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The descriptors come from what .NET actually reports on macOS (see the long note in
-    /// <c>LanAddressRankingTests</c>): <c>en0</c> is <c>Wireless80211</c> on a laptop because the native PAL
-    /// reclassifies <c>IFT_ETHER</c> via a <c>SIOCGIFMEDIA</c> ioctl, <c>utun*</c> is <c>Unknown</c>, and a
-    /// virtualisation bridge keeps <c>Ethernet</c>.
-    /// </para>
-    /// <para>
-    /// The second half of this test records a real trap rather than a passing behaviour, and deliberately does
-    /// not fix it: a Mac running Internet Sharing, Parallels or Docker Desktop has a <c>bridge100</c> that the
-    /// dialog LISTS FIRST and therefore DEFAULTS to, because the dialog's grouping leads with the type tier
-    /// (see <see cref="TierBeatsGatewayUnlikeRank"/>). That is a deliberate, cross-platform product choice —
-    /// the identical thing happens with libvirt's <c>virbr0</c> on Linux — and the advertised address the rest
-    /// of the mod uses is still correct, because <c>LanAddressRanking.Rank</c> leads with the gateway instead.
-    /// Changing it is a product decision about every platform at once, not a macOS fix.
-    /// </para>
-    /// </remarks>
+    // macOS reports Wi-Fi, tunnel and bridge descriptors that the library ranks and the dialog labels.
     private static void MacAdapterShapesGroupAndLabelCorrectly()
     {
         var en0 = Nic("en0", "192.168.1.64", NetworkInterfaceType.Wireless80211, gateway: true);
         var utun = Nic("utun4", "10.96.0.7", NetworkInterfaceType.Unknown, gateway: true);
         var bridge = Nic("bridge100", "192.168.2.1", NetworkInterfaceType.Ethernet, gateway: false);
 
-        var groups = QrHostOptions.BestPerAdapter([en0, utun]);
+        var groups = QrHostOptions.BestPerAdapter(LanAddresses.Rank([en0, utun]));
         Expect(groups[0].InterfaceName == "en0", "a MacBook's wifi leads a list whose only rival is a VPN tunnel");
 
         var options = Build("macbook", null, en0, utun);
@@ -320,7 +301,7 @@ internal static class QrHostOptionsTests
         var withBridge = Build("macbook", null, en0, bridge);
         Expect(withBridge[0].Host == "192.168.1.64",
             "the routable wifi leads the dialog, not the virtualisation bridge (same for virbr0 on Linux)");
-        Expect(LanAddressRanking.Best([en0, bridge])?.Address.ToString() == "192.168.1.64",
+        Expect(LanAddresses.Rank([en0, bridge]).FirstOrDefault()?.Address.ToString() == "192.168.1.64",
             "…which is also the address the rest of the mod advertises");
     }
 
@@ -331,7 +312,7 @@ internal static class QrHostOptionsTests
         var tunnel = Nic("tun0", "100.86.76.72", NetworkInterfaceType.Tunnel, gateway: false);
         var other = Nic("usb0", "192.168.9.4", NetworkInterfaceType.Unknown, gateway: true);
 
-        var groups = QrHostOptions.BestPerAdapter([tunnel, other]);
+        var groups = QrHostOptions.BestPerAdapter(LanAddresses.Rank([tunnel, other]));
         Expect(groups[0].Address.ToString() == "192.168.9.4", "inside one tier the gateway/range score still decides");
     }
 
@@ -340,7 +321,7 @@ internal static class QrHostOptionsTests
         var first = Wifi("192.168.0.2", name: "Wi-Fi");
         var second = Wifi("192.168.0.3", name: "Wi-Fi 2");
 
-        var groups = QrHostOptions.BestPerAdapter([first, second]);
+        var groups = QrHostOptions.BestPerAdapter(LanAddresses.Rank([first, second]));
         Expect(groups[0].Address.ToString() == "192.168.0.2", "indistinguishable NICs keep OS enumeration order");
         Expect(groups[1].Address.ToString() == "192.168.0.3", "...for the whole list, not just the winner");
     }

@@ -135,6 +135,8 @@
   "couchcoop_connection_error_shared_profile_action": "El modo cooperativo sigue funcionando. Evita cambiar los ajustes del juego mientras haya otros jugadores conectados.",
   "couchcoop_connection_error_reachability_summary": "Todavía no se ha conectado ningún teléfono ni navegador a este PC.",
   "couchcoop_connection_error_reachability_action": "Si aún no lo ha intentado nadie, es normal. Si alguien lo intenta y se agota el tiempo de espera, comprueba que su teléfono esté en esta misma red y permite que este juego acepte conexiones entrantes: en macOS, en Ajustes del Sistema > Privacidad y seguridad > Red local y en Ajustes del Sistema > Red > Firewall; en Windows, en Seguridad de Windows > Firewall y protección de red > Permitir a una aplicación atravesar el firewall, donde deben estar marcadas tanto la casilla delante del juego como la de esta red.",
+  "couchcoop_connection_error_host_library_unavailable_summary": "Los jugadores no pueden encontrar esta partida automáticamente.",
+  "couchcoop_connection_error_host_library_unavailable_action": "Aún pueden unirse con el código QR. Para solucionarlo, vuelve a instalar el mod y reinicia el juego.",
   "couchcoop_connection_error_host_firewall_summary": "El firewall de este PC impide que los jugadores se conecten.",
   "couchcoop_connection_error_host_firewall_action": "Permite Slay the Spire 2 a través del Firewall de Windows como programa (no como puerto), con la casilla Privada marcada, y elimina cualquier regla de bloqueo que haya dejado un aviso anterior. Copia este informe para ver la regla exacta que encontró este PC.",
   "couchcoop_connection_error_firewall_summary": "El firewall de este PC impide que los jugadores se conecten.",

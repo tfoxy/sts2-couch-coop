@@ -12,7 +12,7 @@ public sealed partial class CouchCoopHostUiServices
     private DirectIpSeatPreparation? _directIpSeatIdentity;
 
     private static IReadOnlyCollection<IPAddress> DirectIpAddresses() => LanAddresses.Gather()
-        .Where(LanAddressRanking.IsEligible).Select(candidate => candidate.Address)
+        .Where(LanAddressFacts.IsEligible).Select(candidate => candidate.Address)
         .Where(SecureOriginHost.IsSecureOriginEligible).Distinct().ToArray();
 
     private void InitializeDirectIpHttps()

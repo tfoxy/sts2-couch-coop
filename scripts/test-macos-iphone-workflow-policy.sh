@@ -68,6 +68,13 @@ for job in macos_arm macos_intel; do
     { print }
   ' "$workflow" > "$tmp/$job-no-host-check.yml"
   expect_reject "$job-no-host-check" "$tmp/$job-no-host-check.yml" "$job must check the shipped host library"
+  awk -v job="$job" '
+    /^  [a-z0-9_]+:$/ { selected = ($0 == "  " job ":") }
+    selected && /- name: Check the shared host library and QR fallback/ { sub(/QR fallback/, "old comparison") }
+    { print }
+  ' "$workflow" > "$tmp/$job-wrong-host-check.yml"
+  expect_reject "$job-wrong-host-check" "$tmp/$job-wrong-host-check.yml" "$job must check the shipped host library"
+
 done
 
 sed 's/\(inputs.run_intel == true\) || inputs.couch_client_commit != ..)/\1)/' \

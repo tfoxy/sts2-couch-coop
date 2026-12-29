@@ -4,44 +4,79 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using CouchCoop.Mod.Session;
 
 namespace CouchCoop.Mod.HostUi;
 
-/// <summary>
-/// This PC's LAN addresses, from the shared host library or, where <see cref="HostLibrary"/> says so, from
-/// <see cref="LanAddressRanking"/>. Every reader of addresses comes through here.
-/// </summary>
-/// <remarks>
-/// The library's answers are read back into <see cref="LanAddressCandidate"/>, so that the score, the log line and
-/// the QR dialog's grouping are computed from them exactly as they are from the mod's own reading. The library
-/// lists only what can be offered, best first; the mod's own reading lists everything in the system's order, for
-/// its callers to filter and rank.
-/// </remarks>
+/// <summary>This PC's LAN addresses, best first. Without the host library, offer private IPv4 addresses.</summary>
 internal static class LanAddresses
 {
     private const string AddressesRequest = """{"addresses":{}}""";
 
-    /// <summary>The candidates for a caller that filters and ranks them itself.</summary>
-    public static IReadOnlyList<LanAddressCandidate> Gather(Action<string>? log = null)
-        => HostLibrary.Current.TryCall(AddressesRequest, out var response)
-            ? Read(response, log)
-            : LanAddressRanking.GatherFromOs(log);
+    public static IReadOnlyList<LanAddressCandidate> Gather(Action<string>? log = null) => Ranked(log);
 
-    /// <summary>The addresses that can be offered, best first.</summary>
     public static IReadOnlyList<LanAddressCandidate> Ranked(Action<string>? log = null)
         => HostLibrary.Current.TryCall(AddressesRequest, out var response)
             ? Read(response, log)
-            : LanAddressRanking.Rank(LanAddressRanking.GatherFromOs(log));
+            : GatherFallback(log);
 
-    /// <summary>The given candidates that can be offered, best first.</summary>
     public static IReadOnlyList<LanAddressCandidate> Rank(IReadOnlyList<LanAddressCandidate> candidates)
         => HostLibrary.Current.TryCall(RankRequest(candidates), out var response)
             ? Read(response, null)
-            : LanAddressRanking.Rank(candidates);
+            : RankFallback(candidates);
+
+    private static IReadOnlyList<LanAddressCandidate> RankFallback(IEnumerable<LanAddressCandidate> candidates)
+        => [.. candidates.Where(candidate => LanAddressFacts.IsEligible(candidate)
+                && LanAddressFacts.IsRfc1918(candidate.Address))
+            .OrderByDescending(candidate => candidate.HasIpv4Gateway)
+            .Select(candidate => candidate with { Score = 0 })];
+
+    internal static IReadOnlyList<LanAddressCandidate> GatherFallback(Action<string>? log,
+        Func<NetworkInterface[]>? readInterfaces = null)
+    {
+        log ??= CouchCoopLog.Stderr;
+        NetworkInterface[] interfaces;
+        try
+        {
+            interfaces = (readInterfaces ?? NetworkInterface.GetAllNetworkInterfaces)();
+        }
+        catch (Exception exception) when (exception is NetworkInformationException or NotSupportedException)
+        {
+            log($"lan-address enumeration failed detail={exception.GetType().Name}");
+            return [];
+        }
+
+        var candidates = new List<LanAddressCandidate>();
+        foreach (var adapter in interfaces)
+        {
+            try
+            {
+                if (adapter.OperationalStatus != OperationalStatus.Up || adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                    continue;
+
+                var properties = adapter.GetIPProperties();
+                var gateway = properties.GatewayAddresses.Any(gateway =>
+                    gateway.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.Any.Equals(gateway.Address));
+                var addresses = properties.UnicastAddresses.Select(entry => entry.Address)
+                    .Where(LanAddressFacts.IsRfc1918).ToArray();
+                var name = adapter.Name;
+                var type = adapter.NetworkInterfaceType;
+                foreach (var address in addresses)
+                    candidates.Add(new LanAddressCandidate(name, type, OperationalStatus.Up, false, address,
+                        PrefixOrigin.Other, gateway));
+            }
+            catch (Exception exception) when (exception is NetworkInformationException or NotSupportedException or ObjectDisposedException)
+            {
+                log($"lan-address interface skipped detail={exception.GetType().Name}");
+            }
+        }
+
+        return RankFallback(candidates);
+    }
 
     /// <summary>
     /// The library's link to the game at <paramref name="host"/>, which lists this PC's other addresses for a
-    /// device that cannot reach that one. Null where the mod's own code runs or the library gives no link.
+    /// device that cannot reach that one. Null when the library is unavailable or gives no link.
     /// </summary>
     public static string? JoinLink(string host, int port)
     {
@@ -167,7 +202,7 @@ internal static class LanAddresses
                         "os" => VirtualAdapterSignal.OsFlags,
                         "name" => VirtualAdapterSignal.Description,
                         _ => VirtualAdapterSignal.None,
-                    }));
+                    }, entry.GetProperty("score").GetInt32()));
             }
 
             return candidates;

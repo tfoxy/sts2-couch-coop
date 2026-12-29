@@ -432,14 +432,14 @@ internal static class IdleHostCostTests
     public static async Task PendingDiscoveryCannotPublishAfterStopAsync(string rootPath)
     {
         var oldEnabled = Environment.GetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable);
-        var oldHost = Environment.GetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable);
+        var oldHost = Environment.GetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable);
         var oldProvider = new DelayedProvider("old.example");
         var newProvider = new DelayedProvider("new.example");
         CouchCoopHostUiServices? services = null;
         try
         {
             Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, "1");
-            Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, "192.168.50.20");
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, "192.168.50.20");
             var stub = new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-pending-test");
             var runtime = new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(
                 stub, stub, stub, stub, stub, stub, stub, stub, stub), _ => { });
@@ -480,7 +480,7 @@ internal static class IdleHostCostTests
             oldProvider.Complete.TrySetResult(null);
             newProvider.Complete.TrySetResult(null);
             Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, oldEnabled);
-            Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, oldHost);
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, oldHost);
             if (services is not null) await services.DisposeAsync();
         }
     }
@@ -488,12 +488,12 @@ internal static class IdleHostCostTests
     private static async Task HeadlessSeatStartupDoesNotAcquireCertificateAsync(string rootPath)
     {
         var oldEnabled = Environment.GetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable);
-        var oldHost = Environment.GetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable);
+        var oldHost = Environment.GetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable);
         CouchCoopHostUiServices? services = null;
         try
         {
             Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, "1");
-            Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, "192.168.50.21");
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, "192.168.50.21");
             var stub = new AssetCacheTokenEnvelopeTests.StubRuntime("idle-headless-seat-test");
             var runtime = new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(
                 stub, stub, stub, stub, stub, stub, stub, stub, stub), _ => { });
@@ -516,21 +516,21 @@ internal static class IdleHostCostTests
         {
             if (services is not null) await services.DisposeAsync();
             Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, oldEnabled);
-            Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, oldHost);
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, oldHost);
         }
     }
 
     private static async Task FailedSecureOriginCanBeRetriedAsync(string rootPath)
     {
         var oldEnabled = Environment.GetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable);
-        var oldHost = Environment.GetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable);
+        var oldHost = Environment.GetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable);
         var providers = new[] { new DelayedProvider("first.example"), new DelayedProvider("second.example") };
         CouchCoopHostUiServices? services = null;
         var attempts = 0;
         try
         {
             Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, "1");
-            Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, "192.168.50.22");
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, "192.168.50.22");
             var stub = new AssetCacheTokenEnvelopeTests.StubRuntime("idle-host-secure-retry-test");
             var runtime = new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(
                 stub, stub, stub, stub, stub, stub, stub, stub, stub), _ => { });
@@ -563,20 +563,20 @@ internal static class IdleHostCostTests
             providers[1].Complete.TrySetResult(null);
             if (services is not null) await services.DisposeAsync();
             Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, oldEnabled);
-            Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, oldHost);
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, oldHost);
         }
     }
 
     private static async Task ExplicitSecureSetupUsesValidCacheAsync(string rootPath)
     {
         var oldEnabled = Environment.GetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable);
-        var oldHost = Environment.GetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable);
+        var oldHost = Environment.GetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable);
         var cacheRoot = Path.Combine(rootPath, "valid-secure-cache-" + Guid.NewGuid().ToString("N"));
         CouchCoopHostUiServices? services = null;
         try
         {
             Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, "1");
-            Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, "192.168.50.23");
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, "192.168.50.23");
             Directory.CreateDirectory(cacheRoot);
             using (var key = RSA.Create(2048))
             {
@@ -622,7 +622,7 @@ internal static class IdleHostCostTests
             if (services is not null) await services.DisposeAsync();
             try { Directory.Delete(cacheRoot, recursive: true); } catch { }
             Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, oldEnabled);
-            Environment.SetEnvironmentVariable(LanAddressRanking.AdvertisedHostEnvironmentVariable, oldHost);
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, oldHost);
         }
     }
 
@@ -664,7 +664,7 @@ internal static class IdleHostCostTests
         try
         {
             var reply = await client.ReceiveAsync(deadline.Token);
-            return CouchCoop.MirrorProtocol.Discovery.HostDiscovery.TryDecodeReply(reply.Buffer)?.Port == port;
+            return DiscoveryTestReply.Read(reply.Buffer)?.Port == port;
         }
         catch (OperationCanceledException) { return false; }
         catch (System.Net.Sockets.SocketException exception)
