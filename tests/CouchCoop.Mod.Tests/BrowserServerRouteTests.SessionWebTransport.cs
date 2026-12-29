@@ -180,11 +180,41 @@ internal sealed partial class BrowserServerRouteTests
             "without seat ports the line is as before");
     }
 
-    private static int FreeTcpPort()
+    // A port free for TCP and UDP, since a browser port is bound for both. It lies below the ranges from which systems
+    // hand out ports, so that no other program is given it between this check and the test's own use of it.
+    private static int FreePort()
     {
-        using var listener = new TcpListener(IPAddress.Any, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var port = Random.Shared.Next(20000, 30000);
+            using var tcp = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            using var udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            try
+            {
+                tcp.Bind(new IPEndPoint(IPAddress.Any, port));
+                udp.Bind(new IPEndPoint(IPAddress.Any, port));
+                return port;
+            }
+            catch (SocketException) { }
+        }
+        throw new InvalidOperationException("No port is free for TCP and UDP.");
+    }
+
+    // The seat's UDP listener. The launch checks that the same port is free for TCP.
+    private static SessionUdpForwarderTests.Peer SeatPeer() => new(port: FreePort());
+
+    private static readonly HashSet<int> ClientPorts = [];
+
+    // A client on a port that no earlier client here had. An ended flow lingers under its client's address, and a new
+    // client on that address would still reach the seat through it.
+    private static SessionUdpForwarderTests.Peer ClientPeer()
+    {
+        while (true)
+        {
+            var client = new SessionUdpForwarderTests.Peer();
+            if (ClientPorts.Add(client.Local.Port)) return client;
+            client.Dispose();
+        }
     }
 
     private static async Task SessionWebTransportOfferAsync(CancellationToken token, Action<bool, string> check)
@@ -198,7 +228,7 @@ internal sealed partial class BrowserServerRouteTests
                 captureLoadProbe: RenderCaptureLoadProbeTests.NoNativeProbe());
             using var access = new TestHostBrowserAccess();
             await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
-                new CapturingAssetAdapter(), new RecordingSpirectlRuntime().NewEnvelopeFactory(), preferredPort: 0,
+                new CapturingAssetAdapter(), new RecordingSpirectlRuntime().NewEnvelopeFactory(), preferredPort: FreePort(),
                 isHeadlessClient: false, headlessManager: manager, hostBrowserAccess: access,
                 rendererSwapHost: new SessionHost());
             await server.StartAsync();
@@ -309,7 +339,7 @@ internal sealed partial class BrowserServerRouteTests
                 registerProcessExit: false, streamingConfig: new("extension", "calibration", NetModule: "net"),
                 captureLoadProbe: RenderCaptureLoadProbeTests.NoNativeProbe());
             using var access = new TestHostBrowserAccess();
-            using var seat = new SessionUdpForwarderTests.Peer();
+            using var seat = SeatPeer();
             foreach (var (mode, fixture, closed) in new[]
             {
                 ("seat", false, false), ("shared", false, false),
@@ -324,7 +354,7 @@ internal sealed partial class BrowserServerRouteTests
                     HubPort = fixture ? seat.Local.Port : null, UdpClosed = closed,
                 };
                 await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
-                    new CapturingAssetAdapter(), new RecordingSpirectlRuntime().NewEnvelopeFactory(), preferredPort: 0,
+                    new CapturingAssetAdapter(), new RecordingSpirectlRuntime().NewEnvelopeFactory(), preferredPort: FreePort(),
                     isHeadlessClient: false, headlessManager: fixture ? null : manager, hostBrowserAccess: access,
                     rendererSwapHost: renderer);
                 await server.StartAsync();
@@ -338,7 +368,7 @@ internal sealed partial class BrowserServerRouteTests
                 var descriptor = await StreamDescriptorAsync(socket);
                 var expected = !served ? null : Member(mode == "shared" ? port : seat.Local.Port);
                 check(MemberOf(descriptor) == expected, label + ": the descriptor's member");
-                using var client = new SessionUdpForwarderTests.Peer();
+                using var client = ClientPeer();
                 var route = renderer.RenderStreamSeatRoute;
                 if (udp is not null)
                     check(Reaches(client, udp.Port, seat, route) == served, label + ": the entry");
@@ -367,9 +397,9 @@ internal sealed partial class BrowserServerRouteTests
         => Encoding.UTF8.GetString(await SessionArtifactAsync(server, "/client/session/offer.json?minor=1",
             secure: true, token)).Contains("\"webTransport\":true", StringComparison.Ordinal);
 
-    private static BrowserPortUdpSocket ForwardingSocket(int port = 0)
+    private static BrowserPortUdpSocket ForwardingSocket(int? port = null)
     {
-        var socket = new BrowserPortUdpSocket(port,
+        var socket = new BrowserPortUdpSocket(port ?? FreePort(),
             datagram => HostDiscovery.TryDecodeProbe(datagram.Span) ? [1] : null, _ => { }, IPAddress.Loopback);
         socket.StartForwarding();
         Expect(socket.Forwarder is not null, "a forwarding socket");
@@ -397,7 +427,7 @@ internal sealed partial class BrowserServerRouteTests
 
     private static bool Reaches(int port, SessionUdpForwarderTests.Peer seat, string route)
     {
-        using var client = new SessionUdpForwarderTests.Peer();
+        using var client = ClientPeer();
         return Reaches(client, port, seat, route);
     }
 
@@ -529,7 +559,7 @@ internal sealed partial class BrowserServerRouteTests
         CancellationToken token, bool netModule = true, string? hash = null, bool launchedBefore = false,
         int? hubPort = null)
     {
-        var port = hubPort ?? FreeTcpPort();
+        var port = hubPort ?? FreePort();
         RelayedWebTransport? answer = null;
         await WithWebTransportRigAsync(mode, token, async rig =>
         {
@@ -552,7 +582,7 @@ internal sealed partial class BrowserServerRouteTests
 
     private static async Task SessionWebTransportRelayAsync(CancellationToken token, Action<bool, string> check)
     {
-        var port = FreeTcpPort();
+        var port = FreePort();
         var usual = await RelayWebTransportAsync(null, SessionJoinText, token, hubPort: port);
         var off = await RelayWebTransportAsync("off", WebTransportJoinText, token, hubPort: port);
         string Launch(RelayedWebTransport relayed)
@@ -608,7 +638,7 @@ internal sealed partial class BrowserServerRouteTests
     // Shared mode through the host's session code, with plain UDP sockets as the client and the seat's listener.
     private static async Task SessionWebTransportForwardingAsync(CancellationToken token, Action<bool, string> check)
     {
-        using var seat = new SessionUdpForwarderTests.Peer();
+        using var seat = SeatPeer();
         await using var udp = ForwardingSocket();
         Task Rig(Func<WebTransportRig, Task> body)
             => WithWebTransportRigAsync("shared", token, body, seat.Local.Port, hostPort: udp.Port, generation: true);
@@ -624,7 +654,7 @@ internal sealed partial class BrowserServerRouteTests
             check(MemberOf(viewer.Descriptor) == Member(udp.Port), "shared: the client gets the browser port's number");
             check(rig.Launches[0]["GRC_LIVE_WT_LISTEN"] == $"127.0.0.1:{seat.Local.Port}",
                 "shared: the seat stays on loopback");
-            using var client = new SessionUdpForwarderTests.Peer();
+            using var client = ClientPeer();
             check(Reaches(client, udp.Port, seat, route), "shared: the client reaches its seat");
 
             // A second connection is refused the seat while the first holds it, and takes nothing from the first.
@@ -659,7 +689,7 @@ internal sealed partial class BrowserServerRouteTests
             rig.Manager.MarkDetached(olderSession);
             rig.Renderer.SessionRenderer = new();
             var newer = await rig.JoinAsync(WebTransportJoinText, token);
-            using var again = new SessionUdpForwarderTests.Peer();
+            using var again = ClientPeer();
             check(Reaches(again, udp.Port, seat, route), "a reconnect that overlaps the old connection is admitted");
             older.Socket.Abort();
             await older.Done.WaitAsync(token);
@@ -723,7 +753,7 @@ internal sealed partial class BrowserServerRouteTests
             await rig.StartPipeAsync(token);
             Expect(await launched is not null, "the seat is ready");
             rig.Manager.MarkDetached(launching);
-            using var elsewhere = new SessionUdpForwarderTests.Peer();
+            using var elsewhere = SeatPeer();
             Environment.SetEnvironmentVariable("GRC_LIVE_WT_LISTEN", $"127.0.0.1:{elsewhere.Local.Port}");
             var viewer = await rig.JoinAsync(WebTransportJoinText, token);
             using var socket = viewer.Socket;
@@ -816,7 +846,7 @@ internal sealed partial class BrowserServerRouteTests
         static void Save(SessionWebTransportMode mode)
             => Expect(SessionWebTransportStore.TrySet(mode), $"{mode} is saved");
 
-        using var seat = new SessionUdpForwarderTests.Peer();
+        using var seat = SeatPeer();
         static bool Admits(BrowserPortUdpSocket udp, SessionUdpForwarderTests.Peer seat)
         {
             using var entry = udp.Forwarder?.Add(SessionWebTransport.Prefix(new string('d', 32)), seat.Local.Port,
@@ -825,7 +855,7 @@ internal sealed partial class BrowserServerRouteTests
         }
 
         Save(SessionWebTransportMode.Off);
-        await using (var services = Services(FreeTcpPort()))
+        await using (var services = Services(FreePort()))
         {
             await services.StartAsync(token);
             var udp = await DiscoverAsync(services);
@@ -857,7 +887,7 @@ internal sealed partial class BrowserServerRouteTests
                 var route = rig.Renderer.RenderStreamSeatRoute;
                 check(MemberOf(viewer.Descriptor) == Member(udp.Port), "shared: admitted");
                 Save(SessionWebTransportMode.Off);
-                using var client = new SessionUdpForwarderTests.Peer();
+                using var client = ClientPeer();
                 check(Reaches(client, udp.Port, seat, route),
                     "off between the descriptor and the first datagram: it connects");
                 check(Delivered(client, udp.Port, seat, [0x40, 1]) && Reaches(udp.Port, seat, route),
@@ -905,7 +935,7 @@ internal sealed partial class BrowserServerRouteTests
 
         // A browser port whose UDP side is taken: the host offers nothing over it and says so once.
         Save(SessionWebTransportMode.Shared);
-        var taken = FreeTcpPort();
+        var taken = FreePort();
         using var occupant = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)
             { ExclusiveAddressUse = true };
         occupant.Bind(new IPEndPoint(IPAddress.Any, taken));
@@ -933,7 +963,7 @@ internal sealed partial class BrowserServerRouteTests
         {
             Environment.SetEnvironmentVariable(SessionWebTransport.EnvironmentVariable, mode);
             await using var services = new CouchCoopHostUiServices(runtime, root.Path, IPAddress.Loopback,
-                FreeTcpPort(), _ => { }, deferDiscoveryServices: true);
+                FreePort(), _ => { }, deferDiscoveryServices: true);
             await services.StartAsync(token);
             services.StartDiscoveryServices();
             await services.DiscoveryServicesReady;

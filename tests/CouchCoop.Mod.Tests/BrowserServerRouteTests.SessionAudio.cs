@@ -129,7 +129,7 @@ internal sealed partial class BrowserServerRouteTests
             Environment.SetEnvironmentVariable("COUCHCOOP_AUDIO", audio);
             using var root = new TempStaticRoot();
             using var manager = SessionAudioManager();
-            var port = FreeTcpPort();
+            var port = FreePort();
             manager.StreamingHubPortForSlot = _ => port;
             manager.StreamingSeatLanContext = () => new([], null, null, null);
             var psi = new ProcessStartInfo();
@@ -208,7 +208,7 @@ internal sealed partial class BrowserServerRouteTests
     {
         foreach (var asked in new[] { true, false })
         {
-            var port = FreeTcpPort();
+            var port = FreePort();
             await WithWebTransportRigAsync(null, token, async rig =>
             {
                 using var armed = GrcAudioCueTests.ArmedSeat(rig.Renderer.Token, SeatAudioToken);
