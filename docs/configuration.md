@@ -644,12 +644,31 @@ The Website bootstrap still follows the browser's mixed-content and Local Networ
 
 See [security.md](security.md#new-renderer-over-the-lan) for authorization and transport boundaries.
 
+### Choosing and rejoining a player
+
+Session clients are native apps or [dedicated web clients](#dedicated-https-client). Those that
+support [player selection](architecture.md#session-routes-and-player-selection) can list the host
+and local players in a multiplayer lobby or run. Remote players are omitted. The device count
+includes both session clients and pages served by the host. Turning off access to the host's
+screen leaves other players' screens available.
+
+Choose a player or use their name to share their screen. In a saved lobby, a matching name goes
+to that player's saved place. You can enter a new name in a new game's lobby if there is room.
+The main menu and single-player screens have no player list to choose from.
+
+When the last device disconnects in the lobby, someone else can take the place immediately.
+The host keeps the game process for 30 seconds to make a quick return faster. If the place still
+belongs to the same player after that, reconnecting can start a fresh process. If someone
+else took the place, the host looks up your name instead. You can get a new place in a lobby
+with room. In a saved or started game, your name must match a player in that game.
+
+If you pick an occupied place by hand, you share that player's screen even if your device
+remembers another name. If the place has disappeared, the host uses your name.
+
 ### WebTransport for session clients
 
-A session client is a native or separately hosted client (see [Dedicated HTTPS client](#dedicated-https-client))
-that joins through the host's session protocol. The host can offer it WebTransport, which runs over UDP, for its
-player's stream. It does so by default, and always with BBR congestion control. The page the host serves does not use
-it.
+By default, the host offers session clients WebTransport over UDP for their player's stream.
+It always uses BBR congestion control. The page the host serves does not use WebTransport.
 
 The host's player chooses in the QR dialog, in the **Native app connection** row under the right-hand card:
 

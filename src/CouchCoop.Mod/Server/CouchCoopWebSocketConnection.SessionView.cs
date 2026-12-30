@@ -13,6 +13,9 @@ namespace CouchCoop.Mod.Server;
 
 public sealed partial class CouchCoopWebSocketConnection
 {
+    internal static bool ScreenAccessOff(HostBrowserAccessState state)
+        => !state.Allowed && state.Reason is not (HostBrowserAccessReasons.Unavailable or HostBrowserAccessReasons.Transition);
+
     private async Task RunLocalViewAsync(Task<JsonElement?> next, CancellationTokenSource stop)
     {
         var owner = _id.ToString("N");
@@ -23,7 +26,7 @@ public sealed partial class CouchCoopWebSocketConnection
             || PresentationHost is not { } presentation
             || !GenerationAcceptsInput)
         {
-            await DenyAsync(PictureRefusal).ConfigureAwait(false);
+            await DenyAsync(PictureRefusal, PictureUnsupported).ConfigureAwait(false);
             return;
         }
         string? Claim() => GameMainThread.Invoke(() => !GenerationAcceptsInput ? PictureRefusal
@@ -77,9 +80,10 @@ public sealed partial class CouchCoopWebSocketConnection
                 try { await initial.ConfigureAwait(false); }
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
             }
-            if (!AccessState.Allowed)
+            if (AccessState is { Allowed: false } denied)
             {
-                await DenyAsync("The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player.").ConfigureAwait(false);
+                await DenyAsync(AccessRefusal,
+                    ScreenAccessOff(denied) ? AccessOff : null).ConfigureAwait(false);
                 return;
             }
             if (!GenerationAcceptsInput || !GameMainThread.Invoke(() =>
@@ -97,9 +101,11 @@ public sealed partial class CouchCoopWebSocketConnection
             while (true)
             {
                 var view = host.SessionPublication;
-                if (!Owned() || !AccessState.Allowed || view.State == "failed")
+                var state = AccessState;
+                if (!Owned() || !state.Allowed || view.State == "failed")
                 {
-                    await DenyAsync(PictureRefusal).ConfigureAwait(false);
+                    await DenyAsync(PictureRefusal, view.State == "failed" ? PictureUnsupported
+                        : ScreenAccessOff(state) ? AccessOff : null).ConfigureAwait(false);
                     return;
                 }
                 if (view is { State: "armed", Ready: true })
@@ -131,8 +137,10 @@ public sealed partial class CouchCoopWebSocketConnection
                     else
                         feed = new(null, !_isHeadlessClient, () => RunningSettings() ?? new("settings"), observeSettings: fixture is null
                             ? SessionTouch.ObserveSettings : fixture.ObserveSettings);
-                    await SendSessionAsync(new { type = "seat", viewGeneration = generation, seatId = relay.RenderStreamSeatRoute },
-                        stop.Token).ConfigureAwait(false);
+                    await SendSessionAsync(new
+                    {
+                        type = "seat", viewGeneration = generation, seatId = relay.RenderStreamSeatRoute, playerId = _sessionPlayerId,
+                    }, stop.Token).ConfigureAwait(false);
                     if (!_isHeadlessClient && fixture?.DelayAttempt != true) await AttemptAsync().ConfigureAwait(false);
                     if (!AccessState.Allowed || !Owned() || host.SessionPublication != view) return;
                     await SendSessionAsync(new { type = "access", viewGeneration = generation, allowed = true }, stop.Token)

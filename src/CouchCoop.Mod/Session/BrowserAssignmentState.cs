@@ -96,6 +96,25 @@ public static class BrowserAssignmentClassifier
                 screenTitle));
     }
 
+    // The session picker has no viewer identity. Read the same rows without joining a handle,
+    // merging session identities or evaluating a directory that can reap a seat.
+    internal static IReadOnlyList<BrowserPlayerOption> PickerRoster(
+        RosterFacts roster, BrowserSessionRegistry registry, bool exactSeat = false)
+        => roster switch
+        {
+            { Lobby: { } lobby } => LobbyPlayers(lobby, registry, exactSeat),
+            { Run: { } run } => RunPlayers(run, registry),
+            _ => [],
+        };
+
+    internal static IReadOnlySet<ulong> PickerConnected(RosterFacts roster)
+        => roster switch
+        {
+            { Lobby: { } lobby } => LobbyConnectedNetIds(lobby),
+            { Run: { } run } => RunConnectedNetIds(run),
+            _ => new HashSet<ulong>(),
+        };
+
     // ---- seat stamping -----------------------------------------------------------------------------------------
 
     // Stamp the mirror-seat facts onto every roster option, AFTER the registry has merged its own bookkeeping in.
@@ -209,7 +228,8 @@ public static class BrowserAssignmentClassifier
     /// (it has the real display name and the live connected flag).
     /// </para>
     /// </summary>
-    private static IReadOnlyList<BrowserPlayerOption> LobbyPlayers(RosterLobby lobby, BrowserSessionRegistry registry)
+    private static IReadOnlyList<BrowserPlayerOption> LobbyPlayers(RosterLobby lobby, BrowserSessionRegistry registry,
+        bool exactSeat = false)
     {
         var hostPlayerId = NullIfBlank(lobby.HostPlayerId);
         // The durable netId→name roster, read ONCE per classification (it is a small file read). This is the only
@@ -266,9 +286,11 @@ public static class BrowserAssignmentClassifier
             }
         }
 
-    // BrowserSessionRegistry.MergePlayers keys its merge dictionary by NAME, so duplicate names would throw.
+        // BrowserSessionRegistry.MergePlayers keys its merge dictionary by NAME, so duplicate names would throw.
         // Names are deduped LAST (after the identity union) so the union itself never collapses two distinct seats.
         var players = ordered.Select(id => byPlayerId[id]);
+        // A second device can move to its own seat while keeping the first device's name.
+        if (exactSeat) return players.ToArray();
         return players
             .GroupBy(player => player.Name, StringComparer.Ordinal)
             .Select(group => group.First())

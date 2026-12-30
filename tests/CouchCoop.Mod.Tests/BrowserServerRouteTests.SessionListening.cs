@@ -166,7 +166,8 @@ internal sealed partial class BrowserServerRouteTests
                 {
                     launched.Writer.TryWrite(slot);
                     return new HeadlessConnectionLifecycleTests.FakeProcess(41000 + slot);
-                }, readinessProbe: null, sharedRelay: true, registerProcessExit: false);
+                }, readinessProbe: null, sharedRelay: true, registerProcessExit: false,
+                    streamingConfig: new("extension", "calibration"), captureLoadProbe: RenderCaptureLoadProbeTests.NoNativeProbe());
                 manager.ConfigureConnectionMonitoring(_ => true, () => 12345);
                 using var access = new TestHostBrowserAccess();
                 await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),

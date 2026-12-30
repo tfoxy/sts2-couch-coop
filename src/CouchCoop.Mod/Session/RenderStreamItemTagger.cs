@@ -21,10 +21,10 @@ namespace CouchCoop.Mod.Session;
 ///
 /// <para><b>Cost.</b> Runs only where a local capture reads groups. Windowed hosts install on attachment and
 /// remove on detachment; headless captures retain their startup observer. The <c>SceneTree.NodeAdded</c>
-/// handler reads the managed type leaf,
-/// name and current group membership. Context is read only for the nodes that can use it: the parent's scene path and name
-/// only for the four creature HUD names, and the bounded ancestor walk only for NCard nodes. Only this tagger's
-/// groups are changed; groups owned by the game or other mods are preserved.</para>
+/// handler reads the managed type leaf, name, input flags and current group membership. Input targets
+/// clear backdrop tags on their ancestors. Canvas items supply their scene path for backdrop detection.
+/// Only candidate backgrounds require a subtree scan. The tagger preserves groups owned by the game
+/// and other mods.</para>
 /// </remarks>
 internal static class RenderStreamItemTagger
 {
@@ -52,7 +52,8 @@ internal static class RenderStreamItemTagger
     {
         HandHolderGroup, HandRootGroup, HandContainerGroup, HandCoverGroup, TargetingArrowGroup, HandChoiceGroup,
         CreatureHudGroup, CreatureReticleGroup, CreaturePowerGroup, CardRewardRootGroup, CardRewardCardGroup,
-        TreasureRelicGroup, EventOptionGroup, ShopItemGroup, HoverTipGroup, RestSiteGroup, OpaqueShaderFallbackGroup
+        TreasureRelicGroup, EventOptionGroup, ShopItemGroup, HoverTipGroup, RestSiteGroup, OpaqueShaderFallbackGroup,
+        RenderStreamBackground.RootGroup
     };
 
     // The node-type leaves and names the groups key on (the old mirror's raise/viewScale identity, verbatim).
@@ -142,6 +143,7 @@ internal static class RenderStreamItemTagger
     private static void OnNodeAdded(Node node)
     {
         HandTargetReporter.Record(node, added: true);
+        RenderStreamBackground.OnAdded(node);
         Tag(node);
     }
 
@@ -188,12 +190,10 @@ internal static class RenderStreamItemTagger
         string TypeLeaf,
         string? ParentName,
         string? ParentSceneFile,
-        bool CardRewardAncestor);
+        bool CardRewardAncestor,
+        bool BackgroundRoot = false);
 
-    // Called for EVERY node entering the streaming seat's tree, so it reads only what GroupsFor can use for this node:
-    // the type leaf is managed (no interop) and the name is one marshal; the parent and its scene path and name are read
-    // only for the creature HUD names (the only rules that key on them), and the ancestor walk only for an NCard. A
-    // fact that cannot change this node's groups is left null/false.
+    // Leave unused context null/false. Background detection reads its own mounting context.
     internal static ItemTagFacts BuildFacts(Node node)
     {
         var type = node.GetType().Name;
@@ -216,10 +216,11 @@ internal static class RenderStreamItemTagger
             type,
             parentName,
             parentSceneFile,
-            isCard && HasAncestor(parent, CardRewardScreenType));
+            isCard && HasAncestor(parent, CardRewardScreenType),
+            RenderStreamBackground.IsRoot(node, name));
     }
 
-    /// <summary>Whether a node with this name can be a creature HUD item — the only rules keyed on the parent.</summary>
+    /// <summary>Whether a node with this name can be a creature HUD item.</summary>
     internal static bool NeedsParentFacts(string name) =>
         name is CreatureHealthBarName or CreatureIntentsName or CreatureReticleName or CreaturePowerName;
 
@@ -246,6 +247,7 @@ internal static class RenderStreamItemTagger
     {
         var groups = new List<string>(2);
 
+        if (facts.BackgroundRoot) groups.Add(RenderStreamBackground.RootGroup);
         // The cover must occlude the board even while its shader or samplers are unavailable.
         if (facts.TypeLeaf == "NCrystalSphereMask") groups.Add(OpaqueShaderFallbackGroup);
         if (facts.TypeLeaf == "NHoverTipSet") groups.Add(HoverTipGroup);

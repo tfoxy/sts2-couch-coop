@@ -13,6 +13,11 @@ internal static class RenderStreamItemTaggerTests
             CardGlowRetriesOnSlotRelease,
             PooledCardGroupsFollowItsParentContext,
             CreatureGroupsAreRemovedOutsideTheirContext,
+            CombatBackgroundNeedsItsMount,
+            EventBackgroundUsesOnlyTheOuterScene,
+            MerchantBackgroundExcludesTheInventory,
+            MapAndMenuHaveNoRoomBackground,
+            BackgroundWithInputStaysLive,
             ReplacementClearsOnlyOwnedGroups,
             RepeatedEntryKeepsUnchangedGroups,
             WindowedHostNeverStreamingInstallsNoObservers,
@@ -250,6 +255,111 @@ internal static class RenderStreamItemTaggerTests
         Assert(groups.Contains(RenderStreamItemTagger.CreatureHudGroup), "a creature HUD is tagged");
         Replace(new("HealthBar", "Control", "Other", null, false), groups);
         Assert(groups.Count == 0, "parent-derived groups disappear outside their context");
+    }
+
+    // Exercise the mounting and input checks without a native scene tree. Pin the opt-in group
+    // independently of the hosted page's group table.
+    private const string BackgroundGroup = "scenewire_background_root";
+    private static readonly RenderStreamBackground.InputFacts TextureRect = new(Filter: Godot.Control.MouseFilterEnum.Pass);
+
+    private sealed class Item(string name, string? scene = null, RenderStreamBackground.InputFacts? input = null)
+    {
+        private readonly string _name = name;
+        private readonly string? _scene = scene;
+        private readonly RenderStreamBackground.InputFacts _input = input ?? new(Filter: Godot.Control.MouseFilterEnum.Stop);
+        public HashSet<string> Groups { get; } = [];
+        private readonly List<Item> _children = [];
+        private Item? _parent;
+
+        public Item Add(Item child)
+        {
+            _children.Add(child);
+            child._parent = this;
+            RenderStreamBackground.OnAdded(child, n => RenderStreamBackground.TakesInput(n._input),
+                n => n._parent, n => n.Groups.Remove(BackgroundGroup));
+            return child;
+        }
+
+        public bool Tagged()
+        {
+            var root = RenderStreamBackground.IsRoot(this, _name, n => n._scene, n => n._name,
+                n => n._parent, n => n._children, n => RenderStreamBackground.TakesInput(n._input));
+            Replace(new(_name, "Control", null, null, false, root), Groups);
+            return Groups.Contains(BackgroundGroup);
+        }
+    }
+
+    private static void CombatBackgroundNeedsItsMount()
+    {
+        const string scene = "res://scenes/backgrounds/underdocks/underdocks_background.tscn";
+        var combat = new Item("CombatSceneContainer");
+        var mount = combat.Add(new("BgContainer"));
+        var root = mount.Add(new("Art", scene));
+        var layer = root.Add(new("Layer", "res://scenes/backgrounds/underdocks/layers/underdocks_bg_01.tscn", TextureRect));
+        combat.Add(new("Enemy", input: new(Button: true)));
+        Assert(root.Tagged() && !mount.Tagged() && !combat.Tagged() && !layer.Tagged(),
+            "combat tags the mounted scene alone, leaving targets live");
+        Assert(!combat.Add(new("Other")).Add(new("Art", scene)).Tagged()
+            && !new Item("Other").Add(new("BgContainer")).Add(new("Art", scene)).Tagged(),
+            "both combat containers are required");
+    }
+
+    private static void EventBackgroundUsesOnlyTheOuterScene()
+    {
+        var room = new Item("Event");
+        var root = room.Add(new("Backdrop", "res://scenes/events/background_scenes/neow.tscn"));
+        var water = root.Add(new("Water", input: TextureRect));
+        var nested = water.Add(new("Art", "res://scenes/events/background_scenes/tezcatara.tscn"));
+        var choice = room.Add(new("Option", input: new(Button: true)));
+        Assert(root.Tagged() && !nested.Tagged() && !choice.Tagged() && !room.Tagged(),
+            "event options stay outside the one backdrop");
+        Assert(!new Item("Props", "res://scenes/events/background_scenes/neow/props.tscn").Tagged(),
+            "a nested path is not a backdrop scene");
+    }
+
+    private static void MerchantBackgroundExcludesTheInventory()
+    {
+        foreach (var scene in new[] { "merchant_room", "standard_merchant_room" })
+        {
+            var shop = new Item("Shop", $"res://scenes/rooms/{scene}.tscn");
+            var container = shop.Add(new("SceneContainer"));
+            var bg = container.Add(new("BgContainer"));
+            var fire = bg.Add(new("Fire", input: TextureRect));
+            var item = container.Add(new("Inventory", input: new(Button: true)));
+            Assert(bg.Tagged() && !shop.Tagged() && !container.Tagged() && !fire.Tagged() && !item.Tagged(),
+                "only the inline merchant background is tagged");
+            Assert(!shop.Add(new("Other")).Add(new("BgContainer")).Tagged(), "shop mount must match the table");
+        }
+    }
+
+    private static void MapAndMenuHaveNoRoomBackground()
+    {
+        var map = new Item("Map", "res://scenes/screens/map_screen.tscn");
+        var mount = map.Add(new("SceneContainer")).Add(new("BgContainer"));
+        Assert(!map.Tagged() && !mount.Tagged() && !mount.Add(new("MapPoint", input: new(Button: true))).Tagged(),
+            "map art and destinations stay live even with matching container names");
+        Assert(!new Item("MainMenu", "res://scenes/screens/main_menu.tscn").Tagged()
+            && !new Item("Empty").Tagged(), "screens without a room backdrop have no role");
+    }
+
+    private static void BackgroundWithInputStaysLive()
+    {
+        RenderStreamBackground.InputFacts[] targets =
+        [
+            new(Button: true), new(Clickable: true), new(Focusable: true),
+            new(Pickable: true), new(ProcessesInput: true)
+        ];
+        foreach (var target in targets)
+        {
+            var root = new Item("Backdrop", "res://scenes/events/background_scenes/neow.tscn");
+            root.Groups.Add("foreign");
+            Assert(root.Tagged(), "a decorative backdrop is eligible");
+            var layer = root.Add(new("Layer", input: TextureRect));
+            Assert(root.Groups.Contains(BackgroundGroup), "adding art keeps the backdrop tagged");
+            layer.Add(new("Target", input: target));
+            Assert(root.Groups.SetEquals(["foreign"]), $"inserting {target} clears only the ancestor's backdrop tag");
+            Assert(!root.Tagged() && root.Groups.SetEquals(["foreign"]), $"a backdrop containing {target} stays live");
+        }
     }
 
     private static void ReplacementClearsOnlyOwnedGroups()

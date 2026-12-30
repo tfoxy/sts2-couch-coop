@@ -57,6 +57,7 @@ internal static class HeadlessClientManagerTests
         await NetIdBoundJoinTakesTheSeatsSlotNotTheAllocatorsChoice();
         await NetIdBoundJoinReportsTheBindingAndReusesALiveInstance();
         await NetIdBoundJoinIsRefusedForANonSeatNetId();
+        await SavedSeatAboveCapKeepsItsPortAndLeavesNewNamesCapped();
         await NetIdBoundJoinOnAnUnclaimedSeatObeysAllowNewSlot();
         await DescribeSeatsReportsClaimsAndLiveness();
         await ReapSeatKillsTheInstanceAndDropsTheClaim();
@@ -264,28 +265,18 @@ internal static class HeadlessClientManagerTests
             (_, _) => Task.FromResult(true), sharedRelay: true, registerProcessExit: false,
             browserReconnectTime: time);
         var port = HeadlessClientManager.SlotToPort(2);
-        var registry = ConnectionRegistry.Shared;
         async Task<int?> Join(Guid id, string name, bool session, ulong? seat = 1002)
         {
             if (session) manager.BeginSessionClaim(id);
             return await manager.EnsureHeadlessAsync(id, name, default, targetNetId: seat);
         }
-        async Task Refused(string name, bool session)
+        async Task Share(string name, string owner, bool session)
         {
             var id = Guid.NewGuid();
-            registry.Connected(id, "browser");
-            try
-            {
-                Assert(await Join(id, name, session) is null
-                    && registry.Snapshot().Rows.Single(row => row.Id == id).Issue?.Code == "place-taken",
-                    "a different name cannot pick an occupied place");
-            }
-            finally
-            {
-                manager.EndSessionClaim(id);
-                registry.Dismiss(id);
-                registry.Disconnected(id);
-            }
+            Assert(await Join(id, name, session) == port && manager.CanReturnToSessionSeat(1002, owner)
+                && !manager.HasNameClaim(name) && manager.DescribeSeats()[0].Devices == 2,
+                "an explicit pick shares the occupied place without changing its owner");
+            Drop(id);
         }
         void Drop(Guid id)
         {
@@ -295,7 +286,7 @@ internal static class HeadlessClientManagerTests
 
         var first = Guid.NewGuid();
         Assert(await Join(first, "Alex", firstSession) == port, "Alex joins 1002");
-        await Refused("Bea", secondSession);
+        await Share("Bea", "Alex", secondSession);
         Drop(first);
         var byName = Guid.NewGuid();
         Assert(await Join(byName, "Alex", secondSession, null) == port, "Alex returns by name");
@@ -310,7 +301,7 @@ internal static class HeadlessClientManagerTests
         time.Timers.Last().FireQueuedCallback();
         Assert(manager.Release(byId) is null && !children.Single().Exited && !manager.SessionSeatFree(1002),
             "no departed binding or queued timer can release the new owner's game");
-        await Refused("Alex", firstSession);
+        await Share("Alex", "Bea", firstSession);
         Assert(await Join(Guid.NewGuid(), "Alex", firstSession, null) == HeadlessClientManager.SlotToPort(3),
             "a name join gives Alex another place after the takeover");
     }
@@ -603,8 +594,10 @@ internal static class HeadlessClientManagerTests
         Assert(h.Manager.Release(leaving) is null, "either legacy device can leave without evicting the other");
         Assert(!proc.GracefulStopRequested && !proc.HardKilled && !proc.Exited,
             "the remaining legacy device still owns the shared process");
-        Assert(await h.Manager.EnsureHeadlessAsync(Guid.NewGuid(), "Bea", default, targetNetId: 1002) is null,
-            "a different name cannot take an occupied seat from a legacy device");
+        var sharing = Guid.NewGuid();
+        Assert(await h.Manager.EnsureHeadlessAsync(sharing, "Bea", default, targetNetId: 1002)
+            == HeadlessClientManager.SlotToPort(2) && h.Manager.CanReturnToSessionSeat(1002, "Ann")
+            && h.Manager.Release(sharing) is null, "a different name can share a legacy device's seat");
         Assert(h.Manager.Release(staying) == HeadlessClientManager.SlotToNetId(2),
             "the last legacy device releases the shared seat");
         Assert(proc.Exited, "the process stops only when the last device leaves");
@@ -901,9 +894,10 @@ internal static class HeadlessClientManagerTests
             "both occupied seats stay out of the picker");
         var stranger = Guid.NewGuid();
         manager.BeginSessionClaim(stranger);
-        Assert(await manager.EnsureHeadlessAsync(stranger, "Bea", default, targetNetId: 1003) is null,
-            "an occupied seat is only joinable by its remembered name");
-        manager.EndSessionClaim(stranger);
+        Assert(await manager.EnsureHeadlessAsync(stranger, "Bea", default, targetNetId: 1003) == secondPort
+            && Seat(1003).ClaimedName == "Ann" && !manager.HasNameClaim("Bea"),
+            "a different name can share the moved device's seat without changing its name");
+        Leave(stranger);
 
         var additional = Guid.NewGuid();
         Assert(await Join(additional) == originalPort, "a plain name join follows the claim");
@@ -1059,6 +1053,30 @@ internal static class HeadlessClientManagerTests
             Guid.NewGuid(), "Bea", default, onSlotBound: h.RecordBinding, targetNetId: 1003);
         Assert(reused == HeadlessClientManager.SlotToPort(3), "a live instance on the seat is reused");
         Assert(h.Spawned.Count == 1, "…and no second process is launched");
+    }
+
+    private static async Task SavedSeatAboveCapKeepsItsPortAndLeavesNewNamesCapped()
+    {
+        var port = HeadlessClientManager.SlotToPort(3);
+        var busy = true;
+        using var manager = new HeadlessClientManager(slot => new FakeProcess(slot, gracefulStopExits: true),
+            (_, _) => Task.FromResult(true), maxSeatsProbe: () => 1, registerProcessExit: false,
+            seatPortProbe: (candidate, _) => Task.FromResult(candidate == port && busy ? "in use" : null));
+        var seats = manager.DescribeSeats(1, new HashSet<ulong> { 1005, 1002, 1003, 1, 1100 });
+        Assert(seats.Select(s => s.NetId).SequenceEqual(new ulong[] { 1002, 1003, 1005 }),
+            "only valid roster seats extend the descriptions, once each in slot order");
+        Assert(!manager.TryNetIdToSlot(1003, out _) && await manager.EnsureHeadlessAsync(
+            Guid.NewGuid(), "New", default, targetNetId: 1003) is null, "a new target stays capped");
+        Assert(await manager.EnsureHeadlessAsync(Guid.NewGuid(), "Remote", default, targetNetId: 1100,
+            isSeatRejoin: true) is null, "even a roster target must be inside the reserved range");
+        Task<int?> Rejoin() => manager.EnsureHeadlessAsync(Guid.NewGuid(), "Alex", default, targetNetId: 1003,
+            isSeatRejoin: true);
+        Assert(await Rejoin() is null, "the saved seat's busy port blocks its launch");
+        busy = false;
+        Assert(await Rejoin() == port, "the saved seat can bind its own port above the cap");
+        Assert(await manager.EnsureHeadlessAsync(Guid.NewGuid(), "Bea", default) == HeadlessClientManager.SlotToPort(2)
+            && await manager.EnsureHeadlessAsync(Guid.NewGuid(), "Cal", default) is null,
+            "new names can only fill slots up to the cap");
     }
 
     private static async Task NetIdBoundJoinIsRefusedForANonSeatNetId()

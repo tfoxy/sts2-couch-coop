@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text.Json;
 using System.Threading.Channels;
 using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 using CouchCoop.Mod.Tests;
@@ -74,7 +75,8 @@ internal sealed partial class BrowserServerRouteTests
             {
                 launched.Writer.TryWrite(slot);
                 return new HeadlessConnectionLifecycleTests.FakeProcess(41000 + slot);
-            }, readinessProbe: null, sharedRelay: true, registerProcessExit: false);
+            }, readinessProbe: null, sharedRelay: true, registerProcessExit: false,
+                streamingConfig: new("extension", "calibration"), captureLoadProbe: RenderCaptureLoadProbeTests.NoNativeProbe());
             manager.ConfigureConnectionMonitoring(_ => true, () => 12345);
             var host = new SessionHost();
             var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
@@ -199,8 +201,8 @@ internal sealed partial class BrowserServerRouteTests
                 try
                 {
                     await SendControlAsync(link.Socket, request);
-                    using var stream = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(link.Socket, "stream"));
-                    Expect(stream.RootElement.GetProperty("descriptor").GetProperty("resourceBase").GetString()
+                    var stream = await UninterruptedResultAsync(link.Socket, "stream", token);
+                    Expect(stream.GetProperty("descriptor").GetProperty("resourceBase").GetString()
                         == "/render-stream/" + renderer.RenderStreamSeatRoute, "shared join reuses the requested seat stream");
                     var settings = await NextSettingsAsync(link.Socket);
                     return (link.Socket, link.Done, settings);
@@ -253,6 +255,21 @@ internal sealed partial class BrowserServerRouteTests
             await SendControlAsync(viewerB, sharedReturns ? secondJoin : secondJoin.Replace("Alex", "Bea"));
             var launchB = await StartPipeAsync(second, seatB);
             await using var pipeB = launchB.Pipe;
+            string? movedId = null;
+            if (sharedReturns && minor1)
+            {
+                var record = await UninterruptedResultAsync(viewerB, "seat", token);
+                movedId = record.GetProperty("playerId").GetString();
+                var lobby = PlayerNameRosterTests.Lobby(
+                    new("p:1002", "Alex", null, true), new("p:1003", "Alex", null, true));
+                facts.RosterRead = () => new RosterFacts(RosterRootScenes.LoadGame,
+                    lobby.Lobby! with { IsSavedRun = true, SavedRunSeatIds = ["p:1002", "p:1003"] }, null);
+                var saved = JsonSerializer.Deserialize<JsonElement>(
+                    await SessionArtifactAsync(server, "/client/session/players.json", false, token));
+                Expect(saved.GetProperty("players").GetArrayLength() == 1,
+                    "the saved picker still displays just one Alex without retiring the moved device's id");
+                facts.RosterRead = () => lobby;
+            }
             var toldB = await PresentAsync(viewerB, launchB.Id, second);
             if (sharedReturns)
             {
@@ -262,7 +279,8 @@ internal sealed partial class BrowserServerRouteTests
                 await LeaveSharedAsync(b);
                 Expect(manager.DescribeSeats().Where(seat => seat.NetId is 1002 or 1003).All(seat => seat.Detached),
                     "each seat retains its process in grace after its last viewer leaves");
-                var movedReturn = await OpenSharedAsync(secondJoin, second);
+                var movedReturn = await OpenSharedAsync(movedId is null ? secondJoin
+                    : join[..^1] + ",\"playerId\":\"" + movedId + "\"}", second);
                 using var movedSocket = movedReturn.Socket;
                 using var choices = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(movedSocket, "choices"));
                 Expect(choices.RootElement.GetProperty("seats").EnumerateArray().Any(item => item.GetString() == "seat-2"),

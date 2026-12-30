@@ -35,9 +35,14 @@ public sealed partial class HeadlessClientManager
     /// <param name="hostFacts">
     /// A pre-read lobby cap and run state that avoids querying the game again. Null uses the configured probes.
     /// </param>
+    /// <param name="onSelectionChanged">
+    /// Signals that the selected owner changed before binding. Runs under the allocation lock.
+    /// </param>
+    /// <param name="isSeatRejoin">The current roster or save contains this exact target netId.</param>
     public async Task<int?> EnsureHeadlessAsync(Guid sessionId, string? displayName, CancellationToken ct,
         bool allowNewSlot = true, Action<ulong, string?>? onSlotBound = null, ulong? targetNetId = null,
-        JoinSeatFacts? hostFacts = null)
+        JoinSeatFacts? hostFacts = null, MirrorSeatDescription? selectedSeat = null,
+        Action? onSelectionChanged = null, bool isSeatRejoin = false)
     {
         Task[] cleanup;
         lock (_lock)
@@ -58,6 +63,18 @@ public sealed partial class HeadlessClientManager
         var maxSlot = hostFacts is { } knownCap && _maxSeatsProbe is not null
             ? MaxSlotFromCap(knownCap.MaxCouchSeats)
             : MaxSlot;
+        // Validate once for both the port survey and the bind. Only the targeted seat
+        // can exceed the player count. New names still allocate within maxSlot.
+        int? targetSlot = null;
+        if (targetNetId is ulong wantedNetId)
+        {
+            if (!TryNetIdToSlot(wantedNetId, isSeatRejoin ? SlotCeiling : maxSlot, out var wantedSlot))
+            {
+                CouchCoopLog.Stderr($"headless netId-bound join rejected: netId={wantedNetId} is not a couch-coop seat");
+                return null;
+            }
+            targetSlot = wantedSlot;
+        }
         var runInProgress = hostFacts is { } knownRun && _runInProgressProbe is not null
             ? knownRun.RunInProgress
             : RunInProgress;
@@ -65,7 +82,7 @@ public sealed partial class HeadlessClientManager
         // The standalone manager used by allocation tests has no game roster observer.
         var routeMode = _supportsSharedRelay ? SeatBrowserRouteMode.Shared : SeatBrowserRouteMode.Direct;
         var occupiedSeatPorts = routeMode == SeatBrowserRouteMode.Direct
-            ? await SurveySeatPortsAsync(maxSlot, displayName, targetNetId, ct).ConfigureAwait(false)
+            ? await SurveySeatPortsAsync(maxSlot, displayName, targetSlot, ct).ConfigureAwait(false)
             : new Dictionary<int, string>();
         foreach (var (occupiedSlot, owner) in occupiedSeatPorts)
         {
@@ -78,8 +95,7 @@ public sealed partial class HeadlessClientManager
         {
             allocation = AllocateHeadless(
                 sessionId, displayName, ct, maxSlot, occupiedSeatPorts, runInProgress, allowNewSlot, onSlotBound,
-                routeMode,
-                targetNetId);
+                routeMode, targetSlot, selectedSeat, onSelectionChanged);
         }
         catch
         {

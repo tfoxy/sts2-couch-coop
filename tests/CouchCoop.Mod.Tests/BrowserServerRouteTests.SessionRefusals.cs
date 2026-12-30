@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text.Json;
-using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.Contracts;
+using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 using CouchCoop.Mod.Tests;
@@ -33,15 +34,76 @@ internal sealed partial class BrowserServerRouteTests
 
     private static async Task SessionRefusalsAsync(CancellationToken token, Action<bool, string> check)
     {
-        async Task Refused(CouchCoopBrowserServer server, string request, string expected, string label)
+        static JsonElement Vectors(string file) => JsonSerializer.Deserialize<JsonElement>(
+            File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "host-vectors", file)));
+        var offers = Vectors("refused-offer.json");
+        var denials = Vectors("refusals.json");
+        const string offer = "/client/session/offer.json";
+        const string sharing = "The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player.";
+        // The client vectors give examples. For established refusals the host keeps
+        // the same actionable wording in both the offer and the control reply.
+        static string HostText(string code, JsonElement example) => code switch
+        {
+            "picture-unsupported" => PictureRefusal,
+            "access-off" => sharing,
+            _ => example.GetProperty("text").GetString()!,
+        };
+
+        async Task CheckOffer(CouchCoopBrowserServer server, bool legacyAutoSeat, string? code)
+        {
+            var legacy = await SessionArtifactAsync(server, offer, false, token);
+            check(legacy.SequenceEqual(SessionWire.Offer(legacyAutoSeat,
+                Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"), false)), "unchanged plain offer");
+            var actual = JsonSerializer.Deserialize<JsonElement>(
+                await SessionArtifactAsync(server, offer + "?minor=1", false, token));
+            if (code is null)
+            {
+                check(actual.GetProperty("autoSeat").GetBoolean() && !actual.TryGetProperty("refusal", out _),
+                    "a usable view keeps the offer open");
+                return;
+            }
+            var expected = JsonSerializer.Deserialize<JsonElement>(
+                offers.GetProperty(code)[0].GetProperty("input").GetProperty("offer").GetString()!);
+            foreach (var field in new[] { "sessionVersion", "minor", "streamVersions", "autoSeat", "hostLobby" })
+                check(actual.TryGetProperty(field, out var value) && JsonElement.DeepEquals(value, expected.GetProperty(field)),
+                    $"{code} offer matches {field}");
+            var refusal = expected.GetProperty("refusal");
+            check(JsonElement.DeepEquals(actual.GetProperty("refusal"), JsonSerializer.SerializeToElement(new
+            {
+                code = refusal.GetProperty("code"), text = HostText(code, refusal),
+            })), $"the {code} offer keeps the host's wording");
+        }
+
+        async Task<string> Denied(CouchCoopBrowserServer server, string request)
         {
             var link = await ConnectSessionAsync(server, token);
             using var socket = link.Socket;
             await SendControlAsync(socket, request);
-            var text = await DenialAsync(socket);
+            var record = await ReadNextWsMessageOfTypeAsync(socket, "denied");
             await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "received", token);
             await link.Done.WaitAsync(token);
-            check(text == expected, $"{label} refusal: {text}");
+            return record;
+        }
+
+        async Task Refused(CouchCoopBrowserServer server, string request, string expected, string label)
+        {
+            var actual = await Denied(server, request);
+            check(actual == BrowserJson.Serialize(new { type = "denied", viewGeneration = 1, text = expected }),
+                $"{label} refusal: {actual}");
+        }
+
+        async Task Coded(CouchCoopBrowserServer server, string code, string? request = null)
+        {
+            var steps = denials.GetProperty("denied-" + code);
+            request ??= steps[1].GetProperty("expected").GetProperty("effects")[0].GetProperty("message").GetRawText();
+            var expected = steps[2].GetProperty("input").GetProperty("event").GetProperty("text").GetString()!;
+            var example = JsonSerializer.Deserialize<JsonElement>(expected);
+            var actual = await Denied(server, request);
+            check(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(actual), JsonSerializer.SerializeToElement(new
+            {
+                type = example.GetProperty("type"), viewGeneration = example.GetProperty("viewGeneration"),
+                code = example.GetProperty("code"), text = HostText(code, example),
+            })), $"{code} denial: {actual}");
         }
 
         var facts = new CouchCoopGameFactsTests.FakeFacts
@@ -56,42 +118,70 @@ internal sealed partial class BrowserServerRouteTests
             await Refused(view, SessionJoinText,
                 "The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player.",
                 "sharing off");
-            await CouchCoopGameFactsTests.WithSourceAsync(facts, SeatRefusalsAsync);
+            await CheckOffer(view, true, "access-off");
+            await Coded(view, "access-off");
         });
 
-        async Task SeatRefusalsAsync()
+        using var ready = SessionAudioManager();
+        facts.RosterRead = () => PlayerNameRosterTests.Run(PlayerNameRosterTests.RunPlayer("p:1", "Alex", true));
+        await WithSessionServerAsync(new SessionHost(), async (server, _, access) =>
         {
-            using var root = new TempStaticRoot();
-            var launch = false;
-            using var manager = new HeadlessClientManager(slot => launch
-                ? new HeadlessConnectionLifecycleTests.FakeProcess(41000 + slot) : null,
-                (_, _) => Task.FromResult(true), sharedRelay: true, registerProcessExit: false);
-            await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
-                new CapturingAssetAdapter(), new RecordingSpirectlRuntime().NewEnvelopeFactory(), preferredPort: 0,
-                isHeadlessClient: false, headlessManager: manager, rendererSwapHost: new SessionHost());
-            await server.StartAsync();
+            access.Set(false);
+            await CheckOffer(server, false, "access-off");
+            await Coded(server, "access-off");
+        }, manager: ready, facts: facts);
+
+        facts.RosterRead = () => PlayerNameRosterTests.Lobby(new RosterLobbySeat("p:1", "Host", null, true));
+        var launches = 0;
+        using var unavailable = new HeadlessClientManager(_ => { launches++; return null; }, null,
+            sharedRelay: true, registerProcessExit: false);
+        await WithSessionServerAsync(new SessionHost(), async (server, _, access) =>
+        {
+            await CheckOffer(server, true, null);
+            access.Set(false);
+            await CheckOffer(server, true, "picture-unsupported");
+            await Coded(server, "picture-unsupported");
+            check(launches == 0 && !unavailable.HasNameClaim("Alex"), "no launch or claim without capture");
+        }, manager: unavailable, facts: facts);
+
+        var probes = 0;
+        var probe = new RenderCaptureLoadProbe(true, _ => { probes++; return 4551; },
+            _ => "[libraries]\nwindows.x86_64 = \"windows/render_stream_capture.dll\"");
+        using var blocked = new HeadlessClientManager(_ => { launches++; return null; }, null,
+            sharedRelay: true, registerProcessExit: false, streamingConfig: new("/capture/example.gdextension", "calibration"),
+            captureLoadProbe: probe);
+        await WithSessionServerAsync(new SessionHost(), async (server, _, access) =>
+        {
+            access.Set(false);
+            await CheckOffer(server, true, null);
+            check(probes == 0, "an offer never loads capture");
+            await Coded(server, "picture-unsupported");
+            check(probes == 1 && launches == 0, "first-use capture refusal precedes launch");
+            access.Set(true);
+            await CheckOffer(server, true, "picture-unsupported");
+            await Coded(server, "picture-unsupported", SessionJoinText[..^1].Replace("Alex", "Host") + ",\"minor\":1}");
+        }, manager: blocked, facts: facts);
+
+        using var manager = new HeadlessClientManager(slot =>
+        {
+            launches++;
+            return null;
+        }, (_, _) => Task.FromResult(true), sharedRelay: true, registerProcessExit: false,
+            streamingConfig: new("extension", "calibration"), captureLoadProbe: RenderCaptureLoadProbeTests.NoNativeProbe());
+        await WithSessionServerAsync(new SessionHost(), async (server, _, _) =>
+        {
+            facts.RosterRead = () => new RosterFacts(RosterRootScenes.Run, null,
+                new RosterRun("host", "p:1", [new("p:1", "Host", null, true, true), new("p:1002", "Bea", null, false, true)]));
+            await Coded(server, "name-unknown");
+            facts.RosterRead = () => new RosterFacts(RosterRootScenes.LoadGame,
+                new RosterLobby("host", "p:1", true, [new("p:1", "Host", null, true),
+                    new("p:1002", "Bea", null, false)], ["p:1002"]), null);
+            await Coded(server, "name-unknown");
+            check(launches == 0 && !manager.HasNameClaim("Alex"), "an unknown name never starts or claims a seat");
+            facts.RosterRead = () => PlayerNameRosterTests.Lobby();
             await Refused(server, SessionJoinText,
                 "The host could not give you a place in the game. Try again. If it keeps happening, restart the game on the host.",
                 "failed launch");
-
-            // Only the join after the availability check registers the name. Take the
-            // place on that join's lobby read, before it can bind its choice.
-            launch = true;
-            var attempts = 0;
-            facts.CapRead = () =>
-            {
-                if (ConnectionRegistry.Shared.Snapshot().Rows.Any(row => row.IsLive && row.DisplayName == "Chris")
-                    && Interlocked.Increment(ref attempts) == 1)
-                    manager.EnsureHeadlessAsync(Guid.NewGuid(), "Bea", token, targetNetId: 1002).GetAwaiter().GetResult();
-                return 4;
-            };
-            var pick = ProfileJoinText[..^1].Replace("Alex", "Chris") + ",\"seatId\":\"seat-2\"}";
-            const string taken = "That place is no longer free. Choose another one.";
-            await Refused(server, pick, taken, "taken during assignment");
-            Expect(attempts == 1 && !manager.SessionSeatFree(1002) && manager.CanReturnToSessionSeat(1002, "Bea"),
-                "the other player took the chosen place between the two reads");
-            await Refused(server, pick, taken, "taken before check");
-            Expect(attempts == 1, "a place already taken is refused at the first check");
-        }
+        }, manager: manager, facts: facts);
     }
 }

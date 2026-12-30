@@ -20,10 +20,11 @@ public sealed partial class HeadlessClientManager
         bool registerProcessExit = true,
         StreamingSeatLaunch.Config? streamingConfig = null,
         RenderCaptureLoadProbe? captureLoadProbe = null,
-        TimeProvider? browserReconnectTime = null)
+        TimeProvider? browserReconnectTime = null,
+        Func<int?>? maxSeatsProbe = null)
         : this(launcher, readinessProbe, streamingConfig: streamingConfig, seatShutdownGrace: seatShutdownGrace,
             registerProcessExit: registerProcessExit, captureLoadProbe: captureLoadProbe,
-            browserReconnectTime: browserReconnectTime)
+            browserReconnectTime: browserReconnectTime, maxSeatsProbe: maxSeatsProbe)
     {
         _supportsSharedRelay = sharedRelay;
     }

@@ -101,9 +101,6 @@ public sealed partial class HeadlessClientManager : IDisposable
     /// </summary>
     public const string SeatControlBlockedCode = "seat-control-blocked";
 
-    /// <summary>Another player claimed the chosen place between the availability check and allocation.</summary>
-    public const string PlaceTakenCode = "place-taken";
-
     /// <summary>
     /// The host-service issue a session runs under only when preparing an isolated Godot user directory failed —
     /// a WARNING, not a failure: co-op works, but every player on this machine shares one settings/save profile.
@@ -172,6 +169,9 @@ public sealed partial class HeadlessClientManager : IDisposable
     private readonly HashSet<int> _finishedSlots = [];
     /// <summary>Signals a newly finished seat to the active browser server generation, off the bookkeeping lock.</summary>
     public event Action? SeatStatusChanged;
+    // A binding is shared by the old page and the session relay. Listeners may only schedule work
+    // for the next frame, as the seat lock still protects the change.
+    public event Action? SeatDevicesChanged;
     // Owns the still-exiting processes and reservations until their final viewer messages have had time to flush.
     private readonly Dictionary<int, Task> _runFinishedCleanup = [];
     private readonly CancellationTokenSource _runFinishedStop = new();
@@ -228,10 +228,16 @@ public sealed partial class HeadlessClientManager : IDisposable
     private readonly RenderCaptureAvailability.UnavailableReason? _streamingUnavailableReason;
     private readonly RenderCaptureLoadProbe _captureLoadProbe = RenderCaptureLoadProbe.Shared;
     private int _netModuleBlocked;
-    public string? RenderStreamUnavailableReason => _captureLoadProbe.BlockedReason is not null
+    public bool CaptureLoadBlocked => _captureLoadProbe.BlockedReason is not null;
+    public string? RenderStreamUnavailableReason => CaptureLoadBlocked
         ? RenderCaptureAvailability.ReasonCode(RenderCaptureAvailability.UnavailableReason.NativeLoadBlocked)
         : _streamingConfig is not null ? null
         : RenderCaptureAvailability.ReasonCode(_streamingUnavailableReason ?? RenderCaptureAvailability.UnavailableReason.Unknown);
+
+    // The offer only reads known availability. A join can run the first-use check before
+    // allocation, since a classic seat cannot serve a session client.
+    public bool CanStartSessionCapture()
+        => _streamingConfig is { } config && _captureLoadProbe.CaptureRefusal(config.Extension) is null;
 
     /// <summary>Whether a seat launched now would serve WebTransport: a capture whose net module still loads.</summary>
     public bool SeatsServeWebTransport => _captureLoadProbe.BlockedReason is null && _streamingConfig?.NetModule is not null
@@ -247,10 +253,8 @@ public sealed partial class HeadlessClientManager : IDisposable
     private const int MaxSurveyedSeatPorts = 8;
 
     /// <summary>
-    /// Inverse of <see cref="SlotToNetId"/>, with a range check: true only when <paramref name="netId"/> names a
-    /// slot this manager can actually run (<see cref="MinSlot"/>..<see cref="MaxSlot"/>). Used by the netId-BOUND
-    /// spawn path, where the target seat comes from the game's run/save rather than from our own allocator, so it
-    /// has to be validated before it is trusted as a slot index.
+    /// Inverse of <see cref="SlotToNetId"/> for slots within the current lobby cap.
+    /// Rejoining an existing roster seat has its own range check in <see cref="EnsureHeadlessAsync"/>.
     /// </summary>
     public bool TryNetIdToSlot(ulong netId, out int slot) => TryNetIdToSlot(netId, MaxSlot, out slot);
 
@@ -410,12 +414,23 @@ public sealed partial class HeadlessClientManager : IDisposable
     public IReadOnlyList<MirrorSeatDescription> DescribeSeats(int? maxCouchSeats)
         => DescribeSeatsUpTo(MaxSlotFromCap(maxCouchSeats));
 
-    private IReadOnlyList<MirrorSeatDescription> DescribeSeatsUpTo(int maxSlot)
+    // A save counts players, but their slot numbers can have gaps. Include the actual
+    // roster seats above the cap without offering the intervening slots to new players.
+    public IReadOnlyList<MirrorSeatDescription> DescribeSeats(int? maxCouchSeats, IReadOnlySet<ulong>? seatNetIds)
+        => DescribeSeatsUpTo(MaxSlotFromCap(maxCouchSeats), seatNetIds);
+
+    private IReadOnlyList<MirrorSeatDescription> DescribeSeatsUpTo(int maxSlot, IReadOnlySet<ulong>? seatNetIds = null)
     {
         lock (_lock)
         {
             var seats = new List<MirrorSeatDescription>(maxSlot - MinSlot + 1);
-            for (var slot = MinSlot; slot <= maxSlot; slot++)
+            for (var slot = MinSlot; slot <= maxSlot; slot++) Describe(slot);
+            if (seatNetIds is not null && maxSlot < SlotCeiling)
+                foreach (var id in seatNetIds.Order())
+                    if (TryNetIdToSlot(id, SlotCeiling, out var slot) && slot > maxSlot) Describe(slot);
+            return seats;
+
+            void Describe(int slot)
             {
                 var claimedName = SeatNameForSlotLocked(slot);
 
@@ -433,10 +448,14 @@ public sealed partial class HeadlessClientManager : IDisposable
                     claimedName,
                     processLive,
                     _detachedSlots.Contains(slot),
-                    _finishedSlots.Contains(slot)));
+                    _finishedSlots.Contains(slot))
+                {
+                    Devices = _sessionToSlot.Count(pair => pair.Value == slot
+                        && (!_browserReconnectPending.TryGetValue(slot, out var gone) || pair.Key != gone.SessionId)),
+                    ReconnectPending = _browserReconnectPending.ContainsKey(slot),
+                    OwnerChanges = _ownerChanges.GetValueOrDefault(slot),
+                });
             }
-
-            return seats;
         }
     }
 

@@ -56,6 +56,14 @@ public sealed class BrowserStateEnvelopeFactory(
     /// </summary>
     internal string? RefuseSeatJoin(ulong? targetNetId) => _mirrorSeats?.RefuseJoin(targetNetId);
 
+    internal SessionPlayerIds PlayerIds => _sessions.PlayerIds;
+
+    internal IReadOnlyList<BrowserPlayerOption> SessionRoster(RosterFacts roster, bool exactSeat)
+        => BrowserAssignmentClassifier.PickerRoster(roster, _sessions, exactSeat);
+
+    internal IReadOnlyDictionary<ulong, MirrorSeatStatus> PreviewSeats(RosterFacts roster,
+        IReadOnlyList<MirrorSeatDescription> seats) => _sessions.PreviewSeats(roster, seats);
+
     // Build the per-client `session` message: identity + capabilities/notices + the lobby/run assignment.
     // The rendered game state is NOT in here. The roster the assignment is classified from is READ here (or handed in by
     // a fan-out that already read it for every connection), so a just-joined seat is resolved immediately, rather than

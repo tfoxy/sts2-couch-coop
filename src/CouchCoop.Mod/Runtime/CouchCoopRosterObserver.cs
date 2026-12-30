@@ -85,6 +85,11 @@ public sealed class CouchCoopRosterObserver : IDisposable
         Action<RosterFacts?> onRoster,
         [CallerMemberName] string? caller = null,
         [CallerFilePath] string? file = null)
+        => Observe(onRoster, caller, file);
+
+    // The session picker also wakes the observer when devices or screen permissions change.
+    public static CouchCoopRosterObserver Observe(Action<RosterFacts?> onRoster,
+        [CallerMemberName] string? caller = null, [CallerFilePath] string? file = null)
     {
         ArgumentNullException.ThrowIfNull(onRoster);
         ZeroClientGuard.Enter(ZeroClientEntries.RosterSubscribe, caller, file);
@@ -133,7 +138,7 @@ public sealed class CouchCoopRosterObserver : IDisposable
     }
 
     /// <summary>A signal: the roster may have changed. Safe from any thread, including a game callback.</summary>
-    internal void Wake()
+    public void Wake()
     {
         if (Volatile.Read(ref _disposed) != 0) return;
         var arm = Interlocked.Increment(ref _nextArm);

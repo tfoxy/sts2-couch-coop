@@ -49,9 +49,7 @@ internal interface ISessionFixture
 
 public sealed partial class CouchCoopWebSocketConnection
 {
-    private const string PictureRefusal = "The picture could not be started. Try again. If it keeps happening, restart the game on the host.";
     private const string EffectsRefusal = "Another device shows this screen with a different setting for game effects. Leave and join again. If it keeps happening, that device has to leave first.";
-    private const string PlaceTaken = "That place is no longer free. Choose another one.";
 
     private sealed record SessionJoin(string Attempt, bool Direct, string? Path, string? Rejection);
     private bool _layered;
@@ -66,6 +64,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private uint _generation;
     private CancellationToken _sessionToken;
     private SessionJoin? _sessionJoin;
+    private string? _sessionPlayerId;
     private bool _presented;
     private bool _streamIdentity;
     private string? _receiptStream;
@@ -95,10 +94,12 @@ public sealed partial class CouchCoopWebSocketConnection
         finally { _sendGate.Release(); }
     }
 
-    private Task DenyAsync(string text)
+    private Task DenyAsync(string text, string? code = null)
     {
         _denied = true;
-        return SendSessionAsync(new { type = "denied", viewGeneration = _generation, text }, _sessionToken);
+        if (_minor1 && RefusalText(code) is { } reason) text = reason;
+        else code = null;
+        return SendSessionAsync(new { type = "denied", viewGeneration = _generation, text, code }, _sessionToken);
     }
 
     private Task AttemptAsync() => SendSessionAsync(new
@@ -186,20 +187,10 @@ public sealed partial class CouchCoopWebSocketConnection
             if (!_isHeadlessClient)
             {
                 _headlessManager?.BeginSessionClaim(session.Id);
-                string? playerId = null;
-                if (join.TryGetProperty("seatId", out var requested))
-                {
-                    _viewerName = name;
-                    var seatId = requested.GetString()!;
-                    if (!AvailableSessionSeats(allowNamedReturn: true).Contains(seatId))
-                    {
-                        await DenyAsync(PlaceTaken).ConfigureAwait(false);
-                        return;
-                    }
-                    playerId = MirrorSeatNetIds.ToPlayerId(SessionProfile.Seats[seatId]);
-                }
-                var joining = RunJoinAsync(session, new("join", "session", name, PlayerId: playerId,
-                    RendererProtocol: 2), stop.Token);
+                var pickedSeat = join.TryGetProperty("seatId", out var requested)
+                    ? MirrorSeatNetIds.ToPlayerId(SessionProfile.Seats[requested.GetString()!]) : null;
+                var joining = RunJoinAsync(session, new("join", "session", name, PlayerId: pickedSeat,
+                    RendererProtocol: 2), stop.Token, join.TryGetProperty("playerId", out var player) ? player.GetString() : null);
                 if (await Task.WhenAny(next, joining).ConfigureAwait(false) == next)
                 {
                     stop.Cancel();
@@ -209,10 +200,8 @@ public sealed partial class CouchCoopWebSocketConnection
                 await joining.ConfigureAwait(false);
                 if (_sessionJoin is not { Rejection: null, Attempt.Length: > 0 } route)
                 {
-                    await DenyAsync(_sessionJoin?.Rejection == HeadlessClientManager.PlaceTakenCode
-                        ? PlaceTaken
-                        : "The host could not give you a place in the game. Try again. If it keeps happening, restart the game on the host.")
-                        .ConfigureAwait(false);
+                    await DenyAsync("The host could not give you a place in the game. Try again. If it keeps happening, restart the game on the host.",
+                        _sessionJoin?.Rejection).ConfigureAwait(false);
                     return;
                 }
                 if (!route.Direct)
@@ -308,6 +297,14 @@ public sealed partial class CouchCoopWebSocketConnection
                                 Counter(message, "revision"));
                             await SendSessionAsync(grant, stop.Token).ConfigureAwait(false);
                         }
+                    }
+                    else if (type == "seat" && _minor1)
+                    {
+                        // Only the public host owns the picker. A relaunched seat has a new
+                        // route and still belongs to the same player.
+                        var record = JsonObject.Create(message)!;
+                        record["playerId"] = _sessionPlayerId;
+                        await SendSessionAsync(record, stop.Token).ConfigureAwait(false);
                     }
                     else if (type == "objects")
                     {

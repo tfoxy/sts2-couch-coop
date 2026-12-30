@@ -179,10 +179,14 @@ public sealed partial class HeadlessClientManager
     private string? SeatNameForSlotLocked(int slot)
         => ClaimedNameForSlotLocked(slot) ?? _unclaimedSeatNames.GetValueOrDefault(slot);
 
+    // A name can be replaced and then reclaimed between two roster deliveries.
+    private readonly Dictionary<int, long> _ownerChanges = [];
+
     private void RemoveNameForSlotLocked(int slot)
     {
         var name = ClaimedNameForSlotLocked(slot);
         if (name is not null) _nameToSlot.Remove(name);
-        _unclaimedSeatNames.Remove(slot);
+        if (_unclaimedSeatNames.Remove(slot) || name is not null)
+            _ownerChanges[slot] = _ownerChanges.GetValueOrDefault(slot) + 1;
     }
 }

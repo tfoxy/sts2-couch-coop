@@ -1,0 +1,14 @@
+{
+  "name-unknown": [
+    {"target":"session","method":"session_start","input":{"offer":"{\"sessionVersion\":1,\"gameId\":\"example\",\"streamVersions\":[24],\"autoSeat\":false,\"hostLobby\":false,\"layers\":[{\"layer\":\"C\",\"features\":[{\"id\":\"stream\",\"label\":\"Stream\"}],\"fallback\":\"Unavailable\",\"requires\":[\"stream\"]}],\"minor\":1,\"refusal\":{\"code\":\"name-unknown\",\"text\":\"No player has that name.\"}}","installed":["stream"]},"expected":{"error":"seat_unavailable","code":"name-unknown","text":"No player has that name."}}
+  ],
+  "place-taken": [
+    {"target":"session","method":"session_start","input":{"offer":"{\"sessionVersion\":1,\"gameId\":\"example\",\"streamVersions\":[24],\"autoSeat\":false,\"hostLobby\":false,\"layers\":[{\"layer\":\"C\",\"features\":[{\"id\":\"stream\",\"label\":\"Stream\"}],\"fallback\":\"Unavailable\",\"requires\":[\"stream\"]}],\"minor\":1,\"refusal\":{\"code\":\"place-taken\",\"text\":\"That place is no longer available.\"}}","installed":["stream"]},"expected":{"error":"seat_unavailable","code":"place-taken","text":"That place is no longer available."}}
+  ],
+  "access-off": [
+    {"target":"session","method":"session_start","input":{"offer":"{\"sessionVersion\":1,\"gameId\":\"example\",\"streamVersions\":[24],\"autoSeat\":false,\"hostLobby\":false,\"layers\":[{\"layer\":\"C\",\"features\":[{\"id\":\"stream\",\"label\":\"Stream\"}],\"fallback\":\"Unavailable\",\"requires\":[\"stream\"]}],\"minor\":1,\"refusal\":{\"code\":\"access-off\",\"text\":\"Access to the host screen is off.\"}}","installed":["stream"]},"expected":{"error":"seat_unavailable","code":"access-off","text":"Access to the host screen is off."}}
+  ],
+  "picture-unsupported": [
+    {"target":"session","method":"session_start","input":{"offer":"{\"sessionVersion\":1,\"gameId\":\"example\",\"streamVersions\":[24],\"autoSeat\":false,\"hostLobby\":false,\"layers\":[{\"layer\":\"C\",\"features\":[{\"id\":\"stream\",\"label\":\"Stream\"}],\"fallback\":\"Unavailable\",\"requires\":[\"stream\"]}],\"minor\":1,\"refusal\":{\"code\":\"picture-unsupported\",\"text\":\"The host cannot stream its picture.\"}}","installed":["stream"]},"expected":{"error":"seat_unavailable","code":"picture-unsupported","text":"The host cannot stream its picture."}}
+  ]
+}

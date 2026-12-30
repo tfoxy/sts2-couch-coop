@@ -426,10 +426,11 @@ public sealed class CouchCoopLobbyParticipation(CouchCoopRuntimeHost runtimeHost
     public static JoinDescription DescribeJoin(JoinRead read, bool runInProgress)
         => new(
             DescribeMirrorJoinContext(read.Roster),
-            new JoinSeatFacts(read.LobbyCap is { } cap && LobbyCapOf(cap) is { } lobbyCap ? lobbyCap - 1 : null, runInProgress));
+            new JoinSeatFacts(read.LobbyCap is { } cap && LobbyCapOf(cap) is { } lobbyCap ? lobbyCap - 1 : null, runInProgress),
+            read.Roster);
 
     /// <summary>The join handler's whole read of the game: the spawn decision's context and the seat manager's facts.</summary>
-    public readonly record struct JoinDescription(MirrorJoinContext Context, JoinSeatFacts Seats);
+    public readonly record struct JoinDescription(MirrorJoinContext Context, JoinSeatFacts Seats, RosterFacts? Roster);
 
     /// <summary>
     /// <see cref="DescribeMirrorJoinContext()"/> over a roster the caller already holds. Pure. The run wins over the

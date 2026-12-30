@@ -17,7 +17,17 @@ public readonly record struct MirrorSeatDescription(
     string? ClaimedName,
     bool ProcessLive,
     bool Detached,
-    bool RunFinished = false);
+    bool RunFinished = false)
+{
+    public int Devices { get; init; }
+    public bool ReconnectPending { get; init; }
+    public long OwnerChanges { get; init; }
+
+    // Binding the player named by the roster retires any different dormant claim.
+    // Use the same counter before and after that bind for the player's public id.
+    public long OwnerChangesFor(string name) => ClaimedName is not null
+        && !string.Equals(ClaimedName, name, StringComparison.OrdinalIgnoreCase) ? OwnerChanges + 1 : OwnerChanges;
+}
 
 /// <summary>The status the clients render for one seat: the wire discriminator plus its human-readable reason.</summary>
 public readonly record struct MirrorSeatStatus(string Status, string? Reason)
@@ -204,7 +214,18 @@ public sealed class MirrorSeatDirectory
     {
         ArgumentNullException.ThrowIfNull(gameConnectedNetIds);
 
-        var seats = SafeDescribeSeats(maxCouchSeats);
+        return EvaluateSeats(SafeDescribeSeats(maxCouchSeats), gameConnectedNetIds, mirrorMode, reap: true);
+    }
+
+    // A picker owns its own grace clocks. It can observe a stuck seat without clearing the clock
+    // or touching the join handler's last verdict.
+    public IReadOnlyDictionary<ulong, MirrorSeatStatus> Preview(IReadOnlyList<MirrorSeatDescription> seats,
+        IReadOnlySet<ulong> gameConnectedNetIds, string mirrorMode)
+        => EvaluateSeats(seats, gameConnectedNetIds, mirrorMode, reap: false);
+
+    private IReadOnlyDictionary<ulong, MirrorSeatStatus> EvaluateSeats(IReadOnlyList<MirrorSeatDescription> seats,
+        IReadOnlySet<ulong> gameConnectedNetIds, string? mirrorMode, bool reap)
+    {
         if (seats.Count == 0)
         {
             lock (_gate)
@@ -281,12 +302,14 @@ public sealed class MirrorSeatDirectory
                 }
 
                 statuses[seat.NetId] = new MirrorSeatStatus(MirrorSeatStatuses.Stuck, StuckReason);
+                if (!reap) continue;
                 // Reap once per spell: dropping the timer means the (now process-less) seat re-reads as ready next
                 // time, and a seat that somehow stays live re-arms the full grace window before we kill it again.
                 _disconnectedSince.Remove(seat.NetId);
                 (toReap ??= []).Add(seat.NetId);
             }
 
+            if (!reap) return statuses;
             LogTransitionsLocked(seats, statuses, gameConnectedNetIds, mirrorMode);
             _lastStatuses = statuses;
         }

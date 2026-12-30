@@ -173,6 +173,7 @@ public sealed partial class CouchCoopBrowserServer
             StopScreenProbeLocked();
             browserDemandGeneration = ++_browserDemandGeneration;
         }
+        StopPicker();
         lock (_accessDemandGate)
         {
             _requestedHostWatchCount = 0;

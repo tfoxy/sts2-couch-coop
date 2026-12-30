@@ -37,6 +37,12 @@ public sealed partial class HeadlessClientManager
                 && string.Equals(SeatNameForSlotLocked(slot), name, StringComparison.OrdinalIgnoreCase);
     }
 
+    public long SessionOwnerChanges(ulong netId)
+    {
+        lock (_lock)
+            return TryNetIdToSlot(netId, SlotCeiling, out var slot) ? _ownerChanges.GetValueOrDefault(slot) : 0;
+    }
+
     public void BeginSessionClaim(Guid sessionId)
     {
         lock (_lock) _sessionClaims.Add(sessionId);
@@ -60,7 +66,7 @@ public sealed partial class HeadlessClientManager
     private async Task<Dictionary<int, string>> SurveySeatPortsAsync(
         int maxSlot,
         string? displayName,
-        ulong? targetNetId,
+        int? targetSlot,
         CancellationToken cancellationToken)
     {
         var slots = new List<int>();
@@ -69,7 +75,7 @@ public sealed partial class HeadlessClientManager
             if (slot >= MinSlot && slot <= maxSlot && !slots.Contains(slot)) slots.Add(slot);
         }
 
-        if (targetNetId is ulong netId && TryNetIdToSlot(netId, maxSlot, out var boundSlot)) Consider(boundSlot);
+        if (targetSlot is int boundSlot) slots.Add(boundSlot);
         if (NormalizeName(displayName) is { } name)
         {
             lock (_lock)
@@ -169,20 +175,13 @@ public sealed partial class HeadlessClientManager
         return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 
-    private static HeadlessAllocation? RefuseTakenPlace(Guid sessionId)
-    {
-        ConnectionRegistry.Shared.Fail(sessionId, PlaceTakenCode,
-            "That place is no longer free.", "Choose another one.");
-        return null;
-    }
-
     /// <summary>
-    /// Allocates or reuses a seat, preferring <paramref name="targetNetId"/> for a saved seat
+    /// Allocates or reuses a seat, preferring <paramref name="boundSlot"/> for a saved seat
     /// and otherwise looking up <paramref name="displayName"/>. Readiness is checked by the caller.
     /// </summary>
     /// <param name="allowNewSlot">
     /// If false, refuses a name that has no claim, even when a dead seat could be reclaimed.
-    /// With <paramref name="targetNetId"/>, refuses only a slot that no name has claimed.
+    /// With <paramref name="boundSlot"/>, refuses only a slot that no name has claimed.
     /// A session already on its seat is unaffected.
     /// </param>
     /// <param name="onSlotBound">Reports the binding before launch so the host can set the player's name.</param>
@@ -199,7 +198,9 @@ public sealed partial class HeadlessClientManager
         bool allowNewSlot = true,
         Action<ulong, string?>? onSlotBound = null,
         SeatBrowserRouteMode routeMode = SeatBrowserRouteMode.Direct,
-        ulong? targetNetId = null)
+        int? boundSlot = null,
+        MirrorSeatDescription? selectedSeat = null,
+        Action? onSelectionChanged = null)
     {
         var name = NormalizeName(displayName);
         int slot;
@@ -220,11 +221,12 @@ public sealed partial class HeadlessClientManager
             // when the session is already on THAT seat — otherwise the viewer picked a different seat on the same
             // connection and must actually be re-bound, not silently handed their previous instance.
             if (_sessionToSlot.TryGetValue(sessionId, out slot)
-                && (targetNetId is null || SlotToNetId(slot) == targetNetId.Value))
+                && (boundSlot is null || slot == boundSlot))
             {
                 SetSeatBindingLocked(sessionId, slot);
                 CancelBrowserReconnectGraceLocked(slot);
                 _detachedSlots.Remove(slot);
+                if (boundSlot is not null) ReportSlotBound(onSlotBound, slot, SeatNameForSlotLocked(slot));
                 return new(SlotToPort(slot), NewProcess: false);
             }
 
@@ -233,30 +235,33 @@ public sealed partial class HeadlessClientManager
             ReapDeadSlotsLocked();
 
             // A netId-BOUND request names its slot outright; a plain request resolves one from the display name.
-            int? boundSlot = null;
-            if (targetNetId is ulong wantedNetId)
+            if (boundSlot is int seatSlot)
             {
-                if (!TryNetIdToSlot(wantedNetId, maxSlot, out var seatSlot))
+                // The player may have changed while readiness cleanup ran, even if the
+                // replacement has already disconnected and the lobby slot is free again.
+                var owner = SeatNameForSlotLocked(seatSlot);
+                var occupied = HasConnectedDeviceLocked(seatSlot);
+                if (selectedSeat is { } picked && (picked.NetId != SlotToNetId(seatSlot)
+                    || picked.OwnerChanges != _ownerChanges.GetValueOrDefault(seatSlot)
+                    || (owner is not null && !string.Equals(owner, name, StringComparison.OrdinalIgnoreCase)
+                        && (occupied || !string.Equals(owner, picked.ClaimedName, StringComparison.OrdinalIgnoreCase)))))
                 {
-                    // The caller handed us a netId that is not one of our seats (the host itself, a genuine remote
-                    // player, a garbled id). Refusing here — rather than clamping into range — keeps us from ever
-                    // spawning an instance that impersonates somebody else's peer.
-                    CouchCoopLog.Stderr($"headless netId-bound join rejected: netId={wantedNetId} is not a couch-coop seat");
+                    onSelectionChanged?.Invoke();
                     return null;
                 }
-
                 if (_runFinishedCleanup.ContainsKey(seatSlot)) return null;
-                if (_sessionClaims.Contains(sessionId) && !SessionSeatFree(wantedNetId)
-                    && !CanReturnToSessionSeat(wantedNetId, name))
-                    return RefuseTakenPlace(sessionId);
-                boundSlot = seatSlot;
+                // A manual pick shares the current screen. Decide under the binding lock:
+                // another viewer may have claimed this seat since the picker was shown.
+                if (occupied)
+                {
+                    if (owner is null || _finishedSlots.Contains(seatSlot)) return null;
+                    name = owner;
+                }
             }
 
             // A connected device keeps its place. A retained lobby game is free to join.
             var claimed = boundSlot ?? (name is not null && _nameToSlot.TryGetValue(name, out var named) ? named : -1);
             if (_sessionClaims.Contains(sessionId) && !_supportsSharedRelay) return null;
-            if (HasConnectedDeviceLocked(claimed) && !CanReturnToSessionSeat(SlotToNetId(claimed), name))
-                return RefuseTakenPlace(sessionId);
 
             // New names prefer a free slot. In a full lobby, treat the longest-idle game
             // like an explicit pick so binding, renaming and timer cancellation stay atomic.
@@ -512,12 +517,13 @@ public sealed partial class HeadlessClientManager
         _sessionToSlot[sessionId] = slot;
         if (_sessionClaims.Contains(sessionId)) _sessionSeatBindings.Add(sessionId);
         else _sessionSeatBindings.Remove(sessionId);
+        SeatDevicesChanged?.Invoke();
     }
 
     private void RemoveSeatBindingLocked(Guid sessionId)
     {
-        _sessionToSlot.Remove(sessionId);
         _sessionSeatBindings.Remove(sessionId);
+        if (_sessionToSlot.Remove(sessionId)) SeatDevicesChanged?.Invoke();
     }
 
     /// <summary>

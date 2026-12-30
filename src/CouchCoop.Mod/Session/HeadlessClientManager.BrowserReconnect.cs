@@ -46,6 +46,7 @@ public sealed partial class HeadlessClientManager
             CancelBrowserReconnectGraceLocked(slot);
             var pending = new BrowserReconnectPending(++_nextBrowserReconnectTicket, sessionId, process, expire);
             _browserReconnectPending[slot] = pending;
+            SeatDevicesChanged?.Invoke();
             _browserAttempts.Remove(sessionId);
             _detachedSlots.Add(slot);
             pending.Timer = _browserReconnectTime.CreateTimer(

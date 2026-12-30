@@ -27,19 +27,23 @@ public sealed partial class CouchCoopWebSocketConnection
         _choices.Clear();
     }
 
-    private string[] AvailableSessionSeats(bool allowNamedReturn = false)
+    private string[] AvailableSessionSeats()
     {
         if (!_profile || _headlessManager is not { SupportsSessionRelay: true } manager) return [];
         var join = _lobby.DescribeJoin();
         var context = join.Context;
         if (context.IsSingleplayerLobby || context.IsSingleplayerRun || context.IsMainMenu ||
             string.Equals(context.HostName, _viewerName?.Trim(), StringComparison.OrdinalIgnoreCase)) return [];
-        var available = manager.DescribeSeats(join.Seats.MaxCouchSeats)
-            .Where(seat => !seat.RunFinished && (manager.SessionSeatFree(seat.NetId)
-                || (allowNamedReturn && manager.CanReturnToSessionSeat(seat.NetId, _viewerName)))
-                && (context.SpawnAllowed || context.MayRejoinNetId(seat.NetId))
+        var seats = _minor1
+            ? manager.DescribeSeats(join.Seats.MaxCouchSeats, context.SeatNetIds)
+            : manager.DescribeSeats(join.Seats.MaxCouchSeats);
+        var statuses = _minor1 && join.Roster is { } roster ? _envelopeFactory.PreviewSeats(roster, seats) : null;
+        var available = seats
+            .Where(seat => !seat.RunFinished && manager.SessionSeatFree(seat.NetId)
+                && (_minor1 ? SessionSeatExists(join, seat.NetId)
+                    : context.SpawnAllowed || context.MayRejoinNetId(seat.NetId))
                 && (!join.Seats.RunInProgress || seat.ProcessLive)
-                && _envelopeFactory.RefuseSeatJoin(seat.NetId) is null)
+                && SeatRejection(seat.NetId, statuses) is null)
             .Select(seat => seat.NetId).ToHashSet();
         return SessionProfile.Seats.Where(pair => available.Contains(pair.Value)).Select(pair => pair.Key).ToArray();
     }

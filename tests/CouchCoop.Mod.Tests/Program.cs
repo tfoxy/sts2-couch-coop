@@ -395,6 +395,12 @@ if (args is ["session-leave"])
     return;
 }
 
+if (args is ["session-players"])
+{
+    await BrowserServerRouteTests.RunSessionPlayersAsync();
+    return;
+}
+
 if (args is ["session-v1", ..])
 {
     await BrowserServerRouteTests.RunSessionRoutesAsync(args.ElementAtOrDefault(1));
@@ -1412,6 +1418,7 @@ RunGroup(StreamTextureLaunchTests.Run);
 await RunGroupAsync(RenderStreamPairingTests.RunAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunRenderKeepAliveAsync);
 await RunGroupAsync(() => BrowserServerRouteTests.RunSessionRoutesAsync(null));
+await RunGroupAsync(BrowserServerRouteTests.RunSessionPlayersAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunSessionLeaveAsync);
 RunGroup(HandTargetEnvelopeTests.Run);
 RunGroup(HandTargetReporterTests.Run);

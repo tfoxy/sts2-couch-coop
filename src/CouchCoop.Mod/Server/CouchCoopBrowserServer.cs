@@ -396,6 +396,7 @@ public sealed partial class CouchCoopBrowserServer(
             _requestedHostWatchCount = requested ? previous + 1 : Math.Max(0, previous - 1);
             if (previous == 0 && _requestedHostWatchCount > 0) HostBrowserAccess?.Start();
             else if (previous > 0 && _requestedHostWatchCount == 0) HostBrowserAccess?.Stop();
+            _pickerObserver?.Wake();
         }
     }
 
@@ -744,14 +745,11 @@ public sealed partial class CouchCoopBrowserServer(
             if (request.Method == "OPTIONS")
                 return HttpResponseWriter.WriteBytesAsync(stream, 204, "No Content", [], "text/plain", headers, cancellationToken);
             if (request.Method == "GET" && request.Path == "/client/session/offer.json")
-            {
-                var minor1 = AsksMinor1(request);
-                return WriteSessionDocumentAsync(stream, minor1,
-                    () => SessionWire.Offer(CanAssignSession(),
-                        Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"), isSecure, minor1,
-                        OfferedSessionWebTransport() != SessionWebTransportMode.Off, OffersSessionAudio()),
-                    headers, cancellationToken);
-            }
+                return WriteSessionOfferAsync(stream, AsksMinor1(request), isSecure, headers, cancellationToken);
+            if (request.Method == "GET" && request.Path == SessionPlayers.Path)
+                return WritePlayersAsync(stream, null, headers, cancellationToken);
+            if (request.Method == "GET" && request.RawPath.StartsWith(SessionPlayers.IconPrefix, StringComparison.Ordinal))
+                return WritePlayersAsync(stream, request.RawPath, headers, cancellationToken);
             if (SessionProfile.Enabled && request.Method == "GET" && request.Path == "/client/session/profile.json")
             {
                 var minor1 = AsksMinor1(request);

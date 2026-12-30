@@ -87,7 +87,8 @@ internal sealed partial class BrowserServerRouteTests
             {
                 launches.Writer.TryWrite(slot);
                 return new HeadlessConnectionLifecycleTests.FakeProcess(41000 + slot);
-            }, readinessProbe: null, sharedRelay: true, registerProcessExit: false);
+            }, readinessProbe: null, sharedRelay: true, registerProcessExit: false,
+                streamingConfig: new("extension", "calibration"), captureLoadProbe: RenderCaptureLoadProbeTests.NoNativeProbe());
             manager.ConfigureConnectionMonitoring(_ => true, () => 12345);
             using var access = new TestHostBrowserAccess();
             await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
@@ -313,12 +314,12 @@ internal sealed partial class BrowserServerRouteTests
                 if (manager is not null && !incompatible)
                 {
                     var holder = legacyFirst ? "browser" : "session";
-                    var refused = await PickLegacySeatAsync(server, "Bea", token);
-                    var reason = refused.GetProperty("joinRejection").GetString();
-                    check(reason == "place-taken", $"browser picking a {holder} holder's place got {reason}");
+                    var shared = await PickLegacySeatAsync(server, "Bea", token);
+                    check(shared.GetProperty("headlessMirrorPath").GetString() == "/ws?seat=" + renderer.RenderStreamSeatRoute,
+                        $"a browser with a different name shares the {holder} holder's place");
                     check(!manager.SessionSeatFree(1002) && manager.CanReturnToSessionSeat(1002, "Alex")
                         && !manager.CanReturnToSessionSeat(1002, "Bea"), $"the {holder} holder keeps the place");
-                    if (legacyFirst) await LegacyInputAsync("legacy-after-place-taken");
+                    if (legacyFirst) await LegacyInputAsync("legacy-after-share");
                     else await LayeredInputAsync();
                     var accepted = await PickLegacySeatAsync(server, "Alex", token);
                     check(accepted.GetProperty("headlessMirrorPath").GetString() == "/ws?seat=" + renderer.RenderStreamSeatRoute,

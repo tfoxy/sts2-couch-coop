@@ -1,9 +1,18 @@
 using CouchCoop.MirrorProtocol.Envelopes;
+using CouchCoop.Mod.Contracts;
 
 namespace CouchCoop.Mod.Session;
 
 public sealed class BrowserSessionRegistry
 {
+    internal Protocol.SessionPlayerIds PlayerIds { get; } = new();
+    private readonly MirrorSeatDirectory _pickerSeats = new();
+
+    internal IReadOnlyDictionary<ulong, MirrorSeatStatus> PreviewSeats(RosterFacts roster,
+        IReadOnlyList<MirrorSeatDescription> seats)
+        => _pickerSeats.Preview(seats, BrowserAssignmentClassifier.PickerConnected(roster),
+            BrowserAssignmentClassifier.MirrorModeFor(roster));
+
     private readonly object _gate = new();
     private readonly Dictionary<string, BrowserIdentity> _identities = new(StringComparer.Ordinal);
 

@@ -64,15 +64,36 @@ public sealed partial class CouchCoopBrowserServer
         await AcceptGameSocketAsync(stream, request, isSecure, remoteAddress, cancellationToken).ConfigureAwait(false);
     }
 
-    private bool CanAssignSession()
+    private bool CanAssignSession(bool minor1, out string? refusal)
     {
+        refusal = null;
         if (envelopeFactory is null) return false;
         if (_isHeadlessClient) return true;
-        var context = new Session.CouchCoopLobbyParticipation(envelopeFactory.RuntimeHost).DescribeMirrorJoinContext();
-        if (_headlessManager is null || context.IsSingleplayerRun || context.IsSingleplayerLobby || context.IsMainMenu)
-            return CouchCoopWebSocketConnection.DirectOnlyHostView(context) != false
-                && rendererSwapHost is IHotSelfRenderStreamHost { SupportsSelfRenderStream: true };
-        return _headlessManager.SupportsSessionRelay && (context.SpawnAllowed || context.SeatNetIds?.Any(MirrorSeatNetIds.IsMirrorSeat) == true);
+        var context = minor1
+            ? CouchCoopLobbyParticipation.DescribeMirrorJoinContext(Volatile.Read(ref _pickerRoster))
+            : new CouchCoopLobbyParticipation(envelopeFactory.RuntimeHost).DescribeMirrorJoinContext();
+        var direct = CouchCoopWebSocketConnection.DirectOnlyHostView(context);
+        var hostCapture = HasSelfRenderStream && _headlessManager?.CaptureLoadBlocked != true;
+        if (_headlessManager is not null && direct is null)
+        {
+            // A shared seat needs no host screen permission. The host can also share its
+            // own view by name even when there is no seat to launch.
+            var hasSeat = _headlessManager.SupportsSessionRelay
+                && (context.SpawnAllowed || context.SeatNetIds?.Any(MirrorSeatNetIds.IsMirrorSeat) == true);
+            if (!minor1) return hasSeat;
+            if (_headlessManager.RenderStreamUnavailableReason is not null)
+            {
+                if (context.HostName is not null && hostCapture && _pickerAccess.Value.State.Allowed) return true;
+                refusal = SessionWire.PictureUnsupported;
+                return false;
+            }
+            if (hasSeat || context.HostName is null) return hasSeat;
+        }
+        if (!minor1) return direct != false && HasSelfRenderStream;
+        if (!hostCapture) refusal = SessionWire.PictureUnsupported;
+        else if (direct == false || CouchCoopWebSocketConnection.ScreenAccessOff(_pickerAccess.Value.State))
+            refusal = SessionWire.AccessOff;
+        return refusal is null;
     }
 
     // A server that serves a generation of the browser host has no listener of its own; its manager knows the port.

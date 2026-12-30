@@ -108,7 +108,6 @@ public sealed partial class CouchCoopWebSocketConnection
             // invites the one thing that cannot help (retrying), for a cause whose only fix is on the host's
             // machine. The page maps it onto the copy it already has for a host-side block.
             or HeadlessClientManager.SeatControlBlockedCode
-            or HeadlessClientManager.PlaceTakenCode
             // A missing couch listener is a host-side cause: either ENet failed to bind, or CouchCoop never
             // observed the host start. Forward each exact code so the page can give the matching action.
             or CouchSeatAvailability.NoCouchListenerCode
@@ -131,7 +130,47 @@ public sealed partial class CouchCoopWebSocketConnection
         return ("not-a-session-player", null);
     }
 
-    private async Task RunJoinAsync(BrowserSessionHandle session, BrowserJoinRequestEnvelope join, CancellationToken cancellationToken)
+    private static bool SessionSeatExists(CouchCoopLobbyParticipation.JoinDescription read, ulong netId)
+        => read.Context.MayRejoinNetId(netId)
+            || (read.Context.SpawnAllowed && read.Roster?.Lobby?.IsSavedRun != true);
+
+    // Legacy pages refresh their directory with every session envelope. Layered connections
+    // never send those envelopes, so a previous page's verdict can be from another screen.
+    private string? SeatRejection(ulong? netId, IReadOnlyDictionary<ulong, MirrorSeatStatus>? statuses)
+    {
+        if (!_minor1) return _envelopeFactory.RefuseSeatJoin(netId);
+        return netId is { } id && statuses is not null && statuses.TryGetValue(id, out var status)
+            && !status.IsReady ? MirrorSeatStatuses.UnavailableRejection : null;
+    }
+
+    // Match against this join's roster, even if the picker is asleep. Only an ordinary
+    // lobby can still hold a returning player's name after its peer has disappeared.
+    private MirrorSeatDescription? FindSessionSeat(IReadOnlyList<MirrorSeatDescription> seats,
+        CouchCoopLobbyParticipation.JoinDescription read, string name, SessionPlayerIds.Owner? picked)
+    {
+        if (read.Roster is not { } roster) return null;
+        var players = _envelopeFactory.SessionRoster(roster, exactSeat: picked is not null);
+        foreach (var player in players)
+        {
+            if (player.IsHost || !MirrorSeatNetIds.TryParsePlayerId(player.PlayerId, out var id)
+                || !MirrorSeatNetIds.IsMirrorSeat(id) || (picked is not null && picked.NetId != id)) continue;
+            var seat = seats.FirstOrDefault(candidate => candidate.NetId == id);
+            if (seat.NetId == id && (picked is null || picked.Changes == seat.OwnerChangesFor(name))
+                && string.Equals(SessionPlayers.SeatName(seat, player.Name), name, StringComparison.OrdinalIgnoreCase))
+                return seat;
+        }
+        if (picked is not null && roster is { Run: null, Lobby.IsSavedRun: false } && read.Context.SpawnAllowed
+            && !read.Context.MayRejoinNetId(picked.NetId))
+        {
+            var retained = seats.FirstOrDefault(seat => seat.NetId == picked.NetId);
+            if (retained.OwnerChanges == picked.Changes && !retained.RunFinished
+                && string.Equals(retained.ClaimedName, name, StringComparison.OrdinalIgnoreCase)) return retained;
+        }
+        return null;
+    }
+
+    private async Task RunJoinAsync(BrowserSessionHandle session, BrowserJoinRequestEnvelope join,
+        CancellationToken cancellationToken, string? requestedPlayerId = null)
     {
         var requestId = string.IsNullOrWhiteSpace(join.RequestId) ? Guid.NewGuid().ToString("N") : join.RequestId;
         _rendererProtocol2 = join.RendererProtocol == 2;
@@ -164,6 +203,8 @@ public sealed partial class CouchCoopWebSocketConnection
         // channel the client already treats as TERMINAL, so any future fault here fails visibly by default.
         try
         {
+            var hostPick = requestedPlayerId == _envelopeFactory.PlayerIds.Host;
+            var picked = requestedPlayerId is not null && !hostPick ? _envelopeFactory.PlayerIds.Find(requestedPlayerId) : null;
             if (_headlessManager is null)
             {
                 // No manager (this process IS a headless client, or the host couldn't resolve its exe):
@@ -173,7 +214,12 @@ public sealed partial class CouchCoopWebSocketConnection
             }
             else
             {
-                // ONE read of the game for the whole join: the roster the spawn decision below is made on and, in the
+                await AssignAsync(_headlessManager, picked).ConfigureAwait(false);
+            }
+
+            async Task AssignAsync(HeadlessClientManager manager, SessionPlayerIds.Owner? selection)
+            {
+                // One read for this allocation: the roster the spawn decision below is made on and, in the
                 // same hop onto the main thread, the lobby cap and run presence the seat manager launches on (handed to
                 // EnsureHeadlessAsync so it does not ask again). No game-state snapshot is built for any of it.
                 var joinRead = _lobby.DescribeJoin();
@@ -183,28 +229,46 @@ public sealed partial class CouchCoopWebSocketConnection
                 // pipe, and a new seat gets the current roster as soon as it reports relay readiness.
                 if (!directOnly && ctx.RosterNames is { Count: > 0 } rosterNames)
                 {
-                    _headlessManager.PublishRosterNames(rosterNames);
+                    manager.PublishRosterNames(rosterNames);
                 }
 
+                // A plain session uses saved names only as a fallback for a vanished seatId.
+                var resolveSessionSeat = !directOnly && (_minor1 || (_layered && join.PlayerId is not null));
+                var seats = resolveSessionSeat
+                    ? manager.DescribeSeats(joinRead.Seats.MaxCouchSeats, ctx.SeatNetIds) : [];
+                var statuses = _minor1 && !directOnly && joinRead.Roster is { } roster
+                    ? _envelopeFactory.PreviewSeats(roster, seats) : null;
                 var trimmedName = join.Name?.Trim();
-                // A roster BUTTON tap carries the option's player id, so the seat is known exactly; a
-                // free-text name submit carries none and falls through to name resolution as before.
-                // Only a couch-coop SEAT netId is honoured — the host's own id (netId 1) and a genuine
-                // remote player are outside the guard band and must never be spawned into.
                 ulong? targetNetId = null;
                 if (MirrorSeatNetIds.TryParsePlayerId(join.PlayerId?.Trim(), out var pickedNetId)
-                    && MirrorSeatNetIds.IsMirrorSeat(pickedNetId))
+                    && MirrorSeatNetIds.IsMirrorSeat(pickedNetId)
+                    && (!_layered || (SessionSeatExists(joinRead, pickedNetId)
+                        && seats.Any(seat => seat.NetId == pickedNetId && !seat.RunFinished))))
                 {
                     targetNetId = pickedNetId;
                 }
 
-                if (_layered && join.PlayerId is not null && (directOnly || targetNetId is null ||
-                    string.Equals(trimmedName, ctx.HostName, StringComparison.OrdinalIgnoreCase)))
+                // A current selection wins over the device's stored name. A vanished seat or
+                // superseded player id leaves the original name to follow the ordinary join path.
+                MirrorSeatDescription? selected = null;
+                if (selection is not null && !directOnly)
                 {
-                    // A profile pick cannot be redirected to the host after a lobby transition.
-                    joinRejection = "seat-unavailable";
+                    selected = FindSessionSeat(seats, joinRead, selection.Name, selection);
+                    if (selected is not null)
+                    {
+                        targetNetId = selected.Value.NetId;
+                        trimmedName = selection.Name;
+                    }
                 }
-                else if (directOnly)
+                if (resolveSessionSeat && !hostPick && targetNetId is null && trimmedName is not null
+                    && !string.Equals(trimmedName, ctx.HostName, StringComparison.OrdinalIgnoreCase)
+                    && joinRead.Roster is { Run: not null } or { Lobby.IsSavedRun: true })
+                {
+                    selected = FindSessionSeat(seats, joinRead, trimmedName, null);
+                    targetNetId = selected?.NetId;
+                }
+
+                if (directOnly)
                 {
                     // Routing chooses this process without consulting seats. Watch and input still pass
                     // the independent host-access policy, including transitions and protected menus.
@@ -214,13 +278,28 @@ public sealed partial class CouchCoopWebSocketConnection
                 {
                     // No selection: reply screen-only so the client shows the picker/name field. No spawn.
                 }
-                else if (ctx.HostName is not null
-                    && string.Equals(trimmedName, ctx.HostName, StringComparison.OrdinalIgnoreCase))
+                else if (hostPick || (targetNetId is null && ctx.HostName is not null
+                    && string.Equals(trimmedName, ctx.HostName, StringComparison.OrdinalIgnoreCase)))
                 {
                     // Rule 4: the HOST seat was selected — never spawn; watch the host's own stream.
                     directView = true;
                 }
-                else if (_envelopeFactory.RefuseSeatJoin(
+                else if (resolveSessionSeat && targetNetId is null && joinRead.Roster is { Run: not null } or { Lobby.IsSavedRun: true }
+                    && !(joinRead.Roster.Run is not null && manager.NetIdForClaimedName(trimmedName) is ulong claimed
+                        && ctx.MayRejoinNetId(claimed)))
+                {
+                    joinRejection = SessionWire.NameUnknown;
+                }
+                else if (_minor1 && !manager.CanStartSessionCapture())
+                {
+                    joinRejection = SessionWire.PictureUnsupported;
+                }
+                else if (_layered && joinRead.Seats.RunInProgress && targetNetId is { } runSeat
+                    && !seats.Any(seat => seat.NetId == runSeat && seat.ProcessLive))
+                {
+                    joinRejection = MirrorSeatStatuses.UnavailableRejection;
+                }
+                else if (SeatRejection(
                     // WHICH SEAT IS BEING JUDGED. A roster tap says so outright; a free-text submit does not,
                     // so the name's own slot claim answers for it. That second half is not a nicety: the
                     // browser's automatic reconnect re-joins with the REMEMBERED NAME and no player id, so with
@@ -228,7 +307,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     // device coming back to a seat whose process had died. It would fall through, be allowed to
                     // spawn, and the host would refuse the instance ~30s later. A name with no claim here is
                     // still unjudged and still falls through to name resolution below, exactly as before.
-                    targetNetId ?? _headlessManager.NetIdForClaimedName(trimmedName)) is { } seatRejection)
+                    targetNetId ?? manager.NetIdForClaimedName(trimmedName), statuses) is { } seatRejection)
                 {
                     // Rule 6: the picked SEAT is not joinable right now (mid-run with no game-connected
                     // instance, or a lobby zombie awaiting its reap — MirrorSeatDirectory's matrix). The
@@ -250,7 +329,8 @@ public sealed partial class CouchCoopWebSocketConnection
                     // this, a player who dropped out of a run could see their seat and still not take
                     // it — the roster filter was only half of that defect.
                     var isSeatRejoin = targetNetId is ulong wantedSeat && ctx.MayRejoinNetId(wantedSeat);
-                    headlessPort = await _headlessManager.EnsureHeadlessAsync(
+                    var changed = false;
+                    headlessPort = await manager.EnsureHeadlessAsync(
                         session.Id,
                         trimmedName,
                         cancellationToken,
@@ -265,15 +345,31 @@ public sealed partial class CouchCoopWebSocketConnection
                         // mp_names.json roster as this host process read it at ITS start, which can name
                         // an earlier holder of the netId. The override below wins wherever it exists,
                         // which is why registering it early — not blanking the roster — is the fix.
-                        onSlotBound: RegisterClientNameAtSlotBind,
-                        // Bind the instance to the PICKED seat's netId rather than letting the allocator
-                        // choose by name. Null for a free-text name submit (no seat yet).
-                        targetNetId: targetNetId,
-                        hostFacts: joinRead.Seats).ConfigureAwait(false);
+                        onSlotBound: (netId, owner) =>
+                        {
+                            trimmedName = owner ?? trimmedName;
+                            RegisterClientNameAtSlotBind(netId, owner);
+                        },
+                        // Explicit picks and saved players bind to their own slot.
+                        targetNetId: targetNetId, isSeatRejoin: isSeatRejoin,
+                        hostFacts: joinRead.Seats, selectedSeat: selected,
+                        onSelectionChanged: () => changed = true).ConfigureAwait(false);
+                    if (changed && selection is not null)
+                    {
+                        // The owner changed during allocation. Resolve once more by the submitted
+                        // name only, without ever binding to the replacement player's screen.
+                        await AssignAsync(manager, null).ConfigureAwait(false);
+                        return;
+                    }
                     if (headlessPort is int readyPort)
                     {
-                        headlessPath = _headlessManager.SharedMirrorPathForPort(readyPort);
-                        if (_headlessManager.SharedRouteExpectedForPort(readyPort) && headlessPath is null)
+                        if (targetNetId is not null && !string.Equals(trimmedName, join.Name?.Trim(), StringComparison.Ordinal))
+                        {
+                            _viewerName = trimmedName;
+                            ConnectionRegistry.Shared.SetDisplayName(session.Id, trimmedName);
+                        }
+                        headlessPath = manager.SharedMirrorPathForPort(readyPort);
+                        if (manager.SharedRouteExpectedForPort(readyPort) && headlessPath is null)
                         {
                             headlessPort = null;
                             joinRejection = "spawn-failed";
@@ -286,7 +382,13 @@ public sealed partial class CouchCoopWebSocketConnection
                         // registration above and kept deliberately: it is idempotent, costs one action,
                         // and re-asserts the name if the early attempt was dropped (e.g. the semantic
                         // action ran before the peer existed).
-                        _lobby.SetClientName(HeadlessClientManager.NetIdForPort(readyPort), trimmedName);
+                        var netId = HeadlessClientManager.NetIdForPort(readyPort);
+                        _lobby.SetClientName(netId, trimmedName);
+                        if (_minor1)
+                        {
+                            var changes = manager.SessionOwnerChanges(netId);
+                            _sessionPlayerId = _envelopeFactory.PlayerIds.ForSeat(netId, trimmedName, changes);
+                        }
                     }
                     else
                     {
@@ -296,9 +398,17 @@ public sealed partial class CouchCoopWebSocketConnection
                             failure,
                             spawnAllowed: ctx.SpawnAllowed,
                             isSeatRejoin: isSeatRejoin,
-                            hasNameClaim: _headlessManager.HasNameClaim(trimmedName));
+                            hasNameClaim: manager.HasNameClaim(trimmedName));
                     }
                 }
+            }
+
+            if (_minor1 && directView is not null)
+            {
+                if (!HasSelfRenderStream || _headlessManager?.CaptureLoadBlocked == true)
+                    joinRejection = SessionWire.PictureUnsupported;
+                else if (directView == false) joinRejection = SessionWire.AccessOff;
+                else _sessionPlayerId = _envelopeFactory.PlayerIds.Host;
             }
 
             // TLS viewers must be redirected to the headless instance's SECURE port. The client
@@ -404,7 +514,7 @@ public sealed partial class CouchCoopWebSocketConnection
             return;
         }
         await SendEnvelopeAsync(await _envelopeFactory.CreateSessionEnvelope(
-            join.Name,
+            _viewerName,
             requestId,
             session,
             headlessPath is null ? headlessPort : null,

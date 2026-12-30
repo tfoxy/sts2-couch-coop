@@ -54,11 +54,11 @@ internal sealed partial class BrowserServerRouteTests
                     $"{scheme} minor 1 offer describes the minor 1 profile");
                 var expectedOffer = todayOffer
                     .Replace("\"sessionVersion\":1,", "\"sessionVersion\":1,\"minor\":1,")
-                    .Replace("\"layers\":", "\"hostShaders\":true,\"layers\":")
+                    .Replace("\"layers\":", "\"players\":true,\"hostShaders\":true,\"layers\":")
                     .Replace(controls.GetProperty("sha256").GetString()!, seatControls.GetProperty("sha256").GetString())
                     .Replace("\"bytes\":" + controls.GetProperty("bytes").GetInt32() + ",",
                         "\"bytes\":" + bytes.Length + ",");
-                check(minorOffer == expectedOffer, $"{scheme} minor 1 offer adds only host shaders");
+                check(minorOffer == expectedOffer, $"{scheme} minor 1 offer adds players and host shaders");
 
                 // Today's answer is compared with step 1's pins, so these are its exact bytes too.
                 foreach (var (query, asks) in new[]
@@ -98,6 +98,14 @@ internal sealed partial class BrowserServerRouteTests
                 var join = SessionJoinText.Replace("\"C\"", $"\"{layer}\"");
                 var label = $"layer {layer} with profiles {(profiles ? "on" : "off")}";
                 check(Accepted(With(join, "\"minor\":1")) == supported, $"{label} joins with minor 1");
+                const string player = "\"playerId\":\"p1\"";
+                check(Accepted(With(join, "\"minor\":1," + player)) == supported, $"{label} chooses a player");
+                check(!Accepted(With(join, player))
+                    && !Accepted(With(join, "\"minor\":1,\"seatId\":\"seat-2\"," + player))
+                    && !Accepted(With(join.Replace("Alex", " "), "\"minor\":1," + player)),
+                    $"{label} requires a minor, a name and only one selection");
+                foreach (var id in new[] { "\"\"", "\"a b\"", "1", "\"" + new string('a', 65) + "\"" })
+                    check(!Accepted(With(join, "\"minor\":1,\"playerId\":" + id)), $"{label} rejects player id {id}");
                 // Seat choice, drag continuity and stream identity belong to the profile layers.
                 foreach (var extra in new[]
                 {

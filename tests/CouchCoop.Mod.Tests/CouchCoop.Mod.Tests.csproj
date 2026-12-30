@@ -121,6 +121,8 @@
           CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(CouchCoopCouchClientRoot)/docs/vectors/session/scan-links.json" Link="host-vectors/scan-links.json"
           CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../fixtures/session/83fb535/*.json" Link="host-vectors/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildCouchHostForTests" AfterTargets="Build"
           Condition="'$(CouchCoopBetaTargetsMode)' != 'metadata' and !$([MSBuild]::IsOSPlatform('Windows'))">

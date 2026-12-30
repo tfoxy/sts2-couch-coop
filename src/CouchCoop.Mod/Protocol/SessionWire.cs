@@ -19,15 +19,31 @@ internal static class SessionWire
 
     internal const string HostShaders = "host";
 
+    internal const string AccessOff = "access-off";
+    internal const string PictureUnsupported = "picture-unsupported";
+    internal const string NameUnknown = "name-unknown";
+    internal const string PictureRefusal = "The picture could not be started. Try again. If it keeps happening, restart the game on the host.";
+    internal const string AccessRefusal = "The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player.";
+
+    internal static string? RefusalText(string? code) => code switch
+    {
+        AccessOff => AccessRefusal,
+        PictureUnsupported => PictureRefusal,
+        NameUnknown => "No player has that name.",
+        _ => null,
+    };
+
     internal static byte[] Offer(bool autoSeat, string? anchor, bool isSecure, bool minor1 = false,
-        bool webTransport = false, bool audio = false) => JsonSerializer.SerializeToUtf8Bytes(new
+        bool webTransport = false, bool audio = false, string? refusal = null) => JsonSerializer.SerializeToUtf8Bytes(new
     {
         sessionVersion = 1, minor = minor1 ? 1 : (int?)null, gameId = "sts2", streamVersions = new[] { 24 }, autoSeat, hostLobby = false,
+        refusal = minor1 && !autoSeat && RefusalText(refusal) is { } text ? new { code = refusal, text } : null,
         settingsAnchor = anchor switch
         {
             "top-left" or "top-right" or "bottom-left" or "bottom-center" or "bottom-right" => anchor,
             _ => "top-center",
         },
+        players = minor1 ? true : (bool?)null,
         // The seat's game shaders, sent as code for the viewer to run. Offered over HTTP too, as on the game's own page.
         hostShaders = minor1 ? true : (bool?)null,
         webTransport = minor1 && webTransport ? true : (bool?)null,
@@ -117,6 +133,13 @@ internal static class SessionWire
         var layer = obj.GetProperty("layer").GetString();
         var profile = (layer == "B" && SessionProfile.Enabled) || (layer == "A" && SessionProfile.Predictor is not null);
         string[] fields = ["type", "viewGeneration", "sessionVersion", "streamVersion", "shaderMode", "layer", "name"];
+        if (obj.TryGetProperty("playerId", out var player))
+        {
+            Require(player.ValueKind == JsonValueKind.String && obj.TryGetProperty("minor", out _)
+                && !obj.TryGetProperty("seatId", out _));
+            _ = Id(player);
+            fields = [.. fields, "playerId"];
+        }
         if (profile && obj.TryGetProperty("seatId", out var seat))
         {
             fields = [.. fields, "seatId"];

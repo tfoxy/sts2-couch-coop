@@ -35,6 +35,52 @@ The host creates a separate headless client for each browser player. This preser
 
 The browser receives a larger initial snapshot and the assets needed by the current view. After that, the protocol favors incremental state changes, animation descriptions, and cached resources.
 
+### Session routes and player selection
+
+Native and [dedicated web clients](configuration.md#dedicated-https-client) use the game host's
+`/client/session/` routes. The same access checks apply to the offer, player list, icons and control
+connection. The host sends `Cache-Control: no-store` on the HTTP documents.
+
+1. Request `GET /client/session/offer.json?minor=1`. A reply with `minor: 1` and `players: true` offers
+   player selection. If using the profile, request `/client/session/profile.json?minor=1` to match
+   the offer. Clients that omit the minor keep the original offer, profile and control records.
+2. With player selection enabled, request `GET /client/session/players.json`. The host publishes a
+   complete snapshot when the roster, access or connections change. Reading it starts no seat and
+   reserves no place. Compare `revision` to detect a change. Refresh at most once a second while
+   displaying the list.
+3. Open the WebSocket at `/client/session/control`. Send `join` with the negotiated `minor` and a
+   nonblank `name`. In any layer (C, B or A), include the selected row's `id` as `playerId` to
+   choose its screen even if the device remembers a different name. Never combine `playerId`
+   and `seatId` in a join.
+
+The snapshot sets `nameEntry` when a new name can get a place. Its `players` array contains up
+to 64 rows. Each row has an opaque `id`, `name`, `devices` and `joinable`. The host's row has
+`host: true`. An unavailable row can give a `reason`. Fetch an optional `icon` using the supplied
+path, `/client/session/icon/<character>.png`. Only characters in the current snapshot are served.
+Keep the row if the icon is missing or fails to load.
+
+With minor 1 the `seat` reply includes `playerId` for a selection, a name-only join or the host's
+screen. The ID belongs to that player and place for this host session. Keep it in memory
+and send it with the name after a disconnect. A temporary gap in the roster does not
+invalidate an ID. If the place has gone or changed hands, the host uses the name in the same
+request. Keep the ID from the new reply.
+
+A manual `seatId` pick in layer B or A shares the current player's screen if another device
+holds that place. It does not rename the player. If the place no longer exists, the host
+uses the submitted name. The usual screen access and seat availability checks still apply.
+See [choosing and rejoining a player](configuration.md#choosing-and-rejoining-a-player).
+
+When both `autoSeat` and `hostLobby` are false, the minor 1 offer can explain why in
+`refusal` with `code` and `text`. A later `denied` record can carry the same codes alongside
+its message. Display the text even if the code is unfamiliar. Without a minor, the host omits
+`refusal` from the offer and `code` from `denied`.
+
+| Code | Meaning |
+| --- | --- |
+| `access-off` | The host has turned off access to their screen. |
+| `picture-unsupported` | The host cannot capture the requested picture. |
+| `name-unknown` | No player in the saved or started game matches the name. |
+
 ## Why scene synchronization instead of video
 
 Video streaming would make the phone a thin input device, but the host would also need to render and encode a separate video stream for every player. CouchCoop moves much of the presentation work to the browser instead.
@@ -54,6 +100,12 @@ The trade-off is complexity. The browser must reproduce enough Godot layout, dra
 The mirror sends scene structure and incremental changes instead of rebuilding the entire view continuously. The browser caches textures and other stable resources, applies supported transitions locally, and handles selected interactions such as scrolling or card movement without waiting for every visual update to make a round trip through the host.
 
 More expensive visual effects can be represented by static frames or rendered at lower quality. Backgrounds can also be flattened into a single image. These defaults reduce network traffic and client rendering cost, especially on older phones.
+
+Stream clients can request the `scenewire_background_root` group to identify the root of a
+decorative fight, event or shop backdrop. The host checks the subtree when the root enters
+the scene. Buttons, clickable or focusable controls, pickable collision objects and nodes
+that process input keep the backdrop live. Default mouse filters on artwork are safe.
+If an input target enters later, the host removes the group from its ancestors.
 
 Each browser seat still requires a headless game process. The host therefore trades the cost of multiple rendered video streams for the CPU and memory cost of multiple game clients. Network delays and missed or late scene updates can also produce visual differences that would not occur in a native client.
 
