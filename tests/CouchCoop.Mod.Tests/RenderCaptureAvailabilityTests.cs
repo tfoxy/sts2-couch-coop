@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using CouchCoop.Mod.Session;
 
@@ -83,6 +84,7 @@ internal static class RenderCaptureAvailabilityTests
         Check(mac.Config is null && mac.Refusal is null, "macOS without a packaged directory is not configured");
         LinuxRecords();
         MachOImageTests.Run();
+        MacRecords();
         ElfNotes();
         TypedOutcomes();
         CrossCheck();
@@ -174,6 +176,36 @@ internal static class RenderCaptureAvailabilityTests
         files.Remove("/capture/abi-table.godot-4.5.1-rendering-server");
         Check(Resolve("abcdef").Reason == RenderCaptureAvailability.UnavailableReason.NoMatchingRecord,
             "an audio table alone cannot derive video calibration");
+    }
+
+    private static void MacRecords()
+    {
+        const string uuid = "0123456789abcdef1020304050607080";
+        const string record = "/capture/calibration.arm64";
+        const string table = "/capture/abi-table.godot-4.5.1-rendering-server";
+        var slice = MachOImageTests.Thin("arm64", uuid, MachOImageTests.Signature(2));
+        var files = new Dictionary<string, string>
+        {
+            [Extension] = "[libraries]\nmacos.arm64 = \"capture.dylib\"",
+            ["/capture/capture.dylib"] = "Mach-O",
+            [record] = JsonSerializer.Serialize(new { engine = new { platform = "macos-arm64", uuid,
+                sha256 = Convert.ToHexStringLower(SHA256.HashData(slice)) } }),
+            [table] = "{}",
+        };
+        StreamingSeatLaunch.ConfigResult Resolve(string? calibration = null)
+        {
+            using var stream = new MemoryStream(slice);
+            return RenderCaptureAvailability.Resolve(Extension, calibration, "macos", "arm64",
+                path => files[path], files.ContainsKey, _ => files.Keys, () => null,
+                readMachOIdentity: () => MachOImage.Read(stream, "arm64"));
+        }
+        Check(Resolve().Config is { Calibration: record, AbiTable: null }, "matching slice wins over the table");
+        slice[^1] ^= 1; // Only the signature changes.
+        Check(Resolve().Config is { Calibration: "", AbiTable: table }, "re-signed slice with the same UUID derives");
+        Check(Resolve(record) is { Config: null, Reason: RenderCaptureAvailability.UnavailableReason.OperatorRecordMismatch },
+            "operator record with a stale slice hash never derives");
+        files[record] = JsonSerializer.Serialize(new { engine = new { platform = "macos-arm64", uuid } });
+        Check(Resolve().Config is { Calibration: "", AbiTable: table }, "a record without a slice hash is skipped");
     }
 
     private static void ElfNotes()

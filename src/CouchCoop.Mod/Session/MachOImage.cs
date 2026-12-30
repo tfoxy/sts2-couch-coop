@@ -1,19 +1,32 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Xml;
 using System.Xml.Linq;
 
 namespace CouchCoop.Mod.Session;
 
-/// <summary>Reads the executing architecture's UUID and signing policy without loading the image.</summary>
+/// <summary>Reads the executing architecture's UUID, slice hash and signing policy without loading the image.</summary>
 internal static class MachOImage
 {
-    internal readonly record struct Identity(string Uuid, bool Hardened, bool DisableLibraryValidation,
-        string? SignatureDetail = null)
-    {
-        internal string Id8 => Uuid[..8];
-    }
+    internal readonly record struct Identity(string Uuid, string Sha256, bool Hardened, bool DisableLibraryValidation,
+        string? SignatureDetail = null);
+
+    private static Identity? _hostIdentity;
+    private static bool _hostIdentityRead;
+    private static object? _hostLock;
 
     internal static Identity? Read(Stream stream, string arch)
+    {
+        // Host capture and seat setup both resolve availability. Share only the running slice.
+        if (OperatingSystem.IsMacOS() && stream is FileStream file && file.Name == Environment.ProcessPath
+            && arch == StreamingSeatLaunch.HostArch)
+            return LazyInitializer.EnsureInitialized(ref _hostIdentity, ref _hostIdentityRead, ref _hostLock,
+                () => ReadImage(stream, arch));
+        return ReadImage(stream, arch);
+    }
+
+    private static Identity? ReadImage(Stream stream, string arch)
     {
         try
         {
@@ -87,23 +100,42 @@ internal static class MachOImage
                 position += size;
             }
             if (position != end || uuid is null) return null;
-            if (signature is not { } sig) return new(uuid, false, false, "no code signature");
+            InSlice(0, length);
+            var sha256 = HashSlice(stream, length);
+            if (signature is not { } sig) return new(uuid, sha256, false, false, "no code signature");
             try
             {
                 InSlice(sig.Offset, sig.Size);
                 // Signing metadata is small; refuse unbounded allocations from malformed files.
                 if (sig.Size > 16 * 1024 * 1024) throw new InvalidDataException();
-                return ReadSignature(reader.ReadBytes(checked((int)sig.Size)), uuid);
+                return ReadSignature(reader.ReadBytes(checked((int)sig.Size)), uuid, sha256);
             }
             catch (Exception exception)
             {
-                return new(uuid, false, false, $"unreadable code signature ({exception.GetType().Name})");
+                return new(uuid, sha256, false, false, $"unreadable code signature ({exception.GetType().Name})");
             }
         }
         catch (Exception) { return null; }
     }
 
-    private static Identity ReadSignature(byte[] data, string uuid)
+    private static string HashSlice(Stream stream, long length)
+    {
+        var started = Stopwatch.GetTimestamp();
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[64 * 1024];
+        while (length > 0)
+        {
+            var count = (int)Math.Min(length, buffer.Length);
+            stream.ReadExactly(buffer, 0, count);
+            hash.AppendData(buffer, 0, count);
+            length -= count;
+        }
+        var digest = Convert.ToHexStringLower(hash.GetHashAndReset());
+        CouchCoopLog.Info($"capture availability: Mach-O slice SHA-256 took {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms");
+        return digest;
+    }
+
+    private static Identity ReadSignature(byte[] data, string uuid, string sha256)
     {
         uint Be(long offset)
         {
@@ -149,6 +181,6 @@ internal static class MachOImage
             }
         }
         if (flags is null) throw new InvalidDataException();
-        return new(uuid, (flags.Value & 0x10000) != 0, disabled == true);
+        return new(uuid, sha256, (flags.Value & 0x10000) != 0, disabled == true);
     }
 }

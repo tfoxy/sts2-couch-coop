@@ -169,9 +169,10 @@ internal static class RenderCaptureAvailability
                     {
                         using var record = JsonDocument.Parse(readFile(candidate));
                         var engine = record.RootElement.GetProperty("engine");
-                        var uuid = engine.GetProperty("uuid").GetString();
+                        // Re-signing changes the slice hash even when LC_UUID stays the same.
                         if (engine.GetProperty("platform").GetString() == "macos-" + arch
-                            && uuid is { Length: 32 } && uuid[..8] == identity.Value.Id8)
+                            && engine.GetProperty("uuid").GetString() == identity.Value.Uuid
+                            && engine.GetProperty("sha256").GetString() == identity.Value.Sha256)
                         { matching = candidate; break; }
                     }
                     catch (Exception) { /* An invalid record cannot identify an engine. */ }

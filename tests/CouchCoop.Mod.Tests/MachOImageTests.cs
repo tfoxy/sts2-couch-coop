@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using CouchCoop.Mod.Session;
@@ -23,7 +24,12 @@ internal static class MachOImageTests
         Check(Read(fat, "arm64")?.Uuid == ArmUuid, "fat selects arm64 UUID in file byte order");
         Check(Read(fat, "x86_64")?.Uuid == X64Uuid, "fat selects x86_64 UUID in file byte order");
         Check(Read(Fat(x64, arm, wide: true), "arm64")?.Uuid == ArmUuid, "fat64 offsets");
-        Check(Read(arm, "arm64")?.Id8 == "01234567", "thin arm64 id8 matches calibrator UUID prefix");
+        Check(Read(arm)?.Sha256 == Digest(arm), "thin hash covers the whole image");
+        Check(Read(fat, "x86_64")?.Sha256 == Digest(x64), "first slice excludes padding and the next slice");
+        var large = new byte[160 * 1024 + 1];
+        arm.CopyTo(large, 0);
+        large[^1] = 1;
+        Check(Read(Fat(x64, large, wide: true))?.Sha256 == Digest(large), "fat64 hash includes the final partial block");
         Check(Read(arm, "x86_64") is null, "thin architecture mismatch");
         Check(Read(fat, "unsupported") is null, "unsupported process architecture");
         Check(Read(Fat(arm, arm), "arm64") is null, "ambiguous architecture refused");
@@ -56,8 +62,8 @@ internal static class MachOImageTests
             [Extension] = "[libraries]\nmacos.arm64 = \"librender_stream_capture.dylib\"\nmacos.x86_64 = \"librender_stream_capture.dylib\"",
             [DirectoryPath + "/librender_stream_capture.dylib"] = "Mach-O",
             [Net] = "Mach-O",
-            [ArmRecord] = Record(ArmUuid, "arm64"),
-            [X64Record] = Record(X64Uuid, "x86_64"),
+            [ArmRecord] = Record(ArmUuid, "arm64", arm),
+            [X64Record] = Record(X64Uuid, "x86_64", x64),
         };
         StreamingSeatLaunch.ConfigResult Resolve(string arch = "arm64", string? record = null, byte[]? image = null)
             => StreamingSeatLaunch.ResolveConfig(null, record, files.ContainsKey, "/mod/lanes/0.113.0",
@@ -76,22 +82,25 @@ internal static class MachOImageTests
             "hardened host without entitlement refuses capture");
         Check(RenderCaptureAvailability.ReasonCode(Resolve(image: hardened).Reason!.Value) == "library-validation",
             "library validation has a stable wire code");
-        Check(Resolve(image: entitled).Config?.Calibration == ArmRecord, "hardened entitled host is available");
         Check(Resolve(image: Thin("arm64", ArmUuid, Signature(0x10000, "<false/>"))).Reason
             == RenderCaptureAvailability.UnavailableReason.LibraryValidation, "false entitlement refuses capture");
-        Check(Resolve(image: Thin("arm64", ArmUuid, Signature(2))).Config?.Calibration == ArmRecord,
-            "non-hardened ad-hoc signature is available");
-        Check(Resolve(image: arm).Config?.Calibration == ArmRecord, "unsigned host is available");
-        Check(Resolve(image: Thin("arm64", ArmUuid, [0, 1, 2])).Config?.Calibration == ArmRecord,
-            "unparsable signature is treated as not hardened");
+        void CheckAvailable(byte[] slice, string message)
+        {
+            files[ArmRecord] = Record(ArmUuid, "arm64", slice);
+            Check(Resolve(image: slice).Config?.Calibration == ArmRecord, message);
+        }
+        CheckAvailable(Thin("arm64", ArmUuid, Signature(2)), "non-hardened ad-hoc signature is available");
+        CheckAvailable(arm, "unsigned host is available");
+        CheckAvailable(Thin("arm64", ArmUuid, [0, 1, 2]), "unparsable signature is treated as not hardened");
+        CheckAvailable(entitled, "hardened entitled host is available");
         var signedFat = Fat(Thin("x86_64", X64Uuid, Signature(0x10000)), entitled);
         Check(Resolve(image: signedFat).Config?.Calibration == ArmRecord, "entitlements read relative to selected arm64 slice");
         Check(Resolve("x86_64", image: signedFat).Reason == RenderCaptureAvailability.UnavailableReason.LibraryValidation,
             "another slice's entitlement cannot bypass validation");
-        files[ArmRecord] = Record(ArmUuid, "x86_64");
+        files[ArmRecord] = Record(ArmUuid, "x86_64", arm);
         Check(Resolve().Reason == RenderCaptureAvailability.UnavailableReason.NoMatchingRecord,
             "record named with arm64 id8 but x86_64 platform refused");
-        files[ArmRecord] = Record(X64Uuid, "arm64");
+        files[ArmRecord] = Record(ArmUuid[..8] + X64Uuid[8..], "arm64", arm);
         Check(Resolve().Reason == RenderCaptureAvailability.UnavailableReason.NoMatchingRecord, "record UUID must match");
         files.Remove(ArmRecord); files.Remove(X64Record);
         files[DirectoryPath + "/calibration.json"] = "{}";
@@ -111,8 +120,10 @@ internal static class MachOImageTests
         Console.WriteLine($"Mach-O image and selection: {_assertions} passed.");
     }
 
-    private static string Record(string uuid, string arch)
-        => JsonSerializer.Serialize(new { engine = new { platform = "macos-" + arch, uuid } });
+    private static string Digest(byte[] slice) => Convert.ToHexStringLower(SHA256.HashData(slice));
+
+    private static string Record(string uuid, string arch, byte[] slice)
+        => JsonSerializer.Serialize(new { engine = new { platform = "macos-" + arch, uuid, sha256 = Digest(slice) } });
 
     private static MachOImage.Identity? Read(byte[] data, string arch = "arm64")
     {
@@ -120,7 +131,7 @@ internal static class MachOImageTests
         return MachOImage.Read(stream, arch);
     }
 
-    private static byte[] Thin(string arch, string uuid, byte[]? signature = null)
+    internal static byte[] Thin(string arch, string uuid, byte[]? signature = null)
     {
         using var stream = new MemoryStream();
         using var w = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
@@ -135,7 +146,7 @@ internal static class MachOImageTests
         return stream.ToArray();
     }
 
-    private static byte[] Signature(uint flags, string? entitlement = null)
+    internal static byte[] Signature(uint flags, string? entitlement = null)
     {
         var xml = entitlement is null ? [] : Encoding.UTF8.GetBytes(
             "<?xml version=\"1.0\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"
