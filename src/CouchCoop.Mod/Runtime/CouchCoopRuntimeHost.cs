@@ -149,6 +149,12 @@ public sealed class CouchCoopRuntimeHost : IDisposable, ICouchCoopCapabilityPoli
         });
     }
 
+    /// <summary>The connection whose input the game last executed. Game thread only.</summary>
+    public string? LastBrowserInput => _lastBrowserInput.Connection;
+
+    private (string? Connection, long Delivery) _lastBrowserInput;
+    private long _browserInputDelivery;
+
     /// <summary>Execute raw browser input and record its delivered edges on the game thread.</summary>
     public EmbeddableActionResult ExecuteBrowserInput(string connection, EmbeddableActionRequest request, Func<bool>? current = null)
     {
@@ -162,10 +168,25 @@ public sealed class CouchCoopRuntimeHost : IDisposable, ICouchCoopCapabilityPoli
             var generation = _inputGeneration;
             // The runtime can report success for an edge suppressed during a failed cancellation.
             var track = !_cancellingInput && !_inputCancellationFailed;
-            var result = _actionSource.ExecuteAction(request);
-            if (result.Success && track && !_cancellingInput && !_inputCancellationFailed && generation == _inputGeneration)
-                RecordInput(connection, request);
-            return result;
+            // The game's setting callbacks can run inside the input's execution. Keep this connection visible
+            // during delivery, but a refused or throwing input must not take credit for later choices.
+            var previous = _lastBrowserInput;
+            var delivery = ++_browserInputDelivery;
+            if (track) _lastBrowserInput = (connection, delivery);
+            var delivered = false;
+            try
+            {
+                var result = _actionSource.ExecuteAction(request);
+                delivered = result.Success;
+                if (delivered && track && !_cancellingInput && !_inputCancellationFailed && generation == _inputGeneration)
+                    RecordInput(connection, request);
+                return result;
+            }
+            finally
+            {
+                // A successful nested delivery may already have superseded this one.
+                if (track && !delivered && _lastBrowserInput.Delivery == delivery) _lastBrowserInput = previous;
+            }
         }) ?? new EmbeddableActionResult(false, null, new EmbeddableRuntimeError("host-exiting", "The host is exiting."));
     }
 

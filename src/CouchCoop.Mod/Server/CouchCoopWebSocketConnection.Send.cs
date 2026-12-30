@@ -1,7 +1,9 @@
 using System.Net.WebSockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
+using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Session;
 using CouchCoop.MirrorProtocol.Envelopes;
 
@@ -9,6 +11,39 @@ namespace CouchCoop.Mod.Server;
 
 public sealed partial class CouchCoopWebSocketConnection
 {
+    // Protected by _sendGate. Sample shared values as the session leaves, since a roster
+    // or renderer envelope composed before a settings change may acquire the gate later.
+    private bool _sentSettingsInUse;
+
+    private bool SettingsInUse => (_rendererSwapHost as ISessionFixture)?.HasSessionViewers ?? SessionTouch.HasSessionViewers;
+
+    private BrowserEnvelope WithSharedSettings(BrowserEnvelope envelope)
+    {
+        if (!SessionRenderer.SharingEnabled || (!SettingsInUse && !_sentSettingsInUse)) return envelope;
+        var fixture = _rendererSwapHost as ISessionFixture;
+        var settings = fixture?.RunningSettings;
+        if (settings is null && CouchCoopMod.EngineAvailable) settings = ReadSharedSettingsInGodot();
+        var inUse = SettingsInUse;
+        return envelope with
+        {
+            SettingsInUse = inUse ? true : null,
+            RefreshRate = settings is null ? envelope.RefreshRate : settings.RefreshRate is > 0 ? settings.RefreshRate : null,
+            StreamFreezeSpines = settings?.StreamFreezeSpines ?? envelope.StreamFreezeSpines,
+            FreezeParticles = settings?.FreezeParticles ?? envelope.FreezeParticles,
+            FreezeSpines = settings?.FreezeSpines ?? envelope.FreezeSpines,
+            FreezeDecor = settings?.FreezeDecor ?? envelope.FreezeDecor,
+        };
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static BrowserSettingsRequestEnvelope ReadSharedSettingsInGodot()
+    {
+        var freezes = CouchCoopHeadlessVisualSuspender.EffectiveFreezes();
+        return new("settings", RefreshRate: CouchCoopHeadlessVisualSuspender.ReadBaselineMaxFps(),
+            FreezeParticles: freezes.Particles, FreezeSpines: freezes.Spines, FreezeDecor: freezes.Decor,
+            StreamFreezeSpines: CouchCoopHeadlessVisualSuspender.StreamFreezeSpines);
+    }
+
     private Task SendEnvelopeAsync(BrowserEnvelope envelope)
         => SendBytesAsync([], CancellationToken.None, sessionEnvelope: WithRenderStream(envelope));
 
@@ -98,6 +133,13 @@ public sealed partial class CouchCoopWebSocketConnection
                 var state = AccessState;
                 var access = new BrowserHostAccess(state.Allowed, state.Reason, state.Generation, state.SceneResetGeneration);
                 sentSession = sessionEnvelope is not null ? WithRenderStream(sessionEnvelope) with { HostAccess = access } : null;
+                if (sentSession is not null && SessionRenderer.SharingEnabled && (SettingsInUse || _sentSettingsInUse))
+                {
+                    var sampled = sentSession;
+                    sentSession = await GameMainThread.InvokeAsync(() => Task.FromResult(WithSharedSettings(sampled)))
+                        .ConfigureAwait(false) ?? sampled;
+                    _sentSettingsInUse = sentSession.SettingsInUse == true;
+                }
                 bytes = sentSession is not null
                     ? Encoding.UTF8.GetBytes(BrowserJson.Serialize(sentSession))
                     : Encoding.UTF8.GetBytes(BrowserJson.Serialize(new BrowserHostAccessEnvelope("host-access", access)));

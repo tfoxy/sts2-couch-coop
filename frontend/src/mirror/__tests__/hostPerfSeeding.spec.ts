@@ -382,13 +382,13 @@ describe("MirrorApp — Host performance seeding", () => {
   // the same `settings` channel as the freezes, but they are preferences about this viewer's own stream rather
   // than truths about the instance — so the order contract runs the other way: the envelope seed steps aside for
   // a saved value, and the push that follows carries it TO the host.
-  async function directViewWith(refreshRate: number) {
+  async function directViewWith(refreshRate: number | null, over: Record<string, unknown> = {}) {
     app = mount(MirrorApp);
     await settle();
     const sp = { kind: "run", type: "Run", title: "Run", mirrorMode: "mp-run" };
-    latest().emit(sessionMessage({ screen: sp, refreshRate, ...HOST_FREEZES }));
+    latest().emit(sessionMessage({ screen: sp, refreshRate, ...HOST_FREEZES, ...over }));
     await settle();
-    latest().emit(sessionMessage({ screen: sp, directView: true, refreshRate, ...HOST_FREEZES }));
+    latest().emit(sessionMessage({ screen: sp, directView: true, refreshRate, ...HOST_FREEZES, ...over }));
     await settle();
   }
 
@@ -408,6 +408,75 @@ describe("MirrorApp — Host performance seeding", () => {
     const pushes = latest().sentOfType("settings");
     expect(pushes).toHaveLength(1);
     expect(pushes[0]).toMatchObject({ refreshRate: 12 });
+  });
+
+  it("inherits a session device's settings without sending or saving them, then sends only edits", async () => {
+    persistMirrorSetting("refreshRate", 12);
+    mirrorSettings.refreshRate = 12;
+    await directViewWith(40, { settingsInUse: true });
+
+    expect(mirrorSettings.refreshRate).toBe(40);
+    expect(createMirrorSettings().refreshRate).toBe(12);
+    expect(latest().sentOfType("settings")).toHaveLength(0);
+
+    await app!.find('[data-testid="mirror-freeze-particles"]').setValue(true);
+    await settle();
+    const changes = latest().sentOfType("settings");
+    expect(changes).toEqual([{ type: "settings", requestId: expect.any(String), freezeParticles: true }]);
+
+    latest().emit(sessionMessage({ refreshRate: 32, settingsInUse: true, ...HOST_FREEZES, freezeParticles: true }));
+    await settle();
+    expect(mirrorSettings.refreshRate).toBe(32);
+    expect(latest().sentOfType("settings")).toHaveLength(1);
+    await app!.find('[data-testid="mirror-freeze-decor"]').setValue(true);
+    await settle();
+    expect(latest().sentOfType("settings").at(-1))
+      .toEqual({ type: "settings", requestId: expect.any(String), freezeDecor: true });
+    expect(createMirrorSettings().refreshRate).toBe(12);
+  });
+
+  it.each([24, 60])("shows an uncapped shared screen at the maximum and sends an explicit %i preset", async (preset) => {
+    persistMirrorSetting("refreshRate", preset);
+    mirrorSettings.refreshRate = preset;
+    await directViewWith(null, { settingsInUse: true });
+
+    expect(mirrorSettings.refreshRate).toBe(60);
+    expect(createMirrorSettings().refreshRate).toBe(preset);
+    expect(latest().sentOfType("settings")).toHaveLength(0);
+
+    await app!.find('[data-testid="mirror-freeze-particles"]').setValue(true);
+    await settle();
+    expect(latest().sentOfType("settings"))
+      .toEqual([{ type: "settings", requestId: expect.any(String), freezeParticles: true }]);
+
+    const button = app!.findAll(".settings-preset").find(button => button.text() === String(preset))!;
+    await button.trigger("click");
+    await settle();
+    expect(latest().sentOfType("settings").slice(1))
+      .toEqual([{ type: "settings", requestId: expect.any(String), refreshRate: preset }]);
+  });
+
+  it("takes up shared settings when a session device joins an already watching browser", async () => {
+    await directViewWith(24);
+    expect(latest().sentOfType("settings")).toHaveLength(1);
+    latest().emit(sessionMessage({ refreshRate: 24, settingsInUse: true, ...HOST_FREEZES }));
+    await settle();
+    latest().emit(sessionMessage({ refreshRate: 36, settingsInUse: true, ...HOST_FREEZES }));
+    await settle();
+    expect(mirrorSettings.refreshRate).toBe(36);
+    await app!.find('[data-testid="mirror-freeze-particles"]').setValue(true);
+    await settle();
+    expect(latest().sentOfType("settings").slice(1))
+      .toEqual([{ type: "settings", requestId: expect.any(String), freezeParticles: true }]);
+
+    // The last session device may change a setting immediately before leaving.
+    latest().emit(sessionMessage({ refreshRate: 48, ...HOST_FREEZES, freezeParticles: true }));
+    await settle();
+    expect(mirrorSettings.refreshRate).toBe(48);
+    expect(latest().sentOfType("settings")).toHaveLength(2);
+    await app!.find('[data-testid="mirror-freeze-decor"]').setValue(true);
+    await settle();
+    expect(latest().sentOfType("settings").at(-1)).toMatchObject({ refreshRate: 48, freezeDecor: true });
   });
 
   it("pushes a saved tween-replay preference too (no envelope field competes for it)", async () => {

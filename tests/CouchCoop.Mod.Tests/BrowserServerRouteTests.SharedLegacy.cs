@@ -56,6 +56,11 @@ internal sealed partial class BrowserServerRouteTests
                             deadline.Token, Check, incompatible: true));
                 }
             }
+            if (seat)
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await SharedBrowserSettingsAsync(true, deadline.Token, Check);
+            }
             Console.WriteLine($"shared legacy {(seat ? "seat" : "host")}: {count} assertions");
         }
         finally
@@ -67,6 +72,73 @@ internal sealed partial class BrowserServerRouteTests
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", previousProfile);
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", previousPrediction);
         }
+    }
+
+    private static async Task WithSharedBrowserSeatAsync(CouchCoopBrowserServer view, SessionHost renderer,
+        CancellationToken token, Func<CouchCoopBrowserServer, Func<Task>, Func<Task<string>>, Task> body)
+    {
+        var facts = new CouchCoopGameFactsTests.FakeFacts
+        {
+            RunRead = () => false,
+            CapRead = () => 4,
+            RosterRead = () => PlayerNameRosterTests.Lobby(new RosterLobbySeat("p:1002", "Alex", null, true)),
+        };
+        await CouchCoopGameFactsTests.WithSourceAsync(facts, async () =>
+        {
+            using var root = new TempStaticRoot();
+            var launches = Channel.CreateUnbounded<int>();
+            using var manager = new HeadlessClientManager(slot =>
+            {
+                launches.Writer.TryWrite(slot);
+                return new HeadlessConnectionLifecycleTests.FakeProcess(41000 + slot);
+            }, readinessProbe: null, sharedRelay: true, registerProcessExit: false);
+            manager.ConfigureConnectionMonitoring(_ => true, () => 12345);
+            using var access = new TestHostBrowserAccess();
+            await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
+                new CapturingAssetAdapter(), new RecordingSpirectlRuntime().NewEnvelopeFactory(), preferredPort: 0,
+                isHeadlessClient: false, rendererSwapHost: new SessionHost(), headlessManager: manager,
+                hostBrowserAccess: access);
+            await server.StartAsync();
+            SeatBrowserPipe? pipe = null;
+            (ClientWebSocket Socket, Task Done)? coordinator = null;
+
+            async Task StartSeatAsync()
+            {
+                if (pipe is not null) return;
+                var slot = await launches.Reader.ReadAsync(token);
+                var port = HeadlessClientManager.SlotToPort(slot);
+                var route = manager.SharedMirrorPathForPort(port)!.Split('=').Last();
+                Expect(manager.TryResolveSeatRelay(route, out var endpoint, out var credential), "shared settings seat has its relay");
+                renderer.RenderStreamSeatRoute = route;
+                var control = HeadlessConnectionControl.Shared.Snapshot().Single(entry => entry.Slot == slot);
+                pipe = SeatBrowserPipe.Start(endpoint, credential, view.ServeAsync);
+                Expect(HeadlessConnectionControl.Shared.Observe(credential, control.Generation,
+                    new HeadlessConnectionStatus(1, "Connecting", null, null, 1, port,
+                        CloudSaveIsolated: true, RelayReady: true)).Accepted, "shared settings seat reports relay readiness");
+            }
+
+            async Task<string> BrowserPathAsync()
+            {
+                coordinator = await ConnectSessionAsync(server, token, origin: null, path: "/ws?" + GatedQuery);
+                using (await ReadSessionAsync(coordinator.Value.Socket)) { }
+                var joining = SendJoinAsync(coordinator.Value.Socket, "legacy-join", "Alex");
+                await StartSeatAsync();
+                var reply = await joining;
+                return reply.GetProperty("headlessMirrorPath").GetString() + "&" + StreamingQuery;
+            }
+
+            try { await body(server, StartSeatAsync, BrowserPathAsync); }
+            finally
+            {
+                if (coordinator is { } link)
+                {
+                    link.Socket.Abort();
+                    link.Socket.Dispose();
+                    await link.Done.WaitAsync(token);
+                }
+                if (pipe is not null) await pipe.DisposeAsync();
+            }
+        });
     }
 
     private static async Task MixedLegacyAsync(bool seat, string join, bool legacyFirst, bool legacyLeaves,

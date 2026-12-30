@@ -18,7 +18,9 @@ internal sealed partial class BrowserServerRouteTests
         (string Request, Action Release)? early = null,
         // Takes over the first viewer once it has its stream and attempt, with the public host and its seat.
         Func<ClientWebSocket, string, SessionHost, SessionHost, Task>? joined = null,
-        bool sharedReturns = false, Action<bool, string>? sharedPictures = null)
+        bool sharedReturns = false, Action<bool, string>? sharedPictures = null,
+        Func<ClientWebSocket, JsonElement, SessionHost,
+            Func<string, Task<(ClientWebSocket Socket, Task Done, JsonElement First)>>, Task>? sharedSettings = null)
     {
         var join = profile ? ProfileJoinText : SessionJoinText;
         // The seat parses the relayed join itself, so its stream shows that it accepted `minor`.
@@ -173,7 +175,7 @@ internal sealed partial class BrowserServerRouteTests
             if (joined is not null) return;
 
             const string leave = """{"type":"leave","viewGeneration":1}""";
-            async Task<(ClientWebSocket Socket, Task Done)> OpenSharedAsync(string request, SessionHost renderer)
+            async Task<(ClientWebSocket Socket, Task Done, JsonElement First)> OpenSharedWithSettingsAsync(string request, SessionHost renderer)
             {
                 var link = await ConnectSessionAsync(server, token, secure);
                 try
@@ -182,8 +184,8 @@ internal sealed partial class BrowserServerRouteTests
                     using var stream = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(link.Socket, "stream"));
                     Expect(stream.RootElement.GetProperty("descriptor").GetProperty("resourceBase").GetString()
                         == "/render-stream/" + renderer.RenderStreamSeatRoute, "shared join reuses the requested seat stream");
-                    _ = await NextSettingsAsync(link.Socket);
-                    return link;
+                    var settings = await NextSettingsAsync(link.Socket);
+                    return (link.Socket, link.Done, settings);
                 }
                 catch
                 {
@@ -192,10 +194,24 @@ internal sealed partial class BrowserServerRouteTests
                 }
             }
 
+            async Task<(ClientWebSocket Socket, Task Done)> OpenSharedAsync(string request, SessionHost renderer)
+            {
+                var link = await OpenSharedWithSettingsAsync(request, renderer);
+                return (link.Socket, link.Done);
+            }
+
             async Task LeaveSharedAsync((ClientWebSocket Socket, Task Done) link)
             {
                 await SendControlAsync(link.Socket, leave);
                 await link.Done.WaitAsync(token);
+            }
+
+            if (sharedSettings is not null)
+            {
+                await sharedSettings(viewerA, toldA!.Value, first, request => OpenSharedWithSettingsAsync(request, first));
+                Expect(!launched.Reader.TryPeek(out _), "all settings viewers used the original seat");
+                await LeaveSharedAsync(a);
+                return;
             }
 
             if (sharedReturns)

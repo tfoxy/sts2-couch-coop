@@ -234,16 +234,16 @@ internal sealed partial class BrowserServerRouteTests
                     && !none.Set("confirm_tap", true) && !none.ReadsMarks,
                     "a mod that could not describe itself has no session, and its seat stays suppressed");
 
-            // The host is on except while a viewer without a minor is on its view.
+            // The host is on with a mod session, or when nobody watches its view.
             var hostMod = new FakeTouchMod();
             control = Decide(InstalledTouchMod.Loaded, hostMod, () => null);
             check(hostMod.Suppressions == 0, "a host with no viewer is not suppressed");
             first = control.HostViewer();
             second = control.HostViewer();
             var session = control.ModSession();
-            check(hostMod.Suppressors == 1 && hostMod.Suppressions == 1, "one holder, also beside a mod session");
+            check(hostMod.Suppressors == 0 && hostMod.Suppressions == 1, "a mod session lifts the plain viewers' suppression");
             first.Dispose();
-            check(hostMod.Suppressors == 1, "a viewer remains");
+            check(hostMod.Suppressors == 0, "a plain viewer remains beside the mod session");
             second.Dispose();
             check(hostMod.Suppressors == 0, "the last viewer lets go");
             session.Dispose();
@@ -620,6 +620,9 @@ internal sealed partial class BrowserServerRouteTests
                 await current.Done.WaitAsync(token);
 
                 // A seat's own viewers are not viewers of the host's view.
+                var seatMod = new FakeTouchMod();
+                var seatControl = SessionTouch.Process = new TouchModControl(seat: true, _ => { });
+                await OnGameThread(() => seatControl.Decide(InstalledTouchMod.Loaded, () => seatMod, () => null));
                 using var root = new TempStaticRoot();
                 await using var seat = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
                     new CapturingAssetAdapter(), new RecordingSpirectlRuntime().NewEnvelopeFactory(), preferredPort: 0,
@@ -629,6 +632,7 @@ internal sealed partial class BrowserServerRouteTests
                 using var c = seated.Socket;
                 await Watch(c, true);
                 await Expected(0, "a seat's viewer claims nothing on the host");
+                check(seatMod.Suppressors == 1, "the old viewer's own seat keeps touch suppressed");
                 c.Abort();
                 await seated.Done.WaitAsync(token);
             });
@@ -766,7 +770,7 @@ internal sealed partial class BrowserServerRouteTests
                     await SendControlAsync(socket, """{"type":"ping","t0":1}""");
                     _ = await ReadNextWsMessageOfTypeAsync(socket, "pong");
                     await FlushGameThreadAsync(token);
-                    check(mod.Suppressors == 1 && mod.InSession && mod.Streamed, "an old web client beside it: suppressed");
+                    check(mod.Suppressors == 0 && mod.InSession && mod.Streamed, "an old web client beside it: the touch mod stays on");
                     socket.Abort();
                     await old.Done.WaitAsync(token);
                     await FlushGameThreadAsync(token);
@@ -775,7 +779,7 @@ internal sealed partial class BrowserServerRouteTests
                     await using var plain = Server(oldRoot, new SessionHost(), seat: false, access);
                     await plain.StartAsync();
                     var view = await View(plain, SessionJoinText);
-                    check(mod.Suppressors == 1 && mod.Begun.Count == 5, "a session client without a minor beside it: no session of its own");
+                    check(mod.Suppressors == 0 && mod.Begun.Count == 5, "a session client without a minor beside it: no session of its own");
                     await End(view);
                     check(mod.Suppressors == 0 && mod.Ended == 4 && mod.Streamed, "nor does it end the other's");
                 }
@@ -834,13 +838,16 @@ internal sealed partial class BrowserServerRouteTests
             });
 
             var relayed = Mod();
-            SessionTouch.Process = new TouchModControl(seat: true, _ => { });
-            SessionTouch.Process.Decide(InstalledTouchMod.Loaded, () => relayed, () => null);
-            await SessionSeatsAsync(token, profile: true, minor1: true);
+            var other = Mod();
+            var firstControl = await Decided(relayed, seat: true);
+            var secondControl = new TouchModControl(seat: true, _ => { });
+            await OnGameThread(() => secondControl.Decide(InstalledTouchMod.Loaded, () => other, () => null));
+            await SessionSeatsAsync(token, profile: true, minor1: true,
+                prepare: (a, b) => (a.Touch, b.Touch) = (firstControl, secondControl));
             await FlushGameThreadAsync(token);
-            // The seats of this test share the process's control with their host, which relays and begins nothing.
-            check(relayed.Begun.Count == 2 && relayed.Ended == 2 && relayed.Listeners == 0 && relayed.Suppressors == 1,
-                $"each relayed view has one session, its seat's: {relayed.Begun.Count} begun, {relayed.Ended} ended");
+            foreach (var mod in new[] { relayed, other })
+                check(mod.Begun.Count == 1 && mod.Ended == 1 && mod.Listeners == 0 && mod.Suppressors == 1,
+                    $"each relayed view has one session, its seat's: {mod.Begun.Count} begun, {mod.Ended} ended");
         }
         finally { SessionTouch.Process = prior; }
     }
@@ -873,6 +880,306 @@ internal sealed partial class BrowserServerRouteTests
 
     private const string Tapping = ""","gestures":{"peekLift":120,"oneTapActs":false}""";
     private const string OneTap = ""","gestures":{"peekLift":120,"oneTapActs":true}""";
+
+    private static async Task SharedBrowserSettingsAsync(bool seat, CancellationToken token, Action<bool, string> check)
+    {
+        var prior = SessionTouch.Process;
+        var sharing = SessionRenderer.SharingEnabled;
+        try
+        {
+            SessionRenderer.SharingEnabled = true;
+            foreach (var browserFirst in new[] { false, true })
+            {
+                var host = new SessionHost { Rate = 24 };
+                await WithSessionServerAsync(host, async (view, _, _) =>
+                {
+                    var control = SessionTouch.Process = new TouchModControl(seat, _ => { });
+                    await OnGameThread(() => control.DecideNothing("test"));
+                    if (seat)
+                        await WithSharedBrowserSeatAsync(view, host, token, Exercise);
+                    else
+                        await Exercise(view, () => Task.CompletedTask, () => Task.FromResult("/ws?" + StreamingQuery));
+                }, seat: seat);
+
+                async Task Exercise(CouchCoopBrowserServer server, Func<Task> startSeat, Func<Task<string>> browserPath)
+                {
+                    async Task<(ClientWebSocket Socket, Task Done)> Browser()
+                    {
+                        var link = await ConnectSessionAsync(server, token, secure: false, origin: null,
+                            path: await browserPath());
+                        using var initial = await ReadSessionAsync(link.Socket);
+                        var record = initial.RootElement;
+                        check((record.TryGetProperty("settingsInUse", out var flag) && flag.GetBoolean()) == !browserFirst,
+                            $"the browser's first session reports whether a session device is there: {record.GetRawText()}");
+                        if (!browserFirst)
+                            check(record.GetProperty("refreshRate").GetInt32() == 30
+                                && record.GetProperty("streamFreezeSpines").GetBoolean(), "browser inherits the changed settings");
+                        await SendWatchAsync(link.Socket, true);
+                        await Ping(link.Socket);
+                        return link;
+                    }
+                    async Task Ping(ClientWebSocket socket)
+                    {
+                        await SendControlAsync(socket, """{"type":"ping","t0":1}""");
+                        _ = await ReadNextWsMessageOfTypeAsync(socket, "pong");
+                    }
+                    async Task<(ClientWebSocket Socket, Task Done)> Native()
+                    {
+                        var link = await ConnectSessionAsync(server, token);
+                        await SendControlAsync(link.Socket, ProfileJoinText[..^1] + ",\"minor\":1}");
+                        await startSeat();
+                        _ = await ReadNextWsMessageOfTypeAsync(link.Socket, "stream");
+                        var record = await NextSettingsAsync(link.Socket);
+                        check((record.TryGetProperty("inUse", out var flag) && flag.GetBoolean()) == browserFirst,
+                            "the browser's prior watch counts for inUse");
+                        var values = record.GetProperty("values");
+                        check(values.GetProperty("refresh_rate").GetInt32() == (browserFirst ? 30 : 24)
+                            && values.GetProperty("stream_freeze_spines").GetBoolean() == browserFirst,
+                            "native join keeps the screen's values");
+                        return link;
+                    }
+                    async Task ToldBrowser(ClientWebSocket socket, int rate, bool freeze, bool inUse)
+                    {
+                        while (true)
+                        {
+                            using var message = await ReadSessionAsync(socket);
+                            var record = message.RootElement;
+                            if (record.TryGetProperty("refreshRate", out var fps) && fps.GetInt32() == rate
+                                && record.TryGetProperty("streamFreezeSpines", out var stills) && stills.GetBoolean() == freeze
+                                && (record.TryGetProperty("settingsInUse", out var flag) && flag.GetBoolean()) == inUse)
+                                break;
+                        }
+                        check(true, "the watching browser receives the screen's settings and sharing state without a request");
+                    }
+                    async Task NativeChange(ClientWebSocket socket, string values)
+                    {
+                        await SendControlAsync(socket, SettingsRequest(values));
+                        _ = await NextSettingsAsync(socket);
+                    }
+
+                    (ClientWebSocket Socket, Task Done) browser, native;
+                    if (browserFirst)
+                    {
+                        browser = await Browser();
+                        await SendControlAsync(browser.Socket, """{"type":"settings","refreshRate":30,"streamFreezeSpines":true}""");
+                        await Ping(browser.Socket);
+                        native = await Native();
+                        await ToldBrowser(browser.Socket, 30, true, true);
+                    }
+                    else
+                    {
+                        native = await Native();
+                        await NativeChange(native.Socket, "\"refresh_rate\":30,\"stream_freeze_spines\":true");
+                        browser = await Browser();
+                    }
+                    using var old = browser.Socket;
+                    using var device = native.Socket;
+                    await NativeChange(device, "\"refresh_rate\":40");
+                    await ToldBrowser(old, 40, true, true);
+                    await SendControlAsync(old, """{"type":"settings","streamFreezeSpines":false}""");
+                    var news = await NextSettingsAsync(device);
+                    check(SameJson(news, SettingsRecord("\"stream_freeze_spines\":false"))
+                        && host.Rate == 40 && !host.Freeze, "one browser edit reaches the session device and keeps the other settings");
+                    await ToldBrowser(old, 40, false, true);
+                    await SendControlAsync(device, """{"type":"leave","viewGeneration":1}""");
+                    await native.Done.WaitAsync(token);
+                    await ToldBrowser(old, 40, false, false);
+                    old.Abort();
+                    await browser.Done.WaitAsync(token);
+                }
+            }
+        }
+        finally
+        {
+            SessionRenderer.SharingEnabled = sharing;
+            SessionTouch.Process = prior;
+        }
+    }
+
+    private static async Task SharedSessionSettingsAsync(CancellationToken token, Action<bool, string> check)
+    {
+        var prior = SessionTouch.Process;
+        var sharing = SessionRenderer.SharingEnabled;
+        var mod = new FakeTouchMod { Settings = TouchEntries, Unavailable = "\"larger_text\"" };
+        var host = new SessionHost { Rate = 24 };
+        var joinB = ProfileJoinText[..^1] + ",\"minor\":1}";
+        var joinC = SessionJoinText[..^1] + ",\"minor\":1}";
+        const string own = ""","unavailable":[""" + SoundKeys + ""","larger_text"],"sharedScreen":true""";
+        const string leave = """{"type":"leave","viewGeneration":1}""";
+        try
+        {
+            SessionRenderer.SharingEnabled = true;
+            await WithSessionServerAsync(host, async (server, runtime, access) =>
+            {
+                var control = SessionTouch.Process = new TouchModControl(seat: false, _ => { });
+                await OnGameThread(() => control.Decide(InstalledTouchMod.Loaded, () => mod, () => null));
+
+                async Task<(ClientWebSocket Socket, Task Done)> Join(string join)
+                {
+                    var link = await ConnectSessionAsync(server, token);
+                    await SendControlAsync(link.Socket, join);
+                    _ = await ReadNextWsMessageOfTypeAsync(link.Socket, "stream");
+                    return link;
+                }
+                async Task End((ClientWebSocket Socket, Task Done) link)
+                {
+                    using var socket = link.Socket;
+                    await SendControlAsync(socket, leave);
+                    await link.Done.WaitAsync(token);
+                    await FlushGameThreadAsync(token);
+                }
+                async Task Told(ClientWebSocket socket, string record, string label)
+                {
+                    var actual = await NextSettingsAsync(socket);
+                    check(SameJson(actual, record), $"{label}: {actual.GetRawText()}");
+                }
+                async Task Ask(ClientWebSocket socket, string values, string record)
+                {
+                    await SendControlAsync(socket, SettingsRequest(values));
+                    await Told(socket, record, "answer");
+                }
+
+                var a = await Join(joinB);
+                using var first = a.Socket;
+                await Told(first, SettingsRecord(
+                    "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"confirm_tap\":true,\"larger_text\":false",
+                    own + Tapping), "the first viewer starts with the defaults");
+                await Ask(first, "\"confirm_tap\":false,\"refresh_rate\":30,\"stream_freeze_spines\":true",
+                    SettingsRecord("\"confirm_tap\":false,\"refresh_rate\":30,\"stream_freeze_spines\":true", OneTap));
+
+                var b = await Join(joinB);
+                using var second = b.Socket;
+                await Told(second, SettingsRecord(
+                    "\"refresh_rate\":30,\"stream_freeze_spines\":true,\"confirm_tap\":false,\"larger_text\":false",
+                    own + ""","inUse":true""" + OneTap), "the second viewer inherits the running settings");
+                check(mod.Begun.Count == 1, "only one mod session begins");
+
+                await OnGameThread(() => mod.Press("larger_text", true));
+                foreach (var socket in new[] { first, second })
+                    await Told(socket, SettingsRecord("\"larger_text\":true"), "no input yet, no chosen");
+                await Ask(second, "\"confirm_tap\":true,\"refresh_rate\":18",
+                    SettingsRecord("\"confirm_tap\":true,\"refresh_rate\":18", Tapping));
+                await Told(first, SettingsRecord("\"confirm_tap\":true,\"refresh_rate\":18", Tapping),
+                    "another viewer's request is news");
+                runtime.OnAction = () => mod.Press("confirm_tap", false);
+                await SendControlAsync(first, """{"type":"input","viewGeneration":1,"requestId":1,"sequence":1,"displayedRevision":5,"action":{"kind":"key","key":"Space","pressed":true}}""");
+                await Told(first, SettingsRecord("\"confirm_tap\":false", ""","chosen":["confirm_tap"]""" + OneTap),
+                    "choice belongs to the viewer whose input executes");
+                await Told(second, SettingsRecord("\"confirm_tap\":false", OneTap), "other viewer hears only the value");
+                runtime.OnAction = null;
+                runtime.ActionSucceeds = false;
+                await SendControlAsync(second, """{"type":"input","viewGeneration":1,"requestId":1,"sequence":1,"displayedRevision":5,"action":{"kind":"key","key":"Space","pressed":true}}""");
+                var refused = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(second, "result")).RootElement;
+                check(refused.GetProperty("outcome").GetString() == "refused", "the second viewer's press failed");
+                runtime.ActionSucceeds = true;
+                await OnGameThread(() => mod.Press("larger_text", false));
+                await Told(first, SettingsRecord("\"larger_text\":false", ""","chosen":["larger_text"]"""),
+                    "a failed press leaves the prior viewer's choice attribution");
+                await Told(second, SettingsRecord("\"larger_text\":false"), "a failed press does not earn a choice");
+                access.Set(false);
+                foreach (var socket in new[] { first, second })
+                    _ = await ReadNextWsMessageOfTypeAsync(socket, "access");
+                access.Set(true);
+                foreach (var socket in new[] { first, second })
+                    await Told(socket, SettingsRecord(
+                        "\"refresh_rate\":18,\"stream_freeze_spines\":true,\"confirm_tap\":false,\"larger_text\":false",
+                        own + OneTap), "access restored reports everything without inUse");
+                await End(a);
+                check(mod.InSession && mod.Ended == 0 && mod.Get("confirm_tap") == "false",
+                    "the first viewer's departure leaves the shared session running");
+
+                var initialGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                host.SettingsWritten = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                host.SettingsGate = initialGate;
+                var c = await Join(joinC);
+                using var plain = c.Socket;
+                await host.SettingsWritten.Task.WaitAsync(token);
+                access.Regrant();
+                initialGate.SetResult();
+                await Told(plain, SettingsRecord("\"refreshRate\":18,\"streamFreezeSpines\":true",
+                    ""","sharedScreen":true,"inUse":true""" + OneTap), "C inherits the same held values after the first grant moved");
+                await Ask(plain, "\"refreshRate\":32", SettingsRecord("\"refreshRate\":32", ""","sharedScreen":true""" + OneTap));
+                await Told(second, SettingsRecord("\"refresh_rate\":32"), "C's frame rate reaches B");
+                await Ask(second, "\"refresh_rate\":40", SettingsRecord("\"refresh_rate\":40"));
+                // Only C's names can appear here.
+                var news = await NextSettingsAsync(plain);
+                check(news.GetProperty("values").GetRawText() == """{"refreshRate":40}""" && !news.TryGetProperty("chosen", out _),
+                    $"B's frame rate reaches C: {news.GetRawText()}");
+
+                await SendControlAsync(second, """{"type":"fallback","viewGeneration":1,"layer":"C"}""");
+                await Ask(second, "\"refreshRate\":24", SettingsRecord("\"refreshRate\":24", ""","sharedScreen":true""" + OneTap));
+                _ = await NextSettingsAsync(plain);
+                await Ask(plain, "\"refreshRate\":36", SettingsRecord("\"refreshRate\":36", ""","sharedScreen":true""" + OneTap));
+                news = await NextSettingsAsync(second);
+                check(news.GetProperty("values").GetRawText() == """{"refreshRate":36}""", "frame rate reaches a fallback to C");
+                await End(b);
+                await End(c);
+                check(mod.Ended == 1 && !mod.InSession, "the last viewer ends the shared mod session");
+                a = await Join(joinB);
+                using var again = a.Socket;
+                await Told(again, SettingsRecord(
+                    "\"refresh_rate\":36,\"stream_freeze_spines\":true,\"confirm_tap\":true,\"larger_text\":false",
+                    own + Tapping), "a new session starts with touch defaults and no inUse");
+
+                // Change the setting immediately before the new feed subscribes. Its first record must read the
+                // new value even though the notification could only reach the already connected viewer.
+                host.BeforeObserveSettings = () => OnGameThread(() =>
+                {
+                    host.Rate = 40;
+                    control.NotifySettingsChanged();
+                }).GetAwaiter().GetResult();
+                var old = await Join(SessionJoinText);
+                using var oldSocket = old.Socket;
+                await Told(oldSocket, SettingsRecord("\"refreshRate\":40,\"streamFreezeSpines\":true"),
+                    "the viewer without a minor reads its first settings after subscribing");
+                await Told(again, SettingsRecord("\"refresh_rate\":40"), "the existing viewer hears the change during join");
+                await Ask(again, "\"confirm_tap\":false", SettingsRecord("\"confirm_tap\":false", OneTap));
+                check(mod.InSession && mod.Suppressors == 0 && mod.Get("confirm_tap") == "false",
+                    "a minorless viewer joining second leaves the session's touch options on");
+                await End(a);
+                check(!mod.InSession && mod.Suppressors == 1, "only the minorless viewer remains, so touch is off");
+                a = await Join(joinB);
+                using var returned = a.Socket;
+                await Told(returned, SettingsRecord(
+                    "\"refresh_rate\":40,\"stream_freeze_spines\":true,\"confirm_tap\":true,\"larger_text\":false",
+                    own + ""","inUse":true""" + Tapping), "joining after a minorless viewer begins with touch defaults and inUse");
+                check(mod.InSession && mod.Suppressors == 0, "the returning session viewer lifts suppression");
+                await End(old);
+                check(mod.InSession && mod.Suppressors == 0, "the leaving minorless viewer leaves the session on");
+                await End(a);
+
+                // The old browser's watch also counts even though it never opens the session control socket.
+                using var oldRoot = new TempStaticRoot();
+                using var oldAccess = new TestHostBrowserAccess();
+                await using var oldServer = new CouchCoopBrowserServer(new StaticSpaFileProvider(oldRoot.Path),
+                    new CapturingAssetAdapter(), new RecordingSpirectlRuntime().NewEnvelopeFactory(), preferredPort: 0,
+                    headlessManagerFactory: () => null, hostBrowserAccess: oldAccess);
+                await oldServer.StartAsync();
+                var legacy = await ConnectLegacyAsync(oldServer, token, watch: true);
+                using var legacySocket = legacy.Socket;
+                await SendWatchAsync(legacySocket, true);
+                await SendControlAsync(legacySocket, """{"type":"ping","t0":1}""");
+                _ = await ReadNextWsMessageOfTypeAsync(legacySocket, "pong");
+                a = await Join(joinB);
+                using var withLegacy = a.Socket;
+                await Told(withLegacy, SettingsRecord(
+                    "\"refresh_rate\":40,\"stream_freeze_spines\":true,\"confirm_tap\":true,\"larger_text\":false",
+                    own + ""","inUse":true""" + Tapping), "the browser's prior watch counts for inUse");
+                check(mod.InSession && mod.Suppressors == 0, "a session beside a browser keeps touch on");
+                await End(a);
+                check(mod.Suppressors == 1, "a browser alone suppresses touch again");
+                legacySocket.Abort();
+                await legacy.Done.WaitAsync(token);
+                await FlushGameThreadAsync(token);
+                check(mod.Suppressors == 0, "the browser's departure restores the host's touch options");
+            });
+        }
+        finally
+        {
+            SessionRenderer.SharingEnabled = sharing;
+            SessionTouch.Process = prior;
+        }
+    }
 
     // What the host's own view and a view without controls are told, through the real connection.
     private static async Task TouchModRecordRoutesAsync(CancellationToken token, Action<bool, string> check)
@@ -1666,6 +1973,19 @@ internal sealed partial class BrowserServerRouteTests
                 var full = JsonDocument.Parse(SettingsRecord(defaults, ""","unavailable":[""" + SoundKeys + """]""" + seated)).RootElement;
                 check(once.Told(full, profile: true) is not null && once.Told(full, profile: false) is null,
                     "a full record across a fallback is dropped once the viewer has been told one");
+                var changedRate = JsonDocument.Parse(SettingsRecord("\"refresh_rate\":40,\"confirm_tap\":false",
+                    ""","chosen":["confirm_tap"]""" + OneTap)).RootElement;
+                var crossed = JsonSerializer.SerializeToElement(once.Told(changedRate, profile: false));
+                check(SameJson(crossed, SettingsRecord("\"refreshRate\":40", seated)),
+                    $"a rate change crossing the fallback survives in C's names: {crossed.GetRawText()}");
+                check(once.Told(changedRate, profile: false) is null, "a rate already heard by C is not news");
+                var older = new SeatSettingsRelay();
+                var initial = JsonDocument.Parse(SettingsRecord("\"refresh_rate\":30,\"stream_freeze_spines\":false")).RootElement;
+                check(SameJson(JsonSerializer.SerializeToElement(older.Told(initial, profile: false, minor: false)),
+                    SettingsRecord("\"refreshRate\":30,\"streamFreezeSpines\":false")), "a minorless first record crosses the fallback");
+                var later = JsonDocument.Parse(SettingsRecord("\"refresh_rate\":40")).RootElement;
+                check(SameJson(JsonSerializer.SerializeToElement(older.Told(later, profile: false, minor: false)),
+                    SettingsRecord("\"refreshRate\":40")), "a minorless rate change crosses the fallback too");
             });
         }
         finally { SessionTouch.Process = prior; }

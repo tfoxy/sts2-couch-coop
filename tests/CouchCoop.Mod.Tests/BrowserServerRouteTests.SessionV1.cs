@@ -147,7 +147,21 @@ internal sealed partial class BrowserServerRouteTests
         // The game actions of a seat that is a process of its own.
         internal RecordingSpirectlRuntime? Sink;
         public BrowserSettingsRequestEnvelope? RunningSettings => new("settings", RefreshRate: Rate, StreamFreezeSpines: Freeze);
-        public TouchSession? ModSession() => Touch?.ModSession();
+        public TouchSession? ModSession(Action<TouchSession> listen) => Touch?.ModSession(listen);
+        internal Action? BeforeObserveSettings;
+        public IDisposable ObserveSettings(Action listener)
+        {
+            Interlocked.Exchange(ref BeforeObserveSettings, null)?.Invoke();
+            return Touch?.ObserveSettings(listener) ?? SessionTouch.ObserveSettings(listener);
+        }
+        public bool HasSessionViewers => Touch?.HasSessionViewers ?? SessionTouch.HasSessionViewers;
+        public IDisposable ObserveBrowserSettings(Action listener)
+            => Touch?.ObserveBrowserSettings(listener) ?? SessionTouch.ObserveBrowserSettings(listener);
+        public void NotifySettingsChanged()
+        {
+            if (Touch is { } control) control.NotifySettingsChanged();
+            else SessionTouch.NotifySettingsChanged();
+        }
         public void SettingsApplied(BrowserSettingsRequestEnvelope settings)
         {
             Rate = settings.RefreshRate ?? Rate;
@@ -759,6 +773,8 @@ internal sealed partial class BrowserServerRouteTests
                 await SharedInputOwnershipAsync(seat: false, ownershipDeadline.Token, Check);
             await PartAsync("shared access cancellation", token => SharedFixtureAccessCancellationAsync(token, Check));
             await PartAsync("shared view", token => SharedViewAsync(token, Check));
+            await PartAsync("shared settings", token => SharedSessionSettingsAsync(token, Check));
+            await PartAsync("shared browser settings", token => SharedBrowserSettingsAsync(false, token, Check));
             await PartAsync("shared pictures", token => SessionIdentityRoutesAsync(token, Check));
             await RunSharedLegacyAsync(seat: false, Check);
             // These three need the main thread and the game facts of a server, and none of its viewers.

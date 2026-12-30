@@ -481,18 +481,24 @@ public sealed partial class CouchCoopWebSocketConnection
     //
     // `staticBg` is connection-scoped and updates the combat-background walk-skip aggregate. Animation replay
     // settings are no longer producer switches: the current producer emits its complete hint stream.
-    private static void ApplyBrowserSettings(BrowserSettingsRequestEnvelope settings)
+    private void ApplyBrowserSettings(BrowserSettingsRequestEnvelope settings)
     {
         // A browser server can also run in the hermetic HostedServerHarness, where GodotSharp is deliberately
         // absent. The same EngineAvailable latch that keeps static-background work out of that process must gate
         // these game-side settings too. In every actual Godot host CouchCoopMod.Init sets it before serving /ws,
         // so production settings retain their existing behavior and errors.
-        if (!CouchCoopMod.EngineAvailable)
-        {
-            return;
-        }
+        if (CouchCoopMod.EngineAvailable)
+            ApplyBrowserSettingsInGodot(settings);
 
-        ApplyBrowserSettingsInGodot(settings);
+        if (!SessionRenderer.SharingEnabled) return;
+        var fixture = _rendererSwapHost as ISessionFixture;
+        fixture?.SettingsApplied(settings);
+        if (settings.RefreshRate is not null || settings.StreamFreezeSpines is not null
+            || settings.FreezeParticles is not null || settings.FreezeSpines is not null || settings.FreezeDecor is not null)
+        {
+            if (fixture is not null) fixture.NotifySettingsChanged();
+            else SessionTouch.NotifySettingsChanged();
+        }
     }
 
     // Keep Godot-typed calls in their own JIT body: a Godot-less harness must be able to parse a settings message
@@ -502,7 +508,10 @@ public sealed partial class CouchCoopWebSocketConnection
     {
         if (settings.RefreshRate is int fps && fps is >= 4 and <= 60)
         {
-            CouchCoopHeadlessVisualSuspender.SetBaselineMaxFps(fps);
+            // ExecuteWithAccess already admitted this request on the game thread. The
+            // shared settings feed must see the cap in the same order as session requests.
+            if (SessionRenderer.SharingEnabled) CouchCoopHeadlessVisualSuspender.ApplyBaselineMaxFps(fps);
+            else CouchCoopHeadlessVisualSuspender.SetBaselineMaxFps(fps);
         }
 
         if (settings.FreezeParticles is bool freezeParticles)

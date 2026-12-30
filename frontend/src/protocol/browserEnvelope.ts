@@ -172,6 +172,8 @@ export interface BrowserSessionEnvelope extends BrowserEnvelopeBase {
   // The host's real active frame-rate baseline (the mirror "refresh rate"), so the Settings panel seeds a truthful
   // label instead of the hardcoded 24. null/absent → unlimited/vsync or no measured baseline.
   refreshRate?: number | null;
+  // A session device is already using this screen. Adopt the reported settings and send only edits.
+  settingsInUse?: boolean;
   // The three "Host performance" freezes as the instance SERVING THIS CONNECTION actually applies them, so the
   // Settings panel seeds its checkboxes from the game it is about to control rather than assuming the headless
   // defaults. A per-viewer headless seat reports its env defaults (normally all true); the host's OWN windowed game
@@ -639,6 +641,7 @@ export function parseBrowserEnvelopeValue(raw: unknown): BrowserEnvelope {
       joinRejectionDetail:
         typeof value.joinRejectionDetail === "string" ? value.joinRejectionDetail : null,
       refreshRate: typeof value.refreshRate === "number" ? value.refreshRate : null,
+      settingsInUse: value.settingsInUse === true,
       // Tri-state on purpose: true/false are the instance's real freeze state; null means it is unavailable.
       // Only a real boolean may seed the panel — coercing an absent field to false would invent a windowed state.
       freezeParticles: typeof value.freezeParticles === "boolean" ? value.freezeParticles : null,

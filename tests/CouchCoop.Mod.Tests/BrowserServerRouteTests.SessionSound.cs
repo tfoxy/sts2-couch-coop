@@ -54,6 +54,7 @@ internal sealed partial class BrowserServerRouteTests
             await SessionSoundSeatAsync(token, check, save, Called);
             await SessionSoundHostViewAsync(token, check, save, Called);
             await SessionSoundRelayedAsync(token, check, save, Called);
+            await SharedSeatSettingsAsync(token, check, save, Called);
         }
         finally
         {
@@ -351,7 +352,15 @@ internal sealed partial class BrowserServerRouteTests
         SettingsSave save, Func<(string, float)[]> called)
     {
         using var armed = GrcAudioCueTests.ArmedSeat(new SessionHost().Token, SeatAudioToken);
-        await SessionSeatsAsync(token, profile: true, minor1: true, audio: true, instead: async (a, b) =>
+        var first = new TouchModControl(seat: true, _ => { });
+        var second = new TouchModControl(seat: true, _ => { });
+        await OnGameThread(() =>
+        {
+            first.DecideNothing("test");
+            second.DecideNothing("test");
+        });
+        await SessionSeatsAsync(token, profile: true, minor1: true, audio: true,
+            prepare: (a, b) => (a.Touch, b.Touch) = (first, second), instead: async (a, b) =>
         {
             check(a.First!.Value.GetProperty("values").TryGetProperty("game_music_volume", out _)
                 && a.First.Value.GetProperty("unavailable").GetArrayLength() == 0, "a relayed seat tells its volumes");
@@ -368,5 +377,102 @@ internal sealed partial class BrowserServerRouteTests
             await SendControlAsync(a.Socket, """{"type":"leave","viewGeneration":1}""");
             await SendControlAsync(b.Socket, """{"type":"leave","viewGeneration":1}""");
         });
+    }
+
+    private static async Task SharedSeatSettingsAsync(CancellationToken token, Action<bool, string> check,
+        SettingsSave save, Func<(string, float)[]> called)
+    {
+        using var armed = GrcAudioCueTests.ArmedSeat(new SessionHost().Token, SeatAudioToken);
+        var sharing = SessionRenderer.SharingEnabled;
+        var control = new TouchModControl(seat: true, _ => { });
+        await OnGameThread(() => control.DecideNothing("test"));
+        const string music = "game_music_volume";
+        const string seated = ""","sharedScreen":false""";
+        const string leave = """{"type":"leave","viewGeneration":1}""";
+        try
+        {
+            SessionRenderer.SharingEnabled = true;
+            await SessionSeatsAsync(token, profile: true, minor1: true, audio: true,
+                prepare: (a, _) => a.Touch = control, sharedSettings: async (a, first, seat, open) =>
+                {
+                    check(!first.TryGetProperty("inUse", out _), "the first seat viewer joins alone");
+                    async Task Told(ClientWebSocket socket, string expected, string label)
+                    {
+                        var record = await NextSettingsAsync(socket);
+                        check(SameJson(record, expected), $"{label}: {record.GetRawText()}");
+                    }
+                    async Task Ask(ClientWebSocket socket, string values, string expected)
+                    {
+                        await SendControlAsync(socket, SettingsRequest(values));
+                        await Told(socket, expected, "the requesting seat viewer's answer");
+                    }
+
+                    await Ask(a, "\"game_music_volume\":40", SettingsRecord("\"game_music_volume\":40"));
+                    var b = await open(AudioProfileJoin);
+                    using var second = b.Socket;
+                    check(b.First.GetProperty("inUse").GetBoolean()
+                        && b.First.GetProperty("values").GetProperty(music).GetInt32() == 40,
+                        "the second seat viewer inherits the volume");
+                    await OnGameThread(() => MoveSlider(save, GameVolume.Music, .45f));
+                    foreach (var socket in new[] { a, second })
+                        await Told(socket, SettingsRecord("\"game_music_volume\":45"), "no input yet, no volume choice");
+
+                    seat.Sink!.OnAction = () => MoveSlider(save, GameVolume.Music, .6f);
+                    await SendControlAsync(a, InputRequest(1, """{"kind":"key","key":"Space","pressed":true}"""));
+                    await Told(a, Chosen((music, 60)), "the volume control was used by the first seat viewer");
+                    await Told(second, SettingsRecord("\"game_music_volume\":60"), "the second hears only the value");
+                    seat.Sink.OnAction = null;
+                    called();
+                    await Ask(second, "\"game_music_volume\":70", SettingsRecord("\"game_music_volume\":70"));
+                    await Told(a, SettingsRecord("\"game_music_volume\":70"), "a request is a choice to neither seat viewer");
+                    check(called().SequenceEqual([("music", .7f)]), "the shared volume request sets it once");
+
+                    var c = await open(AudioJoinText);
+                    using var plain = c.Socket;
+                    check(SameJson(c.First, SettingsRecord("\"refreshRate\":30,\"streamFreezeSpines\":false",
+                        seated + ""","inUse":true""")), $"C inherits the seat's frame limit: {c.First.GetRawText()}");
+                    await Ask(plain, "\"refreshRate\":24,\"streamFreezeSpines\":true",
+                        SettingsRecord("\"refreshRate\":24,\"streamFreezeSpines\":true", seated));
+                    foreach (var socket in new[] { a, second })
+                        await Told(socket, SettingsRecord("\"refresh_rate\":24,\"stream_freeze_spines\":true"),
+                            "C's rate and animation choice reach the profiled viewer");
+                    await Ask(a, "\"refresh_rate\":36,\"stream_freeze_spines\":false",
+                        SettingsRecord("\"refresh_rate\":36,\"stream_freeze_spines\":false"));
+                    await Told(second, SettingsRecord("\"refresh_rate\":36,\"stream_freeze_spines\":false"),
+                        "the other profile sees the rate and animation choice");
+                    await Told(plain, SettingsRecord("\"refreshRate\":36,\"streamFreezeSpines\":false", seated),
+                        "the C viewer sees the rate and animation choice");
+
+                    await SendControlAsync(second, """{"type":"fallback","viewGeneration":1,"layer":"C"}""");
+                    await Ask(second, "\"refreshRate\":40", SettingsRecord("\"refreshRate\":40", seated));
+                    await Told(a, SettingsRecord("\"refresh_rate\":40"), "the fallen viewer can change the profile's rate");
+                    await Told(plain, SettingsRecord("\"refreshRate\":40", seated), "the original C viewer sees the change");
+                    await Ask(a, "\"refresh_rate\":50", SettingsRecord("\"refresh_rate\":50"));
+                    foreach (var socket in new[] { plain, second })
+                        await Told(socket, SettingsRecord("\"refreshRate\":50", seated), "both C viewers see the profile's change");
+
+                    var old = await open(ProfileJoinText);
+                    using var oldSocket = old.Socket;
+                    check(SameJson(old.First, SettingsRecord("\"refresh_rate\":50,\"stream_freeze_spines\":false")),
+                        $"the minorless profile sees the held limit: {old.First.GetRawText()}");
+                    await SendControlAsync(oldSocket, """{"type":"fallback","viewGeneration":1,"layer":"C"}""");
+                    await Ask(oldSocket, "\"refreshRate\":22", SettingsRecord("\"refreshRate\":22"));
+                    await Told(a, SettingsRecord("\"refresh_rate\":22"), "the minorless C viewer can change the profile's rate");
+                    foreach (var socket in new[] { plain, second })
+                        await Told(socket, SettingsRecord("\"refreshRate\":22", seated), "both C viewers hear the minorless viewer's change");
+                    await Ask(a, "\"refresh_rate\":24", SettingsRecord("\"refresh_rate\":24"));
+                    await Told(oldSocket, SettingsRecord("\"refreshRate\":24"), "the minorless fallback sees the profile's rate");
+                    foreach (var socket in new[] { plain, second })
+                        await Told(socket, SettingsRecord("\"refreshRate\":24", seated), "the other C viewers see the profile's rate");
+                    await SendControlAsync(oldSocket, leave);
+                    await old.Done.WaitAsync(token);
+
+                    await SendControlAsync(second, leave);
+                    await b.Done.WaitAsync(token);
+                    await SendControlAsync(plain, leave);
+                    await c.Done.WaitAsync(token);
+                });
+        }
+        finally { SessionRenderer.SharingEnabled = sharing; }
     }
 }

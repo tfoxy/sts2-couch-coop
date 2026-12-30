@@ -196,7 +196,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private long _watchEpoch;
     private long _streamWatchEpoch = -1;
     private readonly Action<bool>? _onHostWatchChanged;
-    // This legacy socket shows the host's own view: its client handles touch itself.
+    // This legacy socket shows a view: its client handles touch itself.
     private readonly HostTouchViewer _touchViewer;
     private readonly SemaphoreSlim _accessTransitionGate = new(1, 1);
     private long _streamAccessGeneration = -1;
@@ -278,7 +278,7 @@ public sealed partial class CouchCoopWebSocketConnection
         _headlessManager = headlessManager;
         _isHeadlessClient = isHeadlessClient;
         _hostAccess = hostAccess;
-        _touchViewer = new(() => !_isHeadlessClient && _watchCounted && AccessState.Allowed);
+        _touchViewer = new(() => !_closing && (_watchCounted || _isHeadlessClient && _seatInputRoute) && AccessState.Allowed);
         _rendererSwapHost = rendererSwapHost;
         _pointerPresentationRevision = Presentation.Revision;
         _onHostWatchChanged = onHostWatchChanged;
@@ -536,6 +536,7 @@ public sealed partial class CouchCoopWebSocketConnection
             Volatile.Write(ref _streamStaticBgSource, null);
             SetWatchRequested(false);
             if (!_layered) EndLegacyInput();
+            _touchViewer.Dispose();
             await _joinOperation.CancelAndWaitAsync().ConfigureAwait(false);
             _joinOperation.Dispose();
             if (CouchCoopMod.IsHeadlessClient) HeadlessConnectionReporter.BrowserClosed();
@@ -726,6 +727,7 @@ public sealed partial class CouchCoopWebSocketConnection
             && (_presentationWatching == true || _rendererSwapHost?.WantsRenderStream(RendererPageId) == true);
         var lostRoute = _seatInputRoute && !hasRoute;
         _seatInputRoute = hasRoute;
+        _touchViewer.Sync();
         if (!lostRoute) return;
         Interlocked.Increment(ref _watchEpoch);
         _inputExecutor.ResetPointerBinding();
@@ -783,6 +785,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     _presentationClaimed = false;
                     _presentationWatching = null;
                     _seatInputRoute = false;
+                    _touchViewer.Sync();
                     if (PresentationHost is { } presentation) presentation.ReleasePresentationPage(RendererPageId, _id.ToString("N"));
                     else _rendererSwapHost?.ReleaseRenderer(RendererPageId);
                 }

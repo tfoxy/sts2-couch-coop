@@ -53,6 +53,8 @@ internal sealed partial class BrowserServerRouteTests
             Reset();
             await SessionWebTransportForwardingAsync(token, check);
             Reset();
+            await SessionWebTransportSharingAsync(token, check);
+            Reset();
             await SessionWebTransportDiscoveryAsync(token, check);
             Reset();
             await SessionWebTransportHotReloadAsync(token, check);
@@ -633,6 +635,61 @@ internal sealed partial class BrowserServerRouteTests
             && saved.Launch["GRC_LIVE_WT_LISTEN"] == $"0.0.0.0:{saved.HubPort}",
             "a saved seat launches and describes as the variable's seat does");
         Expect(SessionWebTransportStore.TrySet(SessionWebTransportMode.Shared), "shared is saved again");
+    }
+
+    private static async Task SessionWebTransportSharingAsync(CancellationToken token, Action<bool, string> check)
+    {
+        using var seat = SeatPeer();
+        await using var udp = ForwardingSocket();
+        var sharing = SessionRenderer.SharingEnabled;
+        try
+        {
+            SessionRenderer.SharingEnabled = true;
+            foreach (var mode in new[] { "seat", "shared" })
+            {
+                await WithWebTransportRigAsync(mode, token, async rig =>
+                {
+                    var a = await ConnectSessionAsync(rig.Server, token);
+                    using var first = a.Socket;
+                    var b = await ConnectSessionAsync(rig.Server, token);
+                    using var second = b.Socket;
+                    await Task.WhenAll(SendControlAsync(first, WebTransportJoinText),
+                        SendControlAsync(second, WebTransportJoinText));
+                    await rig.StartPipeAsync(token);
+                    var streams = await Task.WhenAll(StreamDescriptorAsync(first), StreamDescriptorAsync(second));
+                    var route = rig.Renderer.RenderStreamSeatRoute;
+                    check(rig.Launches.Count == 1 && streams.All(stream =>
+                        stream.GetProperty("resourceBase").GetString() == "/render-stream/" + route),
+                        $"both joins stream the same seat ({mode})");
+                    if (mode == "seat")
+                    {
+                        check(streams.All(stream => MemberOf(stream) == Member(seat.Local.Port)),
+                            "both viewers get the seat's own WebTransport port");
+                        await rig.LeaveAsync(first, a.Done, token);
+                        await rig.LeaveAsync(second, b.Done, token);
+                        return;
+                    }
+
+                    check(streams.Count(stream => MemberOf(stream) == Member(udp.Port)) == 1
+                        && streams.Count(stream => MemberOf(stream) is null) == 1,
+                        "only one simultaneous join gets shared forwarding");
+                    var (holder, other) = MemberOf(streams[0]) is null ? (b, a) : (a, b);
+                    using var client = ClientPeer();
+                    check(Reaches(client, udp.Port, seat, route), "the holder reaches the seat");
+                    await rig.LeaveAsync(holder.Socket, holder.Done, token);
+                    check(!Reaches(udp.Port, seat, route), "the remaining viewer stays on WebSocket");
+                    var next = await ConnectSessionAsync(rig.Server, token);
+                    using var socket = next.Socket;
+                    await SendControlAsync(socket, WebTransportJoinText);
+                    check(MemberOf(await StreamDescriptorAsync(socket)) == Member(udp.Port)
+                        && Reaches(udp.Port, seat, route), "a new join takes the released forwarding");
+                    await rig.LeaveAsync(other.Socket, other.Done, token);
+                    check(Reaches(udp.Port, seat, route), "the WebSocket viewer's leave keeps the new entry");
+                    await rig.LeaveAsync(socket, next.Done, token);
+                }, seat.Local.Port, hostPort: udp.Port, generation: true);
+            }
+        }
+        finally { SessionRenderer.SharingEnabled = sharing; }
     }
 
     // Shared mode through the host's session code, with plain UDP sockets as the client and the seat's listener.

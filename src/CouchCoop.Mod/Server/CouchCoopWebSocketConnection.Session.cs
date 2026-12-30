@@ -32,7 +32,11 @@ internal interface ISessionFixture
     /// <summary>Before a view in this process acts on a fallback it has read.</summary>
     Task FallbackArrivedAsync(CancellationToken token) => Task.CompletedTask;
     /// <summary>Stands in for the touch mod of a process of its own.</summary>
-    TouchSession? ModSession() => null;
+    TouchSession? ModSession(Action<TouchSession> listen) => null;
+    IDisposable ObserveSettings(Action listener) => SessionTouch.ObserveSettings(listener);
+    void NotifySettingsChanged() => SessionTouch.NotifySettingsChanged();
+    bool HasSessionViewers => SessionTouch.HasSessionViewers;
+    IDisposable ObserveBrowserSettings(Action listener) => SessionTouch.ObserveBrowserSettings(listener);
     /// <summary>
     /// Stands in for the host's manager on a view the host serves itself: the UDP hub port given to that view.
     /// Null, as in the product, keeps WebTransport out of such a view.
@@ -307,9 +311,9 @@ public sealed partial class CouchCoopWebSocketConnection
                             requestId = Counter(message, "requestId"), outcome = end ? "ok" : "refused",
                             hostFrame = uint.MaxValue }, stop.Token).ConfigureAwait(false);
                     }
-                    else if (_minor1 && type == "settings")
+                    else if (type == "settings")
                     {
-                        if (seatSettings.Told(message, _profile) is { } told)
+                        if (seatSettings.Told(message, _profile, _minor1) is { } told)
                             await SendSessionAsync(told, stop.Token).ConfigureAwait(false);
                         foreach (var request in seatSettings.Waiting()) await Send(request).ConfigureAwait(false);
                     }

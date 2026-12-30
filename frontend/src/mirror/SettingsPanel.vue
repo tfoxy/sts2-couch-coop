@@ -96,7 +96,7 @@ const props = withDefaults(
     audioUnavailable: false
   }
 );
-const emit = defineEmits<{ audioGesture: []; streamStillsChange: [] }>();
+const emit = defineEmits<{ audioGesture: []; streamStillsChange: []; refreshRatePreset: [] }>();
 
 const settings = mirrorSettings;
 const { hasSafeArea } = useSafeArea();
@@ -788,7 +788,7 @@ onBeforeUnmount(() => setHelpListeners(false));
             class="settings-preset"
             :class="{ 'settings-preset-active': settings.refreshRate === preset }"
             :aria-pressed="settings.refreshRate === preset"
-            @click="refreshRate = preset"
+            @click="refreshRate = preset; emit('refreshRatePreset')"
           >
             {{ preset }}
           </button>

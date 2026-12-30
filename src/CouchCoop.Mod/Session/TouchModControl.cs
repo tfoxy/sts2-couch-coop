@@ -12,8 +12,7 @@ internal enum InstalledTouchMod { Absent, Loaded, NotLoaded }
 /// <remarks>
 /// <para>
 /// A seat keeps the mod off except while a view with a mod session is active. The host's own game keeps it on
-/// except while a viewer without a session minor watches or controls the host's view: such a viewer confirms
-/// and enlarges on its own device.
+/// except while viewers without a session minor watch or control the host's view and no mod session is active.
 /// </para>
 /// <para>
 /// A seat's game is always watched through a stream; the host's is while a view with a mod session is active.
@@ -38,9 +37,10 @@ internal sealed class TouchModControl
     private volatile string[] _keys = [];
     private volatile string[] _unavailable = [];
     private volatile string? _defaults;
-    private int _plainViewers;
-    private int _modSessions;
+    private int _plainViewers; // Protected by _gate, also before the mod decision.
     // Game thread only.
+    private int _modSessions;
+    private IDisposable? _sessionValues;
     private IDisposable? _suppression;
     private bool _streamed;
     private int _failureLogged;
@@ -98,29 +98,92 @@ internal sealed class TouchModControl
         if (BeginDeciding()) Settle(null, $"off: {why}");
     }
 
-    /// <summary>A viewer without a session minor on the host's own view. Dispose when it stops watching.</summary>
+    /// <summary>A viewer without a session minor on this screen. Dispose when it stops watching.</summary>
     internal IDisposable HostViewer() => Claim(by => _plainViewers += by);
 
     /// <summary>
-    /// A view with a mod session, which begins on the game thread. Dispose when the view ends. Only a session the
-    /// mod really began lifts a seat's suppression: without one, its saved values would act.
-    /// <paramref name="listen"/> runs before that, so whoever listens from there misses nothing the player chooses.
+    /// A viewer of the shared mod session. The first begins it on the game thread and the last ends it.
+    /// <paramref name="listen"/> runs before joining, so whoever listens misses nothing the player chooses.
     /// </summary>
     internal TouchSession ModSession(Action<TouchSession>? listen = null)
     {
         var session = new TouchSession(this);
         listen?.Invoke(session);
-        Count(_ => { }, 0, () => CountSession(session.Begin(), 1));
+        Count(() => session.Begin());
         return session;
     }
 
-    internal void End(TouchSession session) => Count(_ => { }, 0, () => CountSession(session.Release(), -1));
+    internal void End(TouchSession session) => Count(() => session.Release());
 
-    private void CountSession(bool begun, int by)
+    // Includes viewers without a working touch mod: the screen's other settings are still shared.
+    internal bool OnlyViewer
     {
-        if (!begun) return;
-        lock (_gate) _modSessions += by;
+        get { lock (_gate) return _modSessions + _plainViewers == 1; }
     }
+    internal bool HasSessionViewers
+    {
+        get { lock (_gate) return _modSessions > 0; }
+    }
+    internal bool HasSessionValues => _sessionValues is not null;
+
+    internal bool Join()
+    {
+        bool inUse, first;
+        lock (_gate)
+        {
+            inUse = _modSessions + _plainViewers > 0;
+            first = _modSessions++ == 0;
+        }
+        if (first && Defaults is { } defaults)
+            _sessionValues = Use<IDisposable?>(mod => mod.BeginSession(defaults), null);
+        if (first) BrowserSettingsChanged?.Invoke();
+        return inUse;
+    }
+
+    internal void Leave()
+    {
+        lock (_gate)
+            if (--_modSessions != 0) return;
+        if (_sessionValues is { } values)
+        {
+            _sessionValues = null;
+            Use(_ =>
+            {
+                values.Dispose();
+                return true;
+            }, false);
+        }
+        BrowserSettingsChanged?.Invoke();
+    }
+
+    internal event Action<string>? Replaced;
+    internal void Replace(string key) => Replaced?.Invoke(key);
+
+    internal event Action? SettingsChanged;
+
+    internal IDisposable ObserveSettings(Action listener)
+    {
+        SettingsChanged += listener;
+        return new Release(() => SettingsChanged -= listener);
+    }
+
+    // The browser only gets unsolicited settings while a session device shares the screen,
+    // plus the transitions into and out of that mode.
+    private event Action? BrowserSettingsChanged;
+
+    internal IDisposable ObserveBrowserSettings(Action listener)
+    {
+        BrowserSettingsChanged += listener;
+        return new Release(() => BrowserSettingsChanged -= listener);
+    }
+
+    internal void NotifySettingsChanged()
+    {
+        SettingsChanged?.Invoke();
+        if (HasSessionViewers) BrowserSettingsChanged?.Invoke();
+    }
+
+    internal bool SettingVolume { get; set; }
 
     /// <summary>
     /// Calls the copy that runs, on the game thread. With none, or when the mod throws, the answer is
@@ -190,38 +253,45 @@ internal sealed class TouchModControl
 
     private IDisposable Claim(Action<int> count)
     {
-        Count(count, 1);
-        return new Release(() => Count(count, -1));
+        Change(1);
+        return new Release(() => Change(-1));
+
+        void Change(int by)
+        {
+            bool running;
+            lock (_gate)
+            {
+                count(by);
+                running = _mod is not null;
+            }
+            // A plain viewer changes demand even before the mod decision. With nothing running, no game hop.
+            if (running) Count(() => { });
+        }
     }
 
-    // The mod's part runs on the game thread: `first`, then the switches.
-    private void Count(Action<int> count, int by, Action? first = null)
+    // Joining a mod session and applying switches belong to the game thread, including with no copy of the mod.
+    private void Count(Action change)
     {
-        bool running;
-        lock (_gate)
+        if (!CouchCoopMod.EngineAvailable && GameMainThread.Source == SpirectlGameMainThread.Instance)
         {
-            count(by);
-            running = _mod is not null;
+            lock (_gate) change();
+            return;
         }
-        // With nothing to switch, a viewer costs the game thread nothing.
-        if (running)
-            _ = GameMainThread.InvokeAsync(() =>
-            {
-                first?.Invoke();
-                Apply();
-                return Task.FromResult(true);
-            });
+        _ = GameMainThread.InvokeAsync(() =>
+        {
+            change();
+            Apply();
+            return Task.FromResult(true);
+        });
     }
 
     // Game thread only.
     private void Apply()
     {
-        bool off, streamed;
-        lock (_gate)
-        {
-            off = _seat ? _modSessions == 0 : _plainViewers > 0;
-            streamed = _seat || _modSessions > 0;
-        }
+        if (_mod is null) return;
+        bool off;
+        lock (_gate) off = !HasSessionValues && (_seat || _plainViewers > 0);
+        var streamed = _seat || HasSessionValues;
         if (streamed != _streamed)
         {
             _streamed = streamed;

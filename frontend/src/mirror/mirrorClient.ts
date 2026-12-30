@@ -310,6 +310,8 @@ export function connectMirrorClient(options: {
   url?: string;
   // Called after the connection status changes OR a delta is applied (state.revision bumped).
   onChange?: () => void;
+  // Called for a newly received session envelope, before onChange.
+  onSession?: () => void;
   // Called after a `pong` updates the rolling latency (kept separate from `onChange` so the render path
   // isn't woken by latency probes).
   onLatency?: () => void;
@@ -1136,6 +1138,7 @@ export function connectMirrorClient(options: {
           // reads it: on a first connect the prefetch chain is already walking by the time this lands, and it
           // re-checks per page, so the answer binds the pages further down the list (the card atlas).
           publishAtlasManifest(envelope.atlasManifest ?? null);
+          options.onSession?.();
           notify();
         }
       } catch {

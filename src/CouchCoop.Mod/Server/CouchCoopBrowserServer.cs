@@ -299,6 +299,8 @@ public sealed partial class CouchCoopBrowserServer(
     private IDisposable? _rendererSubscription;
     private bool _decorSubscribed;
     private void OnStreamDecorChanged() => _ = Task.Run(ResendSessions);
+    private IDisposable? _browserSettingsSubscription;
+    private void OnBrowserSettingsChanged() => _ = Task.Run(ResendSessions);
 
     private void OnRendererChanged()
     {
@@ -339,6 +341,9 @@ public sealed partial class CouchCoopBrowserServer(
             }
             if (_mirrorConnectionCount == 0 && _headlessManager is not null)
                 _headlessManager.SeatStatusChanged += ResendSessions;
+            if (SessionRenderer.SharingEnabled)
+                _browserSettingsSubscription ??= (rendererSwapHost as ISessionFixture)?.ObserveBrowserSettings(OnBrowserSettingsChanged)
+                    ?? SessionTouch.ObserveBrowserSettings(OnBrowserSettingsChanged);
             _mirrorConnectionCount++;
             RefreshObserversLocked();
             count = _mirrorConnectionCount;
@@ -356,6 +361,11 @@ public sealed partial class CouchCoopBrowserServer(
             _mirrorConnectionCount = Math.Max(0, _mirrorConnectionCount - 1);
             if (_mirrorConnectionCount == 0 && _headlessManager is not null)
                 _headlessManager.SeatStatusChanged -= ResendSessions;
+            if (_mirrorConnectionCount == 0)
+            {
+                _browserSettingsSubscription?.Dispose();
+                _browserSettingsSubscription = null;
+            }
             RefreshObserversLocked();
             count = _mirrorConnectionCount;
             generation = ++_browserDemandGeneration;

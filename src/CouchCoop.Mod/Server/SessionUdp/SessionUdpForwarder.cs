@@ -58,6 +58,13 @@ public sealed class SessionUdpForwarder
     /// stopped, and for a client that is not reachable over IPv4.
     /// </summary>
     public IDisposable? Add(ReadOnlySpan<byte> prefix, int targetPort, IPAddress client)
+        => Admit(prefix, targetPort, client, replace: true);
+
+    /// <summary>Like <see cref="Add"/>, but refuse a prefix still held by another viewer.</summary>
+    public IDisposable? TryReserve(ReadOnlySpan<byte> prefix, int targetPort, IPAddress client)
+        => Admit(prefix, targetPort, client, replace: false);
+
+    private IDisposable? Admit(ReadOnlySpan<byte> prefix, int targetPort, IPAddress client, bool replace)
     {
         ArgumentNullException.ThrowIfNull(client);
         if (prefix.Length != PrefixLength) throw new ArgumentException("A prefix is 16 bytes.", nameof(prefix));
@@ -70,7 +77,12 @@ public sealed class SessionUdpForwarder
         lock (_gate)
         {
             if (!_accepting) return null;
-            if (_entries.TryGetValue(entry.Prefix, out var older)) EndFlowsLocked(older);
+            if (_entries.TryGetValue(entry.Prefix, out var older))
+            {
+                // A released entry can still be here while its closing datagrams pass.
+                if (!replace && !older.Removed) return null;
+                EndFlowsLocked(older);
+            }
             _entries[entry.Prefix] = entry;
         }
         return entry;

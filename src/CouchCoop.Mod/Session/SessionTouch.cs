@@ -24,13 +24,25 @@ public static class SessionTouch
 
     internal static TouchModControl Process { get; set; } = OwnProcess;
 
-    /// <summary>A viewer without a session minor on the host's own view. Dispose when it stops watching.</summary>
+    /// <summary>A viewer without a session minor on this screen. Dispose when it stops watching.</summary>
     public static IDisposable HostViewer() => Process.HostViewer();
 
     /// <summary>
-    /// The mod session of a view that joined with a session minor. Dispose when the view ends.
+    /// A claim on the shared mod session by a view that joined with a session minor. Dispose when the view ends.
     /// </summary>
     public static TouchSession ModSession(Action<TouchSession>? listen = null) => Process.ModSession(listen);
+
+    /// <summary>A request may have changed the frame limit or animation setting of this screen.</summary>
+    public static void NotifySettingsChanged() => Process.NotifySettingsChanged();
+
+    /// <summary>Listen for screen-wide frame limit or animation changes, also without a mod session.</summary>
+    public static IDisposable ObserveSettings(Action listener) => Process.ObserveSettings(listener);
+
+    /// <summary>Whether a viewer with a session minor is using this screen.</summary>
+    public static bool HasSessionViewers => Process.HasSessionViewers;
+
+    /// <summary>Listen for changes to the browser's shared settings and sharing state.</summary>
+    public static IDisposable ObserveBrowserSettings(Action listener) => Process.ObserveBrowserSettings(listener);
 
     /// <summary>
     /// The setting definitions of the copy that runs. Read them after <see cref="WaitForDecisionAsync"/> succeeds.

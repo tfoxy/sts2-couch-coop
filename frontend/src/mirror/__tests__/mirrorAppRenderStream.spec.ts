@@ -512,6 +512,28 @@ describe("MirrorApp — the new renderer's stream branch", () => {
       .toEqual([expect.objectContaining({ streamFreezeSpines: true })]);
   });
 
+  it("inherits a shared seat's stills and sends only the explicit animation edit", async () => {
+    streamAvailable();
+    localStorage.setItem(MIRROR_SETTINGS_STORAGE_KEY, JSON.stringify({ streamStillsPreference: true, refreshRate: 12 }));
+    mirrorSettings.streamStillsPreference = true;
+    mirrorSettings.refreshRate = 12;
+    mirrorSettings.renderer = "stream";
+    const seat = await joinSeat({ settingsInUse: true, streamFreezeSpines: false, refreshRate: 36 });
+    expect(mirrorSettings.streamFreezeSpines).toBe(false);
+    expect(mirrorSettings.refreshRate).toBe(36);
+    expect(seat.ofType("settings").filter(message => "streamFreezeSpines" in message || "refreshRate" in message)).toEqual([]);
+    expect(createMirrorSettings()).toMatchObject({ streamStillsPreference: true, refreshRate: 12 });
+
+    mirrorSettings.panelOpen = true;
+    await settle();
+    seat.sent.length = 0;
+    await app!.get<HTMLInputElement>('[data-testid="mirror-freeze-spines"]').setValue(true);
+    await settle();
+    expect(seat.ofType("settings")).toEqual([
+      { type: "settings", requestId: expect.any(String), streamFreezeSpines: true }
+    ]);
+  });
+
   it.each(["mirror", "arming", "armed", "disarming"])("shows the seat report while %s and sends a desktop request only after an edit", async (state) => {
     streamAvailable();
     mirrorSettings.renderer = "stream";

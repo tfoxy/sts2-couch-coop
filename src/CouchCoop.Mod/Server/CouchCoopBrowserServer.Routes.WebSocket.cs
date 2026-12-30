@@ -102,8 +102,12 @@ public sealed partial class CouchCoopBrowserServer
     {
         var port = BrowserPort;
         if ((rendererSwapHost as ISessionFixture)?.WebTransportUdpClosed == true) return (port, null);
-        return BrowserPortUdpListeners.ForwarderFor(port)?.Add(SessionWebTransport.Prefix(route), hubPort, client)
-            is { } entry ? (port, entry) : null;
+        if (BrowserPortUdpListeners.ForwarderFor(port) is not { } forwarder) return null;
+        var prefix = SessionWebTransport.Prefix(route);
+        var entry = SessionRenderer.SharingEnabled
+            ? forwarder.TryReserve(prefix, hubPort, client)
+            : forwarder.Add(prefix, hubPort, client);
+        return entry is null ? null : (port, entry);
     }
 
     private async Task AcceptGameSocketAsync(Stream stream, CouchCoopHttpRequest request, bool isSecure,

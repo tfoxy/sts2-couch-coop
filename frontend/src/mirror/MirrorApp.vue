@@ -35,6 +35,7 @@ import {
   SET_SCROLL_OFFSET_ACTION_ID,
   type MirrorClient,
   type MirrorClientStatus,
+  type MirrorSettingsPayload,
   type MirrorInputMessage,
   type MirrorLatency,
   type MirrorScrollAck
@@ -496,6 +497,8 @@ const settingsPushed = new WeakSet<MirrorClient>();
 const hostPerfSeeded = new WeakSet<MirrorClient>();
 const streamStillsSeeded = new WeakSet<MirrorClient>();
 const streamStillsRequests = new WeakMap<MirrorClient, { value: boolean; refreshId?: string }>();
+const sharedSettingsSeeded = new WeakSet<MirrorClient>();
+const sharedSettingsActive = new WeakSet<MirrorClient>();
 let streamStillsSequence = 0;
 
 function adoptStreamStills(c: MirrorClient): void {
@@ -506,7 +509,7 @@ function adoptStreamStills(c: MirrorClient): void {
     // Only the reply ordered after the latest write can settle a pending edit.
     if (session.requestId !== request.refreshId) return;
     delete request.refreshId;
-  } else if (streamStillsSeeded.has(c) || session.requestId?.startsWith("stream-stills:")) {
+  } else if ((!sharedSettingsActive.has(c) && streamStillsSeeded.has(c)) || session.requestId?.startsWith("stream-stills:")) {
     // A roster update may have sampled stills before our write and arrived after its reply.
     return;
   }
@@ -541,6 +544,40 @@ function seedHostPerf(c: MirrorClient): void {
   adoptTextEffects(c);
   mirrorSettings.streamDecorFrozen = c.session?.streamDecorFrozen === true;
   mirrorSettings.streamIntentsFrozen = c.session?.streamIntentsFrozen === true;
+  const shared = c.session?.settingsInUse === true;
+  if (c.session && (shared || sharedSettingsActive.has(c)) && (joined.value || directView.value)) {
+    if (sharedSettingsSeeded.has(c)) return;
+    sharedSettingsSeeded.add(c);
+    if (shared && !sharedSettingsActive.has(c)) {
+      sharedSettingsActive.add(c);
+      // The saved stills choice stays in storage, but the running screen has the authority.
+      const preference = mirrorSettings.streamStillsPreference;
+      if (preference !== undefined) streamStillsRequests.set(c, { value: preference });
+    }
+    adoptStreamStills(c);
+    const rate = c.session.refreshRate;
+    if (shared || typeof rate === "number") {
+      refreshRateSeeded = true;
+      mirrorSettings.refreshRate = typeof rate === "number" && rate >= REFRESH_RATE_MIN && rate <= REFRESH_RATE_MAX
+        ? rate : REFRESH_RATE_MAX;
+    }
+    if (seedServerSettingsFromSession(mirrorSettings, c.session)) hostPerfSeeded.add(c);
+    // The incoming values are already held by the game. Advance the comparison baseline
+    // before the store watcher runs, so it sends only a locally edited field.
+    const previous = lastSettingsSent.get(c);
+    if (previous) lastSettingsSent.set(c, {
+      ...previous,
+      refreshRate: mirrorSettings.refreshRate,
+      freezeParticles: mirrorSettings.freezeParticles,
+      freezeSpines: mirrorSettings.freezeSpines,
+      freezeDecor: mirrorSettings.freezeDecor
+    });
+    // The transition out of sharing also reports the running values. Adopt them
+    // before returning to the browser's usual one-time seed and full writes.
+    if (!shared) sharedSettingsActive.delete(c);
+    return;
+  }
+  sharedSettingsActive.delete(c);
   adoptStreamStills(c);
   if (hostPerfSeeded.has(c)) return;
   // Capture reports effective suspension, not the viewer's preference.
@@ -558,8 +595,8 @@ function seedHostPerf(c: MirrorClient): void {
 // below, whose payload is by construction identical to the one-shot push that just went out. (Also idempotent for
 // any other repeat — the host applies each field verbatim, so a duplicate is only wire noise, but a duplicate
 // arriving while the game is mid-freeze-walk is noise worth not making.)
-const lastSettingsSent = new WeakMap<MirrorClient, string>();
-function pushServerSettings(c: MirrorClient): boolean {
+const lastSettingsSent = new WeakMap<MirrorClient, MirrorSettingsPayload>();
+function pushServerSettings(c: MirrorClient, refreshRatePreset = false): boolean {
   if (c.status !== "connected" || !c.session) return false;
   // A direct-view grant requests watching before it authorizes host mutations. Do not consume the
   // initial push (or its deduplication entry) until the watch acknowledgement permits it.
@@ -568,26 +605,39 @@ function pushServerSettings(c: MirrorClient): boolean {
     streamStaticBgSourceFor.value);
   // Omit the new vote on the faithful path; retract it explicitly after this socket opted in.
   if (!payload.streamStaticParticles && streamStaticParticlesDeclared.has(c)) payload.streamStaticParticles = false;
-  const encoded = JSON.stringify(payload);
+  const previous = lastSettingsSent.get(c);
+  const shared = c.session.settingsInUse === true;
+  const outgoing: MirrorSettingsPayload = shared
+    ? previous ? Object.fromEntries(Object.entries(payload).filter(([key, value]) =>
+      previous[key as keyof MirrorSettingsPayload] !== value)) : {}
+    : payload;
+  if (shared && refreshRatePreset) outgoing.refreshRate = payload.refreshRate;
   const stillsPreference = mirrorSettings.streamStillsPreference;
   const stills = stillsPreference;
   const requestStills = mirrorSettings.runtimeRenderer === "stream" && stills !== undefined &&
     streamStillsRequests.get(c)?.value !== stills;
-  if (!requestStills && lastSettingsSent.get(c) === encoded) return true;
-  lastSettingsSent.set(c, encoded);
-  staticBgDeclared.set(c, payload.staticBg ?? false);
-  streamStaticBgDeclared.set(c, payload.streamStaticBg ?? false);
-  if (payload.streamStaticParticles) streamStaticParticlesDeclared.add(c);
+  lastSettingsSent.set(c, payload);
+  if (!requestStills && (shared ? Object.keys(outgoing).length === 0 : JSON.stringify(previous) === JSON.stringify(payload))) return true;
+  if (!shared || outgoing.staticBg !== undefined) staticBgDeclared.set(c, payload.staticBg ?? false);
+  if (!shared || outgoing.streamStaticBg !== undefined) streamStaticBgDeclared.set(c, payload.streamStaticBg ?? false);
+  if (outgoing.streamStaticParticles) streamStaticParticlesDeclared.add(c);
   if (requestStills) {
     const refreshId = `stream-stills:${++streamStillsSequence}`;
     streamStillsRequests.set(c, { value: stills, refreshId });
     c.sendSettings({
-      ...payload,
+      ...outgoing,
       streamFreezeSpines: stills
     });
     c.requestSession(refreshId);
-  } else c.sendSettings(payload);
+  } else c.sendSettings(outgoing);
   return true;
+}
+
+function onRefreshRatePreset(): void {
+  if ((joined.value || directView.value) && activeClient.session?.settingsInUse === true) {
+    // An uncapped screen is displayed at 60. Choosing that preset must still set a real cap.
+    pushServerSettings(activeClient, true);
+  }
 }
 
 function onStreamStillsChange(): void {
@@ -648,6 +698,9 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
     // Same "ignored when an explicit `url` was passed" caveat as staticBg — the redirect builds its own query.
     trailDrive: mirrorSettings.trailDriveCapable,
     pingIntervalMs: desiredPingIntervalMs(),
+    onSession() {
+      sharedSettingsSeeded.delete(c);
+    },
     onChange() {
       if (unmounted || retiredClients.has(c)) return;
       // ABOVE the staleness guard on purpose: "did this socket ever open?" is a fact about the CLIENT, not about
@@ -1795,7 +1848,8 @@ onBeforeUnmount(() => {
     <!-- Browser-only chrome: settings panel + dual (network / game) latency readout. Fixed in browser space
          (a sibling of the letterboxed stage), visible regardless of join state. -->
     <SettingsPanel :latency="latency" :direct-view="directView" :audio-unavailable="audioUnavailable"
-      @audio-gesture="unlockAudioFromGesture" @stream-stills-change="onStreamStillsChange" />
+      @audio-gesture="unlockAudioFromGesture" @stream-stills-change="onStreamStillsChange"
+      @refresh-rate-preset="onRefreshRatePreset" />
     <!-- Armed by the seat tap, and self-gating on "iOS Safari, not already a home-screen app, not already
          dismissed" — so it renders nothing at all on Android, on desktop, and in the installed app.
          `openRequest` is the re-open pill's manual channel (@/components/IosInstallButton.vue), which lives in

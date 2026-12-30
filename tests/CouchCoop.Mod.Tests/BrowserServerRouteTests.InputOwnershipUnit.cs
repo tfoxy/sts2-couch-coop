@@ -57,6 +57,21 @@ internal sealed partial class BrowserServerRouteTests
             check(sink.InputCancellations == 1, "a failed press does not acquire ownership");
             runtime.ReleaseInput("a");
             check(sink.InputCancellations == 2, "the prior successful press still owns the control");
+            check(runtime.LastBrowserInput == "a", "a failed press preserves the last delivered connection");
+
+            sink.ActionSucceeds = true;
+            sink.OnAction = () => throw new InvalidOperationException("delivery failed");
+            Edge(b, true, success: false);
+            check(runtime.LastBrowserInput == "a", "a throwing press preserves the last delivered connection");
+            sink.OnAction = () =>
+            {
+                sink.OnAction = null;
+                // Even a nested delivery from the same connection supersedes the outer one.
+                Edge(b, false);
+                sink.ActionSucceeds = false;
+            };
+            Edge(b, true, success: false);
+            check(runtime.LastBrowserInput == "b", "a failed outer press retains the nested successful delivery");
 
             sink.ActionSucceeds = true;
             sink.OnAction = runtime.CancelInjectedInput;

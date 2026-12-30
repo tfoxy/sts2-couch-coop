@@ -97,7 +97,9 @@ public sealed record BrowserEnvelope(
     // executable identity and operator paths stay in the host log. Omitted when configured or on older hosts.
     string? RenderStreamUnavailableReason = null,
     // Effective enemy-intent suspension, independent of the ring and flame suspension.
-    bool? StreamIntentsFrozen = null);
+    bool? StreamIntentsFrozen = null,
+    // A session device is using this screen. The browser adopts the values that hold and sends individual edits.
+    bool? SettingsInUse = null);
 
 // The `renderStreamLan` wire shape: { "webTransport": true, "tls": true, "ws": false } (camelCased by BrowserJson).
 // `webTransport`: the seat serves WebTransport (any secure-context page can use it). `tls`: the seat serves wss with a

@@ -12,7 +12,7 @@ using static CouchCoop.Mod.Protocol.SessionWire;
 namespace CouchCoop.Mod.Server;
 
 /// <summary>
-/// The <c>settings</c> records of one view that joined with a session minor, and what it has been told by them.
+/// The <c>settings</c> records of one view, and what it has been told by them.
 /// </summary>
 /// <remarks>
 /// A record is composed on the game thread. Hold <see cref="Order"/> from before composing one until it is sent,
@@ -21,14 +21,20 @@ namespace CouchCoop.Mod.Server;
 /// </remarks>
 internal sealed class SessionSettingsFeed : IDisposable
 {
-    private readonly TouchSession _touch;
+    private readonly TouchSession? _touch;
+    private readonly IDisposable? _screenSettings;
     private readonly bool _sharedScreen;
     private readonly Func<BrowserSettingsRequestEnvelope> _held;
+    private readonly Func<bool> _lastInput;
     private readonly Channel<bool> _due = Channel.CreateBounded<bool>(1);
     // Game thread only.
     private readonly Dictionary<string, bool> _told = [];
     // The level each volume holds as of the game's latest setter call, or as the last full record read it.
     private readonly Dictionary<string, int> _heldVolumes = [];
+    private readonly Dictionary<string, int> _toldVolumes = [];
+    // Updated when a record leaves, so a record lost at fallback cannot hide a change from C.
+    private BrowserSettingsRequestEnvelope _sentHeld = new("settings");
+    private volatile bool _initialSent;
     private string? _toldGestures;
     private volatile bool _open = true;
     private volatile bool _marks;
@@ -42,20 +48,34 @@ internal sealed class SessionSettingsFeed : IDisposable
     // What the record being sent names. One record at a time is between composing and leaving.
     private KeyValuePair<string, long>[] _naming = [];
 
-    internal SessionSettingsFeed(TouchSession touch, bool sharedScreen, Func<BrowserSettingsRequestEnvelope> held)
+    internal SessionSettingsFeed(TouchSession? touch, bool sharedScreen, Func<BrowserSettingsRequestEnvelope> held,
+        Func<bool>? lastInput = null, Func<Action, IDisposable>? observeSettings = null)
     {
         _touch = touch;
         _sharedScreen = sharedScreen;
         _held = held;
+        _lastInput = lastInput ?? (() => false);
+        if (touch is null)
+        {
+            _screenSettings = (observeSettings ?? SessionTouch.ObserveSettings)(SettingsChanged);
+            return;
+        }
+        touch.SettingsChanged += SettingsChanged;
+        touch.Replaced += Replaced;
         // Raised inside the mod's own call, so only noted here.
         touch.Changed += _ => _due.Writer.TryWrite(true);
         // Said before the change, in the same call: no record can be composed with the value and without this.
         touch.Chosen += key =>
         {
-            _chosen[key] = ++_choices;
+            if (Chooses) _chosen[key] = ++_choices;
+            else Replaced(key);
             _due.Writer.TryWrite(true);
         };
     }
+
+    private bool Chooses => _touch?.OnlyViewer == true || _lastInput();
+
+    internal void SettingsChanged() => _due.Writer.TryWrite(true);
 
     internal SemaphoreSlim Order { get; } = new(1, 1);
 
@@ -71,19 +91,25 @@ internal sealed class SessionSettingsFeed : IDisposable
 
     public void Dispose()
     {
+        _screenSettings?.Dispose();
+        if (_touch is { } touch)
+        {
+            touch.SettingsChanged -= SettingsChanged;
+            touch.Replaced -= Replaced;
+        }
         if (HasTrack) SeatGameSound.Applied -= VolumeApplied;
     }
 
-    // Inside the game's setter, on the game thread, also for a request of this view, which takes its own back with
-    // Replaced. A choice is a level other than the one that held just before the call, whatever the view was last
-    // told: several changes before a record keep the order they were made in. Before a full record has read the
+    // Inside the game's setter, on the game thread, also for a request of any viewer. A choice is a level other
+    // than the one that held just before the call, whatever the view was last told: several changes before a record keep the order they were made in. Before a full record has read the
     // levels there is nothing to change.
     private void VolumeApplied(GameVolume volume, int percent)
     {
         var key = SessionSound.Keys[(int)volume];
         if (!_heldVolumes.TryGetValue(key, out var held) || held == percent) return;
         _heldVolumes[key] = percent;
-        _chosen[key] = ++_choices;
+        if (_touch?.SettingVolume != true && Chooses) _chosen[key] = ++_choices;
+        else Replaced(key);
         _due.Writer.TryWrite(true);
     }
 
@@ -105,7 +131,17 @@ internal sealed class SessionSettingsFeed : IDisposable
     internal void Leaving(object record)
     {
         if (record is not Dictionary<string, object> fields) return;
+        _initialSent = true;
         if (fields.ContainsKey("gestures")) _marks = true;
+        if (fields["values"] is Dictionary<string, object> values)
+        {
+            var held = _sentHeld;
+            if (values.TryGetValue("refresh_rate", out var rate) || values.TryGetValue("refreshRate", out rate))
+                held = held with { RefreshRate = (int)rate };
+            if (values.TryGetValue("stream_freeze_spines", out var freeze) || values.TryGetValue("streamFreezeSpines", out freeze))
+                held = held with { StreamFreezeSpines = (bool)freeze };
+            _sentHeld = held;
+        }
         // A key chosen again since this record was composed stays for the next one.
         if (fields.ContainsKey("chosen"))
             foreach (var choice in _naming) _chosen.TryRemove(choice);
@@ -131,15 +167,17 @@ internal sealed class SessionSettingsFeed : IDisposable
     /// <summary>Every setting of the profile, as it holds now.</summary>
     internal Dictionary<string, object> Full(uint view)
     {
+        if (_touch is null) return Plain(view, _held(), profile: true);
         var values = Held(rate: true, freeze: true);
         var now = _touch.Values;
         foreach (var (key, value) in now) values[key] = _told[key] = value;
         var levels = Levels();
-        foreach (var (key, level) in levels) values[key] = _heldVolumes[key] = level;
+        foreach (var (key, level) in levels) values[key] = _toldVolumes[key] = _heldVolumes[key] = level;
         var record = Record(view, values);
         NameChosen(record, values, now, levels);
         record["unavailable"] = levels.Count == 0 ? [.. SessionSound.Keys, .. _touch.Unavailable] : _touch.Unavailable;
         record["sharedScreen"] = _sharedScreen;
+        if (!_initialSent && _touch.InUse) record["inUse"] = true;
         if (_touch.HandGestures is { } gestures)
         {
             _toldGestures = gestures.GetRawText();
@@ -149,7 +187,7 @@ internal sealed class SessionSettingsFeed : IDisposable
     }
 
     /// <summary>
-    /// The view's own change was made, on the game thread: it takes the place of a choice before it. One that the
+    /// A viewer's change was made, on the game thread: it takes the place of a choice before it. One that the
     /// mod refused leaves the choice as it is.
     /// </summary>
     internal void Replaced(string key) => _chosen.TryRemove(key, out _);
@@ -159,7 +197,7 @@ internal sealed class SessionSettingsFeed : IDisposable
         IReadOnlyCollection<string> touched, IReadOnlyCollection<GameVolume> volumes)
     {
         var values = Held(asked.RefreshRate is not null, asked.StreamFreezeSpines is not null);
-        var now = _touch.Values;
+        var now = _touch!.Values;
         foreach (var key in touched)
             if (now.TryGetValue(key, out var value)) values[key] = value;
         var levels = Levels();
@@ -168,23 +206,42 @@ internal sealed class SessionSettingsFeed : IDisposable
             var key = SessionSound.Keys[(int)volume];
             if (levels.TryGetValue(key, out var level)) values[key] = level;
         }
-        return WithNews(view, values, now, levels, touched);
+        return WithNews(view, values, now, levels,
+            [.. touched, .. volumes.Select(volume => SessionSound.Keys[(int)volume])]);
     }
 
     /// <summary>What changed since the view was last told, or null if nothing did.</summary>
-    internal Dictionary<string, object>? News(uint view)
+    internal Dictionary<string, object>? News(uint view, bool profile)
     {
-        if (Interlocked.Exchange(ref _everything, 0) == 1) return Full(view);
+        var everything = Interlocked.Exchange(ref _everything, 0) == 1;
+        if (_touch is not null)
+        {
+            if (profile && (everything || !_initialSent)) return Full(view);
+            if (!profile && !_initialSent) return Plain(view, _held());
+        }
         var values = new Dictionary<string, object>();
+        if (!profile || _touch is null)
+        {
+            AddHeldChanges(values, profile);
+            if (values.Count == 0) return null;
+            var plain = Record(view, values);
+            if (_touch is not null) plain["sharedScreen"] = _sharedScreen;
+            return plain;
+        }
         var record = WithNews(view, values, _touch.Values, Levels());
         return values.Count > 0 || record.ContainsKey("gestures") ? record : null;
     }
 
-    /// <summary>A record for a view without controls, which keeps the names it uses.</summary>
-    internal Dictionary<string, object> Plain(uint view, BrowserSettingsRequestEnvelope settings)
+    /// <summary>A record with only the frame limit and animation setting, in the view's own names.</summary>
+    internal Dictionary<string, object> Plain(uint view, BrowserSettingsRequestEnvelope settings, bool profile = false)
     {
-        var record = Record(view, Values(settings, profile: false) ?? new { });
+        var values = new Dictionary<string, object>();
+        if (settings.RefreshRate is { } cap and >= 4 and <= 60) values[profile ? "refresh_rate" : "refreshRate"] = cap;
+        if (settings.StreamFreezeSpines is { } freeze) values[profile ? "stream_freeze_spines" : "streamFreezeSpines"] = freeze;
+        var record = Record(view, values);
+        if (_touch is null) return record;
         record["sharedScreen"] = _sharedScreen;
+        if (!_initialSent && _touch.InUse) record["inUse"] = true;
         if (_touch.HandGestures is { } gestures) record["gestures"] = gestures;
         return record;
     }
@@ -193,11 +250,14 @@ internal sealed class SessionSettingsFeed : IDisposable
         IReadOnlyDictionary<string, bool> now, IReadOnlyDictionary<string, int> levels,
         IReadOnlyCollection<string>? asked = null)
     {
+        AddHeldChanges(values, profile: true);
+        foreach (var (key, level) in levels)
+            if (!_toldVolumes.TryGetValue(key, out var told) || told != level) values[key] = _toldVolumes[key] = level;
         foreach (var (key, value) in now)
             if (!_told.TryGetValue(key, out var told) || told != value) values[key] = _told[key] = value;
         var record = Record(view, values);
         NameChosen(record, values, now, levels, asked);
-        if (_touch.HandGestures is { } gestures && gestures.GetRawText() != _toldGestures)
+        if (_touch?.HandGestures is { } gestures && gestures.GetRawText() != _toldGestures)
         {
             _toldGestures = gestures.GetRawText();
             record["gestures"] = gestures;
@@ -218,7 +278,7 @@ internal sealed class SessionSettingsFeed : IDisposable
             .OrderBy(choice => choice.Value)];
         if (_naming.Length == 0) return;
         foreach (var (key, _) in _naming)
-            if (levels.TryGetValue(key, out var level)) values[key] = level;
+            if (levels.TryGetValue(key, out var level)) values[key] = _toldVolumes[key] = level;
             else values[key] = _told[key] = now[key];
         record["chosen"] = _naming.Select(choice => choice.Key).ToArray();
     }
@@ -229,6 +289,16 @@ internal sealed class SessionSettingsFeed : IDisposable
             ? SessionSound.Volumes.ToDictionary(setting => setting.Key,
                 setting => SessionSound.Percent(held, setting.Volume))
             : [];
+
+    private void AddHeldChanges(Dictionary<string, object> values, bool profile)
+    {
+        var held = _held();
+        var sent = _sentHeld;
+        if (held.RefreshRate is { } cap and >= 4 and <= 60 && cap != sent.RefreshRate)
+            values[profile ? "refresh_rate" : "refreshRate"] = cap;
+        if (held.StreamFreezeSpines is { } freeze && freeze != sent.StreamFreezeSpines)
+            values[profile ? "stream_freeze_spines" : "streamFreezeSpines"] = freeze;
+    }
 
     private Dictionary<string, object> Held(bool rate, bool freeze)
     {
@@ -257,25 +327,49 @@ internal sealed class SeatSettingsRelay
     private string[]? _lacking;
     // The viewer has been sent a settings record.
     private bool _told;
+    private int? _rate;
+    private bool? _freeze;
+    private bool? _sharedScreen;
 
     /// <summary>
     /// A seat's record as the viewer can read it now, or null if it is not for the viewer any more. Ask
     /// <see cref="Waiting"/> after sending it.
     /// </summary>
     /// <remarks>
-    /// A seat may write a record for the profile before it reads of a fallback to C. A viewer in C takes only C's,
-    /// which say <c>sharedScreen</c> and never <c>unavailable</c>: the profile's full records say both and its others
-    /// neither, also when they carry no value. The first record is what tells the viewer the seat's settings, so one
-    /// of the profile is still told, in C's names.
+    /// A seat may write a record for the profile before it reads of a fallback to C. With the minor, C's own
+    /// records say <c>sharedScreen</c> and never <c>unavailable</c>: the profile's full records say both and its
+    /// others neither. Without the minor the names of the values distinguish layers. Tell the first record in
+    /// C's names, and keep later changes to the frame limit or animation setting that C has yet to hear.
     /// </remarks>
-    internal object? Told(JsonElement record, bool profile)
+    internal object? Told(JsonElement record, bool profile, bool minor = true)
     {
         var full = record.TryGetProperty("unavailable", out _);
+        var held = record.GetProperty("values");
         object told;
         if (profile) told = full ? Complete(record) : record;
-        else if (!full && record.TryGetProperty("sharedScreen", out _)) told = record;
-        else if (full && !_told) told = Plain(record);
-        else return null;
+        else if (!full && (minor ? record.TryGetProperty("sharedScreen", out _)
+            : !held.TryGetProperty("refresh_rate", out _) && !held.TryGetProperty("stream_freeze_spines", out _)))
+            told = record;
+        else if (!_told && (full || !minor)) told = Plain(record);
+        else
+        {
+            var plain = Plain(record);
+            var values = plain["values"]!.AsObject();
+            if (values.TryGetPropertyValue("refreshRate", out var rate) && rate!.GetValue<int>() == _rate)
+                values.Remove("refreshRate");
+            if (values.TryGetPropertyValue("streamFreezeSpines", out var freeze) && freeze!.GetValue<bool>() == _freeze)
+                values.Remove("streamFreezeSpines");
+            if (values.Count == 0) return null;
+            plain.Remove("inUse");
+            plain.Remove("gestures");
+            if (_sharedScreen is { } shared) plain["sharedScreen"] = shared;
+            told = plain;
+        }
+        if (held.TryGetProperty("refresh_rate", out var cap) || held.TryGetProperty("refreshRate", out cap))
+            _rate = cap.GetInt32();
+        if (held.TryGetProperty("stream_freeze_spines", out var frozen) || held.TryGetProperty("streamFreezeSpines", out frozen))
+            _freeze = frozen.GetBoolean();
+        if (record.TryGetProperty("sharedScreen", out var screen)) _sharedScreen = screen.GetBoolean();
         _told = true;
         return told;
     }

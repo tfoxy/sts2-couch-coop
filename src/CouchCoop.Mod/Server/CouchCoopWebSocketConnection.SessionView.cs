@@ -30,7 +30,7 @@ public sealed partial class CouchCoopWebSocketConnection
 
         var changes = Channel.CreateBounded<bool>(1);
         var access = Channel.CreateBounded<HostBrowserAccessState>(64);
-        using var touchViewer = new HostTouchViewer(() => !_isHeadlessClient && !_minor1 && AccessState.Allowed);
+        using var touchViewer = new HostTouchViewer(() => !_minor1 && AccessState.Allowed);
         void Changed() => changes.Writer.TryWrite(true);
         void AccessChanged(HostBrowserAccessState state)
         {
@@ -100,19 +100,20 @@ public sealed partial class CouchCoopWebSocketConnection
                         await DenyAsync("This seat cannot associate controls with captured pictures.").ConfigureAwait(false);
                         return;
                     }
-                    var running = _minor1 ? null : await RunningSettingsAsync().ConfigureAwait(false);
                     if (host.SessionPublication != view) return;
                     var generation = _generation;
+                    var fixture = _rendererSwapHost as ISessionFixture;
                     if (_minor1)
                     {
-                        void Feed(TouchSession session) => feed = new(session, !_isHeadlessClient, HeldSettings);
-                        touch = (_rendererSwapHost as ISessionFixture)?.ModSession();
-                        if (touch is not null) Feed(touch);
-                        else touch = SessionTouch.ModSession(Feed);
+                        void Feed(TouchSession session) => feed = new(session, !_isHeadlessClient, HeldSettings,
+                            () => _envelopeFactory.RuntimeHost.LastBrowserInput == owner);
+                        touch = fixture?.ModSession(Feed) ?? SessionTouch.ModSession(Feed);
                     }
+                    else
+                        feed = new(null, !_isHeadlessClient, () => RunningSettings() ?? new("settings"), observeSettings: fixture is null
+                            ? SessionTouch.ObserveSettings : fixture.ObserveSettings);
                     await SendSessionAsync(new { type = "seat", viewGeneration = generation, seatId = relay.RenderStreamSeatRoute },
                         stop.Token).ConfigureAwait(false);
-                    var fixture = _rendererSwapHost as ISessionFixture;
                     if (!_isHeadlessClient && fixture?.DelayAttempt != true) await AttemptAsync().ConfigureAwait(false);
                     if (!AccessState.Allowed || !Owned() || host.SessionPublication != view) return;
                     await SendSessionAsync(new { type = "access", viewGeneration = generation, allowed = true }, stop.Token)
@@ -120,7 +121,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     // Only a fixture stands in for the manager on a view the host serves itself.
                     var hubPort = _isHeadlessClient ? null : fixture?.WebTransportHubPort;
                     var heard = WithOwnAudio(descriptor, view.Snapshot?.Token);
-                    if (heard.Audio is not null) feed?.GiveTrack();
+                    if (heard.Audio is not null && touch is not null) feed?.GiveTrack();
                     object record = new { type = "stream", viewGeneration = generation,
                         descriptor = WithOwnWebTransport(heard, view.Snapshot, hubPort),
                         presentationRevision = view.Revision };
@@ -138,12 +139,16 @@ public sealed partial class CouchCoopWebSocketConnection
                     // The settings outlive a viewer, so the profile's defaults say nothing about this seat. A client
                     // applies values only with access and an open view: report them after the stream, and before
                     // any change can be answered.
-                    if (feed is not null)
-                        await SendSettingsAsync(feed, () => _profile ? feed.Full(generation) : feed.Plain(generation, HeldSettings()),
+                    if (_minor1)
+                        await SendSettingsAsync(feed!, () => _profile ? feed!.Full(generation) : feed!.Plain(generation, HeldSettings()),
                             Current, stop.Token).ConfigureAwait(false);
-                    else if (running is not null && Values(running, _profile) is { } values)
-                        await SendSessionAsync(new { type = "settings", viewGeneration = generation, values }, stop.Token)
-                            .ConfigureAwait(false);
+                    else
+                        await SendSettingsAsync(feed!, () =>
+                        {
+                            var running = RunningSettings();
+                            return running is not null && Values(running, _profile) is not null
+                                ? feed!.Plain(generation, running, _profile) : null;
+                        }, Current, stop.Token).ConfigureAwait(false);
                     await ControlViewAsync(view, descriptor.InputEcho == true, next, changes.Reader, access.Reader,
                         touch, feed, pictures, Current, stop.Token).ConfigureAwait(false);
                     return;
@@ -240,7 +245,7 @@ public sealed partial class CouchCoopWebSocketConnection
             if (record is null) return;
             if (_rendererSwapHost is ISessionFixture fixture) await fixture.SettingsWrittenAsync(token).ConfigureAwait(false);
             await SendSessionBytesAsync(JsonSerializer.SerializeToUtf8Bytes(record, BrowserJson.Options), Limit, token,
-                () => current() && SettingsMayLeave(feed, record, profile, grant)).ConfigureAwait(false);
+                () => current() && SettingsMayLeave(feed, record, profile, grant, unsolicited: true)).ConfigureAwait(false);
         }
         finally { feed.Order.Release(); }
     }
@@ -248,10 +253,14 @@ public sealed partial class CouchCoopWebSocketConnection
     // Asked under the send gate, and true means the record is sent. A record is written for one layer. One of the
     // profile also holds for one grant of access only: after a loss it may say what no longer holds, even with
     // access back.
-    private bool SettingsMayLeave(SessionSettingsFeed? feed, object record, bool profile, long grant)
+    private bool SettingsMayLeave(SessionSettingsFeed? feed, object record, bool profile, long grant, bool unsolicited = false)
     {
-        if (profile != _profile) return false;
-        if (profile && feed is not null)
+        if (profile != _profile)
+        {
+            feed?.SettingsChanged();
+            return false;
+        }
+        if ((profile || unsolicited) && feed is not null)
         {
             if (AccessState.Generation != grant)
             {
@@ -280,7 +289,7 @@ public sealed partial class CouchCoopWebSocketConnection
         bool allowed = true;
         var worker = Task.Run(ExecuteAsync);
         var publisher = pictures is not null ? PublishProfileAsync(pictures, current, lifetime.Token) : idle;
-        var teller = feed is not null && _profile ? TellSettingsAsync() : idle;
+        var teller = feed is not null ? TellSettingsAsync() : idle;
         try
         {
             var changed = changes.ReadAsync(lifetime.Token).AsTask();
@@ -422,8 +431,7 @@ public sealed partial class CouchCoopWebSocketConnection
             while (true)
             {
                 await feed!.Due.ReadAsync(lifetime.Token).ConfigureAwait(false);
-                // A view that fell back to C is told only in answer to a request.
-                await SendSettingsAsync(feed, () => _profile && feed.Open ? feed.News(generation) : null, current,
+                await SendSettingsAsync(feed, () => feed.Open ? feed.News(generation, _profile) : null, current,
                     lifetime.Token).ConfigureAwait(false);
             }
         }
@@ -463,15 +471,20 @@ public sealed partial class CouchCoopWebSocketConnection
                         var settings = work.Settings!;
                         ApplySessionSettings(settings);
                         foreach (var (key, value) in work.Touch ?? [])
-                            if (touch?.Set(key, value) == true) feed?.Replaced(key);
+                            touch?.Set(key, value);
                         if (feed?.HasTrack == true)
                             foreach (var (volume, percent) in work.Volumes ?? [])
-                                if (Audio.Seat.SeatGameSound.Set(volume, percent))
-                                    feed.Replaced(SessionSound.Keys[(int)volume]);
+                                touch!.SetVolume(volume, percent);
                         (_rendererSwapHost as ISessionFixture)?.SettingsApplied(settings);
+                        if (settings.RefreshRate is not null || settings.StreamFreezeSpines is not null)
+                        {
+                            if (touch is not null) touch.NotifySettingsChanged();
+                            else if (_rendererSwapHost is ISessionFixture screen) screen.NotifySettingsChanged();
+                            else SessionTouch.NotifySettingsChanged();
+                        }
                         answer = feed is not null
-                            ? work.Profile ? feed.Answer(generation, settings, work.Touch!.Keys, work.Volumes!.Keys)
-                                : feed.Plain(generation, settings)
+                            ? work.Profile && touch is not null ? feed.Answer(generation, settings, work.Touch!.Keys, work.Volumes!.Keys)
+                                : feed.Plain(generation, settings, work.Profile)
                             : new { type = "settings", viewGeneration = generation,
                                 values = Values(settings, work.Profile) ?? new { } };
                         return null;
@@ -507,18 +520,12 @@ public sealed partial class CouchCoopWebSocketConnection
         return input.PointerCanceled && !touch.ReturnsCanceled ? input with { PointerCanceled = false } : input;
     }
 
-    private async Task<BrowserSettingsRequestEnvelope?> RunningSettingsAsync()
+    // Read after the feed has subscribed, on the game thread that applies changes.
+    private BrowserSettingsRequestEnvelope? RunningSettings()
     {
         if (_rendererSwapHost is ISessionFixture fixture) return fixture.RunningSettings;
-        return CouchCoopMod.EngineAvailable ? await RunningSettingsInGodotAsync().ConfigureAwait(false) : null;
+        return CouchCoopMod.EngineAvailable ? HeldSettingsInGodot() : null;
     }
-
-    // Its own body, so a process without GodotSharp never resolves the suspender.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task<BrowserSettingsRequestEnvelope> RunningSettingsInGodotAsync()
-        => new("settings",
-            RefreshRate: await CouchCoopHeadlessVisualSuspender.GetEffectiveBaselineMaxFpsAsync().ConfigureAwait(false),
-            StreamFreezeSpines: CouchCoopHeadlessVisualSuspender.StreamFreezeSpines);
 
     private static void ApplySessionSettings(BrowserSettingsRequestEnvelope settings)
     {
