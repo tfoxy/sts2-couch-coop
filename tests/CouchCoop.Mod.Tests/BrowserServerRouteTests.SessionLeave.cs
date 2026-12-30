@@ -20,6 +20,8 @@ internal sealed partial class BrowserServerRouteTests
         Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "https://client.example");
         try
         {
+            using (var ownershipDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+                await QueuedSessionInputLeaveAsync(ownershipDeadline.Token);
             await SessionLeaveAsync(token, failures);
             var priorSharing = SessionRenderer.SharingEnabled;
             var priorProfile = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_B");

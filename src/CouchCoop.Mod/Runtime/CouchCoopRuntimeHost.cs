@@ -1,8 +1,10 @@
 using CouchCoop.Mod.Session;
+using Spirectl.Sts2.Core.Actions;
 using Spirectl.Sts2.Core.Artifacts;
 using Spirectl.Sts2.Core.Models;
 using Spirectl.Sts2.Core.SceneInspection;
 using Spirectl.Sts2.Embedding;
+using Spirectl.Sts2.Live;
 
 namespace CouchCoop.Mod.Runtime;
 
@@ -49,6 +51,13 @@ public sealed class CouchCoopRuntimeHost : IDisposable, ICouchCoopCapabilityPoli
     private readonly Action<string> _log;
     private readonly Action<ulong> _disconnectSeatPeer;
     private readonly Lazy<EmbeddableRuntimeCapabilities> _capabilities;
+    // This runtime survives browser-server reloads. Its input ownership is game-thread-only.
+    private readonly Dictionary<(SemanticActionKind Kind, string Control), string> _heldInputs = new();
+    private long _inputGeneration;
+    private bool _cancellingInput;
+    private bool _inputCancellationFailed;
+    private long _reloadCancellationsOwed;
+    private long _reloadCancellationsPaid;
 
     public CouchCoopRuntimeHost(CouchCoopRuntimeDependencies runtime, Action<string>? log = null,
         Action<ulong>? disconnectSeatPeer = null)
@@ -77,14 +86,107 @@ public sealed class CouchCoopRuntimeHost : IDisposable, ICouchCoopCapabilityPoli
     public void CancelInjectedInput()
     {
         // Access-monitor teardown can run on a socket thread, outside the connection's input dispatcher.
-        GameMainThread.Invoke(() =>
+        GameMainThread.Invoke(CancelInputOnGameThread);
+    }
+
+    private bool CancelInputOnGameThread()
+    {
+        if (_cancellingInput) return false;
+        _cancellingInput = true;
+        _inputCancellationFailed = true;
+        try
         {
             if (_actionSource is not IInjectedInputControlSource input)
                 throw new NotSupportedException("The runtime cannot safely cancel injected input.");
             input.CancelInjectedInput();
+            _heldInputs.Clear();
+            _inputGeneration++;
+            _inputCancellationFailed = false;
+            return true;
+        }
+        finally { _cancellingInput = false; }
+    }
+
+    // The loader publishes the debt with the generation. Neither publishing it nor posting payment waits
+    // for the game thread. An input may overtake the post, so it also checks the debt before delivery.
+    public void OweReloadInputCancellation() => Interlocked.Increment(ref _reloadCancellationsOwed);
+
+    public void PostReloadInputCancellation()
+    {
+        void Pay()
+        {
+            try { PayReloadInputCancellation(); }
+            catch (Exception exception) { _log($"reload input cancellation failed: {exception.GetType().Name}"); }
+        }
+        try
+        {
+            if (GameDeferred.HasDeferredQueue) GameDeferred.Post(Pay);
+            else _ = GameMainThread.InvokeAsync(() => { Pay(); return Task.FromResult(true); });
+        }
+        catch (Exception exception) { _log($"reload input cancellation post failed: {exception.GetType().Name}"); }
+    }
+
+    private bool PayReloadInputCancellation()
+    {
+        while (_reloadCancellationsPaid < Volatile.Read(ref _reloadCancellationsOwed))
+        {
+            if (!CancelInputOnGameThread()) return false;
+            _reloadCancellationsPaid++;
+        }
+        return true;
+    }
+
+    /// <summary>Cancel global input only when this connection still holds a control.</summary>
+    public void ReleaseInput(string connection)
+    {
+        GameMainThread.Invoke(() =>
+        {
+            // Every currently held input is about to be released by the swap. A page claim must not
+            // cancel it a second time before the deferred payment or the first new input.
+            if (_reloadCancellationsPaid == Volatile.Read(ref _reloadCancellationsOwed)
+                && _heldInputs.ContainsValue(connection)) CancelInputOnGameThread();
             return true;
         });
     }
+
+    /// <summary>Execute raw browser input and record its delivered edges on the game thread.</summary>
+    public EmbeddableActionResult ExecuteBrowserInput(string connection, EmbeddableActionRequest request, Func<bool>? current = null)
+    {
+        RequireCapability(SemanticActionsCapability);
+        return GameMainThread.Invoke(() =>
+        {
+            // The publication guard also synchronizes with the debt being recorded. Recheck after payment:
+            // a retired action that was already admitted must not press again after its generation was released.
+            if (!PayReloadInputCancellation() || current?.Invoke() == false)
+                return new EmbeddableActionResult(false, null, new EmbeddableRuntimeError("host-access-denied", "The input lifetime ended."));
+            var generation = _inputGeneration;
+            // The runtime can report success for an edge suppressed during a failed cancellation.
+            var track = !_cancellingInput && !_inputCancellationFailed;
+            var result = _actionSource.ExecuteAction(request);
+            if (result.Success && track && !_cancellingInput && !_inputCancellationFailed && generation == _inputGeneration)
+                RecordInput(connection, request);
+            return result;
+        }) ?? new EmbeddableActionResult(false, null, new EmbeddableRuntimeError("host-exiting", "The host is exiting."));
+    }
+
+    private void RecordInput(string connection, EmbeddableActionRequest request)
+    {
+        string? control = request.Kind switch
+        {
+            SemanticActionKind.MouseClick when request.MouseButton is RawMouseButtonKind.Left or RawMouseButtonKind.Right
+                or RawMouseButtonKind.Middle => request.MouseButton.Value.ToString(),
+            SemanticActionKind.KeyInput when Sts2BrowserKeyMap.TryMap(request.Key, out var key) => key.ToString(),
+            SemanticActionKind.ControllerInput when Sts2BrowserPadMap.TryMapCandidates(request.ControllerInput, out var actions)
+                => actions[0],
+            _ => null
+        };
+        if (control is null) return;
+        var id = (request.Kind, control);
+        var pressed = request.Kind == SemanticActionKind.MouseClick ? request.MousePressed : request.KeyPressed;
+        if (pressed == true) _heldInputs[id] = connection;
+        else _heldInputs.Remove(id);
+    }
+
     /// <summary>Host-side seat lifecycle operation, exposed to the source-linked hot-reload server.</summary>
     public void DisconnectSeatPeer(ulong netId) => _disconnectSeatPeer(netId);
     public ISpineGeoClipBaker SpineGeoClipBaker => _spineGeoClipBaker;

@@ -67,7 +67,22 @@ public sealed partial class CouchCoopBrowserServer(
         onSceneStreamingDemandChanged ?? StreamingViewerDemandState.CreateStreamingDemandReporter();
     private readonly bool _isHeadlessClient = isHeadlessClient ?? CouchCoopMod.IsHeadlessClient;
     private readonly Lazy<IHostBrowserAccess> _hostBrowserAccess = new(() => hostBrowserAccess
-        ?? new HostBrowserAccessMonitor(() => envelopeFactory?.RuntimeHost.CancelInjectedInput()));
+        ?? CreateHostAccessMonitor(envelopeFactory, rendererSwapHost));
+    private static HostBrowserAccessMonitor CreateHostAccessMonitor(BrowserStateEnvelopeFactory? factory,
+        IHotRendererSwapHost? renderer)
+    {
+        // Capture the generation at subscription time, not on the game thread of a later cancellation.
+        var current = (renderer as HotReloadableBrowserServerHost)?.CaptureGenerationGuard();
+        return new HostBrowserAccessMonitor(() =>
+        {
+            if (current?.Invoke() == false) return;
+            GameMainThread.Invoke(() =>
+            {
+                if (current?.Invoke() != false) factory?.RuntimeHost.CancelInjectedInput();
+                return true;
+            });
+        });
+    }
     private readonly object _accessDemandGate = new();
     private int _requestedHostWatchCount;
     private IHostBrowserAccess? HostBrowserAccess => _isHeadlessClient ? null : _hostBrowserAccess.Value;
@@ -133,7 +148,7 @@ public sealed partial class CouchCoopBrowserServer(
     // connections. Never let that late registration revive this generation's process-wide visual-scan demand.
     // StartAsync clears this only for a standalone server explicitly started again; the shipped hot-reload
     // generation does not call StartAsync.
-    private bool _generationStopped;
+    private volatile bool _generationStopped;
     // Stage-B walk skip: how many STREAMING mirror connections still NEED the live combat bg subtree (their
     // staticBg declaration is off). Recomputed from the live
     // connection set in RefreshObserversLocked (no balanced bookkeeping: connect/disconnect/gate-flip all funnel
@@ -292,6 +307,21 @@ public sealed partial class CouchCoopBrowserServer(
         foreach (var connection in _connections.Values) connection.OnRendererChanged();
     }
 
+    private long _fixtureAccessCancellation = -1;
+    private void CancelFixtureAccessInput(HostBrowserAccessState state, Func<bool> current)
+    {
+        if (!current()) return;
+        GameMainThread.Invoke(() =>
+        {
+            if (current() && state.Generation > _fixtureAccessCancellation)
+            {
+                envelopeFactory?.RuntimeHost.CancelInjectedInput();
+                _fixtureAccessCancellation = state.Generation;
+            }
+            return true;
+        });
+    }
+
     private void RegisterConnection()
     {
         int count;
@@ -347,15 +377,6 @@ public sealed partial class CouchCoopBrowserServer(
 
     // Requested watch demand survives permission blocks; coordination sockets never start the policy.
     // Connections attach their listener before acquiring demand and detach before releasing it.
-    private void RegisterSessionWatch(bool requested)
-    {
-        RegisterHostWatch(requested);
-        // Stop cancels input for the last watcher. If a legacy watcher remains, the session
-        // must still balance its held controls before its controller lease can be handed on.
-        if (!requested && HostBrowserAccess is HostBrowserAccessMonitor { State.Allowed: true })
-            envelopeFactory?.RuntimeHost.CancelInjectedInput();
-    }
-
     private void RegisterHostWatch(bool requested)
     {
         if (_isHeadlessClient) return;

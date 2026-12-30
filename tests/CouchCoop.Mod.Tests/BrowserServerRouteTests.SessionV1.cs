@@ -204,9 +204,9 @@ internal sealed partial class BrowserServerRouteTests
         public SessionRenderer SessionRenderer { get; set; } = new();
         internal HotReloadableBrowserServerHost? RealHost;
         internal RenderStreamSwapTests.FakeCapture? Capture;
-        internal HotReloadableBrowserServerHost UseRealSwap(RecordingSpirectlRuntime runtime, string root)
+        internal HotReloadableBrowserServerHost UseRealSwap(CouchCoopRuntimeHost runtime, string root)
         {
-            RealHost = new(runtime.NewEnvelopeFactory().RuntimeHost, root);
+            RealHost = new(runtime, root);
             SessionRenderer = RealHost.SessionRenderer;
             Capture = new([]) { SupportsParametersOnly = true, SupportsCaptureFrames = true };
             RealHost.CreateRendererSwap = changed => new RenderStreamSwap(Capture,
@@ -305,7 +305,7 @@ internal sealed partial class BrowserServerRouteTests
     }
 
     private static async Task WithSessionServerAsync(SessionHost host,
-        Func<CouchCoopBrowserServer, RecordingSpirectlRuntime, TestHostBrowserAccess, Task> body, IPAddress? bindAddress = null)
+        Func<CouchCoopBrowserServer, RecordingSpirectlRuntime, TestHostBrowserAccess, Task> body, IPAddress? bindAddress = null, bool seat = false, bool realSwap = false)
     {
         using var root = new TempStaticRoot();
         var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
@@ -317,9 +317,11 @@ internal sealed partial class BrowserServerRouteTests
             await CouchCoopGameFactsTests.WithSourceAsync(new CouchCoopGameFactsTests.FakeFacts(), async () =>
             {
                 using var access = new TestHostBrowserAccess();
+                var envelope = runtime.NewEnvelopeFactory();
+                await using var real = realSwap ? host.UseRealSwap(envelope.RuntimeHost, root.Path) : null;
                 await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
-                    new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(), preferredPort: 0, headlessManagerFactory: () => null,
-                    isHeadlessClient: false, rendererSwapHost: host, hostBrowserAccess: access,
+                    new CapturingAssetAdapter(), envelope, preferredPort: 0, headlessManagerFactory: () => null,
+                    isHeadlessClient: seat, rendererSwapHost: host, hostBrowserAccess: access,
                     bindAddress: bindAddress, clientPackRoot: Path.Combine(root.Path, "absent"));
                 await server.StartAsync();
                 await body(server, runtime, access);
@@ -718,6 +720,9 @@ internal sealed partial class BrowserServerRouteTests
                     using var socket = link.Socket;
                     await SendControlAsync(socket, SessionJoinText);
                     _ = await ReadNextWsMessageOfTypeAsync(socket, "stream");
+                    await SendControlAsync(socket, Input(1, (int)host.Revision));
+                    Check(Parse(await ReadNextWsMessageOfTypeAsync(socket, "result")).GetProperty("outcome").GetString() == "ok",
+                        "replacement holds a key");
                     if (replace) host.Replace();
                     else socket.Abort();
                     await link.Done.WaitAsync(token);
@@ -749,6 +754,10 @@ internal sealed partial class BrowserServerRouteTests
                 await denied.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "received", token);
                 await unavailable.Done.WaitAsync(token);
             }));
+            CheckInputOwnership(Check);
+            using (var ownershipDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+                await SharedInputOwnershipAsync(seat: false, ownershipDeadline.Token, Check);
+            await PartAsync("shared access cancellation", token => SharedFixtureAccessCancellationAsync(token, Check));
             await PartAsync("shared view", token => SharedViewAsync(token, Check));
             await PartAsync("shared pictures", token => SessionIdentityRoutesAsync(token, Check));
             await RunSharedLegacyAsync(seat: false, Check);

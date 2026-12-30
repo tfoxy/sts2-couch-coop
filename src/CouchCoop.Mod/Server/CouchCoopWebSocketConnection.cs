@@ -146,6 +146,7 @@ public sealed partial class CouchCoopWebSocketConnection
         || HasSelfRenderStream && _watchRequested && AccessState.Allowed;
     private bool _presentationClaimed;
     private bool? _presentationWatching;
+    private bool _seatInputRoute;
     private long _streamPresentationEpoch = -1;
     private long _streamPresentationRevision = -1;
     private IHotPresentationHost? PresentationHost => _rendererSwapHost as IHotPresentationHost;
@@ -161,6 +162,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private int _rendererUpdateReloadSent;
     private bool AllowsPresentationInput(long? epoch, long? revision = null)
     {
+        if (!GenerationAcceptsInput) return false;
         var hasPresentation = HasSelfRenderStream;
         if (!hasPresentation && revision is null) return true;
         var p = Presentation;
@@ -200,13 +202,17 @@ public sealed partial class CouchCoopWebSocketConnection
     private long _streamAccessGeneration = -1;
     private volatile bool _accessReady;
     private volatile bool _closing;
+    private Func<bool> _generationActive = static () => true;
+    private Func<bool> _generationServing = static () => true;
+    private Action<HostBrowserAccessState>? _cancelFixtureAccessInput;
+    private bool GenerationAcceptsInput => _generationActive() && _generationServing();
     private static readonly HostBrowserAccessState UnavailableAccess = new(false, "unavailable", 0);
     private HostBrowserAccessState AccessState => _isHeadlessClient
         ? new(true, "allowed", Presentation.Epoch) : _hostAccess?.State ?? UnavailableAccess;
     private long HostInputGeneration => _hostAccess?.InputGeneration ?? 0;
-    private bool AllowsAccess(long generation) => _isHeadlessClient
+    private bool AllowsAccess(long generation) => GenerationAcceptsInput && (_isHeadlessClient
         ? !_closing && Presentation is { Ready: true, Width: 1920, Height: 1080 } p && p.Epoch == generation && !RendererUpdateRequired
-        : (!_closing && _watchRequested && _hostAccess?.IsAllowed(generation) == true);
+        : (!_closing && _watchRequested && _hostAccess?.IsAllowed(generation) == true));
     private bool AllowsWork(long generation, long watchEpoch)
         => watchEpoch == Interlocked.Read(ref _watchEpoch) && AllowsAccess(generation);
     private bool AllowsSceneWork(long generation, long watchEpoch)
@@ -283,7 +289,7 @@ public sealed partial class CouchCoopWebSocketConnection
         _arrivals = arrivals ?? throw new ArgumentNullException(nameof(arrivals));
         _onSceneAck = onSceneAck;
         _actionExecutor = new BrowserActionExecutor(envelopeFactory.RuntimeHost);
-        _inputExecutor = new BrowserInputExecutor(envelopeFactory.RuntimeHost);
+        _inputExecutor = new BrowserInputExecutor(envelopeFactory.RuntimeHost, _id.ToString("N"), () => GenerationAcceptsInput);
         _lobby = new CouchCoopLobbyParticipation(envelopeFactory.RuntimeHost);
         _joinOperation = new ConnectionJoinOperation(exception =>
         {
@@ -355,7 +361,10 @@ public sealed partial class CouchCoopWebSocketConnection
         IHotRendererSwapHost? rendererSwapHost = null,
         Func<SessionWebTransportMode>? offeredWebTransport = null,
         Func<string, int, IPAddress, (int Port, IDisposable? Entry)?>? forwardWebTransport = null,
-        IPAddress? remoteAddress = null)
+        IPAddress? remoteAddress = null,
+        Func<bool>? generationActive = null,
+        Func<bool>? generationServing = null,
+        Action<HostBrowserAccessState>? cancelFixtureAccessInput = null)
     {
         if (request.Path == SessionWire.Control)
         {
@@ -368,6 +377,9 @@ public sealed partial class CouchCoopWebSocketConnection
                 _offeredWebTransport = offeredWebTransport,
                 _forwardWebTransport = forwardWebTransport,
                 _remoteAddress = remoteAddress ?? IPAddress.None,
+                _generationActive = generationActive ?? (static () => true),
+                _generationServing = generationServing ?? (static () => true),
+                _cancelFixtureAccessInput = cancelFixtureAccessInput,
             };
             await connection.AcceptCoreAsync(stream, request, cancellationToken).ConfigureAwait(false);
             return;
@@ -417,6 +429,11 @@ public sealed partial class CouchCoopWebSocketConnection
                 prepareDirectIpSeat,
                 onHostWatchChanged,
                 rendererSwapHost)
+            {
+                _generationActive = generationActive ?? (static () => true),
+                _generationServing = generationServing ?? (static () => true),
+                _cancelFixtureAccessInput = cancelFixtureAccessInput,
+            }
             .AcceptCoreAsync(stream, request, cancellationToken)
             .ConfigureAwait(false);
     }
@@ -517,32 +534,8 @@ public sealed partial class CouchCoopWebSocketConnection
             _closing = true;
             SyncHandTargets();
             Volatile.Write(ref _streamStaticBgSource, null);
-            if (_presentationClaimed)
-            {
-                _presentationClaimed = false;
-                // Check ownership and cancel before releasing the lease in the same game-thread operation.
-                // A replacement may claim the page while this teardown is waiting for the game thread.
-                try
-                {
-                    GameMainThread.Invoke(() =>
-                    {
-                        var presentation = PresentationHost;
-                        try
-                        {
-                            if (presentation is null || presentation.IsPresentationPageOwner(RendererPageId, _id.ToString("N")))
-                                _envelopeFactory.RuntimeHost.CancelInjectedInput();
-                        }
-                        finally
-                        {
-                            if (presentation is not null) presentation.ReleasePresentationPage(RendererPageId, _id.ToString("N"));
-                            else _rendererSwapHost?.ReleaseRenderer(RendererPageId);
-                        }
-                        return true;
-                    });
-                }
-                catch (Exception exception) { MessageDiagnostics.Write("input-cancel-failed", $"seat input cancellation failed: {exception.GetType().Name}"); }
-            }
             SetWatchRequested(false);
+            if (!_layered) EndLegacyInput();
             await _joinOperation.CancelAndWaitAsync().ConfigureAwait(false);
             _joinOperation.Dispose();
             if (CouchCoopMod.IsHeadlessClient) HeadlessConnectionReporter.BrowserClosed();
@@ -597,7 +590,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private T ExecuteWithAccess<T>(long generation, long watchEpoch, Func<T> action, T denied, long? inputGeneration = null)
     {
         // Saved seat settings are independent of presentation readiness and host privacy.
-        if (_isHeadlessClient) return GameMainThread.Invoke(action);
+        if (_isHeadlessClient) return GameMainThread.Invoke(() => GenerationAcceptsInput ? action() : denied);
         if (!Current()) return denied;
         // Recheck immediately before execution on the game thread.
         return GameMainThread.Invoke(() => Current() ? action() : denied);
@@ -673,39 +666,70 @@ public sealed partial class CouchCoopWebSocketConnection
             Volatile.Write(ref _streamStaticBgReady, null);
             Volatile.Write(ref _streamStaticBgSource, null);
         }
-        if (PresentationHost is { } presentation)
-            presentation.UpdatePresentationPage(RendererPageId, _id.ToString("N"), _watchRequested, stream, aspect);
-        else _rendererSwapHost?.RequestRenderer(RendererPageId, stream, aspect);
+        // The shared host can swap generations between receipt and execution. Seat presentation updates
+        // also retire input on the game thread. Other standalone hosts own their dispatch.
+        if (!(_rendererSwapHost is HotReloadableBrowserServerHost
+            || (_isHeadlessClient && !_layered && _presentationClaimed && PresentationHost is not null)
+            ? GameMainThread.Invoke(UpdateRenderer) : UpdateRenderer())) return false;
         if (!stream) SyncHandTargets();
         _onStaticBgChanged?.Invoke(_wantsStaticBg);
         return !stream || !SessionRenderer.SharingEnabled || _layered || _rendererSwapHost is not ISessionRenderer
             || _rendererSwapHost.WantsRenderStream(RendererPageId);
+
+        bool UpdateRenderer()
+        {
+            if (!GenerationAcceptsInput) return false;
+            if (PresentationHost is { } presentation)
+                presentation.UpdatePresentationPage(RendererPageId, _id.ToString("N"), _watchRequested, stream, aspect);
+            else _rendererSwapHost?.RequestRenderer(RendererPageId, stream, aspect);
+            RefreshSeatInputRoute();
+            return true;
+        }
     }
 
     private void SyncPresentationPage()
     {
-        if (_layered || !HasSelfRenderStream || _closing) return;
-        if (!IsSelfRenderStreamPage)
+        if (_layered || !HasSelfRenderStream || _closing || !GenerationAcceptsInput) return;
+        if (IsSelfRenderStreamPage
+            ? _presentationClaimed && _presentationWatching == _watchRequested
+            : !_presentationClaimed) return;
+        GameMainThread.Invoke(() =>
         {
-            if (_presentationClaimed)
+            if (_closing || !GenerationAcceptsInput) return false;
+            if (!IsSelfRenderStreamPage)
             {
-                if (PresentationHost is { } presentation) presentation.ReleasePresentationPage(RendererPageId, _id.ToString("N"));
-                else _rendererSwapHost?.ReleaseRenderer(RendererPageId);
-                _presentationClaimed = false;
-                _presentationWatching = null;
+                if (_presentationClaimed) EndLegacyInput();
+                return true;
             }
-            return;
-        }
-        if (!_presentationClaimed)
-        {
-            PresentationHost?.ClaimPresentationPage(RendererPageId, _id.ToString("N"));
-            _presentationClaimed = true;
-        }
-        if (_presentationWatching != _watchRequested)
-        {
-            _presentationWatching = _watchRequested;
-            PresentationHost?.UpdatePresentationPage(RendererPageId, _id.ToString("N"), _watchRequested, null, null);
-        }
+            if (!_presentationClaimed)
+            {
+                PresentationHost?.ClaimPresentationPage(RendererPageId, _id.ToString("N"));
+                _presentationClaimed = true;
+            }
+            if (_presentationWatching != _watchRequested)
+            {
+                _presentationWatching = _watchRequested;
+                PresentationHost?.UpdatePresentationPage(RendererPageId, _id.ToString("N"), _watchRequested, null, null);
+            }
+            RefreshSeatInputRoute();
+            return true;
+        });
+    }
+
+    // On the game thread. A seat can draw its stream without a mirror watch. Retire input only
+    // when both routes are gone, including a renderer change on an already unwatched page.
+    private void RefreshSeatInputRoute()
+    {
+        if (!_isHeadlessClient || _layered || !_presentationClaimed || !GenerationAcceptsInput) return;
+        var hasRoute = !RendererUpdateRequired
+            && (PresentationHost is not { } host || host.IsPresentationPageOwner(RendererPageId, _id.ToString("N")))
+            && (_presentationWatching == true || _rendererSwapHost?.WantsRenderStream(RendererPageId) == true);
+        var lostRoute = _seatInputRoute && !hasRoute;
+        _seatInputRoute = hasRoute;
+        if (!lostRoute) return;
+        Interlocked.Increment(ref _watchEpoch);
+        _inputExecutor.ResetPointerBinding();
+        ReleaseInput();
     }
 
     private void SetWatchRequested(bool requested)
@@ -720,21 +744,66 @@ public sealed partial class CouchCoopWebSocketConnection
                 _watchRequested = requested;
             }
         }
-        SyncPresentationPage();
-        if (!requested) SyncHandTargets();
-        if (_watchCounted == requested) return;
-        _watchCounted = requested;
-        if (requested)
+        if (requested) SyncPresentationPage();
+        if (_watchCounted != requested)
         {
-            if (_hostAccess is not null) _hostAccess.Changed += OnHostAccessChanged;
-            _onHostWatchChanged?.Invoke(true);
+            _watchCounted = requested;
+            if (requested)
+            {
+                if (_hostAccess is not null) _hostAccess.Changed += OnHostAccessChanged;
+                _onHostWatchChanged?.Invoke(true);
+            }
+            else
+            {
+                if (_hostAccess is not null) _hostAccess.Changed -= OnHostAccessChanged;
+                // The last host watcher stops the monitor, which already cancels all input.
+                _onHostWatchChanged?.Invoke(false);
+                if (!_isHeadlessClient) EndLegacyInput();
+            }
+            _touchViewer.Sync();
         }
-        else
+        if (!requested)
         {
-            if (_hostAccess is not null) _hostAccess.Changed -= OnHostAccessChanged;
-            _onHostWatchChanged?.Invoke(false);
+            SyncPresentationPage();
+            SyncHandTargets();
         }
-        _touchViewer.Sync();
+    }
+
+    private void EndLegacyInput()
+    {
+        if (!_generationActive() && (!_presentationClaimed || PresentationHost is { } host
+            && !host.IsPresentationPageOwner(RendererPageId, _id.ToString("N")))) return;
+        try
+        {
+            GameMainThread.Invoke(() =>
+            {
+                ReleaseInput();
+                if (_presentationClaimed)
+                {
+                    _presentationClaimed = false;
+                    _presentationWatching = null;
+                    _seatInputRoute = false;
+                    if (PresentationHost is { } presentation) presentation.ReleasePresentationPage(RendererPageId, _id.ToString("N"));
+                    else _rendererSwapHost?.ReleaseRenderer(RendererPageId);
+                }
+                return true;
+            });
+        }
+        catch (Exception exception) { MessageDiagnostics.Write("input-cancel-failed", $"page release failed: {exception.GetType().Name}"); }
+    }
+
+    private void ReleaseInput()
+    {
+        if (!_generationActive()) return;
+        try
+        {
+            GameMainThread.Invoke(() =>
+            {
+                if (_generationActive()) _envelopeFactory.RuntimeHost.ReleaseInput(_id.ToString("N"));
+                return true;
+            });
+        }
+        catch (Exception exception) { MessageDiagnostics.Write("input-cancel-failed", $"input cancellation failed: {exception.GetType().Name}"); }
     }
 
     private void OnHostAccessChanged(HostBrowserAccessState state)
@@ -742,7 +811,12 @@ public sealed partial class CouchCoopWebSocketConnection
         // The authoritative state has already changed synchronously. Do no scene/game reads in this callback.
         _touchViewer.Sync();
         if (_handTargets is not null) SyncHandTargets();
-        if (_accessReady && _watchRequested && !_closing) _ = Task.Run(() => RefreshHostAccessAsync(granted: state.Allowed));
+        if (_accessReady && _watchRequested && !_closing)
+        {
+            if (!state.Allowed && _hostAccess is not HostBrowserAccessMonitor)
+                _cancelFixtureAccessInput?.Invoke(state);
+            _ = Task.Run(() => RefreshHostAccessAsync(granted: state.Allowed));
+        }
     }
 
     internal void OnRendererChanged()
@@ -751,6 +825,7 @@ public sealed partial class CouchCoopWebSocketConnection
         var revision = Presentation.Revision;
         if (Interlocked.Exchange(ref _pointerPresentationRevision, revision) != revision)
             _inputExecutor.ResetPointerBinding();
+        RefreshSeatInputRoute();
         // Only published facts here; session and observer work runs outside the capture callback.
         if (_accessReady && !_closing) _ = Task.Run(() => RefreshHostAccessAsync(rendererChanged: true));
     }
@@ -950,6 +1025,7 @@ public sealed partial class CouchCoopWebSocketConnection
     {
         var startPump = false;
         var inputGeneration = HostInputGeneration;
+        var watchEpoch = Interlocked.Read(ref _watchEpoch);
         var access = AccessState;
         // Legacy input can omit the revision. Fence it at the revision that admitted it to the queue.
         if (input.PresentationRevision is null && HasSelfRenderStream)
@@ -966,7 +1042,7 @@ public sealed partial class CouchCoopWebSocketConnection
             return;
         }
         input = input with { AccessGeneration = access.Generation, InputGeneration = inputGeneration,
-            WatchEpoch = Interlocked.Read(ref _watchEpoch) };
+            WatchEpoch = watchEpoch };
         await _inputQueue.EnqueueAsync(input, cancellationToken, SeatLatProbe.Current).ConfigureAwait(false);
         lock (_inputLock)
         {

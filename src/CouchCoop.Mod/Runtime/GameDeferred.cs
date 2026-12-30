@@ -7,6 +7,7 @@ namespace CouchCoop.Mod.Runtime;
 public static class GameDeferred
 {
     internal static Action<Action> Enqueue { get; set; } = PostInGodot;
+    internal static bool HasDeferredQueue => CouchCoopMod.EngineAvailable || Enqueue != PostInGodot;
 
     public static bool Post(Action work)
         => CouchCoopMod.HostExit.TryEnqueue(() => Enqueue(() =>

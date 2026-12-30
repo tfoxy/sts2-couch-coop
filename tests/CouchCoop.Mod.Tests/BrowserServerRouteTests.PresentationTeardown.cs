@@ -21,7 +21,7 @@ internal sealed partial class BrowserServerRouteTests
             foreach (var queuedReplacement in new[] { false, true })
             {
                 using var root = new TempStaticRoot();
-                var runtime = new RecordingSpirectlRuntime();
+                var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
                 var host = new TeardownPresentationHost();
                 await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
                     new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(), preferredPort: 0,

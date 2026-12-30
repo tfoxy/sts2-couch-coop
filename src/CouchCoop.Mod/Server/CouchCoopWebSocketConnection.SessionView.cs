@@ -20,7 +20,9 @@ public sealed partial class CouchCoopWebSocketConnection
         if (!HasSelfRenderStream || _rendererSwapHost is not ISessionRenderer host
             || _rendererSwapHost is not IHotRenderStreamRelayHost { SupportsRenderStreamRelay: true } relay
             || !StreamingSeatDescriptor.IsSeatRoute(relay.RenderStreamSeatRoute)
-            || PresentationHost is not { } presentation || !host.SessionRenderer.Claim(owner, !_hostShaders))
+            || PresentationHost is not { } presentation
+            || !GenerationAcceptsInput
+            || !GameMainThread.Invoke(() => GenerationAcceptsInput && host.SessionRenderer.Claim(owner, !_hostShaders)))
         {
             await DenyAsync("The stream relay is unavailable or this seat is busy.").ConfigureAwait(false);
             return;
@@ -32,6 +34,8 @@ public sealed partial class CouchCoopWebSocketConnection
         void Changed() => changes.Writer.TryWrite(true);
         void AccessChanged(HostBrowserAccessState state)
         {
+            if (!state.Allowed && _hostAccess is not HostBrowserAccessMonitor && GenerationAcceptsInput)
+                _cancelFixtureAccessInput?.Invoke(state);
             touchViewer.Sync();
             if (!access.Writer.TryWrite(state)) _socket?.Abort();
             Changed();
@@ -59,7 +63,12 @@ public sealed partial class CouchCoopWebSocketConnection
                 await DenyAsync("The host is not sharing this view.").ConfigureAwait(false);
                 return;
             }
-            presentation.ClaimPresentationPage(page, owner);
+            if (!GenerationAcceptsInput || !GameMainThread.Invoke(() =>
+            {
+                if (!GenerationAcceptsInput) return false;
+                presentation.ClaimPresentationPage(page, owner);
+                return true;
+            })) return;
             _watchRequested = true;
             _rendererProtocol2 = true;
             _hostRenderStreamRequested = true;
@@ -125,7 +134,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     pictures?.Refresh(AccessState);
                     if (!AccessState.Allowed || !Owned() || host.SessionPublication != view) return;
                     await SendSessionAsync(record, stop.Token).ConfigureAwait(false);
-                    bool Current() => Owned() && host.SessionPublication == view && _rendererSwapHost.WantsRenderStream(page);
+                    bool Current() => GenerationAcceptsInput && Owned() && host.SessionPublication == view && _rendererSwapHost.WantsRenderStream(page);
                     // The settings outlive a viewer, so the profile's defaults say nothing about this seat. A client
                     // applies values only with access and an open view: report them after the stream, and before
                     // any change can be answered.
@@ -155,31 +164,22 @@ public sealed partial class CouchCoopWebSocketConnection
             _watchRequested = false;
             try
             {
-                GameMainThread.Invoke(() =>
-                {
-                    if (Owned())
+                // Retire this watch first: the last host watcher stops the monitor and cancels all input.
+                _onHostWatchChanged?.Invoke(false);
+                if (_generationActive() || Owned())
+                    GameMainThread.Invoke(() =>
                     {
-                        try
-                        {
-                            // Access and presentation transitions already release through their own monitors.
-                            if (AccessState.Allowed && (_isHeadlessClient || _hostAccess is not HostBrowserAccessMonitor))
-                                _envelopeFactory.RuntimeHost.CancelInjectedInput();
-                        }
-                        finally { presentation.ReleasePresentationPage(page, owner); }
-                    }
-                    return true;
-                });
+                        try { ReleaseInput(); }
+                        finally { if (Owned()) presentation.ReleasePresentationPage(page, owner); }
+                        return true;
+                    });
             }
             finally
             {
-                try { _onHostWatchChanged?.Invoke(false); }
-                finally
-                {
-                    // After the input cancel above, which the mod still has to see.
-                    touch?.Dispose();
-                    feed?.Dispose();
-                    host.SessionRenderer.Release(owner);
-                }
+                // After the input cancel above, which the mod still has to see.
+                touch?.Dispose();
+                feed?.Dispose();
+                host.SessionRenderer.Release(owner);
             }
         }
 
@@ -327,8 +327,6 @@ public sealed partial class CouchCoopWebSocketConnection
                             pending.Clear();
                             while (queue.Reader.TryRead(out _)) { }
                         }
-                        if (!allowed && _hostAccess is not HostBrowserAccessMonitor && current())
-                            _envelopeFactory.RuntimeHost.CancelInjectedInput();
                         await SendSessionAsync(new { type = "access", viewGeneration = generation, allowed }, token)
                             .ConfigureAwait(false);
                         if (allowed) feed?.Reopen();

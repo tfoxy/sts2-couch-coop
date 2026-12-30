@@ -18,7 +18,7 @@ namespace CouchCoop.Mod.Protocol;
 // scaling / non-16:9 viewport never has to map to game pixels. Successful discrete inputs receive a result;
 // ordinary hovers stay silent to avoid echoing every cursor position. Opt-in acknowledgements include the
 // injection frame. Failures always receive an error envelope.
-public sealed class BrowserInputExecutor(ISemanticActionSource actions)
+public sealed class BrowserInputExecutor(ISemanticActionSource actions, string? connection = null, Func<bool>? current = null)
 {
     private static readonly RateLimitedDiagnosticLog FailureLog = new(CouchCoopLog.Stderr);
     private static readonly RateLimitedDiagnosticLog TargetLog = new(CouchCoopLog.Stderr, TimeSpan.FromSeconds(10));
@@ -104,7 +104,9 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions)
         try
         {
             probe?.BeginDelivery(action);
-            result = _actions.ExecuteAction(action);
+            result = connection is not null && _actions is CouchCoopRuntimeHost runtime
+                ? runtime.ExecuteBrowserInput(connection, action, current)
+                : _actions.ExecuteAction(action);
             if (result.Success && request.Ack == true) frame = _frameSource();
         }
         catch (Exception ex)

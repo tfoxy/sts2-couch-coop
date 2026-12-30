@@ -335,6 +335,7 @@ internal sealed partial class BrowserServerRouteTests
 
         public ManualResetEventSlim? ExecuteActionGate { get; set; }
         public bool ActionSucceeds { get; set; }
+        internal Action? OnAction;
         private int _inputCancellations;
         internal Action? OnInputCancellation;
         public int InputCancellations => Volatile.Read(ref _inputCancellations);
@@ -454,6 +455,7 @@ internal sealed partial class BrowserServerRouteTests
             Calls.Add("ExecuteAction");
             LastActionRequest = request;
             ExecuteActionGate?.Wait(TimeSpan.FromSeconds(5));
+            OnAction?.Invoke();
             if (ActionSucceeds) return new EmbeddableActionResult(true, null, null);
             return new EmbeddableActionResult(false, null, new EmbeddableRuntimeError("semantic-failed", "semantic upstream failure"));
         }

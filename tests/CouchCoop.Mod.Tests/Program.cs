@@ -534,6 +534,7 @@ if (args is ["seats", ..])
     await BrowserServerRouteTests.RunSessionEnvelopeReadRoutesAsync();
     await BrowserServerRouteTests.RunJoinRoutesAsync();
     await BrowserServerRouteTests.RunSharedLegacyAsync(seat: true);
+    await BrowserServerRouteTests.RunSeatInputOwnershipAsync();
     await JoinFactsTests.RunAsync();
     ConnectionHostingDemandTests.Run();
     ConnectionHostingTrackerStateTests.Run();
@@ -948,6 +949,9 @@ if (args is ["renderer-swap", ..])
     await BrowserServerRouteTests.RunHostRenderSceneDemandAsync();
     await BrowserServerRouteTests.RunPresentationFencesAsync();
     await BrowserServerRouteTests.RunPresentationTeardownAsync();
+    await BrowserServerRouteTests.RunSharedPresentationCancellationAsync();
+    await BrowserServerRouteTests.RunOverlappingInputReloadAsync();
+    await BrowserServerRouteTests.RunLoaderInputReloadAsync();
     await BrowserServerRouteTests.RunGameplayActionFencesAsync();
     HeadlessViewportTests.Run();
     StreamDesignPlacementTests.Run();
@@ -1452,6 +1456,9 @@ RunGroup(HeadlessProcessExitTests.Run);
 RunGroup(RenderStreamCaptureQuitTests.Run);
 RunGroup(RenderStreamSwapTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunPresentationTeardownAsync);
+await RunGroupAsync(BrowserServerRouteTests.RunSharedPresentationCancellationAsync);
+await RunGroupAsync(BrowserServerRouteTests.RunOverlappingInputReloadAsync);
+await RunGroupAsync(BrowserServerRouteTests.RunLoaderInputReloadAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunGameplayActionFencesAsync);
 RunGroup(BrowserServerRouteTests.RunGameplayActionDtos);
 RunGroup(HeadlessViewportTests.Run);

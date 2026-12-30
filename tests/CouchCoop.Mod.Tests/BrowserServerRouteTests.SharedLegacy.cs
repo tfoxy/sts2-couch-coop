@@ -90,10 +90,11 @@ internal sealed partial class BrowserServerRouteTests
             manager?.ConfigureConnectionMonitoring(_ => true, () => 12345);
             var renderer = new SessionHost();
             var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
-            await using var real = renderer.UseRealSwap(runtime, root.Path);
+            var envelope = runtime.NewEnvelopeFactory();
+            await using var real = renderer.UseRealSwap(envelope.RuntimeHost, root.Path);
             using var access = new TestHostBrowserAccess();
             await using var view = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
-                new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(), preferredPort: 0, isHeadlessClient: seat,
+                new CapturingAssetAdapter(), envelope, preferredPort: 0, isHeadlessClient: seat,
                 rendererSwapHost: renderer, hostBrowserAccess: access, headlessManagerFactory: () => null);
             await view.StartAsync();
             await using var allocating = seat ? new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),

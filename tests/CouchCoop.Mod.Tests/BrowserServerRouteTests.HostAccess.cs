@@ -203,7 +203,26 @@ internal sealed partial class BrowserServerRouteTests
                     Expect(await WaitForAsync(() => runtime.LastActionRequest?.RequestId == "watch-executing"), "input occupies game thread for watch race");
                     await SendAccessInputAsync(socket, "queued-before-watch-off");
                     await SendWatchAsync(socket, false);
-                    await ReadAccessStatusAsync(socket, true);
+                    Expect(await WaitForAsync(() => !connection.WantsSceneStream), "watch off fences input before releasing it on the game thread");
+                    hold.Set();
+                    // Both the access update and the queued-input refusal can now be delivered.
+                    var sawStatus = false;
+                    var sawRefusal = false;
+                    using var replies = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                    while (!sawStatus || !sawRefusal)
+                    {
+                        using var received = JsonDocument.Parse(await ReadWsMessageAsync(socket, replies.Token));
+                        var reply = received.RootElement;
+                        if (reply.TryGetProperty("requestId", out var requestId)
+                            && requestId.GetString() == "queued-before-watch-off")
+                        {
+                            Expect(reply.GetProperty("code").GetString() == "host-access-denied", "watch reopening cannot revive queued input");
+                            sawRefusal = true;
+                        }
+                        if (reply.GetProperty("type").GetString() == "host-access"
+                            && reply.GetProperty("hostAccess").GetProperty("allowed").GetBoolean())
+                            sawStatus = true;
+                    }
                     Expect(access.Started && access.ListenerCount == 1, "other viewer retains policy demand");
                     await SendWatchAsync(socket, true);
                     await ReadAccessStatusAsync(socket, true);
@@ -212,9 +231,6 @@ internal sealed partial class BrowserServerRouteTests
                     Expect(ReferenceEquals(observerBeforeToggle, typeof(CouchCoopBrowserServer).GetField("_sceneObserver",
                         System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(server)),
                         "watch cycle preserves other viewer's shared scene observer");
-                    hold.Set();
-                    using var rejected = JsonDocument.Parse(await ReadCorrelatedReplyAsync(socket, "queued-before-watch-off"));
-                    Expect(rejected.RootElement.GetProperty("code").GetString() == "host-access-denied", "watch reopening cannot revive queued input");
                     Expect(runtime.LastActionRequest?.RequestId == "watch-executing", "watch-revoked input never executes");
                     runtime.ExecuteActionGate = null;
                 }
@@ -345,6 +361,7 @@ internal sealed partial class BrowserServerRouteTests
             }
             using (var seatHold = new ManualResetEventSlim(false))
             {
+                runtime.ActionSucceeds = true;
                 runtime.ExecuteActionGate = seatHold;
                 await SendAccessJsonAsync(player, "{\"type\":\"input\",\"requestId\":\"seat-held\",\"kind\":\"key\",\"key\":\"KeyA\",\"pressed\":true,\"presentationEpoch\":0}");
                 Expect(await WaitForAsync(() => runtime.LastActionRequest?.RequestId == "seat-held"), "seat press reaches executor");
@@ -367,11 +384,12 @@ internal sealed partial class BrowserServerRouteTests
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(playerConnection)!),
                     "seat disconnect retires input before the game thread resumes");
                 seatHold.Set();
-                Expect(await WaitForAsync(() => runtime.InputCancellations > cancellations),
-                    "separate player disconnect cancels held input instead of replaying retired work");
                 Expect(await WaitForAsync(() => seatConnections.IsEmpty), "separate seat finishes draining retired input");
+                Expect(runtime.InputCancellations == cancellations + 1,
+                    "separate player disconnect cancels held input instead of replaying retired work");
                 Expect(runtime.LastActionRequest?.RequestId == "seat-held", "disconnect rejects its queued release after retiring the watch epoch");
                 runtime.ExecuteActionGate = null;
+                runtime.ActionSucceeds = false;
             }
             using (var actionPlayer = new ClientWebSocket())
             {
@@ -419,6 +437,7 @@ internal sealed partial class BrowserServerRouteTests
         }
         finally { GameMainThread.Source = previousThread; }
         await AssertEveryScreenInputBoundariesAsync();
+        await SharedMonitorAccessCancellationAsync();
         Console.WriteLine("host access routes: ok");
     }
 

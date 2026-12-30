@@ -26,6 +26,20 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
     private Task? _acceptLoop;
     private ICouchCoopHotGeneration? _generation;
     private int _generationNumber;
+    // The dispatch identity travels with the request through HTTP parsing and the WebSocket handshake.
+    // Source-linked server generations share this host, but are constructed before they are activated.
+    private readonly AsyncLocal<ICouchCoopHotGeneration?> _dispatchGeneration = new();
+
+    public Func<bool> CaptureGenerationGuard()
+    {
+        var dispatched = _dispatchGeneration.Value;
+        return () =>
+        {
+            // The generation and its owed cancellation are published together. The gate is held only
+            // for publication/reads and never across a game-thread dispatch.
+            lock (_generationGate) return dispatched is null || ReferenceEquals(dispatched, _generation);
+        };
+    }
     private readonly SecureBrowserListener _secureListener;
     private CouchCoop.Mod.Connections.ConnectionHostingTracker? _connectionHosting;
     public NetworkAdmissionLimiter Admission { get; }
@@ -139,7 +153,14 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
         {
             if (_rendererDisposed) return false;
             if (_presentationPages.TryGetValue(pageId, out var prior))
+            {
+                if (prior.Owner is { } previous && previous != owner)
+                {
+                    try { _runtime.ReleaseInput(previous); }
+                    catch (Exception exception) { _log($"replaced page input cancellation failed: {exception.GetType().Name}"); }
+                }
                 _presentationPages[pageId] = prior with { Owner = owner, ReleasedOrder = 0 };
+            }
             else _presentationPages[pageId] = new(owner, false, null, null);
             return true;
         });
@@ -378,6 +399,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
             generation = _generation;
         }
 
+        _dispatchGeneration.Value = generation;
         if (generation is BuiltInBrowserServerGeneration builtIn)
         {
             await builtIn.ServeAsync(
@@ -486,6 +508,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
     {
         ICouchCoopHotGeneration? generation;
         lock (_generationGate) generation = _generation;
+        _dispatchGeneration.Value = generation;
         if (generation is BuiltInBrowserServerGeneration builtIn)
             await builtIn.ServeAsync(stream, isSecure, remoteAddress, cancellationToken).ConfigureAwait(false);
         else if (generation is ICouchCoopAddressedStreamGeneration addressedGeneration)
@@ -505,6 +528,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
         ZeroClientGuard.ClientOpened();
         try
         {
+            _dispatchGeneration.Value = generation;
             if (generation is BuiltInBrowserServerGeneration builtIn)
                 await builtIn.ServeAsync(stream, false, remoteAddress, token).ConfigureAwait(false);
             else if (generation is ICouchCoopAddressedStreamGeneration addressed)
@@ -529,9 +553,11 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
         {
             previous = _generation;
             previousNumber = _generationNumber;
+            if (previous is not null) _runtime.OweReloadInputCancellation();
             _generation = generation;
             _generationNumber = generationNumber;
         }
+        if (previous is not null) _runtime.PostReloadInputCancellation();
         // A generation swap keeps the pipe bound. Reassert readiness for the new browser generation.
         if (_seatPipe is not null) HeadlessConnectionReporter.PublishRelayReady();
 
@@ -613,7 +639,6 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
         lock (_generationGate)
         {
             generation = _generation;
-            _generation = null;
         }
 
         if (generation is not null)
@@ -622,6 +647,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
                 generation,
                 new HotReloadShutdownContext("server-stop", _generationNumber),
                 CancellationToken.None).ConfigureAwait(false);
+            lock (_generationGate) _generation = null;
         }
 
         _headlessManager?.Dispose();
@@ -727,6 +753,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
                 return;
             }
 
+            _dispatchGeneration.Value = generation;
             await generation.HandleClientAsync(client, cancellationToken).ConfigureAwait(false);
         }
         finally

@@ -136,6 +136,7 @@ public sealed partial class CouchCoopBrowserServer
         var diagnosticVisit = request.QueryValues.GetValueOrDefault(BrowserLifecycleDiagnostics.WebSocketVisitSelector);
         if (_lifecycleSocketRole is { } socketRole)
             _lifecycleDiagnostics?.RecordSocketEvent(diagnosticVisit, socketRole, "open");
+        var current = (rendererSwapHost as HotReloadableBrowserServerHost)?.CaptureGenerationGuard() ?? (() => true);
         try
         {
             await CouchCoopWebSocketConnection.AcceptAsync(
@@ -155,9 +156,10 @@ public sealed partial class CouchCoopBrowserServer
                     _onSceneAck,
                     cancellationToken,
                     HostBrowserAccess,
-                    PrepareDirectIpSeatAsync, request.Path == SessionWire.Control ? RegisterSessionWatch : RegisterHostWatch,
+                    PrepareDirectIpSeatAsync, RegisterHostWatch,
                     rendererSwapHost, OfferedSessionWebTransport, ForwardSessionWebTransport,
-                    remoteAddress).ConfigureAwait(false);
+                    remoteAddress, current, () => !_generationStopped,
+                    state => CancelFixtureAccessInput(state, current)).ConfigureAwait(false);
         }
         catch
         {
