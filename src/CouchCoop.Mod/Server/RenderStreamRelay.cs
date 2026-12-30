@@ -32,10 +32,11 @@ internal static class RenderStreamRelay
         }
     }
 
-    internal static async Task ForwardAsync(Stream upstream, Stream browser, CouchCoopHttpRequest request,
+    internal static async Task<bool> ForwardAsync(Stream upstream, Stream browser, CouchCoopHttpRequest request,
         ReadOnlyMemory<byte> header, CancellationToken cancellationToken,
         Func<CancellationToken, ValueTask<bool>>? stillCurrent = null, TimeSpan? responseTimeout = null,
-        Func<int, CancellationToken, Task>? writeError = null)
+        Func<int, CancellationToken, Task>? writeError = null, Func<bool>? keepAlive = null,
+        bool requireUpstreamReuse = false)
     {
         var committed = false;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -46,26 +47,31 @@ internal static class RenderStreamRelay
         try
         {
             await WriteAsync(upstream, header, stop.Token).ConfigureAwait(false);
-            viewer = ObserveViewerAsync(browser, request.IsWebSocketUpgrade ? upstream : null, stop.Token);
+            viewer = keepAlive is not null && browser is PrefixPreservingStream prefix
+                ? prefix.ObserveDisconnectAsync(stop.Token)
+                : ObserveViewerAsync(browser, request.IsWebSocketUpgrade ? upstream : null, stop.Token);
             responseTask = ReadHeaderAsync(response, stop.Token, responseTimeout ?? ResponseTimeout);
             if (await Task.WhenAny(viewer, responseTask).ConfigureAwait(false) == viewer)
             {
                 await viewer.ConfigureAwait(false);
-                return;
+                return false;
             }
             var responseHeader = await responseTask.ConfigureAwait(false);
             var (status, headers) = ParseResponse(responseHeader);
             if (stillCurrent is not null && !await stillCurrent(stop.Token).ConfigureAwait(false))
                 throw new IOException("The render arm changed.");
             if (status == 101) ValidateUpgrade(request, headers);
-            var output = ResponseHeader(responseHeader, status, headers, request.Header("Origin"));
+            // A seat may close its pipe for its own admission limit. The capture hub always serves one file.
+            var (output, reuse) = ResponseHeader(responseHeader, status, headers, request.Header("Origin"),
+                allowReuse: keepAlive?.Invoke() == true
+                    && (!requireUpstreamReuse || headers.GetValueOrDefault("Connection") == "keep-alive"));
             // Only a direct answer has a seat error writer. The pipe path's host reads this header again, under the
             // same limit, and answers an oversized one itself.
             if (writeError is not null && output.Length > CouchCoopHttpRequest.MaxHeaderBytes)
             {
                 committed = true;
                 await ErrorAsync(browser, 502, request.Header("Origin"), stop.Token).ConfigureAwait(false);
-                return;
+                return false;
             }
             await WriteAsync(browser, output, stop.Token).ConfigureAwait(false);
             committed = true;
@@ -81,6 +87,8 @@ internal static class RenderStreamRelay
             {
                 await CopyBodyAsync(response, browser, headers, stop.Token).ConfigureAwait(false);
             }
+            // A short body or an incomplete chunk sequence must end the connection even after promising reuse.
+            return reuse;
         }
         catch (Exception error) when (IsConnectionEnd(error) || error is TimeoutException)
         {
@@ -96,6 +104,7 @@ internal static class RenderStreamRelay
                 }
                 catch (Exception failure) when (IsConnectionEnd(failure)) { }
             }
+            return false;
         }
         finally
         {
@@ -128,7 +137,7 @@ internal static class RenderStreamRelay
         var body = response.Span.IndexOf("\r\n\r\n"u8) + 4;
         var header = response[..body].ToArray();
         var (status, headers) = ParseResponse(header);
-        await WriteAsync(browser, ResponseHeader(header, status, headers, origin), token).ConfigureAwait(false);
+        await WriteAsync(browser, ResponseHeader(header, status, headers, origin).Bytes, token).ConfigureAwait(false);
         if (body < response.Length) await WriteAsync(browser, response[body..], token).ConfigureAwait(false);
     }
 
@@ -167,7 +176,8 @@ internal static class RenderStreamRelay
         return Encoding.ASCII.GetBytes(builder.Append("\r\n").ToString());
     }
 
-    private static byte[] ResponseHeader(byte[] response, int status, Dictionary<string, string> headers, string? origin)
+    private static (byte[] Bytes, bool Reuse) ResponseHeader(byte[] response, int status,
+        Dictionary<string, string> headers, string? origin, bool allowReuse = false)
     {
         var firstLine = Encoding.ASCII.GetString(response).Split("\r\n", 2)[0];
         var output = new StringBuilder(firstLine + "\r\n");
@@ -176,6 +186,7 @@ internal static class RenderStreamRelay
             cors["Vary"] = string.Join(", ", vary.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                 .Concat(new[] { "Origin", "Accept-Encoding" }).Distinct(StringComparer.OrdinalIgnoreCase));
         var connectionHeaders = headers.GetValueOrDefault("Connection", "").Split(',', StringSplitOptions.TrimEntries);
+        var framed = false;
         foreach (var (name, value) in headers)
         {
             if (name.StartsWith("Access-Control-", StringComparison.OrdinalIgnoreCase) || name.Equals("Vary", StringComparison.OrdinalIgnoreCase)
@@ -183,12 +194,17 @@ internal static class RenderStreamRelay
                 || name.Equals("Proxy-Authenticate", StringComparison.OrdinalIgnoreCase) || name.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase)
                 || (status != 101 && connectionHeaders.Contains(name, StringComparer.OrdinalIgnoreCase))
                 || (status >= 400 && name.Equals("Cache-Control", StringComparison.OrdinalIgnoreCase))) continue;
+            if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)) framed = true;
             output.Append(name).Append(": ").Append(value).Append("\r\n");
         }
         foreach (var (name, value) in cors) output.Append(name).Append(": ").Append(value).Append("\r\n");
         if (status >= 400) output.Append("Cache-Control: no-store\r\n");
-        output.Append(status == 101 ? "Connection: Upgrade\r\n\r\n" : "Connection: close\r\n\r\n");
-        return Encoding.ASCII.GetBytes(output.ToString());
+        var reuse = allowReuse && framed && status is >= 200 and < 400
+            && (status is not (204 or 304) || headers.GetValueOrDefault("Content-Length") == "0");
+        output.Append(status == 101 ? "Connection: Upgrade\r\n\r\n"
+            : reuse ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n");
+        return (Encoding.ASCII.GetBytes(output.ToString()), reuse);
     }
 
     internal static (int Status, Dictionary<string, string> Headers) ParseResponse(byte[] response)

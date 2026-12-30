@@ -36,7 +36,7 @@ public sealed class NetworkAdmissionLimiter
             if (_http >= MaxHttpConnections || addressCount >= MaxHttpConnectionsPerAddress) return null;
             _http++;
             _httpByAddress[address] = addressCount + 1;
-            return new Lease(() => ReleaseHttp(address));
+            return new Lease(() => ReleaseHttp(address), () => IsCrowded(address));
         }
     }
 
@@ -69,6 +69,15 @@ public sealed class NetworkAdmissionLimiter
         }
     }
 
+    private bool IsCrowded(IPAddress address)
+    {
+        lock (_gate)
+        {
+            return _http >= MaxHttpConnections / 2
+                || _httpByAddress.GetValueOrDefault(address) >= MaxHttpConnectionsPerAddress / 2;
+        }
+    }
+
     private void ReleaseHttp(IPAddress address)
     {
         lock (_gate)
@@ -83,6 +92,9 @@ public sealed class NetworkAdmissionLimiter
     public sealed class Lease(Action release) : IDisposable
     {
         private Action? _release = release;
+        private readonly Func<bool>? _crowded;
+        internal Lease(Action release, Func<bool> crowded) : this(release) => _crowded = crowded;
+        public bool Crowded => _crowded?.Invoke() ?? false;
         public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
     }
 }

@@ -298,15 +298,26 @@ internal sealed class SeatBrowserPipe : IAsyncDisposable
         CouchCoopHttpRequest request, ReadOnlyMemory<byte> requestHeader, IPAddress remoteAddress, bool isSecure,
         CancellationToken cancellationToken)
     {
-        using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        await pipe.ConnectAsync(2000, cancellationToken).ConfigureAwait(false);
-        var prelude = JsonSerializer.SerializeToUtf8Bytes(new Prelude(token, remoteAddress.ToString(), isSecure));
-        var sizeBytes = new byte[4];
-        BinaryPrimitives.WriteInt32BigEndian(sizeBytes, prelude.Length);
-        await pipe.WriteAsync(sizeBytes, cancellationToken).ConfigureAwait(false);
-        await pipe.WriteAsync(prelude, cancellationToken).ConfigureAwait(false);
+        using var pipe = await ConnectRenderAsync(name, token, remoteAddress, isSecure, cancellationToken).ConfigureAwait(false);
         await RenderStreamRelay.ForwardAsync(pipe, browser, request, requestHeader, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<Stream> ConnectRenderAsync(string name, string token, IPAddress remoteAddress,
+        bool isSecure, CancellationToken cancellationToken)
+    {
+        var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        try
+        {
+            await pipe.ConnectAsync(2000, cancellationToken).ConfigureAwait(false);
+            var prelude = JsonSerializer.SerializeToUtf8Bytes(new Prelude(token, remoteAddress.ToString(), isSecure));
+            var sizeBytes = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(sizeBytes, prelude.Length);
+            await pipe.WriteAsync(sizeBytes, cancellationToken).ConfigureAwait(false);
+            await pipe.WriteAsync(prelude, cancellationToken).ConfigureAwait(false);
+            return pipe;
+        }
+        catch { pipe.Dispose(); throw; }
     }
 
     /// <summary>

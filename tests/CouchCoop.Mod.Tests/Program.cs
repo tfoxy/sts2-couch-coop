@@ -401,6 +401,12 @@ if (args is ["session-v1", ..])
     return;
 }
 
+if (args is ["render-stream-keepalive", ..])
+{
+    await BrowserServerRouteTests.RunRenderKeepAliveAsync();
+    return;
+}
+
 if (args is [RenderStreamPairingTests.Verb, ..])
 {
     await RenderStreamPairingTests.RunAsync();
@@ -1404,6 +1410,7 @@ RunGroup(StreamingSeatRoleTests.Run);
 RunGroup(RenderCaptureAvailabilityTests.Run);
 RunGroup(StreamTextureLaunchTests.Run);
 await RunGroupAsync(RenderStreamPairingTests.RunAsync);
+await RunGroupAsync(BrowserServerRouteTests.RunRenderKeepAliveAsync);
 await RunGroupAsync(() => BrowserServerRouteTests.RunSessionRoutesAsync(null));
 await RunGroupAsync(BrowserServerRouteTests.RunSessionLeaveAsync);
 RunGroup(HandTargetEnvelopeTests.Run);

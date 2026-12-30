@@ -745,6 +745,7 @@ internal sealed partial class BrowserServerRouteTests
     private sealed class SessionLog
     {
         private readonly ConcurrentQueue<Task> _sessions = new();
+        internal int Count => _sessions.Count;
         private readonly SemaphoreSlim _started = new(0);
         private readonly SemaphoreSlim _left = new(0);
 
@@ -802,10 +803,14 @@ internal sealed partial class BrowserServerRouteTests
         private CouchCoopBrowserServer _public = null!;
         internal Uri PublicUri => _public.BaseUri!;
         internal CouchCoopBrowserServer PublicServer => _public;
+        internal HeadlessClientManager Manager => _manager;
+        internal readonly NetworkAdmissionLimiter SeatAdmission = new();
         private HeadlessClientManager _manager = null!;
         private readonly HeadlessConnectionLifecycleTests.FakeProcess _process = new(40002);
-        private Task<int?> _joining = null!;
+        private Task _joining = null!;
         private readonly Guid _sessionId = Guid.NewGuid();
+        private Guid? _secondSessionId;
+        private readonly TaskCompletionSource<string> _secondRoute = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private SeatBrowserPipe _pipe = null!;
         internal string PipeName = "";
         internal string PipeToken = "";
@@ -838,7 +843,7 @@ internal sealed partial class BrowserServerRouteTests
             f.SelfHost.Port = f.Host.Port;
             var runtime = f.Runtime = new RecordingSpirectlRuntime { Mode = RuntimeStateMode.MultiplayerRun };
             f.Server = new(new StaticSpaFileProvider(f._root.Path), new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(),
-                preferredPort: 0, isHeadlessClient: true, rendererSwapHost: f.Host);
+                preferredPort: 0, isHeadlessClient: true, rendererSwapHost: f.Host, admission: f.SeatAdmission);
             await f.Server.StartAsync();
             Dictionary<string, string?>? environment = null;
             f._manager = new HeadlessClientManager(slot =>
@@ -846,6 +851,11 @@ internal sealed partial class BrowserServerRouteTests
                 var start = new ProcessStartInfo();
                 typeof(HeadlessClientManager).GetMethod("ApplyConnectionEnvironmentLocked", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(f._manager, [slot, start]);
+                if (environment is not null)
+                {
+                    f._secondRoute.SetResult(start.Environment[SeatBrowserPipe.RouteEnvironmentVariable]!);
+                    return new HeadlessConnectionLifecycleTests.FakeProcess(40003);
+                }
                 environment = new(start.Environment);
                 return f._process;
             }, (_, _) => Task.FromResult(true), sharedRelay: true, registerProcessExit: false);
@@ -866,6 +876,17 @@ internal sealed partial class BrowserServerRouteTests
                 hostBrowserAccess: hostAccess, rendererSwapHost: f.SelfHost);
             await f._public.StartAsync();
             f._acceptHub = f.AcceptHubAsync();
+        }
+
+        internal async Task<SeatBrowserPipe> StartSecondSeatAsync(RelayRendererHost renderer,
+            CouchCoopBrowserServer server, CancellationToken token)
+        {
+            _secondSessionId = Guid.NewGuid();
+            _joining = Task.WhenAll(_joining, _manager.EnsureHeadlessAsync(_secondSessionId.Value, "relay2", _stop.Token));
+            renderer.RenderStreamSeatRoute = await _secondRoute.Task.WaitAsync(token);
+            RelayExpect(_manager.TryResolveSeatRelay(renderer.RenderStreamSeatRoute, out var name, out var credential),
+                "the second seat owns a live route");
+            return SeatBrowserPipe.Start(name, credential, server.ServeAsync);
         }
 
         private async Task AcceptHubAsync()
@@ -998,6 +1019,7 @@ internal sealed partial class BrowserServerRouteTests
                 if (_public is not null) await _public.DisposeAsync();
                 _manager?.Dispose();
                 HeadlessConnectionLifecycleTests.CleanupControl(_sessionId);
+                if (_secondSessionId is { } id) HeadlessConnectionLifecycleTests.CleanupControl(id);
                 if (_pipe is not null) await _pipe.DisposeAsync();
                 if (Server is not null) await Server.DisposeAsync();
                 Environment.SetEnvironmentVariable(SeatBrowserPipe.TokenEnvironmentVariable, _previousPipeToken);

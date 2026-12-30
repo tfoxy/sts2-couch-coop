@@ -506,47 +506,68 @@ public sealed partial class CouchCoopBrowserServer(
         ArgumentNullException.ThrowIfNull(stream);
         CouchCoopHttpRequest? request = null;
         CouchCoopHttpReadResult? requestRead = null;
+        RenderResourceConnection? resources = null;
         try
         {
-            requestRead = await CouchCoopHttpRequest.TryReadWithPrefixAsync(stream,
-                candidate => candidate.Path == "/ws" && candidate.QueryValues.ContainsKey("seat")
-                    || candidate.Path.StartsWith("/render-stream/", StringComparison.Ordinal),
-                cancellationToken).ConfigureAwait(false);
-            request = requestRead?.Request;
-            if (request is not null) (rendererSwapHost as ISessionFixture)?.RequestArrived(request.Path);
             var fromSeatPipe = stream is System.IO.Pipes.NamedPipeServerStream;
-            var requestStream = requestRead?.Stream ?? stream;
-            NetworkAdmissionLimiter.Lease? webSocketLease = null;
-            if (request?.IsWebSocketUpgrade == true)
+            while (true)
             {
-                webSocketLease = _admission.TryAcquireWebSocket();
-                if (webSocketLease is null)
+                using (var previous = requestRead)
                 {
-                    RecordWebSocketArrival(request, remoteAddress, ConnectionArrivalOutcome.WebSocketCapacity);
-                    await HttpResponseWriter.WriteJsonErrorAsync(stream, HttpStatusCode.ServiceUnavailable,
-                        "websocket-capacity", "Too many WebSocket connections are active.", cancellationToken).ConfigureAwait(false);
-                    return;
+                    // Only the host knows when the last byte reached the viewer. Its idle deadline closes
+                    // the authenticated pipe too, so a slow download cannot expire the seat first.
+                    requestRead = await CouchCoopHttpRequest.TryReadWithPrefixAsync(previous?.Stream ?? stream,
+                        candidate => candidate.Path == "/ws" && candidate.QueryValues.ContainsKey("seat")
+                            || candidate.Path.StartsWith("/render-stream/", StringComparison.Ordinal),
+                        cancellationToken, previous is null ? null : ResourceIdleClock,
+                        timeout: fromSeatPipe && previous is not null ? Timeout.InfiniteTimeSpan : null).ConfigureAwait(false);
                 }
-                httpLease.Dispose();
-            }
+                if (requestRead is null && resources is not null) return;
+                request = requestRead?.Request;
+                if (request is not null) (rendererSwapHost as ISessionFixture)?.RequestArrived(request.Path);
+                var requestStream = requestRead?.Stream ?? stream;
+                var renderRequest = request?.Path.StartsWith("/render-stream/", StringComparison.Ordinal) == true;
+                if (!renderRequest || request is not { Method: "GET", IsWebSocketUpgrade: false })
+                {
+                    resources?.Dispose();
+                    resources = null;
+                }
+                else if (!bodyEndsAtEof && request.CanKeepAlive)
+                    resources ??= BeginResourceConnection(httpLease);
+                NetworkAdmissionLimiter.Lease? webSocketLease = null;
+                if (request?.IsWebSocketUpgrade == true)
+                {
+                    webSocketLease = _admission.TryAcquireWebSocket();
+                    if (webSocketLease is null)
+                    {
+                        RecordWebSocketArrival(request, remoteAddress, ConnectionArrivalOutcome.WebSocketCapacity);
+                        await HttpResponseWriter.WriteJsonErrorAsync(stream, HttpStatusCode.ServiceUnavailable,
+                            "websocket-capacity", "Too many WebSocket connections are active.", cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+                    httpLease.Dispose();
+                }
 
-            using (webSocketLease)
-            {
-                if (request?.Path.StartsWith("/render-stream/", StringComparison.Ordinal) == true)
+                using (webSocketLease)
                 {
-                    await HandleRenderStreamAsync(requestStream, request, requestRead!.RawHeader,
-                        isSecure, fromSeatPipe, remoteAddress, cancellationToken).ConfigureAwait(false);
-                    return;
+                    if (renderRequest && request is not null)
+                    {
+                        if (await HandleRenderStreamAsync(requestStream, request, requestRead!.RawHeader,
+                                isSecure, fromSeatPipe, remoteAddress, resources, cancellationToken).ConfigureAwait(false))
+                            continue;
+                        return;
+                    }
+                    if (_headlessManager is not null && request?.Path == "/ws"
+                        && request.QueryValues.TryGetValue("seat", out var seatRoute))
+                    {
+                        await RelaySeatWebSocketAsync(requestStream, request, requestRead!.RawHeader,
+                            seatRoute, isSecure, remoteAddress, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+                    await HandleRequestAsync(requestStream, request, isSecure, remoteAddress, cancellationToken,
+                        bodyEndsAtEof, fromSeatPipe).ConfigureAwait(false);
                 }
-                if (_headlessManager is not null && request?.Path == "/ws"
-                    && request.QueryValues.TryGetValue("seat", out var seatRoute))
-                {
-                    await RelaySeatWebSocketAsync(requestStream, request, requestRead!.RawHeader,
-                        seatRoute, isSecure, remoteAddress, cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                await HandleRequestAsync(requestStream, request, isSecure, remoteAddress, cancellationToken,
-                    bodyEndsAtEof, fromSeatPipe).ConfigureAwait(false);
+                return;
             }
         }
         catch (HttpHeaderLimitException)
@@ -605,6 +626,7 @@ public sealed partial class CouchCoopBrowserServer(
         }
         finally
         {
+            resources?.Dispose();
             requestRead?.Dispose();
         }
     }

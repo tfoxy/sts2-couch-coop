@@ -44,6 +44,8 @@ public sealed class CouchCoopHttpRequest
 
     public IReadOnlyDictionary<string, string> QueryValues => _queryValues;
 
+    internal bool CanKeepAlive { get; private init; }
+
     public bool IsWebSocketUpgrade =>
         Headers.TryGetValue("Upgrade", out var upgrade)
         && string.Equals(upgrade, "websocket", StringComparison.OrdinalIgnoreCase)
@@ -75,9 +77,9 @@ public sealed class CouchCoopHttpRequest
 
     internal static Task<CouchCoopHttpReadResult?> TryReadWithPrefixAsync(
         Stream stream, Func<CouchCoopHttpRequest, bool> retainHeader,
-        CancellationToken cancellationToken = default)
-        => TryReadWithPrefixAsync(stream, ArrayPool<byte>.Shared, HeaderReadTimeout,
-            HeaderReadChunkBytes, cancellationToken, retainHeader);
+        CancellationToken cancellationToken = default, TimeProvider? idleClock = null, TimeSpan? timeout = null)
+        => TryReadWithPrefixAsync(stream, ArrayPool<byte>.Shared, timeout ?? HeaderReadTimeout,
+            HeaderReadChunkBytes, cancellationToken, retainHeader, idleClock);
 
     internal static async Task<CouchCoopHttpReadResult?> TryReadWithPrefixAsync(
         Stream stream,
@@ -93,13 +95,15 @@ public sealed class CouchCoopHttpRequest
         TimeSpan timeout,
         int readChunkBytes,
         CancellationToken cancellationToken,
-        Func<CouchCoopHttpRequest, bool>? retainHeader = null)
+        Func<CouchCoopHttpRequest, bool>? retainHeader = null, TimeProvider? idleClock = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(bufferPool);
 
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(timeout);
+        using var idle = idleClock is null ? null : new CancellationTokenSource(timeout, idleClock);
+        using var deadline = idle is null ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, idle.Token);
+        if (idle is null) deadline.CancelAfter(timeout);
         var buffer = bufferPool.Rent(MaxHeaderBytes);
         var ownsBuffer = true;
         var count = 0;
@@ -155,8 +159,9 @@ public sealed class CouchCoopHttpRequest
                         ownsBuffer = false;
                     }
 
+                    // A subsequent request has drained the previous prefix. Keep one wrapper per connection.
                     var prefixed = new PrefixPreservingStream(
-                        stream,
+                        stream is PrefixPreservingStream previous ? previous.DrainedInner : stream,
                         bufferPool,
                         prefixBuffer,
                         prefixOffset,
@@ -169,6 +174,7 @@ public sealed class CouchCoopHttpRequest
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            if (idle is not null) return null;
             throw new HttpHeaderTimeoutException();
         }
         finally
@@ -216,6 +222,8 @@ public sealed class CouchCoopHttpRequest
         var query = question >= 0 ? target[(question + 1)..] : string.Empty;
         var path = string.IsNullOrEmpty(rawPath) ? "/" : Uri.UnescapeDataString(rawPath);
 
+        var keepAlive = requestParts is ["GET", _, "HTTP/1.1"]
+            && rawPath.StartsWith("/render-stream/", StringComparison.Ordinal);
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in lines.Skip(1))
         {
@@ -227,13 +235,22 @@ public sealed class CouchCoopHttpRequest
             var colon = line.IndexOf(':', StringComparison.Ordinal);
             if (colon <= 0)
             {
+                keepAlive = false;
                 continue;
             }
 
-            headers[line[..colon].Trim()] = line[(colon + 1)..].Trim();
+            var name = line[..colon].Trim();
+            var value = line[(colon + 1)..].Trim();
+            // Check every occurrence even though the single-request routes use the last value.
+            if (keepAlive && (name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) && value != "0"
+                || name.Equals("Connection", StringComparison.OrdinalIgnoreCase)
+                    && value.Split(',', StringSplitOptions.TrimEntries).Contains("close", StringComparer.OrdinalIgnoreCase)))
+                keepAlive = false;
+            headers[name] = value;
         }
 
-        return new CouchCoopHttpRequest(method, target, rawPath, path, query, headers);
+        return new CouchCoopHttpRequest(method, target, rawPath, path, query, headers) { CanKeepAlive = keepAlive };
     }
 
     private static IReadOnlyDictionary<string, string> ParseQuery(string query)
@@ -298,6 +315,22 @@ internal sealed class PrefixPreservingStream : Stream
         _prefixOffset = prefixOffset;
         _prefixCount = prefixCount;
         if (prefixCount == 0) ReleasePrefix();
+    }
+
+    internal Stream DrainedInner => _prefixCount == 0 ? _inner : this;
+
+    // While a resource is in flight, a read can signal EOF or bring the next request. Leave the latter
+    // in the same bounded prefix that the next header read drains before touching the socket.
+    internal async Task ObserveDisconnectAsync(CancellationToken token)
+    {
+        if (_prefixCount == 0)
+        {
+            _prefixBuffer = _bufferPool.Rent(CouchCoopHttpRequest.HeaderReadChunkBytes);
+            _prefixCount = await _inner.ReadAsync(_prefixBuffer.AsMemory(0, CouchCoopHttpRequest.HeaderReadChunkBytes),
+                token).ConfigureAwait(false);
+            if (_prefixCount == 0) return;
+        }
+        await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
     }
 
     public override bool CanRead => _inner.CanRead;
