@@ -108,6 +108,7 @@ public sealed partial class CouchCoopWebSocketConnection
             // invites the one thing that cannot help (retrying), for a cause whose only fix is on the host's
             // machine. The page maps it onto the copy it already has for a host-side block.
             or HeadlessClientManager.SeatControlBlockedCode
+            or HeadlessClientManager.PlaceTakenCode
             // A missing couch listener is a host-side cause: either ENet failed to bind, or CouchCoop never
             // observed the host start. Forward each exact code so the page can give the matching action.
             or CouchSeatAvailability.NoCouchListenerCode

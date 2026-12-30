@@ -10,6 +10,38 @@ using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
 {
+    private static async Task<(SeatBrowserPipe Pipe, Guid Id)> StartSessionPipeAsync(HeadlessClientManager manager,
+        int slot, SessionHost renderer, CouchCoopBrowserServer seat, bool withAudio = false,
+        ChannelWriter<Task>? seatEnds = null)
+    {
+        var port = HeadlessClientManager.SlotToPort(slot);
+        var route = manager.SharedMirrorPathForPort(port)?.Split('=').Last() ?? "";
+        Expect(manager.TryResolveSeatRelay(route, out var endpoint, out var credential), "manager owns the session relay");
+        renderer.RenderStreamSeatRoute = route;
+        var control = HeadlessConnectionControl.Shared.Snapshot().Single(entry => entry.Slot == slot);
+        if (withAudio) Environment.SetEnvironmentVariable(SeatBrowserPipe.TokenEnvironmentVariable, credential);
+        var pipe = SeatBrowserPipe.Start(endpoint, credential, seatEnds is null ? seat.ServeAsync : async (stream, secure, address, stop) =>
+        {
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            seatEnds.TryWrite(ended.Task);
+            try { await seat.ServeAsync(stream, secure, address, stop); }
+            finally { ended.TrySetResult(); }
+        });
+        try
+        {
+            var status = new HeadlessConnectionStatus(1, "Connecting", null, null, 1, port,
+                CloudSaveIsolated: true, RelayReady: true);
+            Expect(HeadlessConnectionControl.Shared.Observe(credential, control.Generation, status).Accepted,
+                "manager accepts the launched seat's heartbeat");
+            return (pipe, control.SourceSessionId);
+        }
+        catch
+        {
+            await pipe.DisposeAsync();
+            throw;
+        }
+    }
+
     // Only the game processes are stand-ins. The viewer always talks to the public host, which
     // allocates each seat, connects its private pipe and retains the first-frame receipt.
     private static async Task SessionSeatsAsync(CancellationToken token, bool profile = false, bool secure = true,
@@ -52,29 +84,10 @@ internal sealed partial class BrowserServerRouteTests
                 isHeadlessClient: false, headlessManager: manager, hostBrowserAccess: access, rendererSwapHost: host);
             await server.StartAsync();
 
+            var seatEnds = sharedPictures is null ? null : Channel.CreateUnbounded<Task>();
             async Task<(SeatBrowserPipe Pipe, Guid Id)> StartPipeAsync(SessionHost renderer, CouchCoopBrowserServer seat)
-            {
-                var slot = await launched.Reader.ReadAsync(token);
-                var port = HeadlessClientManager.SlotToPort(slot);
-                var route = manager.SharedMirrorPathForPort(port)?.Split('=').Last() ?? "";
-                Expect(manager.TryResolveSeatRelay(route, out var endpoint, out var credential), "manager owns the session relay");
-                renderer.RenderStreamSeatRoute = route;
-                var control = HeadlessConnectionControl.Shared.Snapshot().Single(entry => entry.Slot == slot);
-                var pipe = SeatBrowserPipe.Start(endpoint, credential, seat.ServeAsync);
-                try
-                {
-                    var status = new HeadlessConnectionStatus(1, "Connecting", null, null, 1, port,
-                        CloudSaveIsolated: true, RelayReady: true);
-                    Expect(HeadlessConnectionControl.Shared.Observe(credential, control.Generation, status).Accepted,
-                        "manager accepts the launched seat's heartbeat");
-                    return (pipe, control.SourceSessionId);
-                }
-                catch
-                {
-                    await pipe.DisposeAsync();
-                    throw;
-                }
-            }
+                => await StartSessionPipeAsync(manager, await launched.Reader.ReadAsync(token), renderer, seat,
+                    seatEnds: seatEnds?.Writer);
 
             // Returns the first settings record, which no request asked for.
             async Task<JsonElement?> PresentAsync(ClientWebSocket socket, Guid id, SessionHost renderer)
@@ -160,13 +173,18 @@ internal sealed partial class BrowserServerRouteTests
             await using var pipeA = launchA.Pipe;
             if (sharedPictures is not null)
             {
+                // The relay can finish before the seat has released the renderer. Each join here
+                // waits for its descriptor before opening the next, so the two ends pair in order.
+                async Task BothEnds(Task relay) => await Task.WhenAll(relay, await seatEnds!.Reader.ReadAsync(token));
+
                 async Task<(ClientWebSocket Socket, Task Done)> Open(string request)
                 {
                     var link = await ConnectSessionAsync(server, token, secure);
                     await SendControlAsync(link.Socket, request);
-                    return link;
+                    return (link.Socket, BothEnds(link.Done));
                 }
-                await SharedIdentityPicturesAsync(a, Open, host, first, firstGate!, token, sharedPictures);
+                await SharedIdentityPicturesAsync((a.Socket, BothEnds(a.Done)), Open, host, first, firstGate!,
+                    token, sharedPictures);
                 Expect(!launched.Reader.TryPeek(out _) && first.Receipts == 0,
                     "all shared picture viewers used the original seat, and only the public host held receipts");
                 return;
@@ -246,6 +264,9 @@ internal sealed partial class BrowserServerRouteTests
                     "each seat retains its process in grace after its last viewer leaves");
                 var movedReturn = await OpenSharedAsync(secondJoin, second);
                 using var movedSocket = movedReturn.Socket;
+                using var choices = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(movedSocket, "choices"));
+                Expect(choices.RootElement.GetProperty("seats").EnumerateArray().Any(item => item.GetString() == "seat-2"),
+                    "the picker offers the original seat as soon as its last device leaves");
                 var plainReturn = await OpenSharedAsync(join, first);
                 using var plainSocket = plainReturn.Socket;
                 var originalReturn = await OpenSharedAsync(join[..^1] + ",\"seatId\":\"seat-2\"}", first);
@@ -293,19 +314,20 @@ internal sealed partial class BrowserServerRouteTests
                 Expect(options.Contains("seat-4") && !options.Contains("seat-2") && !options.Contains("seat-3"),
                     "the allocating host excludes both occupied seats");
             }
-            var duplicate = await ConnectSessionAsync(server, token, secure);
-            using var rival = duplicate.Socket;
-            await SendControlAsync(rival, join);
-            _ = await ReadNextWsMessageOfTypeAsync(rival, "denied");
-            await duplicate.Done.WaitAsync(token);
-            Expect(manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute) && !launched.Reader.TryPeek(out _),
-                "a competing claim cannot replace the owner or launch another seat");
+            var duplicate = await OpenSharedAsync(join, first);
+            using var sharedViewer = duplicate.Socket;
+            Expect(first.Pages.Length == 2 && manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute)
+                && !launched.Reader.TryPeek(out _), "another device joins the same seat without replacing its owner");
 
             await SendControlAsync(viewerA, leave);
             await Task.WhenAll(a.Done, first.Released.Task).WaitAsync(token);
             Expect(!manager.OwnsSessionRoute(launchA.Id, first.RenderStreamSeatRoute) && first.Releases == 1
-                && manager.OwnsSessionRoute(launchB.Id, second.RenderStreamSeatRoute) && second.Releases == 0,
-                "leave releases only the departing seat");
+                && first.Pages.Length == 1 && manager.OwnsSessionRoute(launchB.Id, second.RenderStreamSeatRoute)
+                && second.Releases == 0, "leave releases only the departing device");
+            first.Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await LeaveSharedAsync(duplicate);
+            await first.Released.Task.WaitAsync(token);
+            Expect(first.Pages.Length == 0 && first.Releases == 2, "last device releases the remaining page");
             await SendControlAsync(viewerB, """
                 {"type":"input","viewGeneration":1,"requestId":1,"sequence":1,"displayedRevision":5,
                  "action":{"kind":"key","key":"Space","pressed":true}}

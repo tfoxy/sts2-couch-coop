@@ -23,11 +23,9 @@ internal sealed partial class BrowserServerRouteTests
             using (var ownershipDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
                 await QueuedSessionInputLeaveAsync(ownershipDeadline.Token);
             await SessionLeaveAsync(token, failures);
-            var priorSharing = SessionRenderer.SharingEnabled;
             var priorProfile = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_B");
             try
             {
-                SessionRenderer.SharingEnabled = true;
                 Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", null);
                 using var sharedDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 await SessionSeatsAsync(sharedDeadline.Token, profile: true, sharedReturns: true);
@@ -35,7 +33,6 @@ internal sealed partial class BrowserServerRouteTests
             }
             finally
             {
-                SessionRenderer.SharingEnabled = priorSharing;
                 Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", priorProfile);
             }
         }
@@ -89,7 +86,8 @@ internal sealed partial class BrowserServerRouteTests
                         seen.Add(record.GetProperty("type").GetString()!);
                         if (seen[^1] == "denied")
                         {
-                            Expect(record.GetProperty("text").GetString() is { Length: > 0 }, "a denial says why");
+                            Expect(record.GetProperty("text").GetString() == "Invalid session request or unavailable view.",
+                                "a faulty client gets the protocol denial");
                             await link.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "received", token);
                         }
                     }

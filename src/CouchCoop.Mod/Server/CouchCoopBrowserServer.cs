@@ -341,9 +341,8 @@ public sealed partial class CouchCoopBrowserServer(
             }
             if (_mirrorConnectionCount == 0 && _headlessManager is not null)
                 _headlessManager.SeatStatusChanged += ResendSessions;
-            if (SessionRenderer.SharingEnabled)
-                _browserSettingsSubscription ??= (rendererSwapHost as ISessionFixture)?.ObserveBrowserSettings(OnBrowserSettingsChanged)
-                    ?? SessionTouch.ObserveBrowserSettings(OnBrowserSettingsChanged);
+            _browserSettingsSubscription ??= (rendererSwapHost as ISessionFixture)?.ObserveBrowserSettings(OnBrowserSettingsChanged)
+                ?? SessionTouch.ObserveBrowserSettings(OnBrowserSettingsChanged);
             _mirrorConnectionCount++;
             RefreshObserversLocked();
             count = _mirrorConnectionCount;

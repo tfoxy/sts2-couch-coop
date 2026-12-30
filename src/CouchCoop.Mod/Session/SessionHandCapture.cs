@@ -159,6 +159,9 @@ public static class SessionHandCapture
     private static readonly object Gate = new();
     private static readonly Dictionary<long, Selection?> Connections = [];
     private static string? _arm;
+    // A fixture can hold capture time still between its one selection and a network receipt.
+    private static long? _fixedTime;
+    private static long Now => _fixedTime ?? System.Environment.TickCount64;
     // A paused control link retains ownership, but is absent from the sampling set.
     private static readonly List<Viewer> Subscriptions = [];
     private static Viewer[] _viewers = [];
@@ -231,7 +234,7 @@ public static class SessionHandCapture
                 }
                 Stream = streamId;
                 var (connection, selection) = Connections.FirstOrDefault(pair => pair.Value?.Stream == streamId);
-                Publish(selection is null ? null : History.Selected(connection, at ?? System.Environment.TickCount64));
+                Publish(selection is null ? null : History.Selected(connection, at ?? Now));
                 return true;
             }
         }
@@ -297,7 +300,7 @@ public static class SessionHandCapture
         if (_arm is not null && session is not null && session != _arm) Arm(session);
     }
 
-    internal static void Arm(string? arm)
+    internal static void Arm(string? arm, long? fixedTime = null)
     {
         lock (Gate)
         {
@@ -305,6 +308,7 @@ public static class SessionHandCapture
             foreach (var viewer in Subscriptions) viewer.History.Clear();
             Subscriptions.Clear();
             Connections.Clear();
+            _fixedTime = fixedTime;
             Volatile.Write(ref _arm, arm);
         }
     }
@@ -335,7 +339,7 @@ public static class SessionHandCapture
             var connection = Connections.Keys.First();
             foreach (var viewer in _viewers)
                 if (!viewer.StreamIdentity && viewer.Ownership?.Renderer == renderer)
-                    viewer.TryAdopt(connection, at ?? System.Environment.TickCount64);
+                    viewer.TryAdopt(connection, at ?? Now);
         }
     }
 
@@ -359,7 +363,7 @@ public static class SessionHandCapture
                     viewer.LegacyGrant = null;
                 }
                 if (Connections.Count == 1 && viewer.LegacyConnection is null)
-                    viewer.TryAdopt(Connections.Keys.First(), at ?? System.Environment.TickCount64);
+                    viewer.TryAdopt(Connections.Keys.First(), at ?? Now);
                 else if (Connections.Count <= 1)
                     viewer.Publish(viewer.LegacyGrant);
             }
@@ -399,13 +403,13 @@ public static class SessionHandCapture
                 try
                 {
                     viewer.History.Sample(new(frame, viewer.Identities.Sample(readHand(viewer.Prediction, viewer.Identities.DragContinuity))),
-                        at ?? System.Environment.TickCount64);
+                        at ?? Now);
                 }
                 catch (Exception)
                 {
                     // A scene transition may retire the hand during a callback. Do not pair the prior
                     // pose with the new transaction, and do not interfere with the stream itself.
-                    viewer.History.Sample(new(frame, viewer.Identities.Sample([])), at ?? System.Environment.TickCount64);
+                    viewer.History.Sample(new(frame, viewer.Identities.Sample([])), at ?? Now);
                 }
             }
         }
@@ -416,7 +420,7 @@ public static class SessionHandCapture
     {
         lock (Gate)
             foreach (var viewer in _viewers)
-                viewer.History.Sample(picture, System.Environment.TickCount64);
+                viewer.History.Sample(picture, Now);
     }
 
     internal static void Selected(Godot.Collections.Dictionary info)
@@ -435,7 +439,7 @@ public static class SessionHandCapture
             if (valid) Connections[connection] = new Selection(stream, sequence, (uint)frame);
             // An invalid selection retires the affected grant without replacing the newest
             // valid cached selection or clearing the grant of another connection's viewer.
-            var now = at ?? System.Environment.TickCount64;
+            var now = at ?? Now;
             foreach (var viewer in _viewers)
             {
                 if (viewer.StreamIdentity)

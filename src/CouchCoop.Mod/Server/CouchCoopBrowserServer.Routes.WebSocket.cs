@@ -104,9 +104,7 @@ public sealed partial class CouchCoopBrowserServer
         if ((rendererSwapHost as ISessionFixture)?.WebTransportUdpClosed == true) return (port, null);
         if (BrowserPortUdpListeners.ForwarderFor(port) is not { } forwarder) return null;
         var prefix = SessionWebTransport.Prefix(route);
-        var entry = SessionRenderer.SharingEnabled
-            ? forwarder.TryReserve(prefix, hubPort, client)
-            : forwarder.Add(prefix, hubPort, client);
+        var entry = forwarder.TryReserve(prefix, hubPort, client);
         return entry is null ? null : (port, entry);
     }
 

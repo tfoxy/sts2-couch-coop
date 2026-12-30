@@ -27,10 +27,9 @@ public sealed partial class HeadlessClientManager : IDisposable
     private const int PortStep = 10;
     private const ulong BaseNetId = 1000UL;
 
-    // A screen lock or refresh should not cold-start a new copy of the game. Keep the lobby seat for a short
-    // return to the phone; a player who leaves still frees their process and lobby slot within two minutes.
-    // Run seats keep the existing, stronger lifetime: until the host leaves the run and lobby.
-    internal static readonly TimeSpan BrowserReconnectGrace = TimeSpan.FromMinutes(2);
+    // The lobby place is free immediately. Keep its game running for 30 seconds so the next
+    // device can reuse it. During a run the game stays alive until the host leaves the run and lobby.
+    internal static readonly TimeSpan BrowserReconnectGrace = TimeSpan.FromSeconds(30);
 
     // How long to wait for a SIGTERM'd headless to exit on its own (ENet leave + teardown) before
     // escalating to SIGKILL. Generous enough to let an ENet disconnect packet flush to the host,
@@ -101,6 +100,9 @@ public sealed partial class HeadlessClientManager : IDisposable
     /// belongs on the host.
     /// </summary>
     public const string SeatControlBlockedCode = "seat-control-blocked";
+
+    /// <summary>Another player claimed the chosen place between the availability check and allocation.</summary>
+    public const string PlaceTakenCode = "place-taken";
 
     /// <summary>
     /// The host-service issue a session runs under only when preparing an isolated Godot user directory failed —

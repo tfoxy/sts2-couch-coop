@@ -42,7 +42,7 @@ public sealed partial class HeadlessClientManager
 
     /// <summary>
     /// Releases this session and returns the netId for peer cleanup if it stopped the seat.
-    /// A missing seat or a seat taken over by another session returns null.
+    /// A missing seat or a seat still held by another device returns null.
     /// </summary>
     public ulong? Release(Guid sessionId) => ReleaseForBrowser(sessionId)?.NetId;
 
@@ -55,7 +55,7 @@ public sealed partial class HeadlessClientManager
             if (!_sessionToSlot.TryGetValue(sessionId, out var slot)) return null;
             CancelBrowserReconnectGraceLocked(slot);
             RemoveSeatBindingLocked(sessionId);
-            // Only kill the process if no other session has taken over this slot.
+            // Only kill the process if no other device still holds this slot.
             if (_sessionToSlot.ContainsValue(slot))
             {
                 ConnectionRegistry.Shared.RecordDiagnostic(sessionId, "cleanup", "Healthy game retained for another browser using the same seat.");

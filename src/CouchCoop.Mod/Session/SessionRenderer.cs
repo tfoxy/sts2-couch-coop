@@ -24,7 +24,6 @@ public sealed class SessionRenderer
     public static bool RequiresParametersOnly(string page) => IsSessionPage(page)
         && !page.EndsWith(HostShadersSuffix, StringComparison.Ordinal);
     internal static bool IsSessionPage(string page) => page.StartsWith(PagePrefix, StringComparison.Ordinal);
-    public static bool SharingEnabled { get; internal set; }
 
     private readonly HashSet<string> _owners = new(StringComparer.Ordinal);
     private bool _parametersOnly;
@@ -33,7 +32,7 @@ public sealed class SessionRenderer
     {
         lock (_owners)
         {
-            if (_owners.Count != 0 && (!SharingEnabled || _parametersOnly != parametersOnly)) return false;
+            if (_owners.Count != 0 && _parametersOnly != parametersOnly) return false;
             _parametersOnly = parametersOnly;
             return _owners.Add(owner);
         }

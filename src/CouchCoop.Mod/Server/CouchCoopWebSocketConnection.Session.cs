@@ -24,6 +24,7 @@ internal interface ISessionFixture
     bool CapturePictures => false;
     void PictureReceived(string? streamId) { }
     Task PicturesPausedAsync(CancellationToken token) => Task.CompletedTask;
+    void PictureBound(Guid device, string streamId) { }
     void Delivered(JsonElement action) { }
     BrowserSettingsRequestEnvelope? RunningSettings => null;
     void SettingsApplied(BrowserSettingsRequestEnvelope settings) { }
@@ -48,6 +49,10 @@ internal interface ISessionFixture
 
 public sealed partial class CouchCoopWebSocketConnection
 {
+    private const string PictureRefusal = "The picture could not be started. Try again. If it keeps happening, restart the game on the host.";
+    private const string EffectsRefusal = "Another device shows this screen with a different setting for game effects. Leave and join again. If it keeps happening, that device has to leave first.";
+    private const string PlaceTaken = "That place is no longer free. Choose another one.";
+
     private sealed record SessionJoin(string Attempt, bool Direct, string? Path, string? Rejection);
     private bool _layered;
     private bool _minor1;
@@ -174,7 +179,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 }
                 if (!await deciding.ConfigureAwait(false))
                 {
-                    await DenyAsync("The host is still starting.").ConfigureAwait(false);
+                    await DenyAsync("The game is still starting. Wait a moment and try again.").ConfigureAwait(false);
                     return;
                 }
             }
@@ -186,7 +191,11 @@ public sealed partial class CouchCoopWebSocketConnection
                 {
                     _viewerName = name;
                     var seatId = requested.GetString()!;
-                    Require(AvailableSessionSeats(allowNamedReturn: true).Contains(seatId));
+                    if (!AvailableSessionSeats(allowNamedReturn: true).Contains(seatId))
+                    {
+                        await DenyAsync(PlaceTaken).ConfigureAwait(false);
+                        return;
+                    }
                     playerId = MirrorSeatNetIds.ToPlayerId(SessionProfile.Seats[seatId]);
                 }
                 var joining = RunJoinAsync(session, new("join", "session", name, PlayerId: playerId,
@@ -200,7 +209,10 @@ public sealed partial class CouchCoopWebSocketConnection
                 await joining.ConfigureAwait(false);
                 if (_sessionJoin is not { Rejection: null, Attempt.Length: > 0 } route)
                 {
-                    await DenyAsync("The host could not assign this seat.").ConfigureAwait(false);
+                    await DenyAsync(_sessionJoin?.Rejection == HeadlessClientManager.PlaceTakenCode
+                        ? PlaceTaken
+                        : "The host could not give you a place in the game. Try again. If it keeps happening, restart the game on the host.")
+                        .ConfigureAwait(false);
                     return;
                 }
                 if (!route.Direct)
@@ -239,7 +251,7 @@ public sealed partial class CouchCoopWebSocketConnection
         if (_headlessManager is not { } manager || path?.StartsWith(prefix, StringComparison.Ordinal) != true
             || !manager.TryResolveSeatRelay(path[prefix.Length..], out var pipe, out var credential))
         {
-            await DenyAsync("The seat stream relay is unavailable.").ConfigureAwait(false);
+            await DenyAsync(PictureRefusal).ConfigureAwait(false);
             return;
         }
         var route = path[prefix.Length..];
@@ -251,7 +263,7 @@ public sealed partial class CouchCoopWebSocketConnection
         try { seat = await SeatBrowserPipe.ConnectSessionAsync(pipe, credential, _isSecure, deadline.Token).ConfigureAwait(false); }
         catch (Exception e) when (!stop.IsCancellationRequested && e is IOException or TimeoutException or OperationCanceledException)
         {
-            await DenyAsync("The seat control relay is unavailable.").ConfigureAwait(false);
+            await DenyAsync(PictureRefusal).ConfigureAwait(false);
             return;
         }
         using (seat)

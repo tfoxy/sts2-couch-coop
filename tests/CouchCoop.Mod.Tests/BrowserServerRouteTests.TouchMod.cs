@@ -516,7 +516,8 @@ internal sealed partial class BrowserServerRouteTests
                 using (late.Socket)
                 {
                     await SendControlAsync(late.Socket, minorJoin);
-                    check(await Reaches(late.Socket, "denied"), "a join that waited too long is denied");
+                    check(await DenialAsync(late.Socket) == "The game is still starting. Wait a moment and try again.",
+                        "startup refusal after waiting for the decision");
                     await late.Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", token);
                     await late.Done.WaitAsync(token);
                 }
@@ -884,10 +885,8 @@ internal sealed partial class BrowserServerRouteTests
     private static async Task SharedBrowserSettingsAsync(bool seat, CancellationToken token, Action<bool, string> check)
     {
         var prior = SessionTouch.Process;
-        var sharing = SessionRenderer.SharingEnabled;
         try
         {
-            SessionRenderer.SharingEnabled = true;
             foreach (var browserFirst in new[] { false, true })
             {
                 var host = new SessionHost { Rate = 24 };
@@ -991,7 +990,6 @@ internal sealed partial class BrowserServerRouteTests
         }
         finally
         {
-            SessionRenderer.SharingEnabled = sharing;
             SessionTouch.Process = prior;
         }
     }
@@ -999,7 +997,6 @@ internal sealed partial class BrowserServerRouteTests
     private static async Task SharedSessionSettingsAsync(CancellationToken token, Action<bool, string> check)
     {
         var prior = SessionTouch.Process;
-        var sharing = SessionRenderer.SharingEnabled;
         var mod = new FakeTouchMod { Settings = TouchEntries, Unavailable = "\"larger_text\"" };
         var host = new SessionHost { Rate = 24 };
         var joinB = ProfileJoinText[..^1] + ",\"minor\":1}";
@@ -1008,7 +1005,6 @@ internal sealed partial class BrowserServerRouteTests
         const string leave = """{"type":"leave","viewGeneration":1}""";
         try
         {
-            SessionRenderer.SharingEnabled = true;
             await WithSessionServerAsync(host, async (server, runtime, access) =>
             {
                 var control = SessionTouch.Process = new TouchModControl(seat: false, _ => { });
@@ -1176,7 +1172,6 @@ internal sealed partial class BrowserServerRouteTests
         }
         finally
         {
-            SessionRenderer.SharingEnabled = sharing;
             SessionTouch.Process = prior;
         }
     }

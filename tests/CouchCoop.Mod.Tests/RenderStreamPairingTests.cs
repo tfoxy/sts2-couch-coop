@@ -178,7 +178,8 @@ internal static class RenderStreamPairingTests
             ["GRC_EVIDENCE_DIR"] = "/home/p/couch-coop/render-stream/slot-2",
 #endif
             ["GRC_LIVE_ALLOWED_ORIGINS"] = "http://127.0.0.1:13337,http://localhost:13337",
-            ["GRC_LIVE_MAX_CONNECTIONS"] = "2",
+            ["GRC_LIVE_MAX_CONNECTIONS"] = "64",
+            ["GRC_LIVE_MAX_TRACKS"] = "64",
             ["GRC_LIVE_HELLO_TIMEOUT_MS"] = "30000",
             ["GRC_LIVE_CODING"] = "zstd-base",
             ["GRC_HOOK_LOG"] = "off",
@@ -969,7 +970,7 @@ internal static class RenderStreamPairingTests
         Assert(environment["GRC_LIVE_CARRIERS"] == "ws", "host capture has only the relay's carrier");
         Assert(environment["GRC_HEADLESS_TEXTURE_RELEASE"] == "off", "host preserves mirror asset pixels");
         Assert(!environment.ContainsKey("GRC_CANVAS_TEXTURE_RESOLVE"), "headless hosts do not need pre-load CanvasTexture resolution");
-        Assert(environment["GRC_LIVE_MAX_CONNECTIONS"] == "4", "several browsers can watch the host");
+        Assert(environment["GRC_LIVE_MAX_CONNECTIONS"] == "64", "several browsers can watch the host");
         Assert(!environment.ContainsKey(StreamingSeatRole.EnvironmentVariable), "a host is not a streaming seat");
         Assert(!environment.Keys.Any(key => key is "GRC_LIVE_EXPOSE" or "GRC_LIVE_NET_MODULE"
             || key.StartsWith("GRC_LIVE_TLS_", StringComparison.Ordinal)
@@ -1003,7 +1004,7 @@ internal static class RenderStreamPairingTests
             "windowed host preserves other headless host settings");
         var seatEnvironment = StreamingSeatLaunch.Environment(config, StreamingSeatLaunch.HubPortForSlot(2), "/seat/evidence", origins);
         Assert(environment.All(kv => kv.Key is "GRC_LIVE_LISTEN" or "GRC_HEADLESS_TEXTURE_RELEASE" or "GRC_LIVE_CARRIERS"
-            or "GRC_LIVE_MAX_CONNECTIONS" or "GRC_EVIDENCE_DIR" || seatEnvironment[kv.Key] == kv.Value),
+            or "GRC_EVIDENCE_DIR" || seatEnvironment[kv.Key] == kv.Value),
             "all other capture settings match the seat table");
         var psi = new ProcessStartInfo();
         foreach (var (key, value) in environment) psi.Environment[key] = value;

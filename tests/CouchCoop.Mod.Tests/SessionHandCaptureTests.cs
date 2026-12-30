@@ -29,18 +29,12 @@ internal static class SessionHandCaptureTests
             LegacyViewerCannotClaimNamedConnection,
             NoSamplingWithoutViewers,
         ];
-        var priorSharing = SessionRenderer.SharingEnabled;
-        SessionRenderer.SharingEnabled = true;
-        try
+        foreach (var test in tests)
         {
-            foreach (var test in tests)
-            {
-                SessionHandCapture.Arm(Arm);
-                try { test(); }
-                finally { SessionHandCapture.Arm(null); }
-            }
+            SessionHandCapture.Arm(Arm);
+            try { test(); }
+            finally { SessionHandCapture.Arm(null); }
         }
-        finally { SessionRenderer.SharingEnabled = priorSharing; }
         Console.WriteLine($"SessionHandCaptureTests: {tests.Length} passed.");
     }
 

@@ -21,10 +21,29 @@ public sealed partial class CouchCoopWebSocketConnection
             || _rendererSwapHost is not IHotRenderStreamRelayHost { SupportsRenderStreamRelay: true } relay
             || !StreamingSeatDescriptor.IsSeatRoute(relay.RenderStreamSeatRoute)
             || PresentationHost is not { } presentation
-            || !GenerationAcceptsInput
-            || !GameMainThread.Invoke(() => GenerationAcceptsInput && host.SessionRenderer.Claim(owner, !_hostShaders)))
+            || !GenerationAcceptsInput)
         {
-            await DenyAsync("The stream relay is unavailable or this seat is busy.").ConfigureAwait(false);
+            await DenyAsync(PictureRefusal).ConfigureAwait(false);
+            return;
+        }
+        string? Claim() => GameMainThread.Invoke(() => !GenerationAcceptsInput ? PictureRefusal
+            : host.SessionRenderer.Claim(owner, !_hostShaders) ? null : EffectsRefusal);
+
+        // The host can free a place before the departing view has released its shader mode.
+        var refusal = Claim();
+        var deadline = Environment.TickCount64 + 1000;
+        while (refusal == EffectsRefusal)
+        {
+            var remaining = deadline - Environment.TickCount64;
+            if (remaining <= 0) break;
+            var retry = Task.Delay((int)Math.Min(100, remaining), stop.Token);
+            await Task.WhenAny(next, retry).ConfigureAwait(false);
+            if (next.IsCompleted || stop.IsCancellationRequested || !GenerationAcceptsInput) return;
+            refusal = Claim();
+        }
+        if (refusal is not null)
+        {
+            await DenyAsync(refusal).ConfigureAwait(false);
             return;
         }
 
@@ -60,7 +79,7 @@ public sealed partial class CouchCoopWebSocketConnection
             }
             if (!AccessState.Allowed)
             {
-                await DenyAsync("The host is not sharing this view.").ConfigureAwait(false);
+                await DenyAsync("The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player.").ConfigureAwait(false);
                 return;
             }
             if (!GenerationAcceptsInput || !GameMainThread.Invoke(() =>
@@ -80,7 +99,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 var view = host.SessionPublication;
                 if (!Owned() || !AccessState.Allowed || view.State == "failed")
                 {
-                    await DenyAsync("The stream is unavailable.").ConfigureAwait(false);
+                    await DenyAsync(PictureRefusal).ConfigureAwait(false);
                     return;
                 }
                 if (view is { State: "armed", Ready: true })
@@ -91,13 +110,13 @@ public sealed partial class CouchCoopWebSocketConnection
                         || descriptor?.Presentation is not [var width, var height] || width != view.Width || height != view.Height
                         || !_rendererSwapHost.WantsRenderStream(page))
                     {
-                        await DenyAsync("The seat has no compatible relay.").ConfigureAwait(false);
+                        await DenyAsync(PictureRefusal).ConfigureAwait(false);
                         return;
                     }
                     if (_profile && _rendererSwapHost is not ISessionFixture { CapturePictures: false }
                         && !SessionHandCapture.Ready(view.SessionId))
                     {
-                        await DenyAsync("This seat cannot associate controls with captured pictures.").ConfigureAwait(false);
+                        await DenyAsync(PictureRefusal).ConfigureAwait(false);
                         return;
                     }
                     if (host.SessionPublication != view) return;
@@ -158,7 +177,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 try { await change.ConfigureAwait(false); }
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested)
                 {
-                    await DenyAsync("The stream did not become ready.").ConfigureAwait(false);
+                    await DenyAsync(PictureRefusal).ConfigureAwait(false);
                     return;
                 }
             }
@@ -348,7 +367,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 if (type == "leave") return;
                 if (type == "firstFrame")
                 {
-                    if (Presented(record) is { } streamId) pictures?.Bind(streamId);
+                    if (Presented(record) is { } streamId) BindPicture(streamId);
                 }
                 else if (type == "picture")
                 {
@@ -356,7 +375,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     Require(_isHeadlessClient && _streamIdentity);
                     Exact(record, "type", "viewGeneration", "streamId");
                     var streamId = StreamId(record);
-                    if (_profile) pictures?.Bind(streamId);
+                    if (_profile) BindPicture(streamId);
                 }
                 else if (type == "fallback")
                 {
@@ -411,6 +430,12 @@ public sealed partial class CouchCoopWebSocketConnection
             queue.Writer.TryComplete();
             try { await Task.WhenAll(worker, publisher, teller).ConfigureAwait(false); }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        }
+
+        void BindPicture(string streamId)
+        {
+            pictures?.Bind(streamId);
+            (_rendererSwapHost as ISessionFixture)?.PictureBound(_id, streamId);
         }
 
         bool Admitted(SessionWork work) => !lifetime.IsCancellationRequested && !_closing && !CouchCoopMod.HostExiting

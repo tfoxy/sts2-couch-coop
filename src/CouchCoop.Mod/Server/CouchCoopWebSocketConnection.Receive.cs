@@ -205,7 +205,6 @@ public sealed partial class CouchCoopWebSocketConnection
                         _rendererProtocol2 = document.RootElement.TryGetProperty("rendererProtocol", out var protocol)
                             && protocol.ValueKind == JsonValueKind.Number && protocol.TryGetInt32(out var version) && version == 2;
                         // Without protocol 2 the page cannot follow presentation epochs, so neither renderer is served.
-                        _rendererPageReason = _rendererProtocol2 ? null : RendererUpdateRequiredReason;
                         if (!_rendererProtocol2)
                         {
                             await ReloadForRendererUpdateAsync(cancellationToken).ConfigureAwait(false);
@@ -223,7 +222,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         {
                             if (!RequestPageRenderer(wantsStream, aspect))
                             {
-                                _rendererPageReason = "shader-policy";
+                                await SetSceneStreamingAsync(false, AccessState.Generation, Interlocked.Read(ref _watchEpoch)).ConfigureAwait(false);
                                 await ResendSessionAsync(null, cancellationToken).ConfigureAwait(false);
                             }
                         }
@@ -490,7 +489,6 @@ public sealed partial class CouchCoopWebSocketConnection
         if (CouchCoopMod.EngineAvailable)
             ApplyBrowserSettingsInGodot(settings);
 
-        if (!SessionRenderer.SharingEnabled) return;
         var fixture = _rendererSwapHost as ISessionFixture;
         fixture?.SettingsApplied(settings);
         if (settings.RefreshRate is not null || settings.StreamFreezeSpines is not null
@@ -510,8 +508,7 @@ public sealed partial class CouchCoopWebSocketConnection
         {
             // ExecuteWithAccess already admitted this request on the game thread. The
             // shared settings feed must see the cap in the same order as session requests.
-            if (SessionRenderer.SharingEnabled) CouchCoopHeadlessVisualSuspender.ApplyBaselineMaxFps(fps);
-            else CouchCoopHeadlessVisualSuspender.SetBaselineMaxFps(fps);
+            CouchCoopHeadlessVisualSuspender.ApplyBaselineMaxFps(fps);
         }
 
         if (settings.FreezeParticles is bool freezeParticles)

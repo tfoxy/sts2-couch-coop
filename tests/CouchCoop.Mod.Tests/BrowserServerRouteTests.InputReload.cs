@@ -170,11 +170,9 @@ internal sealed partial class BrowserServerRouteTests
         using var main = new HopCountingMainThread();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = deadline.Token;
-        var sharing = SessionRenderer.SharingEnabled;
         var priorCapture = RenderStreamSelf.Enabled;
         var priorThread = GameMainThread.Source;
         var priorSource = HostBrowserAccessMonitor.SourceFactoryOverride;
-        SessionRenderer.SharingEnabled = true;
         RenderStreamSelf.MarkLoaded();
         GameMainThread.Source = main;
         HostBrowserAccessMonitor.SourceFactoryOverride = () => new HostBrowserAccessMonitor.Source(
@@ -312,7 +310,6 @@ internal sealed partial class BrowserServerRouteTests
         {
             HostBrowserAccessMonitor.SourceFactoryOverride = priorSource;
             GameMainThread.Source = priorThread;
-            SessionRenderer.SharingEnabled = sharing;
             typeof(RenderStreamSelf).GetProperty(nameof(RenderStreamSelf.Enabled), BindingFlags.Public | BindingFlags.Static)!
                 .SetValue(null, priorCapture);
         }

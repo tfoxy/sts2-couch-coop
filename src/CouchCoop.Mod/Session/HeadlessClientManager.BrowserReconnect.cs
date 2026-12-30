@@ -33,7 +33,6 @@ public sealed partial class HeadlessClientManager
             catch { return false; }
             if (_sessionToSlot.Any(pair => pair.Value == slot && pair.Key != sessionId))
             {
-                if (!SessionRenderer.SharingEnabled) return false;
                 // Retire the departing binding under the same lock as grace admission. Concurrent
                 // disconnects must see the last device on the seat and give it the normal grace period.
                 RemoveSeatBindingLocked(sessionId);
@@ -53,7 +52,7 @@ public sealed partial class HeadlessClientManager
                 _ => ExpireBrowserReconnectGrace(slot, pending), null,
                 BrowserReconnectGrace, Timeout.InfiniteTimeSpan);
             ConnectionRegistry.Shared.RecordDiagnostic(sessionId, "cleanup",
-                "Healthy game retained for two minutes so this browser can reconnect.");
+                "Healthy game retained for 30 seconds for the next device to join.");
             return true;
         }
     }

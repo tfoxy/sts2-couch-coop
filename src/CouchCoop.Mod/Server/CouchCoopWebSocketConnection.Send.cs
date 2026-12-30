@@ -19,7 +19,7 @@ public sealed partial class CouchCoopWebSocketConnection
 
     private BrowserEnvelope WithSharedSettings(BrowserEnvelope envelope)
     {
-        if (!SessionRenderer.SharingEnabled || (!SettingsInUse && !_sentSettingsInUse)) return envelope;
+        if (!SettingsInUse && !_sentSettingsInUse) return envelope;
         var fixture = _rendererSwapHost as ISessionFixture;
         var settings = fixture?.RunningSettings;
         if (settings is null && CouchCoopMod.EngineAvailable) settings = ReadSharedSettingsInGodot();
@@ -133,13 +133,16 @@ public sealed partial class CouchCoopWebSocketConnection
                 var state = AccessState;
                 var access = new BrowserHostAccess(state.Allowed, state.Reason, state.Generation, state.SceneResetGeneration);
                 sentSession = sessionEnvelope is not null ? WithRenderStream(sessionEnvelope) with { HostAccess = access } : null;
-                if (sentSession is not null && SessionRenderer.SharingEnabled && (SettingsInUse || _sentSettingsInUse))
+                if (sentSession is not null && (SettingsInUse || _sentSettingsInUse))
                 {
                     var sampled = sentSession;
                     sentSession = await GameMainThread.InvokeAsync(() => Task.FromResult(WithSharedSettings(sampled)))
                         .ConfigureAwait(false) ?? sampled;
                     _sentSettingsInUse = sentSession.SettingsInUse == true;
                 }
+                // The other device's capture is still active. Its effective freezes cannot seed this page.
+                if (sentSession?.RendererState is { State: "failed", Reason: EffectsRefusal })
+                    sentSession = sentSession with { FreezeParticles = null, FreezeSpines = null, FreezeDecor = null };
                 bytes = sentSession is not null
                     ? Encoding.UTF8.GetBytes(BrowserJson.Serialize(sentSession))
                     : Encoding.UTF8.GetBytes(BrowserJson.Serialize(new BrowserHostAccessEnvelope("host-access", access)));

@@ -15,7 +15,6 @@ internal sealed partial class BrowserServerRouteTests
 {
     internal static async Task RunSharedLegacyAsync(bool seat, Action<bool, string>? check = null)
     {
-        var previousSharing = SessionRenderer.SharingEnabled;
         var previousCapture = RenderStreamSelf.Enabled;
         var previousOrigin = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable);
         var previousProfile = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_B");
@@ -28,7 +27,6 @@ internal sealed partial class BrowserServerRouteTests
         }
         try
         {
-            SessionRenderer.SharingEnabled = true;
             RenderStreamSelf.MarkLoaded();
             Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "https://client.example");
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", null);
@@ -46,26 +44,24 @@ internal sealed partial class BrowserServerRouteTests
                     await MixedLegacyAsync(seat, join.Replace("parametersOnly", "host"), legacyFirst, legacyLeaves,
                         deadline.Token, Check));
             }
-            if (!seat)
+            foreach (var legacyFirst in new[] { true, false })
             {
-                foreach (var legacyFirst in new[] { true, false })
-                {
-                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                    await WithSessionServerAsync(new SessionHost(), async (_, _, _) =>
-                        await MixedLegacyAsync(false, ProfileJoinText, legacyFirst, legacyLeaves: false,
-                            deadline.Token, Check, incompatible: true));
-                }
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                await WithSessionServerAsync(new SessionHost(), async (_, _, _) =>
+                    await MixedLegacyAsync(seat, ProfileJoinText, legacyFirst, legacyLeaves: false,
+                        deadline.Token, Check, incompatible: true));
             }
             if (seat)
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await SessionDropBeforeTakeoverAsync(changeMode: false, deadline.Token, Check);
+                await SessionDropBeforeTakeoverAsync(changeMode: true, deadline.Token, Check);
                 await SharedBrowserSettingsAsync(true, deadline.Token, Check);
             }
             Console.WriteLine($"shared legacy {(seat ? "seat" : "host")}: {count} assertions");
         }
         finally
         {
-            SessionRenderer.SharingEnabled = previousSharing;
             typeof(RenderStreamSelf).GetProperty(nameof(RenderStreamSelf.Enabled), BindingFlags.Public | BindingFlags.Static)!
                 .SetValue(null, previousCapture);
             Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, previousOrigin);
@@ -141,6 +137,20 @@ internal sealed partial class BrowserServerRouteTests
         });
     }
 
+    private static async Task<JsonElement> PickLegacySeatAsync(CouchCoopBrowserServer server, string name,
+        CancellationToken token)
+    {
+        var (socket, done) = await ConnectSessionAsync(server, token, origin: null, path: "/ws?" + GatedQuery);
+        using (socket)
+        {
+            using (await ReadSessionAsync(socket)) { }
+            var reply = await SendJoinAsync(socket, "pick", name, "p:1002");
+            socket.Abort();
+            await done.WaitAsync(token);
+            return reply;
+        }
+    }
+
     private static async Task MixedLegacyAsync(bool seat, string join, bool legacyFirst, bool legacyLeaves,
         CancellationToken token, Action<bool, string> check, bool incompatible = false)
     {
@@ -211,7 +221,13 @@ internal sealed partial class BrowserServerRouteTests
                 if (incompatible && !legacyFirst)
                 {
                     using var refused = await ReadRendererAsync(legacy.Socket, "failed");
+                    check(refused.RootElement.GetProperty("rendererState").GetProperty("reason").GetString() == EffectsRefusal,
+                        "legacy shader refusal explains how to join");
                     check(!refused.RootElement.TryGetProperty("renderStream", out _), "legacy shader mismatch receives no descriptor");
+                    check(!refused.RootElement.TryGetProperty("freezeParticles", out _)
+                        && !refused.RootElement.TryGetProperty("freezeSpines", out _)
+                        && !refused.RootElement.TryGetProperty("freezeDecor", out _),
+                        "a shader refusal omits the other device's effective freezes");
                     return default;
                 }
                 while (true)
@@ -228,7 +244,7 @@ internal sealed partial class BrowserServerRouteTests
                 await StartSeatAsync();
                 if (incompatible && legacyFirst)
                 {
-                    _ = await ReadNextWsMessageOfTypeAsync(layered.Socket, "denied");
+                    check(await DenialAsync(layered.Socket) == EffectsRefusal, "session shader refusal beside a legacy page");
                     await layered.Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "received", token);
                     await layered.Done.WaitAsync(token);
                     return default;
@@ -247,13 +263,14 @@ internal sealed partial class BrowserServerRouteTests
                     await SendControlAsync(legacy.Socket, JsonSerializer.Serialize(new { type = "input", requestId = id,
                         kind, key = "Space", coordX = 2, coordY = 3, button = "left", pressed, ack = true,
                         presentationEpoch = viewState.Epoch, presentationRevision = viewState.Revision }));
-                    using var result = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(legacy.Socket, "input-result"));
-                    check(runtime.LastActionRequest?.RequestId == id && result.RootElement.GetProperty("success").GetBoolean(),
+                    var result = await UninterruptedResultAsync(legacy.Socket, "input-result", token);
+                    check(runtime.LastActionRequest?.RequestId == id && result.GetProperty("success").GetBoolean(),
                         "legacy ordinary input reaches the shared view");
                 }
             }
 
-            async Task LayeredInputAsync(int sequence)
+            var sequence = 1;
+            async Task LayeredInputAsync()
             {
                 foreach (var action in new object[] { new { kind = "button", x = 2, y = 3, button = "left", pressed = true },
                     new { kind = "button", x = 2, y = 3, button = "left", pressed = false }, new { kind = "key", key = "Enter", pressed = true } })
@@ -261,8 +278,8 @@ internal sealed partial class BrowserServerRouteTests
                     runtime.ResetActionProbe();
                     await SendControlAsync(layered.Socket, JsonSerializer.Serialize(new { type = "input", viewGeneration = 1,
                         requestId = sequence, sequence, displayedRevision = renderer.SessionPublication.Revision, action }));
-                    using var result = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(layered.Socket, "result"));
-                    check(result.RootElement.GetProperty("outcome").GetString() == "ok"
+                    var result = await UninterruptedResultAsync(layered.Socket, "result", token);
+                    check(result.GetProperty("outcome").GetString() == "ok"
                         && runtime.LastActionRequest?.RequestId == sequence.ToString(), "session ordinary input reaches the shared view");
                     sequence++;
                 }
@@ -293,6 +310,20 @@ internal sealed partial class BrowserServerRouteTests
                 var first = legacyFirst ? await OpenLegacyAsync() : await OpenLayeredAsync();
                 GameMainThread.Invoke(() => { renderer.Capture!.EmitClientConnected(1); return true; });
                 var firstPublication = renderer.SessionPublication;
+                if (manager is not null && !incompatible)
+                {
+                    var holder = legacyFirst ? "browser" : "session";
+                    var refused = await PickLegacySeatAsync(server, "Bea", token);
+                    var reason = refused.GetProperty("joinRejection").GetString();
+                    check(reason == "place-taken", $"browser picking a {holder} holder's place got {reason}");
+                    check(!manager.SessionSeatFree(1002) && manager.CanReturnToSessionSeat(1002, "Alex")
+                        && !manager.CanReturnToSessionSeat(1002, "Bea"), $"the {holder} holder keeps the place");
+                    if (legacyFirst) await LegacyInputAsync("legacy-after-place-taken");
+                    else await LayeredInputAsync();
+                    var accepted = await PickLegacySeatAsync(server, "Alex", token);
+                    check(accepted.GetProperty("headlessMirrorPath").GetString() == "/ws?seat=" + renderer.RenderStreamSeatRoute,
+                        $"a browser using the {holder} holder's name joins the same place");
+                }
                 var second = legacyFirst ? await OpenLayeredAsync() : await OpenLegacyAsync();
                 if (incompatible)
                 {
@@ -308,7 +339,7 @@ internal sealed partial class BrowserServerRouteTests
                     else
                     {
                         await CloseLegacyAsync();
-                        await LayeredInputAsync(1);
+                        await LayeredInputAsync();
                         await CloseLayeredAsync();
                     }
                     return;
@@ -330,7 +361,7 @@ internal sealed partial class BrowserServerRouteTests
                     check(manager.CountLiveSeatProcesses() == 1 && !launches.Reader.TryPeek(out _)
                         && !manager.SessionSeatFree(1002), "mixed viewers share one occupied seat");
                 await LegacyInputAsync("legacy-before");
-                await LayeredInputAsync(1);
+                await LayeredInputAsync();
                 var publication = renderer.SessionPublication;
                 if (legacyLeaves) await CloseLegacyAsync();
                 else
@@ -353,7 +384,7 @@ internal sealed partial class BrowserServerRouteTests
                         "the first departure does not start seat grace");
                 if (legacyLeaves)
                 {
-                    await LayeredInputAsync(4);
+                    await LayeredInputAsync();
                     await CloseLayeredAsync();
                 }
                 else

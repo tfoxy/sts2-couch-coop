@@ -52,16 +52,16 @@ internal sealed partial class BrowserServerRouteTests
             throw new InvalidOperationException($"Viewer closed before {type}.");
         }
 
-        public string EdgeMessage(bool pressed, SessionPublication view)
+        public string EdgeMessage(bool pressed, SessionPublication view, string button = "left")
         {
             var id = ++_sequence;
             return legacy
                 ? JsonSerializer.Serialize(new { type = "input", requestId = id.ToString(), kind = "click",
-                    coordX = 2, coordY = 3, button = "left", pressed, ack = true,
+                    coordX = 2, coordY = 3, button, pressed, ack = true,
                     presentationEpoch = view.Epoch, presentationRevision = view.Revision })
                 : JsonSerializer.Serialize(new { type = "input", viewGeneration = 1,
                     requestId = id, sequence = id, displayedRevision = view.Revision,
-                    action = new { kind = "button", x = 2, y = 3, button = "left", pressed } });
+                    action = new { kind = "button", x = 2, y = 3, button, pressed } });
         }
 
         public async Task EdgeAsync(bool pressed, SessionPublication view, CancellationToken token, Action<bool, string> check)
@@ -87,9 +87,7 @@ internal sealed partial class BrowserServerRouteTests
 
     private static async Task SharedInputOwnershipAsync(bool seat, CancellationToken token, Action<bool, string> check)
     {
-        var prior = SessionRenderer.SharingEnabled;
         var capture = RenderStreamSelf.Enabled;
-        SessionRenderer.SharingEnabled = true;
         RenderStreamSelf.MarkLoaded();
         try
         {
@@ -138,13 +136,14 @@ internal sealed partial class BrowserServerRouteTests
                         var main = (HopCountingMainThread)GameMainThread.Source;
                         using var entered = new ManualResetEventSlim();
                         using var resume = new ManualResetEventSlim();
-                        var blocked = Task.Run(() => main.Invoke(() => { entered.Set(); resume.Wait(); return true; }));
+                        var blocked = Task.Run(() => main.Invoke(() => { entered.Set(); resume.Wait(token); return true; }));
                         Task<InputViewer> opening;
                         try
                         {
                             check(entered.Wait(TimeSpan.FromSeconds(5)), "replacement test holds the game thread");
                             var hops = main.Hops;
-                            opening = open(true, page);
+                            // A synchronous loopback accept can run the claim inline. Keep this thread free to resume it.
+                            opening = Task.Run(() => open(true, page), token);
                             check(await WaitForAsync(() => main.Hops > hops), "replacement claim queues before old input");
                             hops = main.Hops;
                             await old.SendAsync(old.EdgeMessage(true, host.SessionPublication), token);
@@ -174,7 +173,7 @@ internal sealed partial class BrowserServerRouteTests
                             var main = (HopCountingMainThread)GameMainThread.Source;
                             using var entered = new ManualResetEventSlim();
                             using var resume = new ManualResetEventSlim();
-                            var blocked = Task.Run(() => main.Invoke(() => { entered.Set(); resume.Wait(); return true; }));
+                            var blocked = Task.Run(() => main.Invoke(() => { entered.Set(); resume.Wait(token); return true; }));
                             try
                             {
                                 check(entered.Wait(TimeSpan.FromSeconds(5)), "watch-off test holds the game thread");
@@ -210,16 +209,119 @@ internal sealed partial class BrowserServerRouteTests
             }
             if (seat)
             {
+                await SeatQueuedEdgeAsync(stream: false, token, check);
+                await SeatQueuedEdgeAsync(stream: true, token, check);
                 await MirrorSeatWatchOffAsync(token, check);
                 await SeatRendererRouteLossAsync(token, check);
             }
         }
         finally
         {
-            SessionRenderer.SharingEnabled = prior;
             typeof(RenderStreamSelf).GetProperty(nameof(RenderStreamSelf.Enabled), BindingFlags.Public | BindingFlags.Static)!
                 .SetValue(null, capture);
         }
+    }
+
+    // Hold one admitted edge before the game thread checks it, without blocking renderer changes.
+    private sealed class PauseSeatInput(IGameMainThread main, CancellationToken token) : IGameMainThread
+    {
+        internal readonly TaskCompletionSource Queued = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource ShaderConflict = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public T Invoke<T>(Func<T> action)
+        {
+            if (typeof(T) == typeof(BrowserActionResultEnvelope) && Queued.TrySetResult())
+                Resume.Task.Wait(token);
+            var result = main.Invoke(action);
+            if (result is EffectsRefusal) ShaderConflict.TrySetResult();
+            return result;
+        }
+
+        public Task<T> InvokeAsync<T>(Func<Task<T>> action) => main.InvokeAsync(action);
+    }
+
+    private static Task SeatQueuedEdgeAsync(bool stream, CancellationToken token, Action<bool, string> check)
+    {
+        var host = new SessionHost();
+        return WithSessionServerAsync(host, async (server, runtime, _) =>
+        {
+            var link = await ConnectSessionAsync(server, token, origin: null, path: "/ws?" + StreamingQuery);
+            using var viewer = new InputViewer(link.Socket, link.Done, true);
+            using (await ReadSessionAsync(link.Socket)) { }
+            await ReadAccessStatusAsync(link.Socket, true);
+            if (stream)
+            {
+                await SendRendererAsync(link.Socket, "stream");
+                using var armed = await ReadRendererAsync(link.Socket, "armed");
+            }
+            else
+            {
+                check(host.SessionRenderer.Claim("other", true), "another device requires parameters only");
+                await SendControlAsync(link.Socket, """{"type":"session-refresh","requestId":"watching"}""");
+                using (await ReadSessionAsync(link.Socket, "watching")) { }
+                check(runtime.SceneSubscriptionActive, "mirror receives scenes before refusal");
+                runtime.PushSceneDelta(BuildSampleSceneDelta());
+                await ReadNextSceneDeltaMatchingAsync(link.Socket, n => n.GetProperty("full").GetBoolean());
+                await SendControlAsync(link.Socket, """{"type":"session-refresh","requestId":"full"}""");
+                using (await ReadSessionAsync(link.Socket, "full")) { }
+            }
+
+            // Keep the observer alive so it retains changes while this page has no scene route.
+            async Task<InputViewer> WatchMirrorAsync()
+            {
+                var watcher = await ConnectSessionAsync(server, token, origin: null, path: "/ws?" + StreamingQuery);
+                await ReadNextSceneDeltaMatchingAsync(watcher.Socket, n => TryReadFirstUpsertOriginX(n) == 100);
+                return new InputViewer(watcher.Socket, watcher.Done, true);
+            }
+            using var watching = stream ? null : await WatchMirrorAsync();
+            var baseline = runtime.InputCancellations;
+            var view = host.SessionPublication;
+            await viewer.EdgeAsync(true, view, token, check);
+            var prior = GameMainThread.Source;
+            var pause = new PauseSeatInput(prior, token);
+            GameMainThread.Source = pause;
+            try
+            {
+                await viewer.SendAsync(viewer.EdgeMessage(false, view), token);
+                await pause.Queued.Task.WaitAsync(token);
+                if (stream) await SendWatchAsync(link.Socket, false);
+                else
+                {
+                    await SendRendererAsync(link.Socket, "stream");
+                    using var failed = await ReadRendererAsync(link.Socket, "failed");
+                    runtime.PushSceneDelta(BuildSampleSceneDelta("1001", 250, full: false, ["1001"]));
+                    await SendRendererAsync(link.Socket, "mirror");
+                    using var resumed = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(link.Socket, "scene-delta"));
+                    check(resumed.RootElement.GetProperty("full").GetBoolean() && TryReadFirstUpsertOriginX(resumed.RootElement) == 250,
+                        "returning to the mirror restores the changed node in a fresh full scene before input");
+                }
+                await SendControlAsync(link.Socket, """{"type":"session-refresh","requestId":"changed"}""");
+                using (await ReadSessionAsync(link.Socket, "changed")) { }
+                check(host.SessionPublication == view, "the presentation stays current across the route change");
+            }
+            finally
+            {
+                GameMainThread.Source = prior;
+                pause.Resume.TrySetResult();
+            }
+            var result = await viewer.ReadAsync("input-result", token);
+            if (stream)
+                check(result.TryGetProperty("success", out var success) && success.GetBoolean()
+                    && runtime.LastActionRequest?.RequestId == "2"
+                    && runtime.InputCancellations == baseline, "watch-off delivers the queued stream release");
+            else
+            {
+                check(result.TryGetProperty("code", out var code) && code.GetString() == "host-access-denied"
+                    && runtime.LastActionRequest?.RequestId == "1"
+                    && runtime.InputCancellations == baseline + 1, "shader refusal releases the press and retires queued input");
+                host.SessionRenderer.Release("other");
+                await viewer.EdgeAsync(true, view, token, check);
+                await viewer.EdgeAsync(false, view, token, check);
+                await watching!.LeaveAsync(false, token);
+            }
+            await viewer.LeaveAsync(false, token);
+        }, seat: true, realSwap: true);
     }
 
     private static Task MirrorSeatWatchOffAsync(CancellationToken token, Action<bool, string> check)
@@ -335,36 +437,82 @@ internal sealed partial class BrowserServerRouteTests
         }, seat: true, realSwap: true);
     }
 
+    private static Task SessionDropBeforeTakeoverAsync(bool changeMode, CancellationToken token, Action<bool, string> check)
+    {
+        var host = new SessionHost { ModeFollowsViewer = true };
+        return WithSessionServerAsync(host, (view, runtime, _) =>
+            WithSharedBrowserSeatAsync(view, host, token, async (server, startSeat, _) =>
+            {
+                var first = await ConnectSessionAsync(server, token);
+                using var alex = new InputViewer(first.Socket, first.Done, false);
+                await alex.SendAsync(ProfileJoinText, token);
+                await startSeat();
+                await alex.ReadAsync("stream", token);
+                await alex.EdgeAsync(true, host.SessionPublication, token, check);
+
+                var prior = GameMainThread.Source;
+                var pause = new PauseSeatInput(prior, token);
+                GameMainThread.Source = pause;
+                try
+                {
+                    await alex.SendAsync(alex.EdgeMessage(true, host.SessionPublication, "right"), token);
+                    await pause.Queued.Task.WaitAsync(token);
+                    await alex.LeaveAsync(lost: true, token);
+
+                    var next = await ConnectSessionAsync(server, token);
+                    using var bea = new InputViewer(next.Socket, next.Done, false);
+                    var join = ProfileJoinText[..^1].Replace("Alex", "Bea") + ",\"seatId\":\"seat-2\"}";
+                    await bea.SendAsync(changeMode ? join.Replace("parametersOnly", "host") : join, token);
+                    if (changeMode)
+                    {
+                        // Keep Alex's claim until Bea has actually tried the other mode.
+                        await pause.ShaderConflict.Task.WaitAsync(token);
+                        pause.Resume.TrySetResult();
+                    }
+                    var stream = await UninterruptedResultAsync(next.Socket, "stream", token);
+                    check(stream.GetProperty("descriptor").GetProperty("resourceBase").GetString()
+                        == "/render-stream/" + host.RenderStreamSeatRoute, "Bea takes Alex's running game");
+
+                    pause.Resume.TrySetResult();
+                    await host.Released.Task.WaitAsync(token);
+                    check(runtime.LastActionRequest?.RequestId == "1" && runtime.InputCancellations == 1,
+                        "Alex's queued click never runs and the held button is released");
+                    await bea.EdgeAsync(true, host.SessionPublication, token, check);
+                    await bea.EdgeAsync(false, host.SessionPublication, token, check);
+                    await bea.LeaveAsync(lost: false, token);
+                }
+                finally
+                {
+                    pause.Resume.TrySetResult();
+                    GameMainThread.Source = prior;
+                }
+            }), seat: true);
+    }
+
     private static async Task QueuedSessionInputLeaveAsync(CancellationToken token)
     {
-        var priorSharing = SessionRenderer.SharingEnabled;
-        SessionRenderer.SharingEnabled = true;
-        try
+        foreach (var seat in new[] { false, true })
+        foreach (var lost in new[] { false, true })
         {
-            foreach (var seat in new[] { false, true })
-            foreach (var lost in new[] { false, true })
+            await OwnershipViewAsync(seat, realSwap: false, token, async (host, runtime, open) =>
             {
-                await OwnershipViewAsync(seat, realSwap: false, token, async (host, runtime, open) =>
-                {
-                    using var leaving = await open(false, null);
-                    using var staying = await open(false, null);
-                    await leaving.EdgeAsync(true, host.SessionPublication, token, Expect);
-                    host.Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                    await leaving.SendAsync(leaving.EdgeMessage(false, host.SessionPublication), token);
-                    await host.Queued.Task.WaitAsync(token);
-                    await leaving.LeaveAsync(lost, token);
-                    Expect(runtime.InputCancellations == 1 && runtime.LastActionRequest?.RequestId == "1",
-                        "a leaving session cancels its held press without executing its queued release");
-                    host.Resume.TrySetResult();
-                    await staying.EdgeAsync(true, host.SessionPublication, token, Expect);
-                    await staying.EdgeAsync(false, host.SessionPublication, token, Expect);
-                    await staying.LeaveAsync(false, token);
-                    Expect(runtime.InputCancellations == 1, "remaining session continues after the departure");
-                });
-            }
-            Console.WriteLine("Queued input on session leave: 20 assertions");
+                using var leaving = await open(false, null);
+                using var staying = await open(false, null);
+                await leaving.EdgeAsync(true, host.SessionPublication, token, Expect);
+                host.Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                await leaving.SendAsync(leaving.EdgeMessage(false, host.SessionPublication), token);
+                await host.Queued.Task.WaitAsync(token);
+                await leaving.LeaveAsync(lost, token);
+                Expect(runtime.InputCancellations == 1 && runtime.LastActionRequest?.RequestId == "1",
+                    "a leaving session cancels its held press without executing its queued release");
+                host.Resume.TrySetResult();
+                await staying.EdgeAsync(true, host.SessionPublication, token, Expect);
+                await staying.EdgeAsync(false, host.SessionPublication, token, Expect);
+                await staying.LeaveAsync(false, token);
+                Expect(runtime.InputCancellations == 1, "remaining session continues after the departure");
+            });
         }
-        finally { SessionRenderer.SharingEnabled = priorSharing; }
+        Console.WriteLine("Queued input on session leave: 20 assertions");
     }
 
     private static Task OwnershipViewAsync(bool seat, bool realSwap, CancellationToken token,

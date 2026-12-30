@@ -1293,6 +1293,44 @@ describe("MirrorApp — pairing with the host's streaming seat", () => {
     expect(seat.ofType("settings").at(-1)).toMatchObject(HEADLESS_FREEZES);
   });
 
+  it("keeps mirror freezes through a shared stream, a frame rate edit after sharing and a return to mirror", async () => {
+    canStream();
+    mirrorSettings.renderer = "stream";
+    const seat = await joinSeat();
+    const streaming = { renderStream: descriptor, freezeParticles: false, freezeSpines: false, freezeDecor: false,
+      streamFreezeSpines: true, refreshRate: 36 };
+    seat.emit(seatSession({ ...streaming, settingsInUse: true }));
+    await settle();
+    expect(mirrorSettings).toMatchObject({ refreshRate: 36, streamFreezeSpines: true });
+    seat.emit(seatSession(streaming));
+    await settle();
+    mirrorSettings.refreshRate = 48;
+    await settle();
+    expect(seat.ofType("settings").at(-1)).toMatchObject({ ...HEADLESS_FREEZES, refreshRate: 48 });
+
+    mirrorSettings.renderer = "mirror";
+    await settle();
+    seat.emit(seatSession({ rendererState: { state: "mirror", restoreComplete: true } }));
+    await settle();
+    expect(mirrorSettings).toMatchObject(HEADLESS_FREEZES);
+  });
+
+  it("keeps mirror freezes after a shared stream refusal and a later frame rate edit", async () => {
+    canStream();
+    mirrorSettings.renderer = "stream";
+    const armed = { rendererState: { state: "armed" }, refreshRate: 36,
+      freezeParticles: false, freezeSpines: false, freezeDecor: false };
+    const seat = await joinSeat({ ...armed, settingsInUse: true });
+    seat.emit(seatSession({ rendererState: { state: "failed", restoreComplete: true }, settingsInUse: true,
+      freezeParticles: undefined, freezeSpines: undefined, freezeDecor: undefined, refreshRate: 36 }));
+    await settle();
+    seat.emit(seatSession(armed));
+    await settle();
+    mirrorSettings.refreshRate = 48;
+    await settle();
+    expect(seat.ofType("settings").at(-1)).toMatchObject({ ...HEADLESS_FREEZES, refreshRate: 48 });
+  });
+
   it("does not seed effective freezes while failed teardown is still unrestored", async () => {
     canStream();
     const seat = await joinSeat({ rendererState: { state: "failed", restoreComplete: false },

@@ -22,8 +22,8 @@ public static class BrowserDisconnectSeat
     /// </item>
     /// <item>
     /// <description>
-    /// IN THE LOBBY: retain the live seat for two minutes so a phone screen lock or browser refresh can reconnect
-    /// without loading another game. On expiry, keep it if a run has started; otherwise kill it and evict its peer.
+    /// IN THE LOBBY: free the place when its last device leaves. Keep the game running for 30 seconds for
+    /// whoever joins next. On expiry, keep it if a run has started. Otherwise stop it and evict its peer.
     /// </description>
     /// </item>
     /// </list>

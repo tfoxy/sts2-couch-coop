@@ -382,10 +382,10 @@ internal static class StreamingSeatLaunch
             ["GRC_LIVE_ALLOWED_ORIGINS"] = string.Join(',', allowedOrigins),
             [Server.CouchCoopSeatStillSource.HostOriginEnvironmentVariable] = hostBrowserPort > 0
                 ? $"http://127.0.0.1:{hostBrowserPort.ToString(CultureInfo.InvariantCulture)}" : "",
-            // One viewer, plus a second tab of the same viewer.
-            ["GRC_LIVE_MAX_CONNECTIONS"] = "2",
+            ["GRC_LIVE_MAX_CONNECTIONS"] = "64",
+            ["GRC_LIVE_MAX_TRACKS"] = "64",
             // A page that freezes while joining cannot send its hello until it runs again. The default, 5 s, ended
-            // such a join. A silent connection holds one of the two places for this long.
+            // such a join.
             ["GRC_LIVE_HELLO_TIMEOUT_MS"] = "30000",
             ["GRC_LIVE_CODING"] = "zstd-base",
             // MANDATORY on a real seat: on by default, and its resources.jsonl grows by ~38 GB in 22 minutes.
@@ -502,7 +502,7 @@ internal static class StreamingSeatLaunch
             environment["GRC_CANVAS_TEXTURE_RESOLVE"] = "1";
         }
         environment["GRC_HEADLESS_TEXTURE_RELEASE"] = "off";
-        environment["GRC_LIVE_MAX_CONNECTIONS"] = "4";
+        environment.Remove("GRC_LIVE_MAX_TRACKS");
         return environment;
     }
 

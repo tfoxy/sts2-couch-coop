@@ -18,7 +18,7 @@ internal sealed partial class BrowserServerRouteTests
         using var main = new HopCountingMainThread();
         var prior = GameMainThread.Source;
         GameMainThread.Source = main;
-        SessionHandCapture.Arm(arm);
+        SessionHandCapture.Arm(arm, fixedTime: 0);
         try
         {
             using var first = new CouchCoopWebSocketConnection.ProfilePictures(arm, true, false, () => false, true);
@@ -89,7 +89,7 @@ internal sealed partial class BrowserServerRouteTests
         var host = new SessionHost { CapturePictures = true };
         var arm = host.SessionPublication.SessionId!;
         string a = new('a', 32), b = new('b', 32), c = new('c', 32);
-        SessionHandCapture.Arm(arm);
+        SessionHandCapture.Arm(arm, fixedTime: 0);
         try
         {
             host.ClaimPresentationPage("first", "a");
@@ -97,7 +97,8 @@ internal sealed partial class BrowserServerRouteTests
             {
                 host.SelectPicture(7, "707");
                 host.PictureReceived(a);
-                Expect(first.Bind(a) && readFirst()?.Frame == 7, "the unnamed fixture picture binds once");
+                Expect(first.Bind(a, 499) && readFirst()?.Frame == 7,
+                    "the unnamed picture sampled at fixture time zero still binds at 499 ms");
             }
             host.ReleasePresentationPage("first", "a");
             host.ClaimPresentationPage("second", "b");
@@ -148,7 +149,7 @@ internal sealed partial class BrowserServerRouteTests
     {
         var gate = NewPictureGate();
         var host = new SessionHost { CapturePictures = true, PausedGate = gate };
-        SessionHandCapture.Arm(host.SessionPublication.SessionId);
+        SessionHandCapture.Arm(host.SessionPublication.SessionId, fixedTime: 0);
         await WithSessionServerAsync(host, async (server, _, access) =>
         {
             var link = await ConnectSessionAsync(server, token);
@@ -174,7 +175,7 @@ internal sealed partial class BrowserServerRouteTests
             await host.PicturesPaused.Task.WaitAsync(token);
             access.Set(true);
             check((await Next("access")).GetProperty("allowed").GetBoolean(), "the host restored access");
-            // A still game sends just one picture. Fence its receipt while the publisher
+            // The fixture selects just one picture. Fence its receipt while the publisher
             // is still held at the end of its revoked pass.
             host.SelectPicture(2, "202", b);
             await Receipt(b);
@@ -198,14 +199,12 @@ internal sealed partial class BrowserServerRouteTests
         DuplicatePictureBindingStaysRejected();
         UnnamedFixturePictureDoesNotFollowNextViewer();
         Console.WriteLine("Session picture ownership regressions: 2 passed.");
-        var priorSharing = SessionRenderer.SharingEnabled;
-        SessionRenderer.SharingEnabled = true;
         try
         {
             await RestoredAccessPictureAsync(token, check);
             var gate = NewPictureGate();
             var renderer = new SessionHost { CapturePictures = true, SettingsGate = gate };
-            SessionHandCapture.Arm(renderer.SessionPublication.SessionId);
+            SessionHandCapture.Arm(renderer.SessionPublication.SessionId, fixedTime: 0);
             await WithSessionServerAsync(renderer, async (server, _, _) =>
             {
                 async Task<(ClientWebSocket Socket, Task Done)> Open(string request)
@@ -281,14 +280,13 @@ internal sealed partial class BrowserServerRouteTests
                 await SendControlAsync(plainSocket, """{"type":"leave","viewGeneration":1}""");
                 await plain.Done.WaitAsync(token);
             });
-            SessionHandCapture.Arm("arm");
+            SessionHandCapture.Arm("arm", fixedTime: 0);
             await WithSessionServerAsync(new SessionHost(), (_, _, _) =>
                 SessionSeatsAsync(token, profile: true, minor1: true, sharedPictures: check));
         }
         finally
         {
             SessionHandCapture.Arm(null);
-            SessionRenderer.SharingEnabled = priorSharing;
         }
     }
 
@@ -328,12 +326,19 @@ internal sealed partial class BrowserServerRouteTests
             }
             return attempt;
         }
-        async Task Objects(ClientWebSocket socket, uint frame, string instance)
+        async Task Objects(ClientWebSocket socket, uint frame, string instance, uint? preceding = null)
         {
-            var message = await Next(socket, "objects");
-            check(message.GetProperty("frame").GetUInt32() == frame
-                && message.GetProperty("objects").EnumerateArray().ToArray() is [var row]
-                && row.GetProperty("instanceId").GetString() == instance, $"viewer receives only picture {frame} ({instance})");
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                var message = await Next(socket, "objects");
+                var received = message.GetProperty("frame").GetUInt32();
+                Expect(message.GetProperty("objects").EnumerateArray().ToArray() is [var row]
+                    && row.GetProperty("instanceId").GetString() == instance, $"picture {received} belongs to {instance}");
+                if (received == preceding) continue;
+                check(received == frame, $"viewer receives only picture {frame} ({instance})");
+                return;
+            }
         }
         async Task Fence(ClientWebSocket socket, int rate, bool profile = true)
         {
@@ -423,7 +428,10 @@ internal sealed partial class BrowserServerRouteTests
         await ExpectNoObjectsAsync(rejoined, token, "a returning viewer waits for its previous owner entry to end");
         await SendControlAsync(first.Socket, leave);
         await first.Done.WaitAsync(token);
-        await Objects(rejoined, 6, "606");
+        // The overlap and two publisher passes can outlast picture 6's freshness window.
+        // It may already be in flight. A fresh selection on the same connection must arrive.
+        renderer.SelectPicture(7, "606", b);
+        await Objects(rejoined, 7, "606", preceding: 6);
         await SendControlAsync(rejoined, leave);
         await rejoin.Done.WaitAsync(token);
     }

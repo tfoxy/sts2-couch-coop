@@ -215,36 +215,30 @@ internal sealed partial class BrowserServerRouteTests
 
     private static async Task SessionListeningAsync(CancellationToken token, Action<bool, string> check)
     {
-        var sharing = SessionRenderer.SharingEnabled;
-        try
+        await WithListeningHostAsync(async rig =>
         {
-            SessionRenderer.SharingEnabled = true;
-            await WithListeningHostAsync(async rig =>
-            {
-                var viewer = await rig.JoinAsync(AudioJoinText, token);
-                using var first = viewer.Socket;
-                var other = await ConnectSessionAsync(rig.Server, token);
-                using var second = other.Socket;
-                await SendControlAsync(second, AudioJoinText);
-                _ = await ReadNextWsMessageOfTypeAsync(second, "attempt");
+            var viewer = await rig.JoinAsync(AudioJoinText, token);
+            using var first = viewer.Socket;
+            var other = await ConnectSessionAsync(rig.Server, token);
+            using var second = other.Socket;
+            await SendControlAsync(second, AudioJoinText);
+            _ = await ReadNextWsMessageOfTypeAsync(second, "attempt");
 
-                check(await AskAsync(first, true) == "on" && await AskAsync(second, true) == "on"
-                    && viewer.Seat.LinkCount == 1 && rig.Module.Opened.Length == 1,
-                    "two listeners of one seat share its audio link");
-                var link = await viewer.Seat.Links.Reader.ReadAsync(token);
-                check(await AskAsync(first, false) == "off" && rig.Module.Closes == 0 && !link.Closed.IsCompleted,
-                    "muting leaves the other listener's demand");
-                check(await AskAsync(first, true) == "on" && viewer.Seat.LinkCount == 1,
-                    "unmuting uses the same link");
-                await LeaveListeningAsync(first, viewer.Done, token);
-                check(rig.Module.Closes == 0 && !link.Closed.IsCompleted && await AskAsync(second, true) == "on"
-                    && rig.Module.Opened.Length == 1, "leaving preserves the other listener's sound");
-                await LeaveListeningAsync(second, other.Done, token);
-                await link.Closed.WaitAsync(token);
-                check(rig.Module.Closes == 1, "only the last listener closes the link");
-            });
-        }
-        finally { SessionRenderer.SharingEnabled = sharing; }
+            check(await AskAsync(first, true) == "on" && await AskAsync(second, true) == "on"
+                && viewer.Seat.LinkCount == 1 && rig.Module.Opened.Length == 1,
+                "two listeners of one seat share its audio link");
+            var link = await viewer.Seat.Links.Reader.ReadAsync(token);
+            check(await AskAsync(first, false) == "off" && rig.Module.Closes == 0 && !link.Closed.IsCompleted,
+                "muting leaves the other listener's demand");
+            check(await AskAsync(first, true) == "on" && viewer.Seat.LinkCount == 1,
+                "unmuting uses the same link");
+            await LeaveListeningAsync(first, viewer.Done, token);
+            check(rig.Module.Closes == 0 && !link.Closed.IsCompleted && await AskAsync(second, true) == "on"
+                && rig.Module.Opened.Length == 1, "leaving preserves the other listener's sound");
+            await LeaveListeningAsync(second, other.Done, token);
+            await link.Closed.WaitAsync(token);
+            check(rig.Module.Closes == 1, "only the last listener closes the link");
+        });
 
         // Refusals: a record that the join did not negotiate, or one ahead of the stream.
         foreach (var negotiated in new[] { false, true })

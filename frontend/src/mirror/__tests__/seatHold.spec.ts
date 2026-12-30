@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
 import MirrorApp from "@/mirror/MirrorApp.vue";
-import { __resetComposerForTest } from "@/i18n";
+import { __resetComposerForTest, createBrowserI18n } from "@/i18n";
 import { RECONNECT_BASE_DELAY_MS } from "@/mirror/reconnectPolicy";
 import { WAKE_PING_TIMEOUT_MS } from "@/mirror/mirrorClient";
 
@@ -387,6 +387,18 @@ describe("MirrorApp join rejection copy", () => {
     vi.useRealTimers();
     (globalThis as unknown as { WebSocket: unknown }).WebSocket = realWebSocket;
     __resetComposerForTest();
+  });
+
+  it.each([
+    ["en", "That place is no longer free. Choose another one."],
+    ["zh-Hans", "这个位置已被占用。请选择其他位置。"]
+  ])("explains a taken place in %s and lets the player choose again", async (locale, message) => {
+    createBrowserI18n(`?lang=${locale}`);
+    await rejectAJoin({ joinRejection: "place-taken", joinRejectionDetail: "That place is no longer free." });
+
+    expect(joinMessage().text()).toBe(message);
+    expect(app!.find('[data-testid="mirror-join-detail"]').exists()).toBe(false);
+    expect(app!.find('[data-testid="player-picker"]').exists()).toBe(true);
   });
 
   it("gives a port conflict the fix that already exists, not 'please try again'", async () => {

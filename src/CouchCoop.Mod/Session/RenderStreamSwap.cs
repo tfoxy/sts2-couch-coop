@@ -99,7 +99,7 @@ internal sealed class RenderStreamSwap : IDisposable
         if (_disposed) return false;
         _pages.TryGetValue(pageId, out var prior);
         var stream = wantsStream ?? prior?.Stream;
-        if (SessionRenderer.SharingEnabled && !SessionRenderer.IsSessionPage(pageId) && RendererOwners is { } owners)
+        if (!SessionRenderer.IsSessionPage(pageId) && RendererOwners is { } owners)
         {
             if (stream == true && !owners.ClaimLegacy(pageId)) return false;
             if (stream != true && prior?.Stream == true) owners.ReleaseLegacy(pageId);
@@ -116,7 +116,7 @@ internal sealed class RenderStreamSwap : IDisposable
         if (_disposed) return;
         if (_pages.TryGetValue(pageId, out var page))
         {
-            if (SessionRenderer.SharingEnabled && !SessionRenderer.IsSessionPage(pageId)) RendererOwners?.ReleaseLegacy(pageId);
+            if (!SessionRenderer.IsSessionPage(pageId)) RendererOwners?.ReleaseLegacy(pageId);
             _pages[pageId] = page with { Connected = false, Watch = false, ReleasedOrder = ++_releaseOrder };
             var retired = _pages.Where(p => !p.Value.Connected).OrderByDescending(p => p.Value.ReleasedOrder)
                 .Skip(MaxRetainedPages).Select(p => p.Key).ToArray();
@@ -480,7 +480,7 @@ internal sealed class RenderStreamSwap : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        if (SessionRenderer.SharingEnabled && RendererOwners is { } owners)
+        if (RendererOwners is { } owners)
             foreach (var page in _pages.Keys.Where(page => !SessionRenderer.IsSessionPage(page))) owners.ReleaseLegacy(page);
         _setStreamSpinesArmed(false);
         CancelGrace();

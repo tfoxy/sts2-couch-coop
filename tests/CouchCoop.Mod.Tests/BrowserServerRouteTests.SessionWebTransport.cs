@@ -641,55 +641,49 @@ internal sealed partial class BrowserServerRouteTests
     {
         using var seat = SeatPeer();
         await using var udp = ForwardingSocket();
-        var sharing = SessionRenderer.SharingEnabled;
-        try
+        foreach (var mode in new[] { "seat", "shared" })
         {
-            SessionRenderer.SharingEnabled = true;
-            foreach (var mode in new[] { "seat", "shared" })
+            await WithWebTransportRigAsync(mode, token, async rig =>
             {
-                await WithWebTransportRigAsync(mode, token, async rig =>
+                var a = await ConnectSessionAsync(rig.Server, token);
+                using var first = a.Socket;
+                var b = await ConnectSessionAsync(rig.Server, token);
+                using var second = b.Socket;
+                await Task.WhenAll(SendControlAsync(first, WebTransportJoinText),
+                    SendControlAsync(second, WebTransportJoinText));
+                await rig.StartPipeAsync(token);
+                var streams = await Task.WhenAll(StreamDescriptorAsync(first), StreamDescriptorAsync(second));
+                var route = rig.Renderer.RenderStreamSeatRoute;
+                check(rig.Launches.Count == 1 && streams.All(stream =>
+                    stream.GetProperty("resourceBase").GetString() == "/render-stream/" + route),
+                    $"both joins stream the same seat ({mode})");
+                if (mode == "seat")
                 {
-                    var a = await ConnectSessionAsync(rig.Server, token);
-                    using var first = a.Socket;
-                    var b = await ConnectSessionAsync(rig.Server, token);
-                    using var second = b.Socket;
-                    await Task.WhenAll(SendControlAsync(first, WebTransportJoinText),
-                        SendControlAsync(second, WebTransportJoinText));
-                    await rig.StartPipeAsync(token);
-                    var streams = await Task.WhenAll(StreamDescriptorAsync(first), StreamDescriptorAsync(second));
-                    var route = rig.Renderer.RenderStreamSeatRoute;
-                    check(rig.Launches.Count == 1 && streams.All(stream =>
-                        stream.GetProperty("resourceBase").GetString() == "/render-stream/" + route),
-                        $"both joins stream the same seat ({mode})");
-                    if (mode == "seat")
-                    {
-                        check(streams.All(stream => MemberOf(stream) == Member(seat.Local.Port)),
-                            "both viewers get the seat's own WebTransport port");
-                        await rig.LeaveAsync(first, a.Done, token);
-                        await rig.LeaveAsync(second, b.Done, token);
-                        return;
-                    }
+                    check(streams.All(stream => MemberOf(stream) == Member(seat.Local.Port)),
+                        "both viewers get the seat's own WebTransport port");
+                    await rig.LeaveAsync(first, a.Done, token);
+                    await rig.LeaveAsync(second, b.Done, token);
+                    return;
+                }
 
-                    check(streams.Count(stream => MemberOf(stream) == Member(udp.Port)) == 1
-                        && streams.Count(stream => MemberOf(stream) is null) == 1,
-                        "only one simultaneous join gets shared forwarding");
-                    var (holder, other) = MemberOf(streams[0]) is null ? (b, a) : (a, b);
-                    using var client = ClientPeer();
-                    check(Reaches(client, udp.Port, seat, route), "the holder reaches the seat");
-                    await rig.LeaveAsync(holder.Socket, holder.Done, token);
-                    check(!Reaches(udp.Port, seat, route), "the remaining viewer stays on WebSocket");
-                    var next = await ConnectSessionAsync(rig.Server, token);
-                    using var socket = next.Socket;
-                    await SendControlAsync(socket, WebTransportJoinText);
-                    check(MemberOf(await StreamDescriptorAsync(socket)) == Member(udp.Port)
-                        && Reaches(udp.Port, seat, route), "a new join takes the released forwarding");
-                    await rig.LeaveAsync(other.Socket, other.Done, token);
-                    check(Reaches(udp.Port, seat, route), "the WebSocket viewer's leave keeps the new entry");
-                    await rig.LeaveAsync(socket, next.Done, token);
-                }, seat.Local.Port, hostPort: udp.Port, generation: true);
-            }
+                check(streams.Count(stream => MemberOf(stream) == Member(udp.Port)) == 1
+                    && streams.Count(stream => MemberOf(stream) is null) == 1,
+                    "only one simultaneous join gets shared forwarding");
+                var (holder, other) = MemberOf(streams[0]) is null ? (b, a) : (a, b);
+                using var client = ClientPeer();
+                check(Reaches(client, udp.Port, seat, route), "the holder reaches the seat");
+                await rig.LeaveAsync(holder.Socket, holder.Done, token);
+                check(!Reaches(udp.Port, seat, route), "the remaining viewer stays on WebSocket");
+                var next = await ConnectSessionAsync(rig.Server, token);
+                using var socket = next.Socket;
+                await SendControlAsync(socket, WebTransportJoinText);
+                check(MemberOf(await StreamDescriptorAsync(socket)) == Member(udp.Port)
+                    && Reaches(udp.Port, seat, route), "a new join takes the released forwarding");
+                await rig.LeaveAsync(other.Socket, other.Done, token);
+                check(Reaches(udp.Port, seat, route), "the WebSocket viewer's leave keeps the new entry");
+                await rig.LeaveAsync(socket, next.Done, token);
+            }, seat.Local.Port, hostPort: udp.Port, generation: true);
         }
-        finally { SessionRenderer.SharingEnabled = sharing; }
     }
 
     // Shared mode through the host's session code, with plain UDP sockets as the client and the seat's listener.
@@ -714,16 +708,13 @@ internal sealed partial class BrowserServerRouteTests
             using var client = ClientPeer();
             check(Reaches(client, udp.Port, seat, route), "shared: the client reaches its seat");
 
-            // A second connection is refused the seat while the first holds it, and takes nothing from the first.
-            var rival = await ConnectSessionAsync(rig.Server, token);
-            using (var refused = rival.Socket)
-            {
-                await SendControlAsync(refused, WebTransportJoinText);
-                _ = await ReadNextWsMessageOfTypeAsync(refused, "denied");
-                await rival.Done.WaitAsync(token);
-            }
+            // A second device shares the game over WebSocket while the first keeps shared forwarding.
+            var rival = await rig.JoinAsync(WebTransportJoinText, token);
+            check(MemberOf(rival.Descriptor) is null && rig.Launches.Count == 1,
+                "the second device shares the original seat over WebSocket");
+            using (rival.Socket) await rig.LeaveAsync(rival.Socket, rival.Done, token);
             check(Delivered(client, udp.Port, seat, [0x40, 1]) && Reaches(udp.Port, seat, route),
-                "a refused connection leaves the entry and its flows");
+                "a sharing device leaves the original entry and its flows intact");
 
             var flowThreads = udp.Threads.Skip(1).ToArray();
             using (viewer.Socket) await rig.LeaveAsync(viewer.Socket, viewer.Done, token);
@@ -739,20 +730,25 @@ internal sealed partial class BrowserServerRouteTests
             await rig.EndedAsync(dropped.Done, token);
             check(!Reaches(udp.Port, seat, route), "a dropped control connection ends the entry");
 
-            // A newer connection takes the seat while the older one is still open, as after a detach in a run.
+            // Both devices stay connected. Exercise the older relay after the second join.
             var older = await rig.JoinAsync(WebTransportJoinText, token);
-            var olderSession = ConnectionRegistry.Shared.Snapshot().Rows
-                .Single(row => rig.Manager.OwnsSessionRoute(row.Id, route)).Id;
-            rig.Manager.MarkDetached(olderSession);
-            rig.Renderer.SessionRenderer = new();
             var newer = await rig.JoinAsync(WebTransportJoinText, token);
+            await SendControlAsync(older.Socket, ListeningInput);
+            await UninterruptedResultAsync(older.Socket, "result", token);
             using var again = ClientPeer();
-            check(Reaches(again, udp.Port, seat, route), "a reconnect that overlaps the old connection is admitted");
+            check(MemberOf(older.Descriptor) == Member(udp.Port) && MemberOf(newer.Descriptor) is null
+                && Reaches(again, udp.Port, seat, route), "the first device keeps forwarding beside the second");
             older.Socket.Abort();
             await older.Done.WaitAsync(token);
-            check(Delivered(again, udp.Port, seat, [0x40, 3]) && Reaches(udp.Port, seat, route),
-                "and keeps working after the old connection ends");
+            check(!Reaches(udp.Port, seat, route), "the original reservation ends with its control connection");
+            var next = await rig.JoinAsync(WebTransportJoinText, token);
+            using var nextClient = ClientPeer();
+            check(MemberOf(next.Descriptor) == Member(udp.Port) && Reaches(nextClient, udp.Port, seat, route),
+                "a following device gets the released entry");
             using (newer.Socket) await rig.LeaveAsync(newer.Socket, newer.Done, token);
+            check(Delivered(nextClient, udp.Port, seat, [0x40, 3]) && Reaches(udp.Port, seat, route),
+                "the reservation keeps working when the WebSocket viewer leaves");
+            using (next.Socket) await rig.LeaveAsync(next.Socket, next.Done, token);
             check(!Reaches(udp.Port, seat, route), "its own end removes it");
 
             // Stopping the server ends the entry.

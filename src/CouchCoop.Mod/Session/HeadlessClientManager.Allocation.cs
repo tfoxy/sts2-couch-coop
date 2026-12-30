@@ -15,16 +15,23 @@ public sealed partial class HeadlessClientManager
     {
         lock (_lock)
             return TryNetIdToSlot(netId, SlotCeiling, out var slot)
-                && !_sessionToSlot.ContainsValue(slot) && !_runFinishedCleanup.ContainsKey(slot)
-                && !_browserReconnectPending.ContainsKey(slot) && !_finishedSlots.Contains(slot)
-                && !_hostExiting;
+                && !HasConnectedDeviceLocked(slot) && !_runFinishedCleanup.ContainsKey(slot)
+                && !_finishedSlots.Contains(slot) && !_hostExiting;
+    }
+
+    private bool HasConnectedDeviceLocked(int slot)
+    {
+        // The last device's binding survives only so expiry can release the game.
+        return _browserReconnectPending.TryGetValue(slot, out var departed)
+            ? _sessionToSlot.Any(pair => pair.Value == slot && pair.Key != departed.SessionId)
+            : _sessionToSlot.ContainsValue(slot);
     }
 
     public bool CanReturnToSessionSeat(ulong netId, string? displayName)
     {
         var name = NormalizeName(displayName);
         lock (_lock)
-            return SessionRenderer.SharingEnabled && name is not null
+            return name is not null
                 && TryNetIdToSlot(netId, SlotCeiling, out var slot)
                 && !_hostExiting && !_finishedSlots.Contains(slot) && !_runFinishedCleanup.ContainsKey(slot)
                 && string.Equals(SeatNameForSlotLocked(slot), name, StringComparison.OrdinalIgnoreCase);
@@ -162,6 +169,13 @@ public sealed partial class HeadlessClientManager
         return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 
+    private static HeadlessAllocation? RefuseTakenPlace(Guid sessionId)
+    {
+        ConnectionRegistry.Shared.Fail(sessionId, PlaceTakenCode,
+            "That place is no longer free.", "Choose another one.");
+        return null;
+    }
+
     /// <summary>
     /// Allocates or reuses a seat, preferring <paramref name="targetNetId"/> for a saved seat
     /// and otherwise looking up <paramref name="displayName"/>. Readiness is checked by the caller.
@@ -233,19 +247,32 @@ public sealed partial class HeadlessClientManager
 
                 if (_runFinishedCleanup.ContainsKey(seatSlot)) return null;
                 if (_sessionClaims.Contains(sessionId) && !SessionSeatFree(wantedNetId)
-                    && !CanReturnToSessionSeat(wantedNetId, name)) return null;
+                    && !CanReturnToSessionSeat(wantedNetId, name))
+                    return RefuseTakenPlace(sessionId);
                 boundSlot = seatSlot;
             }
 
-            // A live session cannot be taken over underneath queued game work. Shared sessions must
-            // use the name of the seat they are joining.
+            // A connected device keeps its place. A retained lobby game is free to join.
             var claimed = boundSlot ?? (name is not null && _nameToSlot.TryGetValue(name, out var named) ? named : -1);
             if (_sessionClaims.Contains(sessionId) && !_supportsSharedRelay) return null;
-            if (!_browserReconnectPending.ContainsKey(claimed) && _sessionToSlot.Any(pair => pair.Value == claimed
-                && pair.Key != sessionId && (_sessionClaims.Contains(sessionId) || _sessionClaims.Contains(pair.Key)))
-                && !CanReturnToSessionSeat(SlotToNetId(claimed), name)) return null;
+            if (HasConnectedDeviceLocked(claimed) && !CanReturnToSessionSeat(SlotToNetId(claimed), name))
+                return RefuseTakenPlace(sessionId);
 
-            // Same display name → reuse that player's claimed slot (→ same netId).
+            // New names prefer a free slot. In a full lobby, treat the longest-idle game
+            // like an explicit pick so binding, renaming and timer cancellation stay atomic.
+            var newSlot = 0;
+            if (claimed == -1)
+            {
+                if (!allowNewSlot) return null;
+                newSlot = AllocateSlotForNewNameLocked(maxSlot, occupiedSeatPorts);
+                if (newSlot == 0 && name is not null && !runInProgress)
+                    boundSlot = _browserReconnectPending
+                        .Where(pair => pair.Key <= maxSlot && !HasConnectedDeviceLocked(pair.Key))
+                        .OrderBy(pair => pair.Value.Ticket)
+                        .Select(pair => (int?)pair.Key)
+                        .FirstOrDefault();
+            }
+
             var reusingClaim = false;
             if (boundSlot is int seatBoundSlot)
             {
@@ -267,7 +294,7 @@ public sealed partial class HeadlessClientManager
                     RemoveNameForSlotLocked(slot);
                     // When a session device is involved in a move, keep the name on the original seat
                     // while a device still holds it. The destination remembers the name for returns.
-                    if (SessionRenderer.SharingEnabled && _nameToSlot.TryGetValue(name, out var oldSlot)
+                    if (_nameToSlot.TryGetValue(name, out var oldSlot)
                         && (_sessionToSlot.ContainsValue(oldSlot) || _browserReconnectPending.ContainsKey(oldSlot))
                         && (_sessionClaims.Contains(sessionId) || _sessionToSlot.Any(pair =>
                             pair.Value == oldSlot && _sessionSeatBindings.Contains(pair.Key))))
@@ -314,14 +341,7 @@ public sealed partial class HeadlessClientManager
             }
             else
             {
-                // No existing claim for this name → serving it would LAUNCH a new headless. Forbidden mid-run
-                // (allowNewSlot:false): the host's run no longer accepts a newly joining peer. The reuse branch
-                // above (an existing claim) is unaffected, so a mid-run RECONNECT still works.
-                if (!allowNewSlot) return null;
-                // New (or anonymous) player → a fully-free slot, else reclaim a claimed-but-dead one. A brand-new
-                // player has no netId to keep, so a slot whose port is already owned by something else is simply
-                // skipped: they join on the next one instead of failing at all.
-                slot = AllocateSlotForNewNameLocked(maxSlot, occupiedSeatPorts);
+                slot = newSlot;
                 if (slot == 0)
                 {
                     var pendingSeat = _pendingPeerCleanup
@@ -478,14 +498,10 @@ public sealed partial class HeadlessClientManager
 
     private void BindSeatLocked(Guid sessionId, int slot)
     {
-        // A return replaces the grace binding. A legacy page still replaces an earlier legacy page.
+        // A return replaces the retired grace binding; all live devices keep their bindings.
         if (_browserReconnectPending.TryGetValue(slot, out var pending) && pending.SessionId != sessionId
             && _sessionToSlot.GetValueOrDefault(pending.SessionId) == slot)
             RemoveSeatBindingLocked(pending.SessionId);
-        foreach (var id in _sessionToSlot.Where(pair => pair.Value == slot && pair.Key != sessionId
-            && (!SessionRenderer.SharingEnabled || (!_sessionClaims.Contains(sessionId) && !_sessionClaims.Contains(pair.Key))))
-            .Select(pair => pair.Key).ToArray())
-            RemoveSeatBindingLocked(id);
         SetSeatBindingLocked(sessionId, slot);
         CancelBrowserReconnectGraceLocked(slot);
         _detachedSlots.Remove(slot);

@@ -536,31 +536,25 @@ internal static class RenderStreamSwapTests
 
     private static void SharedSessionKeepsMirrorReady()
     {
-        var previous = SessionRenderer.SharingEnabled;
-        SessionRenderer.SharingEnabled = true;
-        try
+        foreach (var newMirror in new[] { false, true })
         {
-            foreach (var newMirror in new[] { false, true })
-            {
-                using var f = new Fixture();
-                f.Swap.RendererOwners = new SessionRenderer();
-                f.Swap.Request("wide", true, 2340d / 1080);
-                f.Capture.EmitArmed(Snapshot("wide") with { RootSize = "2340x1080" });
-                Assert(f.Swap.PresentationWidth == 2340, "the initial legacy stream is wide");
-                Assert(f.Swap.RendererOwners.Claim("owner", parametersOnly: false), "session joins host shaders");
-                f.Swap.Request(SessionRenderer.PagePrefix + "owner" + SessionRenderer.HostShadersSuffix, true);
-                Assert(f.Capture.PresentationSizes.SequenceEqual([(1920, 1080)]) && !f.Swap.PresentationReady,
-                    "joining the session requests base width before admitting its view");
-                f.Capture.EmitPresentationChanged(1920);
-                var revision = f.Swap.PresentationRevision;
-                f.Swap.Request(newMirror ? "mirror" : "wide", false);
-                Assert(f.Swap.PresentationWidth == 1920 && f.Swap.PresentationReady && f.Swap.MirrorRestoreComplete
-                    && f.Swap.PresentationRevision == revision && f.Capture.ArmCalls == 1 && f.Capture.DisarmCalls == 0
-                    && f.Capture.PresentationSizes.Count == 1,
-                    "a mirror request preserves the ready shared presentation and capture");
-            }
+            using var f = new Fixture();
+            f.Swap.RendererOwners = new SessionRenderer();
+            f.Swap.Request("wide", true, 2340d / 1080);
+            f.Capture.EmitArmed(Snapshot("wide") with { RootSize = "2340x1080" });
+            Assert(f.Swap.PresentationWidth == 2340, "the initial legacy stream is wide");
+            Assert(f.Swap.RendererOwners.Claim("owner", parametersOnly: false), "session joins host shaders");
+            f.Swap.Request(SessionRenderer.PagePrefix + "owner" + SessionRenderer.HostShadersSuffix, true);
+            Assert(f.Capture.PresentationSizes.SequenceEqual([(1920, 1080)]) && !f.Swap.PresentationReady,
+                "joining the session requests base width before admitting its view");
+            f.Capture.EmitPresentationChanged(1920);
+            var revision = f.Swap.PresentationRevision;
+            f.Swap.Request(newMirror ? "mirror" : "wide", false);
+            Assert(f.Swap.PresentationWidth == 1920 && f.Swap.PresentationReady && f.Swap.MirrorRestoreComplete
+                && f.Swap.PresentationRevision == revision && f.Capture.ArmCalls == 1 && f.Capture.DisarmCalls == 0
+                && f.Capture.PresentationSizes.Count == 1,
+                "a mirror request preserves the ready shared presentation and capture");
         }
-        finally { SessionRenderer.SharingEnabled = previous; }
     }
 
     private static void PendingPageDoesNotResizeUntilItChoosesMirror()

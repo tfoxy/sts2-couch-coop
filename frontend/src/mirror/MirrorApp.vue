@@ -125,10 +125,11 @@ const forceReload = (): void => {
 // Named seat causes are rendered through the seat-notice surface instead — see `onJoinRejected` and
 // `seatNoticeForRejection`. Those conditions also reach a redirected viewer on the `seat-notice` channel,
 // so both paths use the same translated copy.
-const JOIN_REJECTION_MESSAGES: Record<string, "join.notSession" | "join.noFreeInstance" | "join.spawnFailed" | "join.seatUnavailable" | "join.failed" | "join.hostTransportNotStarted"> = {
+const JOIN_REJECTION_MESSAGES: Record<string, "join.notSession" | "join.noFreeInstance" | "join.spawnFailed" | "join.placeTaken" | "join.seatUnavailable" | "join.failed" | "join.hostTransportNotStarted"> = {
   "not-a-session-player": "join.notSession",
   "no-free-instance": "join.noFreeInstance",
   "spawn-failed": "join.spawnFailed",
+  "place-taken": "join.placeTaken",
   // The host opened a lobby without ever starting CouchCoop's player transport. Retrying this device cannot
   // create that listener; the host must leave the lobby and try hosting again.
   "host-transport-not-started": "join.hostTransportNotStarted",
@@ -540,6 +541,13 @@ function adoptTextEffects(c: MirrorClient): void {
   adoptGameTextEffects(mirrorSettings, c.session);
 }
 
+function adoptMirrorFreezes(c: MirrorClient): void {
+  // Capture reports effective suspension, not the viewer's preference.
+  const renderer = c.session?.rendererState;
+  if (renderer?.restoreComplete === false || ["arming", "disarming", "armed"].includes(renderer?.state ?? "")) return;
+  if (seedServerSettingsFromSession(mirrorSettings, c.session)) hostPerfSeeded.add(c);
+}
+
 function seedHostPerf(c: MirrorClient): void {
   adoptTextEffects(c);
   mirrorSettings.streamDecorFrozen = c.session?.streamDecorFrozen === true;
@@ -561,7 +569,7 @@ function seedHostPerf(c: MirrorClient): void {
       mirrorSettings.refreshRate = typeof rate === "number" && rate >= REFRESH_RATE_MIN && rate <= REFRESH_RATE_MAX
         ? rate : REFRESH_RATE_MAX;
     }
-    if (seedServerSettingsFromSession(mirrorSettings, c.session)) hostPerfSeeded.add(c);
+    adoptMirrorFreezes(c);
     // The incoming values are already held by the game. Advance the comparison baseline
     // before the store watcher runs, so it sends only a locally edited field.
     const previous = lastSettingsSent.get(c);
@@ -579,15 +587,9 @@ function seedHostPerf(c: MirrorClient): void {
   }
   sharedSettingsActive.delete(c);
   adoptStreamStills(c);
-  if (hostPerfSeeded.has(c)) return;
-  // Capture reports effective suspension, not the viewer's preference.
-  const renderer = c.session?.rendererState;
-  if (renderer?.restoreComplete === false || ["arming", "disarming", "armed"].includes(renderer?.state ?? "")) return;
   // Only a reported state counts as seeded; an unavailable measurement leaves the local defaults in place and stays
   // eligible, so a later reported state still wins.
-  if (seedServerSettingsFromSession(mirrorSettings, c.session)) {
-    hostPerfSeeded.add(c);
-  }
+  if (!hostPerfSeeded.has(c)) adoptMirrorFreezes(c);
 }
 
 // The last server-settings payload each connection was actually sent, so an unchanged one is never re-sent. This is
@@ -959,10 +961,9 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
       // two surfaces are written in lockstep so a stale one can never sit under the other.
       seatNotice.value = verdict;
       joinMessage.value = verdict ? null : rejectionMessage(reason);
-      // Only a server FAULT carries detail; every other code is self-describing, and a stale detail under a
-      // fresh unrelated rejection would misattribute the cause. (A verdict's own evidence tail rides on the seat
-      // notice above, under its localized copy, exactly as it does on the redirect path.)
-      joinDetail.value = verdict ? null : detail ?? null;
+      // The host's place-taken detail repeats the first sentence of the translated message.
+      // A verdict's evidence is already shown on the seat notice.
+      joinDetail.value = verdict || reason === "place-taken" ? null : detail ?? null;
       // DISARM the auto-rejoin. A refused seat that still reads "ready" on the next session would otherwise be
       // retried on every envelope — a silent request storm. From here the viewer taps the row themselves.
       rejoinTarget = null;

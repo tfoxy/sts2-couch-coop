@@ -14,41 +14,35 @@ internal sealed partial class BrowserServerRouteTests
 {
     private static async Task SharedFixtureAccessCancellationAsync(CancellationToken token, Action<bool, string> check)
     {
-        var sharing = SessionRenderer.SharingEnabled;
-        SessionRenderer.SharingEnabled = true;
-        try
+        var host = new SessionHost();
+        await WithSessionServerAsync(host, async (server, runtime, access) =>
         {
-            var host = new SessionHost();
-            await WithSessionServerAsync(host, async (server, runtime, access) =>
+            async Task<InputViewer> Open()
             {
-                async Task<InputViewer> Open()
-                {
-                    var link = await ConnectSessionAsync(server, token);
-                    var viewer = new InputViewer(link.Socket, link.Done, false);
-                    await viewer.SendAsync(SessionJoinText, token);
-                    await viewer.ReadAsync("stream", token);
-                    return viewer;
-                }
-                using var a = await Open();
-                using var b = await Open();
-                await a.EdgeAsync(true, host.SessionPublication, token, check);
-                access.Set(false);
-                var denied = await Task.WhenAll(a.ReadAsync("access", token), b.ReadAsync("access", token));
-                check(denied.All(r => !r.GetProperty("allowed").GetBoolean()), "both shared viewers hear access revocation");
-                check(runtime.InputCancellations == 1, "one access revocation cancels shared input once");
-                access.Set(true);
-                var granted = await Task.WhenAll(a.ReadAsync("access", token), b.ReadAsync("access", token));
-                check(granted.All(r => r.GetProperty("allowed").GetBoolean()), "both shared viewers hear regrant");
-                foreach (var viewer in new[] { a, b })
-                {
-                    await viewer.EdgeAsync(true, host.SessionPublication, token, check);
-                    await viewer.EdgeAsync(false, host.SessionPublication, token, check);
-                    await viewer.LeaveAsync(false, token);
-                }
-                check(runtime.InputCancellations == 1, "regranted and released controls leave without another cancellation");
-            });
-        }
-        finally { SessionRenderer.SharingEnabled = sharing; }
+                var link = await ConnectSessionAsync(server, token);
+                var viewer = new InputViewer(link.Socket, link.Done, false);
+                await viewer.SendAsync(SessionJoinText, token);
+                await viewer.ReadAsync("stream", token);
+                return viewer;
+            }
+            using var a = await Open();
+            using var b = await Open();
+            await a.EdgeAsync(true, host.SessionPublication, token, check);
+            access.Set(false);
+            var denied = await Task.WhenAll(a.ReadAsync("access", token), b.ReadAsync("access", token));
+            check(denied.All(r => !r.GetProperty("allowed").GetBoolean()), "both shared viewers hear access revocation");
+            check(runtime.InputCancellations == 1, "one access revocation cancels shared input once");
+            access.Set(true);
+            var granted = await Task.WhenAll(a.ReadAsync("access", token), b.ReadAsync("access", token));
+            check(granted.All(r => r.GetProperty("allowed").GetBoolean()), "both shared viewers hear regrant");
+            foreach (var viewer in new[] { a, b })
+            {
+                await viewer.EdgeAsync(true, host.SessionPublication, token, check);
+                await viewer.EdgeAsync(false, host.SessionPublication, token, check);
+                await viewer.LeaveAsync(false, token);
+            }
+            check(runtime.InputCancellations == 1, "regranted and released controls leave without another cancellation");
+        });
     }
 
     private static async Task SharedMonitorAccessCancellationAsync()
@@ -150,9 +144,7 @@ internal sealed partial class BrowserServerRouteTests
 
     internal static async Task RunSharedPresentationCancellationAsync()
     {
-        var sharing = SessionRenderer.SharingEnabled;
         var capture = RenderStreamSelf.Enabled;
-        SessionRenderer.SharingEnabled = true;
         RenderStreamSelf.MarkLoaded();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = deadline.Token;
@@ -184,7 +176,6 @@ internal sealed partial class BrowserServerRouteTests
         }
         finally
         {
-            SessionRenderer.SharingEnabled = sharing;
             typeof(RenderStreamSelf).GetProperty(nameof(RenderStreamSelf.Enabled), BindingFlags.Public | BindingFlags.Static)!
                 .SetValue(null, capture);
         }

@@ -69,6 +69,7 @@ internal sealed partial class BrowserServerRouteTests
             Set("_fullPresentationRevision", 0L);
             Set("_watchRequested", true);
             Set("_watchEpoch", 0L);
+            Set("_seatInputEpoch", 0L);
             Set("_closing", false);
             runtime.ResetActionProbe();
         }
@@ -141,8 +142,8 @@ internal sealed partial class BrowserServerRouteTests
                     ("epoch changes", () => { host.Epoch = 2; Set("_fullPresentationEpoch", 2L); }),
                     ("becomes unready", () => host.Ready = false),
                     ("full revoked", () => Set("_fullPresentationEpoch", -1L)),
-                    // A new FULL at the same global epoch must not revive work from an earlier watch lease.
-                    ("watch restarts", () => { Set("_watchEpoch", 2L); Set("_fullPresentationEpoch", 1L); }),
+                    // A new FULL at the same global epoch must not revive work from before the seat's last route ended.
+                    ("input route restarts", () => { Set("_seatInputEpoch", 2L); Set("_fullPresentationEpoch", 1L); }),
                     ("disconnect", () => Set("_closing", true)),
                     ("owner replaced", () => host.OwnsPage = false),
                 })
