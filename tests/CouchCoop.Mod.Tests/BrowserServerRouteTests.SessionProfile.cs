@@ -139,6 +139,7 @@ internal sealed partial class BrowserServerRouteTests
             ProfilePictures();
             ProfileDragContinuity();
             ProfilePresentation();
+            SessionHandCaptureTests.Run();
 
             var host = new SessionHost();
             await WithSessionServerAsync(host, async (server, runtime, access) =>
@@ -310,23 +311,18 @@ internal sealed partial class BrowserServerRouteTests
             && hidden.Generation == shown.Generation && hidden.Handle == shown.Handle,
             "hidden and visible target markers never gain interaction flags");
         var pictures = new SessionFrameHistory();
-        pictures.Connected(12);
         var old = new SessionPicture(5, [initial]);
         var current = new SessionPicture(6, identities.Sample([holder]));
-        pictures.Sample(old);
-        pictures.Sample(current);
-        Expect(pictures.Select(12, "a", 1, 5) == old && pictures.Select(12, "a", 2, 6) == current,
+        pictures.Sample(old, 0);
+        pictures.Sample(current, 1);
+        Expect(pictures.Resolve(5, 1) == old && pictures.Resolve(6, 1) == current,
             "a held snapshot pairs with its original frame");
-        pictures.Sample(new(69, []));
-        Expect(pictures.Select(12, "a", 3, 5) is null && pictures.Select(12, "b", 4, 6) is null,
-            "expired and unrelated samples never substitute a new pose");
+        pictures.Sample(new(69, []), 2);
+        Expect(pictures.Resolve(5, 2) is null, "overwritten samples never substitute a new pose");
         pictures.Sample(old with { Frame = 7 }, 0);
         pictures.Sample(current with { Frame = 8 }, 0);
-        Expect(pictures.Select(12, "a", 4, 7, 499)?.Frame == 7 && pictures.Select(12, "a", 5, 8, 500) is null,
+        Expect(pictures.Resolve(7, 499)?.Frame == 7 && pictures.Resolve(8, 500) is null,
             "a held picture expires before it can establish a fresh grant");
-        pictures.Sample(current with { Frame = 9 });
-        pictures.Connected(13);
-        Expect(pictures.Select(12, "a", 6, 9) is null, "ambiguous streams cannot publish movement");
         var writer = new SessionObjectWriter();
         var bytes = writer.Encode(8, old);
         var value = SessionWire.Parse(bytes, true);

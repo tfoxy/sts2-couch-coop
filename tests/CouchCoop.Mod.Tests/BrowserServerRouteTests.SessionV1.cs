@@ -46,11 +46,97 @@ internal sealed partial class BrowserServerRouteTests
             }
         }
         internal string Requests => $"session requests offer={_offers} profile={_profiles} predictor={_predictors} control={_controls} relay={_relays}";
-        internal SessionPicture? Selected;
-        public SessionPicture? Picture => Volatile.Read(ref Selected);
+        public bool CapturePictures { get; set; }
+        internal readonly ConcurrentQueue<string> PictureReceipts = new();
+        private readonly Dictionary<string, (long Connection, long Sequence)> _pictureConnections = new();
+        private long _nextPictureConnection;
+        private SessionPicture? _unnamedPicture;
+        private string? _unnamedStream;
+        private bool _logDelivered;
+
+        internal void SelectPicture(uint frame, string instance, string? streamId = null)
+        {
+            if (streamId is null && Pages.Length > 1)
+                throw new InvalidOperationException("A shared picture needs its stream ID.");
+            var item = new SessionObject("target", 1, instance, null, "group", 0, 15, 0,
+                [0, 0, 400, 240], [1, 0, 0, 1, 760, 420], [0, 0], [0, -120]);
+            var picture = new SessionPicture(frame, [item]);
+            lock (_pictureConnections)
+            {
+                _logDelivered = true;
+                if (streamId is null)
+                {
+                    // The original single-view fixture command has no stream ID. Its receipt
+                    // supplies the identity, or a synthetic connection for a legacy client.
+                    streamId = _unnamedStream;
+                    _unnamedPicture = streamId is null ? picture : null;
+                }
+                else _unnamedPicture = null;
+                if (streamId is not null) SelectPicture(picture, streamId);
+            }
+        }
+
+        private void SelectPicture(SessionPicture picture, string streamId)
+        {
+            if (!_pictureConnections.TryGetValue(streamId, out var state))
+            {
+                state = (++_nextPictureConnection, 0);
+                SessionHandCapture.Connected(state.Connection);
+            }
+            state.Sequence++;
+            _pictureConnections[streamId] = state;
+            SessionHandCapture.SamplePicture(picture);
+            SessionHandCapture.Selected(state.Connection, streamId, state.Sequence, picture.Frame);
+        }
+
+        internal void LeavePicture(string streamId)
+        {
+            lock (_pictureConnections)
+            {
+                if (_pictureConnections.Remove(streamId, out var state))
+                    SessionHandCapture.Left(state.Connection);
+                if (_unnamedStream == streamId)
+                {
+                    _unnamedStream = null;
+                    _unnamedPicture = null;
+                }
+            }
+        }
+
+        internal TaskCompletionSource? PausedGate;
+        internal readonly TaskCompletionSource PicturesPaused = NewPictureGate();
+        public Task PicturesPausedAsync(CancellationToken token)
+        {
+            if (PausedGate is not { } gate) return Task.CompletedTask;
+            PicturesPaused.TrySetResult();
+            return gate.Task.WaitAsync(token);
+        }
+
+        public void PictureReceived(string? streamId)
+        {
+            if (streamId is not null)
+            {
+                PictureReceipts.Enqueue(streamId);
+                Console.WriteLine($"session picture receipt {streamId}");
+            }
+            if (!CapturePictures) return;
+            var single = Pages.Length <= 1;
+            lock (_pictureConnections)
+            {
+                var next = streamId ?? new string('0', 32);
+                if (single && _unnamedPicture is { } picture && next != _unnamedStream)
+                {
+                    if (_unnamedStream is { } previous) LeavePicture(previous);
+                    SelectPicture(picture, next);
+                }
+                _unnamedPicture = null;
+                _unnamedStream = next;
+            }
+        }
+
         public void Delivered(JsonElement action)
         {
-            if (Picture is not null) Console.WriteLine($"session delivered {action.GetRawText()}");
+            if (Volatile.Read(ref _logDelivered)) Console.WriteLine($"session delivered {action.GetRawText()}");
         }
         public void PackRequested() => Interlocked.Increment(ref PackRequests);
         internal readonly ConcurrentQueue<BrowserSettingsRequestEnvelope> Applied = new();
@@ -196,6 +282,15 @@ internal sealed partial class BrowserServerRouteTests
             {
                 if (!_pages.TryGetValue(pageId, out var page) || page.Owner != owner) return;
                 _pages.Remove(pageId);
+                if (_pages.Count == 0 && CapturePictures)
+                {
+                    lock (_pictureConnections)
+                    {
+                        foreach (var stream in _pictureConnections.Keys.ToArray()) LeavePicture(stream);
+                        _unnamedStream = null;
+                        _unnamedPicture = null;
+                    }
+                }
             }
             Console.WriteLine($"session release {Interlocked.Increment(ref Releases)}");
             Released.TrySetResult();
@@ -237,13 +332,13 @@ internal sealed partial class BrowserServerRouteTests
     // The runner owns the HTTPS certificate, the parameters-only hub and the allowed client origin.
     // COUCHCOOP_SESSION_WEBTRANSPORT works as on a host, over the fixture's own port; SESSION_HOST_WT_HASH is the
     // hub's certificate hash, and SESSION_HOST_WT_UDP=closed offers it with no UDP socket bound.
-    internal static Task RunSessionHostAsync(string[] args)
+    internal static async Task RunSessionHostAsync(string[] args)
     {
         var host = new SessionHost
         {
             Port = int.Parse(args[3]), Token = File.ReadAllText(args[4]).Trim(),
             Width = int.Parse(args[5]), Height = int.Parse(args[6]), DelayAttempt = args.ElementAtOrDefault(7) == "late",
-            ModeFollowsViewer = true,
+            ModeFollowsViewer = true, CapturePictures = true,
             Hash = Environment.GetEnvironmentVariable("SESSION_HOST_WT_HASH")?.Trim() ?? "",
             UdpClosed = Environment.GetEnvironmentVariable("SESSION_HOST_WT_UDP") == "closed",
         };
@@ -251,7 +346,15 @@ internal sealed partial class BrowserServerRouteTests
         var webTransport = SessionWebTransportStore.Override ?? SessionWebTransportMode.Off;
         if (webTransport != SessionWebTransportMode.Off) host.HubPort = host.Port;
         var bind = Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_HOST_BIND");
-        return WithSessionServerAsync(host, async (server, runtime, access) =>
+        var previousSharing = SessionRenderer.SharingEnabled;
+        SessionRenderer.SharingEnabled = true;
+        SessionHandCapture.Arm(host.SessionPublication.SessionId);
+        using var capture = new CallbackCancellation(() =>
+        {
+            SessionHandCapture.Arm(null);
+            SessionRenderer.SharingEnabled = previousSharing;
+        });
+        await WithSessionServerAsync(host, async (server, runtime, access) =>
         {
             using var certificate = X509Certificate2.CreateFromPemFile(args[1], args[2]);
             Expect(server.TryStartSecureListener(certificate), "session fixture HTTPS listener");
@@ -265,13 +368,19 @@ internal sealed partial class BrowserServerRouteTests
             while (await Console.In.ReadLineAsync() is { } command)
             {
                 // The external capture fixture reports a static control's actual
-                // instance and selected frame. No synthetic presentation is emitted.
-                if (command.Split(' ') is ["picture", var frame, var instance])
+                // instance and selected frame. A shared capture appends the stream ID
+                // to the original picture command, and reports its departure with left.
+                switch (command.Split(' '))
                 {
-                    var item = new SessionObject("target", 1, instance, null, "group", 0, 15, 0,
-                        [0, 0, 400, 240], [1, 0, 0, 1, 760, 420], [0, 0], [0, -120]);
-                    Volatile.Write(ref host.Selected, new SessionPicture(uint.Parse(frame), [item]));
-                    continue;
+                    case ["picture", var frame, var instance]:
+                        host.SelectPicture(uint.Parse(frame), instance);
+                        continue;
+                    case ["picture", var frame, var instance, var streamId]:
+                        host.SelectPicture(uint.Parse(frame), instance, streamId);
+                        continue;
+                    case ["left", var streamId]:
+                        host.LeavePicture(streamId);
+                        continue;
                 }
                 switch (command)
                 {
@@ -407,12 +516,34 @@ internal sealed partial class BrowserServerRouteTests
             using var offer = JsonDocument.Parse(SessionWire.Offer(true, anchor == "top-center" ? null : anchor, isSecure: true));
             Check(offer.RootElement.GetProperty("settingsAnchor").GetString() == anchor, "per-game anchor");
         }
+        using (var offer = JsonDocument.Parse(SessionWire.Offer(true, null, isSecure: true)))
+        {
+            if (SessionProfile.Enabled)
+            {
+                var features = offer.RootElement.GetProperty("layers").EnumerateArray()
+                    .SelectMany(layer => layer.GetProperty("features").EnumerateArray()
+                        .Select(feature => (Layer: layer.GetProperty("layer").GetString(), Feature: feature)))
+                    .Where(item => item.Feature.GetProperty("id").GetString() == "streamIdentity").ToArray();
+                Check(features is [{ Layer: "B", Feature: var feature }]
+                    && feature.GetProperty("label").GetString() == "Extra controls on a shared screen",
+                    "stream identity is offered once on B");
+            }
+        }
         var exact = SessionJoinText.PadRight(SessionWire.Limit);
         JsonElement Parse(string text) => SessionWire.Parse(Encoding.UTF8.GetBytes(text));
         Check(SessionWire.Join(Parse(exact)) == "Alex", "16 KiB inclusive");
         Invalid(() => Parse(exact + " "));
         Invalid(() => Parse(SessionJoinText.Replace("\"name\"", "\"name\":1,\"name\"")));
         Invalid(() => SessionWire.Join(Parse(SessionJoinText.Replace("parametersOnly", "source"))));
+        string Identity(string join, string value = "true") => join[..^1] + ",\"streamIdentity\":" + value + "}";
+        Invalid(() => SessionWire.Join(Parse(Identity(SessionJoinText))));
+        Invalid(() => SessionWire.Join(Parse(Identity(ProfileJoinText, "false"))));
+        Invalid(() => SessionWire.Join(Parse(Identity(ProfileJoinText, "\"true\""))));
+        if (SessionProfile.Enabled)
+            Check(SessionWire.Join(Parse(Identity(ProfileJoinText))) == "Alex", "B negotiates stream identity");
+        if (SessionProfile.Predictor is not null)
+            Check(SessionWire.Join(Parse(Identity(ProfileJoinText.Replace("\"B\"", "\"A\"")))) == "Alex",
+                "A negotiates the same feature");
         Check(SessionWire.Join(Parse(SessionHostShadersJoinText)) == "Alex", "a viewer may ask for the game's shaders");
         Invalid(() => SessionWire.Join(Parse(SessionJoinText.Replace("Alex", new string('x', 257)))));
         Invalid(() => Parse(SessionJoinText + "{}"));
@@ -619,6 +750,7 @@ internal sealed partial class BrowserServerRouteTests
                 await unavailable.Done.WaitAsync(token);
             }));
             await PartAsync("shared view", token => SharedViewAsync(token, Check));
+            await PartAsync("shared pictures", token => SessionIdentityRoutesAsync(token, Check));
             await RunSharedLegacyAsync(seat: false, Check);
             // These three need the main thread and the game facts of a server, and none of its viewers.
             Task Served(Func<Task> body) => WithSessionServerAsync(new SessionHost(), (_, _, _) => body());

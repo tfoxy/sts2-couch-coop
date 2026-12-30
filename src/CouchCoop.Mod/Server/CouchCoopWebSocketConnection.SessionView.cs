@@ -85,7 +85,8 @@ public sealed partial class CouchCoopWebSocketConnection
                         await DenyAsync("The seat has no compatible relay.").ConfigureAwait(false);
                         return;
                     }
-                    if (_profile && _rendererSwapHost is not ISessionFixture && !SessionHandCapture.Ready(view.SessionId))
+                    if (_profile && _rendererSwapHost is not ISessionFixture { CapturePictures: false }
+                        && !SessionHandCapture.Ready(view.SessionId))
                     {
                         await DenyAsync("This seat cannot associate controls with captured pictures.").ConfigureAwait(false);
                         return;
@@ -117,6 +118,12 @@ public sealed partial class CouchCoopWebSocketConnection
                     if (hubPort is not null)
                         record = HostedStream(JsonSerializer.SerializeToElement(record, BrowserJson.Options),
                             relay.RenderStreamSeatRoute!, hubPort, () => true);
+                    // The receiver can select the only picture the game draws as soon as it
+                    // gets this descriptor. Its history must already be listening.
+                    using var pictures = _profile ? new ProfilePictures(view.SessionId, _streamIdentity, _dragContinuity,
+                        () => _prediction, fixture is not { CapturePictures: false }, (host.SessionRenderer, owner)) : null;
+                    pictures?.Refresh(AccessState);
+                    if (!AccessState.Allowed || !Owned() || host.SessionPublication != view) return;
                     await SendSessionAsync(record, stop.Token).ConfigureAwait(false);
                     bool Current() => Owned() && host.SessionPublication == view && _rendererSwapHost.WantsRenderStream(page);
                     // The settings outlive a viewer, so the profile's defaults say nothing about this seat. A client
@@ -129,7 +136,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         await SendSessionAsync(new { type = "settings", viewGeneration = generation, values }, stop.Token)
                             .ConfigureAwait(false);
                     await ControlViewAsync(view, descriptor.InputEcho == true, next, changes.Reader, access.Reader,
-                        touch, feed, Current, stop.Token).ConfigureAwait(false);
+                        touch, feed, pictures, Current, stop.Token).ConfigureAwait(false);
                     return;
                 }
                 var change = changes.Reader.ReadAsync(timeout.Token).AsTask();
@@ -260,7 +267,7 @@ public sealed partial class CouchCoopWebSocketConnection
 
     private async Task ControlViewAsync(SessionPublication view, bool echo, Task<JsonElement?> next,
         ChannelReader<bool> changes, ChannelReader<HostBrowserAccessState> access, TouchSession? touch,
-        SessionSettingsFeed? feed, Func<bool> current, CancellationToken token)
+        SessionSettingsFeed? feed, ProfilePictures? pictures, Func<bool> current, CancellationToken token)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         var queue = Channel.CreateBounded<SessionWork>(64);
@@ -272,7 +279,7 @@ public sealed partial class CouchCoopWebSocketConnection
             ? delayed.WaitForAttemptAsync(lifetime.Token) : idle;
         bool allowed = true;
         var worker = Task.Run(ExecuteAsync);
-        var publisher = _profile ? PublishProfileAsync(view, current, lifetime.Token) : idle;
+        var publisher = pictures is not null ? PublishProfileAsync(pictures, current, lifetime.Token) : idle;
         var teller = feed is not null && _profile ? TellSettingsAsync() : idle;
         try
         {
@@ -305,6 +312,9 @@ public sealed partial class CouchCoopWebSocketConnection
                     await changed.ConfigureAwait(false);
                     while (access.TryRead(out var state))
                     {
+                        // A receiver can open a replacement stream as soon as access returns.
+                        // Capture its first picture even if the publisher has not woken yet.
+                        pictures?.Refresh(state);
                         if (allowed == state.Allowed) continue;
                         allowed = state.Allowed;
                         if (!allowed)
@@ -329,12 +339,24 @@ public sealed partial class CouchCoopWebSocketConnection
                 if (await next.ConfigureAwait(false) is not { } record) return;
                 var type = MessageType(record);
                 if (type == "leave") return;
-                if (type == "firstFrame") Presented(record);
+                if (type == "firstFrame")
+                {
+                    if (Presented(record) is { } streamId) pictures?.Bind(streamId);
+                }
+                else if (type == "picture")
+                {
+                    // The seat's session endpoint is reached only through the authenticated pipe.
+                    Require(_isHeadlessClient && _streamIdentity);
+                    Exact(record, "type", "viewGeneration", "streamId");
+                    var streamId = StreamId(record);
+                    if (_profile) pictures?.Bind(streamId);
+                }
                 else if (type == "fallback")
                 {
                     if (_rendererSwapHost is ISessionFixture arrived)
                         await arrived.FallbackArrivedAsync(token).ConfigureAwait(false);
                     Downgrade(record);
+                    if (!_profile) pictures?.Dispose();
                 }
                 else if (type == "audio" && _asksAudio && !_isHeadlessClient)
                 {

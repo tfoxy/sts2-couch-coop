@@ -44,9 +44,20 @@ public sealed class SessionRenderer
         lock (_owners) return _owners.Contains(owner);
     }
 
-    public void Release(string owner)
+    internal bool IsSoleOwner(string owner)
     {
-        lock (_owners) _owners.Remove(owner);
+        lock (_owners) return _owners.Count == 1 && _owners.Contains(owner);
+    }
+
+    public void Release(string owner) => Release(owner, null);
+
+    internal void Release(string owner, long? at)
+    {
+        lock (_owners)
+            if (!_owners.Remove(owner) || _owners.Count != 1) return;
+
+        // Capture checks ownership under its gate. Never enter it holding the renderer lock.
+        SessionHandCapture.OwnerReleased(this, at);
     }
 
     // Legacy pages use the game's shaders. Their page id survives a socket replacement, and the

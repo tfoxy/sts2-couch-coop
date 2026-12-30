@@ -21,7 +21,9 @@ internal interface ISessionFixture
     void QueueFull();
     void PackRequested();
     void RequestArrived(string path);
-    SessionPicture? Picture => null;
+    bool CapturePictures => false;
+    void PictureReceived(string? streamId) { }
+    Task PicturesPausedAsync(CancellationToken token) => Task.CompletedTask;
     void Delivered(JsonElement action) { }
     BrowserSettingsRequestEnvelope? RunningSettings => null;
     void SettingsApplied(BrowserSettingsRequestEnvelope settings) { }
@@ -56,6 +58,8 @@ public sealed partial class CouchCoopWebSocketConnection
     private CancellationToken _sessionToken;
     private SessionJoin? _sessionJoin;
     private bool _presented;
+    private bool _streamIdentity;
+    private string? _receiptStream;
     private bool _denied;
     private Task<JsonElement?>? _sessionRead;
 
@@ -93,14 +97,28 @@ public sealed partial class CouchCoopWebSocketConnection
         type = "attempt", viewGeneration = _generation, attemptId = _sessionJoin!.Attempt,
     }, _sessionToken);
 
-    private void Presented(JsonElement record)
+    // The attempt belongs to the public host, but its picture can move to another stream.
+    private string? Presented(JsonElement record)
     {
-        Exact(record, "type", "viewGeneration", "attemptId");
-        Require(_sessionJoin is not null && record.GetProperty("attemptId").GetString() == _sessionJoin.Attempt);
-        if (_presented) return;
-        _presented = true;
-        if (ConnectionRegistry.Shared.Presented(_session!.Id, _sessionJoin!.Attempt))
-            (_rendererSwapHost as ISessionFixture)?.Presented();
+        var named = record.TryGetProperty("streamId", out _);
+        Exact(record, named ? ["type", "viewGeneration", "attemptId", "streamId"]
+            : ["type", "viewGeneration", "attemptId"]);
+        Require(!_isHeadlessClient && _sessionJoin is not null
+            && record.GetProperty("attemptId").GetString() == _sessionJoin.Attempt);
+        Require(named ? _streamIdentity : !_streamIdentity || !_profile);
+        var streamId = named ? StreamId(record) : null;
+        var fixture = _rendererSwapHost as ISessionFixture;
+        if (!_presented)
+        {
+            _presented = true;
+            if (ConnectionRegistry.Shared.Presented(_session!.Id, _sessionJoin!.Attempt))
+                fixture?.Presented();
+            if (streamId is null) fixture?.PictureReceived(null);
+        }
+        if (streamId is null || streamId == _receiptStream) return null;
+        _receiptStream = streamId;
+        fixture?.PictureReceived(streamId);
+        return _profile ? streamId : null;
     }
 
     private string MessageType(JsonElement record)
@@ -130,6 +148,7 @@ public sealed partial class CouchCoopWebSocketConnection
             _asksWebTransport = join.TryGetProperty("webTransport", out _);
             _asksAudio = join.TryGetProperty("audio", out _);
             _dragContinuity = join.TryGetProperty("dragContinuity", out _);
+            _streamIdentity = join.TryGetProperty("streamIdentity", out _);
             _prediction = join.GetProperty("layer").GetString() == "A";
             _profile = _prediction || join.GetProperty("layer").GetString() == "B";
             _hostShaders = join.GetProperty("shaderMode").GetString() == HostShaders;
@@ -310,7 +329,11 @@ public sealed partial class CouchCoopWebSocketConnection
                     if (type == "firstFrame")
                     {
                         Require(streaming);
-                        Presented(record);
+                        if (Presented(record) is { } streamId)
+                            await Send(JsonSerializer.SerializeToUtf8Bytes(new
+                            {
+                                type = "picture", viewGeneration = _generation, streamId,
+                            })).ConfigureAwait(false);
                     }
                     else if (type == "audio" && listening is not null)
                     {

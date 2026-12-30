@@ -111,78 +111,183 @@ public sealed class HandIdentityTable
 // past later samples, so the selected transaction must resolve its own source picture.
 internal sealed class SessionFrameHistory
 {
-    private readonly (SessionPicture? Picture, long At)[] _pictures = new (SessionPicture?, long)[64];
-    private readonly HashSet<long> _connections = [];
-    private long? _connection;
-    private string? _stream;
-    private long _sequence;
-    private long _frame = -1;
-    private bool _ambiguous;
-
-    internal void Connected(long id)
+    private readonly record struct Entry(SessionPicture? Picture, long At)
     {
-        _connections.Add(id);
-        if (_connections.Count > 1 || (_connection is { } old && old != id)) _ambiguous = true;
+        internal SessionPicture? Fresh(long at) => at - At is >= 0 and < 500 ? Picture : null;
     }
 
-    internal void Left(long id)
+    private readonly Entry[] _pictures = new Entry[64];
+    private readonly Dictionary<long, Entry> _selected = [];
+
+    internal void Clear()
     {
-        _connections.Remove(id);
-        if (id == _connection) _ambiguous = true;
+        Array.Clear(_pictures);
+        _selected.Clear();
     }
 
-    internal void Sample(SessionPicture picture, long? at = null)
-        => _pictures[picture.Frame % 64] = (picture, at ?? System.Environment.TickCount64);
+    internal void Sample(SessionPicture picture, long at)
+        => _pictures[picture.Frame % 64] = new(picture, at);
 
-    internal SessionPicture? Select(long connection, string stream, long sequence, uint frame, long? at = null)
+    private Entry Find(uint frame)
     {
-        if (_ambiguous || _connections.Count != 1 || !_connections.Contains(connection)
-            || sequence <= _sequence || frame <= _frame || (_stream is not null && _stream != stream)
-            || (_connection is { } old && old != connection)) return null;
-        _connection = connection;
-        _stream = stream;
-        _sequence = sequence;
-        _frame = frame;
-        // A slow worker may still find a buffered low-rate picture long after its
-        // grant should expire. Only a timely selection can start periodic refresh.
-        var (picture, sampled) = _pictures[frame % 64];
-        var age = (at ?? System.Environment.TickCount64) - sampled;
-        return picture?.Frame == frame && age is >= 0 and < 500 ? picture : null;
+        var entry = _pictures[frame % 64];
+        return entry.Picture?.Frame == frame ? entry : default;
     }
+
+    internal SessionPicture? Resolve(uint frame, long at) => Find(frame).Fresh(at);
+
+    // A receipt can outlive the ring slot. Keep the selected pose and its original
+    // sample time so binding cannot start a grant once that pose has expired.
+    internal SessionPicture? Select(long connection, uint frame, long at)
+    {
+        var entry = Find(frame);
+        var picture = entry.Fresh(at);
+        if (picture is null) _selected.Remove(connection);
+        else _selected[connection] = entry;
+        return picture;
+    }
+
+    internal SessionPicture? Selected(long connection, long at) => _selected.GetValueOrDefault(connection).Fresh(at);
+
+    internal void Left(long connection) => _selected.Remove(connection);
 }
 
 public static class SessionHandCapture
 {
-    private static readonly HashSet<long> Connections = [];
+    private readonly record struct Selection(string Stream, long Sequence, uint Frame);
+
+    private static readonly object Gate = new();
+    private static readonly Dictionary<long, Selection?> Connections = [];
     private static string? _arm;
-    private static Viewer? _viewer;
+    // A paused control link retains ownership, but is absent from the sampling set.
+    private static readonly List<Viewer> Subscriptions = [];
+    private static Viewer[] _viewers = [];
 
-    // The renderer grants only one controlling page. Disposing a stale subscription cannot
-    // detach a newer page. A fresh subscription owns new generation and selection tables.
-    private sealed class Viewer(Action selected, HandIdentityTable identities, Func<bool>? prediction) : IDisposable
+    // Selection and sampling run on the game thread. The gate also protects the
+    // subscription set from disposal by the network publisher.
+    public sealed class Viewer : IDisposable
     {
+        private readonly Action _selected;
+        private readonly Func<bool>? _prediction;
         internal readonly SessionFrameHistory History = new();
-        internal readonly HandIdentityTable Identities = identities;
+        internal readonly HandIdentityTable Identities;
+        internal readonly bool StreamIdentity;
+        internal string? Stream;
+        internal readonly (SessionRenderer Renderer, string Owner)? Ownership;
+        internal readonly HashSet<long>? PreexistingConnections;
+        internal long? LegacyConnection;
+        internal bool LegacyLost;
+        internal SessionPicture? LegacyGrant;
         internal SessionPicture? Latest;
-        internal bool Prediction => prediction?.Invoke() == true;
-        internal void Notify() => selected();
+        internal bool Prediction => _prediction?.Invoke() == true;
 
-        public void Dispose() => Interlocked.CompareExchange(ref _viewer, null, this);
+        internal Viewer(Action selected, HandIdentityTable identities, Func<bool>? prediction, bool streamIdentity,
+            (SessionRenderer Renderer, string Owner)? ownership)
+        {
+            _selected = selected;
+            _prediction = prediction;
+            Identities = identities;
+            StreamIdentity = streamIdentity;
+            Ownership = ownership;
+            // The descriptor follows subscription, so none of these can be this viewer's stream.
+            if (!streamIdentity && Connections.Count != 0) PreexistingConnections = [.. Connections.Keys];
+        }
+
+        internal void TryAdopt(long connection, long now)
+        {
+            // Without a stream identity we can only infer ownership. A departing device's
+            // connection can briefly outlive its renderer claim.
+            if (LegacyLost || LegacyConnection is not null || Connections.Count != 1
+                || PreexistingConnections?.Contains(connection) == true
+                || Connections[connection] is null
+                || Ownership is not { } owner || !owner.Renderer.IsSoleOwner(owner.Owner)) return;
+            // A valid selection identifies the connection even if its rows have expired.
+            LegacyConnection = connection;
+            LegacyGrant = History.Selected(connection, now);
+            if (LegacyGrant is not null) Publish(LegacyGrant);
+        }
+
+        internal void Publish(SessionPicture? picture)
+        {
+            Volatile.Write(ref Latest, picture);
+            _selected();
+        }
+
+        public bool Bind(string streamId) => Bind(streamId, null);
+
+        internal bool Bind(string streamId, long? at)
+        {
+            lock (Gate)
+            {
+                if (!StreamIdentity || !Subscriptions.Contains(this)) return false;
+                if (Stream == streamId) return true;
+                Stream = null;
+                // The receipt can name a stream whose first selection was already sent.
+                // Keep the first owner if another viewer names that same stream.
+                if (Subscriptions.Any(v => v.Stream == streamId))
+                {
+                    Publish(null);
+                    return false;
+                }
+                Stream = streamId;
+                var (connection, selection) = Connections.FirstOrDefault(pair => pair.Value?.Stream == streamId);
+                Publish(selection is null ? null : History.Selected(connection, at ?? System.Environment.TickCount64));
+                return true;
+            }
+        }
+
+        public void Pause()
+        {
+            lock (Gate)
+            {
+                if (!_viewers.Contains(this)) return;
+                Volatile.Write(ref _viewers, _viewers.Where(v => v != this).ToArray());
+                History.Clear();
+                LegacyGrant = null;
+                Volatile.Write(ref Latest, null);
+            }
+        }
+
+        public bool Resume()
+        {
+            lock (Gate)
+            {
+                if (!Subscriptions.Contains(this)) return false;
+                if (!_viewers.Contains(this))
+                {
+                    Identities.Sample([]);
+                    Volatile.Write(ref _viewers, [.. _viewers, this]);
+                }
+                return true;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (Gate)
+            {
+                Pause();
+                Subscriptions.Remove(this);
+            }
+        }
     }
 
     public static bool Ready(string? arm) => arm is not null && Volatile.Read(ref _arm) == arm;
 
-    public static IDisposable Subscribe(string arm, Action selected, HandIdentityTable identities, out Func<SessionPicture?> read,
-        Func<bool>? prediction = null)
+    public static Viewer Subscribe(string arm, Action selected, HandIdentityTable identities, out Func<SessionPicture?> read,
+        bool streamIdentity = false, Func<bool>? prediction = null, (SessionRenderer Renderer, string Owner)? ownership = null)
     {
         // Called through GameMainThread to take a consistent initial connection set.
-        if (!Ready(arm)) throw new InvalidOperationException("Capture changed.");
-        identities.Sample([]);
-        var viewer = new Viewer(selected, identities, prediction);
-        foreach (var connection in Connections) viewer.History.Connected(connection);
-        Volatile.Write(ref _viewer, viewer);
-        read = () => Volatile.Read(ref _viewer) == viewer ? Volatile.Read(ref viewer.Latest) : null;
-        return viewer;
+        lock (Gate)
+        {
+            if (!Ready(arm)) throw new InvalidOperationException("Capture changed.");
+            identities.Sample([]);
+            var viewer = new Viewer(selected, identities, prediction, streamIdentity, ownership);
+            Subscriptions.Add(viewer);
+            Volatile.Write(ref _viewers, [.. _viewers, viewer]);
+            read = () => Volatile.Read(ref _viewers).Contains(viewer) ? Volatile.Read(ref viewer.Latest) : null;
+            return viewer;
+        }
     }
 
     internal static void PresentationChanged(string? session)
@@ -194,65 +299,166 @@ public static class SessionHandCapture
 
     internal static void Arm(string? arm)
     {
-        Volatile.Write(ref _viewer, null);
-        Connections.Clear();
-        Volatile.Write(ref _arm, arm);
+        lock (Gate)
+        {
+            Volatile.Write(ref _viewers, []);
+            foreach (var viewer in Subscriptions) viewer.History.Clear();
+            Subscriptions.Clear();
+            Connections.Clear();
+            Volatile.Write(ref _arm, arm);
+        }
     }
 
     internal static void Connected(long id)
     {
-        if (_arm is null) return;
-        Connections.Add(id);
-        if (_viewer is not { } viewer) return;
-        viewer.History.Connected(id);
-        Volatile.Write(ref viewer.Latest, null);
+        lock (Gate)
+        {
+            if (_arm is null || !Connections.TryAdd(id, null)) return;
+            if (Connections.Count <= 1) return;
+            foreach (var viewer in Subscriptions)
+            {
+                if (viewer.StreamIdentity) continue;
+                if (viewer.LegacyConnection is not null) viewer.Publish(null);
+                // Two new connections are indistinguishable even after one leaves.
+                // An old connection still closing during a rejoin is never a candidate.
+                else if (Connections.Count - (viewer.PreexistingConnections?.Count ?? 0) > 1)
+                    viewer.LegacyLost = true;
+            }
+        }
     }
 
-    internal static void Left(long id)
+    internal static void OwnerReleased(SessionRenderer renderer, long? at)
     {
-        Connections.Remove(id);
-        if (_viewer is not { } viewer) return;
-        viewer.History.Left(id);
-        Volatile.Write(ref viewer.Latest, null);
+        lock (Gate)
+        {
+            if (Connections.Count != 1) return;
+            var connection = Connections.Keys.First();
+            foreach (var viewer in _viewers)
+                if (!viewer.StreamIdentity && viewer.Ownership?.Renderer == renderer)
+                    viewer.TryAdopt(connection, at ?? System.Environment.TickCount64);
+        }
+    }
+
+    internal static void Left(long id, long? at = null)
+    {
+        lock (Gate)
+        {
+            if (!Connections.Remove(id, out var selection)) return;
+            foreach (var viewer in Subscriptions)
+            {
+                viewer.History.Left(id);
+                if (viewer.StreamIdentity)
+                {
+                    if (selection is { } known && viewer.Stream == known.Stream) viewer.Publish(null);
+                    continue;
+                }
+                viewer.PreexistingConnections?.Remove(id);
+                if (viewer.LegacyConnection == id)
+                {
+                    viewer.LegacyLost = true;
+                    viewer.LegacyGrant = null;
+                }
+                if (Connections.Count == 1 && viewer.LegacyConnection is null)
+                    viewer.TryAdopt(Connections.Keys.First(), at ?? System.Environment.TickCount64);
+                else if (Connections.Count <= 1)
+                    viewer.Publish(viewer.LegacyGrant);
+            }
+        }
     }
 
     internal static void TreeChanged(Node node, bool added)
     {
-        if (_viewer is { } viewer && GodotObject.IsInstanceValid(node)
-            && (node is NHandCardHolder || (viewer.Prediction && node.IsInGroup(RenderStreamItemTagger.CreatureReticleGroup))))
+        if (Volatile.Read(ref _viewers).Length == 0) return;
+        lock (Gate)
         {
-            if (added) viewer.Identities.Added(node.GetInstanceId(), node.GetParent()?.GetInstanceId() ?? 0);
-            else viewer.Identities.Remove(node.GetInstanceId());
+            if (_viewers.Length == 0 || !GodotObject.IsInstanceValid(node)) return;
+            foreach (var viewer in _viewers)
+            {
+                if (node is not NHandCardHolder && !(viewer.Prediction && node.IsInGroup(RenderStreamItemTagger.CreatureReticleGroup)))
+                    continue;
+                if (added) viewer.Identities.Added(node.GetInstanceId(), node.GetParent()?.GetInstanceId() ?? 0);
+                else viewer.Identities.Remove(node.GetInstanceId());
+            }
         }
     }
 
     internal static void Sample(Godot.Collections.Dictionary info)
     {
-        if (Volatile.Read(ref _viewer) is not { } viewer || info["session_id"].AsString() != _arm) return;
+        if (Volatile.Read(ref _viewers).Length == 0 || info["session_id"].AsString() != _arm) return;
         var frame = info["frame"].AsInt64();
         if (frame is < 0 or >= uint.MaxValue) return;
-        try
+        Sample((uint)frame, ReadHand);
+    }
+
+    internal static void Sample(uint frame, Func<bool, bool, IReadOnlyList<HandVisual>> readHand, long? at = null)
+    {
+        lock (Gate)
         {
-            viewer.History.Sample(new((uint)frame, viewer.Identities.Sample(ReadHand(viewer.Prediction, viewer.Identities.DragContinuity))));
+            foreach (var viewer in _viewers)
+            {
+                try
+                {
+                    viewer.History.Sample(new(frame, viewer.Identities.Sample(readHand(viewer.Prediction, viewer.Identities.DragContinuity))),
+                        at ?? System.Environment.TickCount64);
+                }
+                catch (Exception)
+                {
+                    // A scene transition may retire the hand during a callback. Do not pair the prior
+                    // pose with the new transaction, and do not interfere with the stream itself.
+                    viewer.History.Sample(new(frame, viewer.Identities.Sample([])), at ?? System.Environment.TickCount64);
+                }
+            }
         }
-        catch (Exception)
-        {
-            // A scene transition may retire the hand during a callback. Do not pair the prior
-            // pose with the new transaction, and do not interfere with the stream itself.
-            viewer.History.Sample(new((uint)frame, viewer.Identities.Sample([])));
-        }
+    }
+
+    // A game-free capture fixture supplies the rows for its own static control.
+    internal static void SamplePicture(SessionPicture picture)
+    {
+        lock (Gate)
+            foreach (var viewer in _viewers)
+                viewer.History.Sample(picture, System.Environment.TickCount64);
     }
 
     internal static void Selected(Godot.Collections.Dictionary info)
     {
-        if (Volatile.Read(ref _viewer) is not { } viewer || info["session_id"].AsString() != _arm) return;
-        var frame = info["frame"].AsInt64();
-        var selected = frame is >= 0 and < uint.MaxValue
-            ? viewer.History.Select(info["connection"].AsInt64(), info["stream_id"].AsString(),
-                info["seq"].AsInt64(), (uint)frame)
-            : null;
-        Volatile.Write(ref viewer.Latest, selected);
-        viewer.Notify();
+        if (Volatile.Read(ref _viewers).Length == 0 || info["session_id"].AsString() != _arm) return;
+        Selected(info["connection"].AsInt64(), info["stream_id"].AsString(), info["seq"].AsInt64(), info["frame"].AsInt64());
+    }
+
+    internal static void Selected(long connection, string stream, long sequence, long frame, long? at = null)
+    {
+        lock (Gate)
+        {
+            if (_viewers.Length == 0 || !Connections.TryGetValue(connection, out var previous)) return;
+            var valid = frame is >= 0 and < uint.MaxValue && sequence > 0
+                && (previous is not { } old || (old.Stream == stream && sequence > old.Sequence && frame > old.Frame));
+            if (valid) Connections[connection] = new Selection(stream, sequence, (uint)frame);
+            // An invalid selection retires the affected grant without replacing the newest
+            // valid cached selection or clearing the grant of another connection's viewer.
+            var now = at ?? System.Environment.TickCount64;
+            foreach (var viewer in _viewers)
+            {
+                if (viewer.StreamIdentity)
+                {
+                    var picture = valid ? viewer.History.Select(connection, (uint)frame, now) : null;
+                    if (viewer.Stream == (previous?.Stream ?? stream))
+                        viewer.Publish(picture);
+                    continue;
+                }
+                if (viewer.LegacyLost || (viewer.LegacyConnection is { } id && id != connection)) continue;
+                if (viewer.LegacyConnection is null)
+                {
+                    if (valid)
+                    {
+                        viewer.History.Select(connection, (uint)frame, now);
+                        viewer.TryAdopt(connection, now);
+                    }
+                    continue;
+                }
+                viewer.LegacyGrant = valid ? viewer.History.Resolve((uint)frame, now) : null;
+                if (Connections.Count == 1) viewer.Publish(viewer.LegacyGrant);
+            }
+        }
     }
 
     // A previously queued card can still be a child of the hand. Only the

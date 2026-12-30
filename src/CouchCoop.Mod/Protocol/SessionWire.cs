@@ -105,6 +105,13 @@ internal static class SessionWire
     internal static void Exact(JsonElement obj, params string[] fields)
         => Require(obj.EnumerateObject().Count() == fields.Length && fields.All(f => obj.TryGetProperty(f, out _)));
 
+    internal static string StreamId(JsonElement record)
+    {
+        var id = record.GetProperty("streamId").GetString();
+        Require(id is { Length: 32 } && id.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'));
+        return id!;
+    }
+
     internal static string Join(JsonElement obj)
     {
         var layer = obj.GetProperty("layer").GetString();
@@ -119,6 +126,11 @@ internal static class SessionWire
         {
             fields = [.. fields, "dragContinuity"];
             Require(continuity.ValueKind == JsonValueKind.True);
+        }
+        if (profile && obj.TryGetProperty("streamIdentity", out var identity))
+        {
+            fields = [.. fields, "streamIdentity"];
+            Require(identity.ValueKind == JsonValueKind.True);
         }
         if (obj.TryGetProperty("minor", out var minor))
         {

@@ -6,10 +6,10 @@ using CouchCoop.Mod.Session;
 
 internal sealed partial class BrowserServerRouteTests
 {
-    // What clients already in use receive. A change to either digest reaches them.
+    // The profile is unchanged; the offer includes the optional stream identity feature.
     private const string PinnedProfileDigest = "d010b39eb18a9b95f842c68aaf17ef9eef503c9ae19c876128927f95858bee90";
     // HTTP, and HTTPS without the predictor, whose size and digest differ between builds.
-    private const string PinnedOfferDigest = "bed1db79ed5208975b729bd956ea7e50dc8cf58f4db2affbf7ed7a356fda820e";
+    private const string PinnedOfferDigest = "60d3817ebe6e32f0e1487b0ac6508a4575083633145ee8b202844b4e9088b653";
 
     // One public artifact request from a viewer on the local network.
     private static async Task<byte[]> SessionArtifactAsync(CouchCoopBrowserServer server, string target, bool secure,

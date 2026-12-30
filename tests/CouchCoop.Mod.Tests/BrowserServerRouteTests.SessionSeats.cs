@@ -18,12 +18,13 @@ internal sealed partial class BrowserServerRouteTests
         (string Request, Action Release)? early = null,
         // Takes over the first viewer once it has its stream and attempt, with the public host and its seat.
         Func<ClientWebSocket, string, SessionHost, SessionHost, Task>? joined = null,
-        bool sharedReturns = false)
+        bool sharedReturns = false, Action<bool, string>? sharedPictures = null)
     {
         var join = profile ? ProfileJoinText : SessionJoinText;
         // The seat parses the relayed join itself, so its stream shows that it accepted `minor`.
         if (minor1) join = join[..^1] + ",\"minor\":1}";
         if (audio) join = join[..^1] + ",\"audio\":true}";
+        if (sharedPictures is not null) join = IdentityJoinText;
         var facts = new CouchCoopGameFactsTests.FakeFacts
         {
             RunRead = () => false,
@@ -130,7 +131,7 @@ internal sealed partial class BrowserServerRouteTests
             CouchCoopBrowserServer Seat(SessionHost renderer, RecordingSpirectlRuntime sink) =>
                 new(new StaticSpaFileProvider(root.Path), new CapturingAssetAdapter(), sink.NewEnvelopeFactory(),
                     preferredPort: 0, isHeadlessClient: true, rendererSwapHost: renderer);
-            var first = new SessionHost();
+            var first = new SessionHost { CapturePictures = sharedPictures is not null };
             var second = new SessionHost();
             var firstSink = new RecordingSpirectlRuntime { ActionSucceeds = true };
             var secondSink = new RecordingSpirectlRuntime { ActionSucceeds = true };
@@ -140,6 +141,8 @@ internal sealed partial class BrowserServerRouteTests
             await seatB.StartAsync();
             (first.Sink, second.Sink) = (firstSink, secondSink);
             prepare?.Invoke(first, second);
+            var firstGate = sharedPictures is null ? null : NewPictureGate();
+            first.SettingsGate = firstGate ?? first.SettingsGate;
             if (!secure)
             {
                 var attempt = await ConnectSessionAsync(server, token, secure);
@@ -153,6 +156,19 @@ internal sealed partial class BrowserServerRouteTests
             await SendControlAsync(viewerA, join);
             var launchA = await StartPipeAsync(first, seatA);
             await using var pipeA = launchA.Pipe;
+            if (sharedPictures is not null)
+            {
+                async Task<(ClientWebSocket Socket, Task Done)> Open(string request)
+                {
+                    var link = await ConnectSessionAsync(server, token, secure);
+                    await SendControlAsync(link.Socket, request);
+                    return link;
+                }
+                await SharedIdentityPicturesAsync(a, Open, host, first, firstGate!, token, sharedPictures);
+                Expect(!launched.Reader.TryPeek(out _) && first.Receipts == 0,
+                    "all shared picture viewers used the original seat, and only the public host held receipts");
+                return;
+            }
             var toldA = await PresentAsync(viewerA, launchA.Id, first);
             if (joined is not null) return;
 

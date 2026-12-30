@@ -98,10 +98,11 @@ internal sealed partial class BrowserServerRouteTests
                 var join = SessionJoinText.Replace("\"C\"", $"\"{layer}\"");
                 var label = $"layer {layer} with profiles {(profiles ? "on" : "off")}";
                 check(Accepted(With(join, "\"minor\":1")) == supported, $"{label} joins with minor 1");
-                // Seat choice and drag continuity belong to the profile layers.
+                // Seat choice, drag continuity and stream identity belong to the profile layers.
                 foreach (var extra in new[]
                 {
                     "\"seatId\":\"seat-2\"", "\"dragContinuity\":true", "\"seatId\":\"seat-2\",\"dragContinuity\":true",
+                    "\"streamIdentity\":true", "\"seatId\":\"seat-2\",\"dragContinuity\":true,\"streamIdentity\":true",
                 })
                     check(Accepted(With(join, "\"minor\":1," + extra)) == (supported && layer != "C"),
                         $"{label} joins with minor 1 and {extra}");
