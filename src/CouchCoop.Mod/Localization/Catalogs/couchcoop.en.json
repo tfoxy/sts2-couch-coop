@@ -387,11 +387,11 @@
   "couchcoop_session_player_offline": "Disconnected — the host must reload the saved run to let this seat rejoin",
   "couchcoop_session_player_finished": "Run complete. Waiting for the host to start the next run.",
   "couchcoop_session_progress_start": "Joining",
-  "couchcoop_session_progress_connecting": "connecting",
-  "couchcoop_session_progress_choosing": "choosing",
-  "couchcoop_session_progress_initializing": "initializing",
-  "couchcoop_session_progress_joining": "joining",
-  "couchcoop_session_progress_loading_view": "loading-view",
-  "couchcoop_session_progress_complete": "complete",
-  "couchcoop_session_progress_failed": "failed"
+  "couchcoop_session_progress_connecting": "Connecting",
+  "couchcoop_session_progress_choosing": "Choosing",
+  "couchcoop_session_progress_initializing": "Starting",
+  "couchcoop_session_progress_joining": "Joining",
+  "couchcoop_session_progress_loading_view": "Loading the view",
+  "couchcoop_session_progress_complete": "Done",
+  "couchcoop_session_progress_failed": "Failed"
 }
