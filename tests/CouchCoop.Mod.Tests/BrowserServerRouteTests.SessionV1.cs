@@ -232,13 +232,19 @@ internal sealed partial class BrowserServerRouteTests
         public SessionRenderer SessionRenderer { get; set; } = new();
         internal HotReloadableBrowserServerHost? RealHost;
         internal RenderStreamSwapTests.FakeCapture? Capture;
+        internal Action<double?>? ShapeRequested;
+        private readonly HeadlessClientManagerTests.ReconnectClock _clock = new();
+        internal Task AdvanceShapeAsync(int ms) => OnGameThread(() => _clock.Advance(TimeSpan.FromMilliseconds(ms)));
+        public bool TryAttachSessionView(string pageId, long revision)
+            => RealHost?.TryAttachSessionView(pageId, revision) ?? revision == Revision;
         internal HotReloadableBrowserServerHost UseRealSwap(CouchCoopRuntimeHost runtime, string root)
         {
             RealHost = new(runtime, root);
             SessionRenderer = RealHost.SessionRenderer;
             Capture = new([]) { SupportsParametersOnly = true, SupportsCaptureFrames = true };
             RealHost.CreateRendererSwap = changed => new RenderStreamSwap(Capture,
-                (_, _) => new NoopCancellation(), _ => { }, () => { }, changed, _ => { });
+                (delay, fire) => _clock.CreateTimer(_ => fire(), null, delay, Timeout.InfiniteTimeSpan),
+                _ => { }, () => { }, changed, _ => { }, time: _clock);
             RealHost.SubscribeRendererChanged(() => Changed?.Invoke());
             return RealHost;
         }
@@ -302,6 +308,7 @@ internal sealed partial class BrowserServerRouteTests
                 _pages[pageId] = (owner, watch && (stream ?? page.Requested));
                 if (ModeFollowsViewer) Mode = CouchCoop.Mod.Session.SessionRenderer.RequiresParametersOnly(pageId) ? "parametersOnly" : null;
             }
+            if (stream == true && CouchCoop.Mod.Session.SessionRenderer.IsSessionPage(pageId)) ShapeRequested?.Invoke(aspect);
         }
         public void ReleasePresentationPage(string pageId, string owner)
         {
@@ -620,6 +627,7 @@ internal sealed partial class BrowserServerRouteTests
             && Values(4, null, true) == """{"refresh_rate":4}""" && Values(null, null, true) is null,
             "only values a setting can hold are reported");
         if (vectors is not null) Check(ReplaySessionVectors(vectors) > 64, "C0 control sends replayed");
+        SessionAspectParserChecks(Check);
 
         // Every part has a limit of its own: one that hangs is named, and a new part takes no time from the others.
         // The token also stops the part's servers, so any late failure is the limit's.
@@ -814,6 +822,7 @@ internal sealed partial class BrowserServerRouteTests
             await PartAsync("shared view", token => SharedViewAsync(token, Check));
             await PartAsync("shared settings", token => SharedSessionSettingsAsync(token, Check));
             await PartAsync("still particles", token => SessionParticleSettingsAsync(token, Check));
+            await PartAsync("picture shape", token => SessionAspectRoutesAsync(token, Check));
             await PartAsync("shared browser settings", token => SharedBrowserSettingsAsync(false, token, Check));
             await PartAsync("shared pictures", token => SessionIdentityRoutesAsync(token, Check));
             await PartAsync("seat process", token => SessionProcessAsync(true, token, Check));
@@ -823,6 +832,7 @@ internal sealed partial class BrowserServerRouteTests
             Task Served(Func<Task> body) => WithSessionServerAsync(new SessionHost(), (_, _, _) => body());
             await PartAsync("seat pipe", token => Served(() => Task.WhenAll(SeatPipeAsync(token), SeatPipeAsync(token))));
             await PartAsync("seats", token => Served(() => SessionSeatsAsync(token)));
+            await PartAsync("relayed picture shape", token => Served(() => RelayedSessionAspectAsync(token, Check)));
             await PartAsync("relayed still particles", token => Served(() => RelayedParticleSettingsAsync(token, Check)));
             await PartAsync("webtransport", token => Served(() => SessionWebTransportRoutesAsync(token, Check)));
             await PartAsync("audio", token => Served(() => SessionAudioRoutesAsync(token, Check)));

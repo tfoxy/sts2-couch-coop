@@ -477,6 +477,7 @@ public sealed partial class HeadlessClientManager
 
     private sealed class OwnedConnection(int slot, long generation, string token, TimeProvider? noticeTime = null)
     {
+        internal long? PresentationReturnUntil;
         public int Slot { get; } = slot;
         public long Generation { get; } = generation;
         public string Token { get; } = token;

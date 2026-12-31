@@ -197,17 +197,22 @@ internal sealed partial class BrowserServerRouteTests
         viewer.Options.AddSubProtocol("render-stream.24");
         var connecting = viewer.ConnectAsync(url, token);
         using var peer = await hub.AcceptTcpClientAsync(token);
+        using var capture = await OpenCaptureAsync(peer, token);
+        await connecting;
+        await capture.SendAsync("frame"u8.ToArray(), WebSocketMessageType.Binary, true, token);
+        var bytes = new byte[5];
+        var received = await viewer.ReceiveAsync(bytes, token);
+        Expect(received.EndOfMessage && bytes.AsSpan().SequenceEqual("frame"u8), "the capture answers through the public relay");
+    }
+
+    private static async Task<WebSocket> OpenCaptureAsync(TcpClient peer, CancellationToken token)
+    {
         var stream = peer.GetStream();
         var request = await CouchCoopHttpRequest.TryReadAsync(stream, token);
         Expect(request is { IsWebSocketUpgrade: true, Path: "/render-stream" }, "the public relay reaches the expected capture");
         var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(
             request!.Header("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
         await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: render-stream.24\r\n\r\n"), token);
-        await connecting;
-        using var capture = WebSocket.CreateFromStream(stream, true, "render-stream.24", TimeSpan.FromSeconds(30));
-        await capture.SendAsync("frame"u8.ToArray(), WebSocketMessageType.Binary, true, token);
-        var bytes = new byte[5];
-        var received = await viewer.ReceiveAsync(bytes, token);
-        Expect(received.EndOfMessage && bytes.AsSpan().SequenceEqual("frame"u8), "the capture answers through the public relay");
+        return WebSocket.CreateFromStream(stream, true, "render-stream.24", TimeSpan.FromSeconds(30));
     }
 }

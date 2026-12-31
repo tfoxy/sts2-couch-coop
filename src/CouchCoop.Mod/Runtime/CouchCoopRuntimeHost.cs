@@ -53,6 +53,8 @@ public sealed class CouchCoopRuntimeHost : IDisposable, ICouchCoopCapabilityPoli
     private readonly Lazy<EmbeddableRuntimeCapabilities> _capabilities;
     // This runtime survives browser-server reloads. Its input ownership is game-thread-only.
     private readonly Dictionary<(SemanticActionKind Kind, string Control), string> _heldInputs = new();
+    internal event Action? HeldInputsChanged;
+    internal bool HoldsInput(string connection) => _heldInputs.ContainsValue(connection);
     private long _inputGeneration;
     private bool _cancellingInput;
     private bool _inputCancellationFailed;
@@ -99,9 +101,11 @@ public sealed class CouchCoopRuntimeHost : IDisposable, ICouchCoopCapabilityPoli
             if (_actionSource is not IInjectedInputControlSource input)
                 throw new NotSupportedException("The runtime cannot safely cancel injected input.");
             input.CancelInjectedInput();
+            var released = _heldInputs.Count != 0;
             _heldInputs.Clear();
             _inputGeneration++;
             _inputCancellationFailed = false;
+            if (released) HeldInputsChanged?.Invoke();
             return true;
         }
         finally { _cancellingInput = false; }
@@ -204,8 +208,13 @@ public sealed class CouchCoopRuntimeHost : IDisposable, ICouchCoopCapabilityPoli
         if (control is null) return;
         var id = (request.Kind, control);
         var pressed = request.Kind == SemanticActionKind.MouseClick ? request.MousePressed : request.KeyPressed;
-        if (pressed == true) _heldInputs[id] = connection;
-        else _heldInputs.Remove(id);
+        if (pressed == true)
+        {
+            if (_heldInputs.GetValueOrDefault(id) == connection) return;
+            _heldInputs[id] = connection;
+        }
+        else if (!_heldInputs.Remove(id)) return;
+        HeldInputsChanged?.Invoke();
     }
 
     /// <summary>Host-side seat lifecycle operation, exposed to the source-linked hot-reload server.</summary>

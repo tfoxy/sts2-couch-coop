@@ -637,14 +637,9 @@ texture pixels available for the old renderer's `/res` routes. Development build
 streaming seat or host evidence directories. If capture configuration or loading
 fails, or capture cannot attach again, the host logs the reason and continues with the old renderer.
 
-Players can switch renderers without restarting their game instance. When browsers using different renderers
-watch the same player, the game viewport stays at 1920×1080 so the old renderer receives compatible geometry.
-Its Widescreen stretch setting still controls its browser-side layout. When only new-renderer viewers remain,
-the game can return to the wider presentation requested by the oldest active streaming viewer. A background
-page that still requests old-renderer updates counts as a viewer.
-
-During a switch, the browser retains its last compatible scene with input disabled until the replacement is
-ready. Some animations may continue on that retained scene. Each player has an independent capture lifetime;
+Players can switch renderers without restarting their game instance. During a switch, the browser
+retains its last compatible scene with input disabled until the replacement is ready. Some animations
+may continue on that retained scene. Each player has an independent capture lifetime;
 the existing idle grace period allows a stream connection to reconnect without immediately discarding capture.
 
 After updating from a build without shared-endpoint streaming, restart the host. A browser page left open from
@@ -667,7 +662,8 @@ Choose a player or use their name to share their screen. In a saved lobby, a mat
 to that player's saved place. You can enter a new name in a new game's lobby if there is room.
 The main menu and single-player screens have no player list to choose from.
 
-When the last device disconnects in the lobby, someone else can take the place immediately.
+When the last device disconnects in the lobby, someone else can take the place immediately,
+except during a [picture replacement](#shared-picture-size).
 The host keeps the game process for 30 seconds to make a quick return faster. If the place still
 belongs to the same player after that, reconnecting can start a fresh process. If someone
 else took the place, the host looks up your name instead. You can get a new place in a lobby
@@ -675,6 +671,57 @@ with room. In a saved or started game, your name must match a player in that gam
 
 If you pick an occupied place by hand, you share that player's screen even if your device
 remembers another name. If the place has disappeared, the host uses your name.
+
+### Shared picture size
+
+Each player's screen, including the host's, has one picture for all its viewers. The height
+stays at 1080 pixels. The narrowest requested width wins, regardless of who joined first.
+For example, a 2:1 phone and a 21:9 monitor share a 2160×1080 picture. A viewer that reports
+no shape or a drawing area narrower than 16:9, including portrait, counts as 1920×1080.
+
+Set `COUCHCOOP_RENDER_STREAM_MAX_WIDTH` before launching the host to cap the width in pixels.
+The default is 2520 (21:9). The host limits integer values to 1920–5400 and rounds odd values
+down to an even number. An unset or invalid value uses the default. Set it to 1920 to keep
+every stream at 16:9.
+
+The page served by the host contributes its requested width when using the new renderer.
+An old-renderer viewer keeps the picture at 1920×1080, even in a background tab that still
+requests updates. Its Widescreen stretch setting only changes the layout in that browser.
+
+The first viewer sets the width before the first picture, including when a new game process
+starts for that player. By default, requests from the host's page take effect immediately.
+Once a session client reports a [picture shape](architecture.md#session-picture-shape), the
+following delays apply to everyone watching that screen, including viewers on the host's page.
+
+- The target width must stay unchanged for 400 ms to narrow the picture or 2 seconds to widen
+  it. A new target restarts the wait. Returning to the current width cancels the change.
+- A disconnected device still counts for 2 seconds, so a quick return at the same width
+  leaves the picture alone. When the last session client that reported a shape has been
+  gone for 2 seconds, the host resumes immediate resizing.
+- If a session client still holds a finger or button down when the change is due, the host
+  waits for release for up to 3 more seconds.
+
+When the picture changes, session clients that reported a shape receive `ending` and rejoin
+the same player. The host keeps the player's place and game process during this rejoin.
+
+#### Testing picture changes
+
+With the mod tests built and a host running, try the scripted client from the repository root.
+
+```sh
+dotnet run --no-build --project tests/CouchCoop.Mod.Tests -- \
+  session-shape-client http://127.0.0.1:13337 Alex 2.4@1000 2@3000 2.4@5000
+```
+
+Supply the host address, a player ID or unique joinable name, and one or more
+`aspect@milliseconds` pairs. Use `name:Alex` for a name-only join, which can allocate a new
+place. The schedule starts with the first picture and continues across rejoins. With the
+default cap and no other viewers, this example starts at 2520 pixels, narrows to 2160 and
+returns to 2520. The last duration leaves time to observe the result.
+
+The client logs sizes, `ending` records, rejoins and the longest gap between complete picture
+transactions received across all attempts. It does no drawing, so the gap measures arrival
+time only.
 
 ### WebTransport for session clients
 

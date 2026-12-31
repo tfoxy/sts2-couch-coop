@@ -452,7 +452,7 @@ public sealed partial class HeadlessClientManager : IDisposable
                 {
                     Devices = _sessionToSlot.Count(pair => pair.Value == slot
                         && (!_browserReconnectPending.TryGetValue(slot, out var gone) || pair.Key != gone.SessionId)),
-                    ReconnectPending = _browserReconnectPending.ContainsKey(slot),
+                    ReconnectPending = _browserReconnectPending.ContainsKey(slot) && !HasPresentationReturnLocked(slot),
                     OwnerChanges = _ownerChanges.GetValueOrDefault(slot),
                 });
             }

@@ -5,6 +5,7 @@ public interface ISessionRenderer
 {
     SessionRenderer SessionRenderer { get; }
     SessionPublication SessionPublication { get; }
+    bool TryAttachSessionView(string pageId, long revision);
 }
 
 public sealed record SessionPublication(string State, bool Ready, int Width, int Height, long Epoch, long Revision,

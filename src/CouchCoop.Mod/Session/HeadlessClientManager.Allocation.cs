@@ -19,8 +19,13 @@ public sealed partial class HeadlessClientManager
                 && !_finishedSlots.Contains(slot) && !_hostExiting;
     }
 
+    private bool HasPresentationReturnLocked(int slot)
+        => _ownedConnections.GetValueOrDefault(slot)?.PresentationReturnUntil is { } deadline
+            && _browserReconnectTime.GetTimestamp() < deadline;
+
     private bool HasConnectedDeviceLocked(int slot)
     {
+        if (HasPresentationReturnLocked(slot)) return true;
         // The last device's binding survives only so expiry can release the game.
         return _browserReconnectPending.TryGetValue(slot, out var departed)
             ? _sessionToSlot.Any(pair => pair.Value == slot && pair.Key != departed.SessionId)
@@ -57,6 +62,18 @@ public sealed partial class HeadlessClientManager
     {
         lock (_lock) return _sessionClaims.Contains(sessionId) && _sessionToSlot.TryGetValue(sessionId, out var slot)
             && _ownedConnections.TryGetValue(slot, out var owned) && !owned.Quarantined && owned.RouteId == route;
+    }
+
+    // A detached game can outlive the reconnect window during a run. Reserve the place
+    // for the replacement view independently of the process lifetime.
+    public void ReservePresentationReturn(Guid sessionId, string route)
+    {
+        lock (_lock)
+        {
+            if (OwnsSessionRoute(sessionId, route))
+                _ownedConnections[_sessionToSlot[sessionId]].PresentationReturnUntil = _browserReconnectTime.GetTimestamp()
+                    + (long)(BrowserReconnectGrace.TotalSeconds * _browserReconnectTime.TimestampFrequency);
+        }
     }
 
     /// <summary>
@@ -514,6 +531,7 @@ public sealed partial class HeadlessClientManager
 
     private void SetSeatBindingLocked(Guid sessionId, int slot)
     {
+        if (_ownedConnections.TryGetValue(slot, out var owned)) owned.PresentationReturnUntil = null;
         _sessionToSlot[sessionId] = slot;
         if (_sessionClaims.Contains(sessionId)) _sessionSeatBindings.Add(sessionId);
         else _sessionSeatBindings.Remove(sessionId);

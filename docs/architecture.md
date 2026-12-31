@@ -88,6 +88,32 @@ its message. Display the text even if the code is unfamiliar. Without a minor, t
 | `picture-unsupported` | The host cannot capture the requested picture. |
 | `name-unknown` | No player in the saved or started game matches the name. |
 
+### Session picture shape
+
+When the minor 1 offer includes `aspect: true` at the top level, clients in any layer can send
+`aspect` in `join` if the drawing area is known. Use its width divided by its height, a finite number from
+0.25 through 5. After the first `stream`, a viewer can supply or update the ratio without
+permission to play. Wait for 400 ms without a layout change, then send a changed ratio with
+the current attempt's `viewGeneration`, for example `{"type":"aspect","viewGeneration":1,"aspect":2}`.
+The host rejects invalid ratios and updates for another generation without applying them.
+Use `stream.descriptor.presentation` for the actual dimensions. The host chooses
+[one width for all viewers of a screen](configuration.md#shared-picture-size).
+
+Before resizing or replacing the picture, even at the same size, the host stops accepting input.
+Each attached session that sent a valid ratio in this attempt receives a final control record
+after earlier queued records, both on the host's screen and through a seat relay.
+
+```json
+{"type":"ending","viewGeneration":1,"reason":"presentation"}
+```
+
+The host waits up to 2 seconds for the client to close. On `presentation`, release input, close
+the connection and immediately join the same player with a fresh generation and the current
+ratio. The join waits for the new picture if necessary. Keep the last picture visible with input
+disabled until the replacement is drawn. Treat an unknown reason or an unexpected close without
+`ending` as a lost connection. Clients without minor 1 or without a valid ratio in this attempt receive
+no `ending` when the picture changes.
+
 ## Why scene synchronization instead of video
 
 Video streaming would make the phone a thin input device, but the host would also need to render and encode a separate video stream for every player. CouchCoop moves much of the presentation work to the browser instead.

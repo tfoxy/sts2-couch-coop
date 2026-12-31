@@ -1,3 +1,4 @@
+using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -68,6 +69,7 @@ public sealed partial class CouchCoopWebSocketConnection
         // This process shows the view, so it holds the view's mod session. A fallback keeps it.
         TouchSession? touch = null;
         SessionSettingsFeed? feed = null;
+        SessionPublication? attached = null;
         try
         {
             _onHostWatchChanged?.Invoke(true);
@@ -95,7 +97,7 @@ public sealed partial class CouchCoopWebSocketConnection
             _watchRequested = true;
             _rendererProtocol2 = true;
             _hostRenderStreamRequested = true;
-            RequestPageRenderer(true, null);
+            RequestPageRenderer(true, _sessionAspect);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             while (true)
@@ -108,7 +110,9 @@ public sealed partial class CouchCoopWebSocketConnection
                         : ScreenAccessOff(state) ? AccessOff : null).ConfigureAwait(false);
                     return;
                 }
-                if (view is { State: "armed", Ready: true })
+                // A fence can land between reading the publication and attaching on the
+                // game thread. Wait on the same renderer signal as a cold join in that case.
+                if (view is { State: "armed", Ready: true } && host.TryAttachSessionView(page, view.Revision))
                 {
                     var descriptor = StreamingSeatDescriptor.BuildRelayed(view.Snapshot, relay.RenderStreamSeatRoute,
                         RenderStreamInputEcho.Supported);
@@ -125,7 +129,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         await DenyAsync(PictureRefusal).ConfigureAwait(false);
                         return;
                     }
-                    if (host.SessionPublication != view) return;
+                    attached = view;
                     var generation = _generation;
                     var fixture = _rendererSwapHost as ISessionFixture;
                     if (_minor1)
@@ -196,22 +200,31 @@ public sealed partial class CouchCoopWebSocketConnection
             _watchRequested = false;
             try
             {
-                // Retire this watch first: the last host watcher stops the monitor and cancels all input.
-                _onHostWatchChanged?.Invoke(false);
-                if (_generationActive() || Owned())
-                    GameMainThread.Invoke(() =>
-                    {
-                        try { ReleaseInput(); }
-                        finally { if (Owned()) presentation.ReleasePresentationPage(page, owner); }
-                        return true;
-                    });
+                if (attached is not null && _sessionAspect.HasValue && host.SessionPublication.Revision != attached.Revision
+                    && !stop.IsCancellationRequested && Owned() && _socket?.State == WebSocketState.Open)
+                    await EndPresentationAsync().ConfigureAwait(false);
             }
             finally
             {
-                // After the input cancel above, which the mod still has to see.
-                touch?.Dispose();
-                feed?.Dispose();
-                host.SessionRenderer.Release(owner);
+                try
+                {
+                    // Retire this watch first: the last host watcher stops the monitor and cancels all input.
+                    _onHostWatchChanged?.Invoke(false);
+                    if (_generationActive() || Owned())
+                        GameMainThread.Invoke(() =>
+                        {
+                            try { ReleaseInput(); }
+                            finally { if (Owned()) presentation.ReleasePresentationPage(page, owner); }
+                            return true;
+                        });
+                }
+                finally
+                {
+                    // After the input cancel above, which the mod still has to see.
+                    touch?.Dispose();
+                    feed?.Dispose();
+                    host.SessionRenderer.Release(owner);
+                }
             }
         }
 
@@ -400,6 +413,15 @@ public sealed partial class CouchCoopWebSocketConnection
                     await SendSessionAsync(new { type = "audio", viewGeneration = generation, state }, token)
                         .ConfigureAwait(false);
                 }
+                else if (type == "aspect")
+                {
+                    var aspect = Aspect(record, _minor1);
+                    if (_sessionAspect != aspect)
+                    {
+                        _sessionAspect = aspect;
+                        GameMainThread.Invoke(() => current() && RequestPageRenderer(true, aspect));
+                    }
+                }
                 else
                 {
                     var inputGeneration = HostInputGeneration;
@@ -435,6 +457,11 @@ public sealed partial class CouchCoopWebSocketConnection
         }
         finally
         {
+            // Let sends already queued by the worker finish before cancelling its
+            // lifetime. The presentation fence has already stopped input admission.
+            if (_sessionAspect.HasValue && Presentation.Revision != view.Revision
+                && await _sendGate.WaitAsync(SessionShape.CloseLimit).ConfigureAwait(false))
+                _sendGate.Release();
             lifetime.Cancel();
             queue.Writer.TryComplete();
             try { await Task.WhenAll(worker, publisher, teller).ConfigureAwait(false); }

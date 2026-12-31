@@ -401,6 +401,18 @@ if (args is ["session-players"])
     return;
 }
 
+if (args is ["session-shape-client", .. var shapes])
+{
+    await new SessionShapeClient(Console.Out).RunAsync(shapes, CancellationToken.None);
+    return;
+}
+
+if (args is ["session-shape", ..])
+{
+    SessionShapeTests.Run();
+    return;
+}
+
 if (args is ["session-v1", ..])
 {
     await BrowserServerRouteTests.RunSessionRoutesAsync(args.ElementAtOrDefault(1));
@@ -1419,6 +1431,7 @@ await RunGroupAsync(RenderStreamPairingTests.RunAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunRenderKeepAliveAsync);
 await RunGroupAsync(() => BrowserServerRouteTests.RunSessionRoutesAsync(null));
 await RunGroupAsync(BrowserServerRouteTests.RunSessionPlayersAsync);
+RunGroup(SessionShapeTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunSessionLeaveAsync);
 RunGroup(HandTargetEnvelopeTests.Run);
 RunGroup(HandTargetReporterTests.Run);

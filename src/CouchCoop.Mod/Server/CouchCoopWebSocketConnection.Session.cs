@@ -56,6 +56,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private bool _minor1;
     private bool _asksWebTransport;
     private bool _asksAudio;
+    private double? _sessionAspect;
     private Func<SessionWebTransportMode>? _offeredWebTransport;
     private Func<string, int, IPAddress, (int Port, IDisposable? Entry)?>? _forwardWebTransport;
     private IPAddress _remoteAddress = IPAddress.None;
@@ -69,6 +70,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private bool _streamIdentity;
     private string? _receiptStream;
     private bool _denied;
+    private bool _presentationEnding;
     private Task<JsonElement?>? _sessionRead;
 
     private Task<JsonElement?> ReadControlAsync() => _sessionRead = ReadAsync(_socket!, _sessionToken);
@@ -76,13 +78,16 @@ public sealed partial class CouchCoopWebSocketConnection
     private Task SendSessionAsync(object message, CancellationToken token)
         => SendSessionBytesAsync(JsonSerializer.SerializeToUtf8Bytes(message, BrowserJson.Options), Limit, token);
 
-    private async Task SendSessionBytesAsync(byte[] bytes, int limit, CancellationToken token, Func<bool>? allowed = null)
+    private async Task SendSessionBytesAsync(byte[] bytes, int limit, CancellationToken token, Func<bool>? allowed = null,
+        bool ending = false)
     {
         Require(bytes.Length <= limit);
         await _sendGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (allowed is not null && !allowed()) return;
+            if (_presentationEnding || (allowed is not null && !allowed())) return;
+            // Serialize the last record with all producers, including relay-local audio.
+            if (ending) _presentationEnding = true;
             // Cancelling a send aborts the whole socket: the viewer would get neither a denial's reason nor a close.
             // A record that has started leaving gets a short time to finish after the view has ended.
             token.ThrowIfCancellationRequested();
@@ -92,6 +97,24 @@ public sealed partial class CouchCoopWebSocketConnection
             await _socket!.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, deadline.Token).ConfigureAwait(false);
         }
         finally { _sendGate.Release(); }
+    }
+
+    private async Task EndPresentationAsync()
+    {
+        await SendSessionBytesAsync(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            type = "ending", viewGeneration = _generation, reason = "presentation",
+        }), Limit, _sessionToken, ending: true).ConfigureAwait(false);
+
+        // Reuse the one outstanding receive. Ignore in-flight input, which is neither
+        // a close nor a reason to restart the deadline.
+        var timeout = Task.Delay(SessionShape.CloseLimit, _sessionToken);
+        while (_sessionRead is { } read)
+        {
+            if (await Task.WhenAny(timeout, read).ConfigureAwait(false) == timeout
+                || await read.ConfigureAwait(false) is null) return;
+            _ = ReadControlAsync();
+        }
     }
 
     private Task DenyAsync(string text, string? code = null)
@@ -155,6 +178,7 @@ public sealed partial class CouchCoopWebSocketConnection
             }
             var name = Join(join);
             _minor1 = join.TryGetProperty("minor", out _);
+            _sessionAspect = join.TryGetProperty("aspect", out var aspect) ? aspect.GetDouble() : null;
             _asksWebTransport = join.TryGetProperty("webTransport", out _);
             _asksAudio = join.TryGetProperty("audio", out _);
             _dragContinuity = join.TryGetProperty("dragContinuity", out _);
@@ -276,6 +300,14 @@ public sealed partial class CouchCoopWebSocketConnection
                 {
                     if (await reply.ConfigureAwait(false) is not { } message || !Current()) return;
                     var type = MessageType(message);
+                    if (type == "ending")
+                    {
+                        Require(_sessionAspect.HasValue && message.GetProperty("reason").GetString() == "presentation");
+                        manager.ReservePresentationReturn(_session!.Id, route);
+                        await EndPresentationAsync().ConfigureAwait(false);
+                        await CloseBoundedAsync(seat, WebSocketCloseStatus.NormalClosure, "closed", stop.Token).ConfigureAwait(false);
+                        return;
+                    }
                     if (type == "stream")
                     {
                         Require(!streaming && message.GetProperty("descriptor").GetProperty("resourceBase").GetString()
@@ -352,6 +384,12 @@ public sealed partial class CouchCoopWebSocketConnection
                     {
                         Require(streaming);
                         listening.Ask(Listening(record));
+                    }
+                    else if (type == "aspect")
+                    {
+                        Require(streaming);
+                        _sessionAspect = Aspect(record, _minor1);
+                        await Forward(record).ConfigureAwait(false);
                     }
                     else
                     {

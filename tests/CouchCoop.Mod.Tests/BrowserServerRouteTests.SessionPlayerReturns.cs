@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Threading.Channels;
+using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Runtime;
@@ -10,6 +11,78 @@ using CouchCoop.Mod.Tests;
 
 internal sealed partial class BrowserServerRouteTests
 {
+    private static async Task PresentationReservationAsync(CancellationToken token, Action<bool, string> check)
+    {
+        var time = new HeadlessClientManagerTests.ReconnectClock();
+        var launched = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var manager = new HeadlessClientManager(slot =>
+            launched.TrySetResult(slot) ? new HostSeatExitTests.Child(slot) { ExitOnSignal = true } : null,
+            readinessProbe: null, sharedRelay: true, registerProcessExit: false, browserReconnectTime: time);
+        manager.ConfigureConnectionMonitoring(_ => true, () => 12345);
+        var inRun = false;
+        var facts = new CouchCoopGameFactsTests.FakeFacts
+        {
+            RunRead = () => inRun,
+            RosterRead = () => inRun
+                ? PlayerNameRosterTests.Run(PlayerNameRosterTests.RunPlayer("p:1", "Host", true),
+                    PlayerNameRosterTests.RunPlayer("p:1002", "Alex", true))
+                : PlayerNameRosterTests.Lobby(new("p:1", "Host", null, true), new("p:1002", "Alex", null, true)),
+        };
+        await CouchCoopGameFactsTests.WithSourceAsync(facts, async () =>
+        {
+            var port = HeadlessClientManager.SlotToPort(2);
+            Task<int?> Join(Guid id)
+            {
+                manager.BeginSessionClaim(id);
+                return manager.EnsureHeadlessAsync(id, "Alex", token, targetNetId: 1002);
+            }
+            void Leave(Guid id)
+            {
+                manager.EndSessionClaim(id);
+                BrowserDisconnectSeat.Apply(manager, id, () => inRun, _ => throw new Exception("unexpected eviction"), _ => { });
+            }
+
+            var first = Guid.NewGuid();
+            var opening = Join(first);
+            check(await launched.Task.WaitAsync(token) == 2, "the relay owns Alex's seat");
+            var route = manager.SharedMirrorPathForPort(port)!.Split('=').Last();
+            check(manager.TryResolveSeatRelay(route, out _, out var credential), "the seat has a relay route");
+            var generation = HeadlessConnectionControl.Shared.Snapshot().Single(entry => entry.Slot == 2).Generation;
+            HeadlessConnectionControl.Shared.Observe(credential, generation,
+                new(1, "Connecting", null, null, 1, port, CloudSaveIsolated: true, RelayReady: true));
+            check(await opening == port, "Alex joins the seat");
+
+            manager.ReservePresentationReturn(first, route);
+            time.Advance(TimeSpan.FromSeconds(1));
+            Leave(first);
+            check(!manager.DescribeSeats()[0].ReconnectPending, "a reserved lobby place is hidden during the return");
+            time.Advance(TimeSpan.FromSeconds(29));
+            check(manager.DescribeSeats()[0].ReconnectPending && manager.SessionSeatFree(1002),
+                "the reservation expires before the later lobby disconnect deadline");
+
+            var playing = Guid.NewGuid();
+            check(await Join(playing) == port, "Alex resumes the lobby seat");
+            inRun = true;
+            manager.ReservePresentationReturn(playing, route);
+            Leave(playing);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var back = Guid.NewGuid();
+            check(!manager.SessionSeatFree(1002) && await Join(back) == port, "Alex returns to the reserved place");
+            Leave(back);
+            check(manager.SessionSeatFree(1002), "return cleared the reservation before an ordinary disconnect");
+
+            var last = Guid.NewGuid();
+            check(await Join(last) == port, "Alex rejoins the same game");
+            manager.ReservePresentationReturn(last, route);
+            Leave(last);
+            time.Advance(TimeSpan.FromMilliseconds(29999));
+            check(!manager.SessionSeatFree(1002) && time.ActiveCount == 0, "detached place stays reserved without a timer");
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            check(manager.SessionSeatFree(1002) && manager.DescribeSeats()[0] is { Detached: true, Devices: 0, ProcessLive: true },
+                "at 30 seconds the place is free and the game remains detached");
+        });
+    }
+
     private static async Task SparseProfileChoicesAsync(CancellationToken token, Action<bool, string> check)
     {
         var host = new RosterLobbySeat("p:1", "Host", null, true);

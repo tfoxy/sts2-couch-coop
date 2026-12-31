@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Audio.Seat;
+using CouchCoop.Mod.Session;
 
 namespace CouchCoop.Mod.Protocol;
 
@@ -44,6 +45,7 @@ internal static class SessionWire
             _ => "top-center",
         },
         players = minor1 ? true : (bool?)null,
+        aspect = minor1 ? true : (bool?)null,
         // The seat's game shaders, sent as code for the viewer to run. Offered over HTTP too, as on the game's own page.
         hostShaders = minor1 ? true : (bool?)null,
         webTransport = minor1 && webTransport ? true : (bool?)null,
@@ -171,6 +173,12 @@ internal static class SessionWire
             fields = [.. fields, "audio"];
             Require(audio.ValueKind == JsonValueKind.True && obj.TryGetProperty("minor", out _));
         }
+        if (obj.TryGetProperty("aspect", out var aspect))
+        {
+            fields = [.. fields, "aspect"];
+            Require(obj.TryGetProperty("minor", out _));
+            _ = ReadAspect(aspect);
+        }
         Exact(obj, fields);
         Require(obj.GetProperty("type").GetString() == "join" && (profile || obj.GetProperty("layer").GetString() == "C")
             && Counter(obj, "sessionVersion") == 1 && Counter(obj, "streamVersion") == 24
@@ -178,6 +186,22 @@ internal static class SessionWire
         var name = obj.GetProperty("name").GetString()!;
         Require(!string.IsNullOrWhiteSpace(name) && Encoding.UTF8.GetByteCount(name) <= 256 && !name.Any(char.IsControl));
         return name;
+    }
+
+    internal static double Aspect(JsonElement record, bool minor1)
+    {
+        Require(minor1);
+        Exact(record, "type", "viewGeneration", "aspect");
+        Require(record.GetProperty("type").GetString() == "aspect");
+        return ReadAspect(record.GetProperty("aspect"));
+    }
+
+    private static double ReadAspect(JsonElement value)
+    {
+        Require(value.ValueKind == JsonValueKind.Number);
+        var aspect = value.GetDouble();
+        Require(SessionShape.IsValidAspect(aspect));
+        return aspect;
     }
 
     /// <summary>

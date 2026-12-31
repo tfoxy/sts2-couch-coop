@@ -53,12 +53,14 @@ internal sealed partial class BrowserServerRouteTests
         Func<ClientWebSocket, string, SessionHost, SessionHost, Task>? joined = null,
         bool sharedReturns = false, Action<bool, string>? sharedPictures = null,
         Func<ClientWebSocket, JsonElement, SessionHost,
-            Func<string, Task<(ClientWebSocket Socket, Task Done, JsonElement First)>>, Task>? sharedSettings = null)
+            Func<string, Task<(ClientWebSocket Socket, Task Done, JsonElement First)>>, Task>? sharedSettings = null,
+        double? joinAspect = null, Action<bool, string>? presentationReturn = null)
     {
         var join = profile ? ProfileJoinText : SessionJoinText;
         // The seat parses the relayed join itself, so its stream shows that it accepted `minor`.
         if (minor1) join = join[..^1] + ",\"minor\":1}";
         if (audio) join = join[..^1] + ",\"audio\":true}";
+        if (joinAspect is not null) join = join[..^1] + ",\"aspect\":" + JsonSerializer.Serialize(joinAspect) + "}";
         if (sharedPictures is not null) join = IdentityJoinText;
         var facts = new CouchCoopGameFactsTests.FakeFacts
         {
@@ -86,7 +88,8 @@ internal sealed partial class BrowserServerRouteTests
                 isHeadlessClient: false, headlessManager: manager, hostBrowserAccess: access, rendererSwapHost: host);
             await server.StartAsync();
 
-            var seatEnds = sharedPictures is not null || sharedReturns && minor1 ? Channel.CreateUnbounded<Task>() : null;
+            var seatEnds = sharedPictures is not null || sharedReturns && minor1 || presentationReturn is not null
+                ? Channel.CreateUnbounded<Task>() : null;
             async Task<(SeatBrowserPipe Pipe, Guid Id)> StartPipeAsync(SessionHost renderer, CouchCoopBrowserServer seat)
                 => await StartSessionPipeAsync(manager, await launched.Reader.ReadAsync(token), renderer, seat,
                     seatEnds: seatEnds?.Writer);
@@ -104,6 +107,10 @@ internal sealed partial class BrowserServerRouteTests
                 using var stream = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "stream"));
                 Expect(stream.RootElement.GetProperty("descriptor").GetProperty("resourceBase").GetString()
                     == "/render-stream/" + renderer.RenderStreamSeatRoute, "public stream is bound to the assigned seat");
+                if (joinAspect is not null)
+                    Expect(stream.RootElement.GetProperty("descriptor").GetProperty("presentation").EnumerateArray()
+                        .Select(size => size.GetInt32()).SequenceEqual([StreamingSeatLaunch.PresentationWidth(joinAspect,
+                            StreamingSeatLaunch.DefaultMaxPresentationWidth), 1080]), "the relayed stream uses the join shape");
                 using var attempt = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "attempt"));
                 var attemptId = attempt.RootElement.GetProperty("attemptId").GetString();
                 if (joined is not null)
@@ -169,6 +176,7 @@ internal sealed partial class BrowserServerRouteTests
             }
             var firstSink = new RecordingSpirectlRuntime { ActionSucceeds = true };
             var secondSink = new RecordingSpirectlRuntime { ActionSucceeds = true };
+            await using var real = joinAspect is not null ? first.UseRealSwap(firstSink.NewEnvelopeFactory().RuntimeHost, root.Path) : null;
             await using var seatA = Seat(first, firstSink);
             await using var seatB = Seat(second, secondSink);
             await seatA.StartAsync();
@@ -205,6 +213,12 @@ internal sealed partial class BrowserServerRouteTests
                 return;
             }
             a = (a.Socket, BothEnds(a.Done));
+            if (presentationReturn is not null)
+            {
+                await RelayReturnAsync(server, manager, first, a, BothEnds, token, presentationReturn);
+                Expect(!launched.Reader.TryPeek(out _), "presentation rejoin keeps the original game");
+                return;
+            }
             var toldA = await PresentAsync(viewerA, launchA.Id, first);
             if (joined is not null) return;
 

@@ -31,7 +31,13 @@ internal sealed class RenderStreamSwap : IDisposable
     private Action? _unsubscribeViewport;
     private readonly Action<Action> _deferSignal;
     private readonly Action<Action> _deferPresentation;
-    private readonly int _maxWidth;
+    private readonly SessionShape _shape;
+    private IDisposable? _shapeTimer;
+    private int _shapeGeneration;
+    private readonly HashSet<string> _attached = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _ending = new(StringComparer.Ordinal);
+    private IDisposable? _endingTimer;
+    private Action? _afterEnding;
     private sealed record Page(bool? Stream, bool Watch, double? Aspect, long Order, bool Connected = true, long ReleasedOrder = 0);
     private long _requestOrder;
     private long _releaseOrder;
@@ -71,7 +77,7 @@ internal sealed class RenderStreamSwap : IDisposable
         Action<Action>? deferSignal = null, Action<Action>? deferPresentation = null, Func<int, bool>? trySetPresentationWidth = null,
         Action<bool>? setStreamSpinesArmed = null, Func<bool>? tryRestorePresentation = null,
         bool windowedHost = false, Func<string?>? ensureCaptureLoaded = null, Action<string>? log = null,
-        Action<bool>? setCaptureAttached = null)
+        Action<bool>? setCaptureAttached = null, TimeProvider? time = null)
     {
         _capture = capture;
         _schedule = schedule;
@@ -88,7 +94,7 @@ internal sealed class RenderStreamSwap : IDisposable
         _ensureCaptureLoaded = ensureCaptureLoaded ?? (() => null);
         _log = log ?? CouchCoopLog.Info;
         _setCaptureAttached = setCaptureAttached ?? (_ => { });
-        _maxWidth = maxWidth;
+        _shape = new(maxWidth, time);
     }
 
     internal void Request(string pageId, bool wantsStream, double? aspect = null)
@@ -105,7 +111,16 @@ internal sealed class RenderStreamSwap : IDisposable
             if (stream != true && prior?.Stream == true) owners.ReleaseLegacy(pageId);
         }
         var order = stream == true && prior?.Stream != true ? ++_requestOrder : prior?.Order ?? 0;
-        _pages[pageId] = new(stream, watching, wantsStream is null ? prior?.Aspect : aspect, order);
+        var page = new Page(stream, watching, wantsStream is null ? prior?.Aspect : aspect, order);
+        _pages[pageId] = page;
+        if (page.Stream == true)
+            _shape.UpdateViewer(pageId, page.Aspect is double ratio && SessionShape.IsValidAspect(ratio) ? ratio : null,
+                SessionRenderer.IsSessionPage(pageId));
+        else if (page.Stream == false && page.Watch)
+            _shape.UpdateViewer(pageId, null, session: false);
+        else
+            _shape.RemoveViewer(pageId);
+        ScheduleShape();
         if (explicitRequest || watching) _dormant = false;
         Recompute(explicitMirror: explicitRequest && wantsStream == false);
         return true;
@@ -118,23 +133,55 @@ internal sealed class RenderStreamSwap : IDisposable
         {
             if (!SessionRenderer.IsSessionPage(pageId)) RendererOwners?.ReleaseLegacy(pageId);
             _pages[pageId] = page with { Connected = false, Watch = false, ReleasedOrder = ++_releaseOrder };
+            _attached.Remove(pageId);
+            _shape.DropViewer(pageId);
+            ScheduleShape();
             var retired = _pages.Where(p => !p.Value.Connected).OrderByDescending(p => p.Value.ReleasedOrder)
                 .Skip(MaxRetainedPages).Select(p => p.Key).ToArray();
             foreach (var id in retired) _pages.Remove(id);
         }
         Recompute();
+        if (_ending.Remove(pageId) && _ending.Count == 0) FinishEnding();
+    }
+
+    internal bool TryAttachSessionView(string pageId, long revision)
+    {
+        if (_disposed || !PresentationReady || _phase != Phase.Armed || revision != PresentationRevision
+            || !_pages.TryGetValue(pageId, out var page) || !page.Connected || page.Stream != true) return false;
+        return _attached.Add(pageId);
+    }
+
+    internal void UpdateHolds(Func<string, bool> held)
+    {
+        if (_disposed || _attached.Count == 0) return;
+        var previous = _shape.Width;
+        _shape.UpdateHolds(_attached, held);
+        ScheduleShape();
+        if (previous != _shape.Width) Recompute();
+    }
+
+    private void ScheduleShape()
+    {
+        var generation = ++_shapeGeneration;
+        _shapeTimer?.Dispose();
+        _shapeTimer = _shape.NextDelay is { } delay ? _schedule(delay, () =>
+        {
+            if (_disposed || generation != _shapeGeneration) return;
+            _shapeTimer = null;
+            _shape.Refresh();
+            ScheduleShape();
+            Recompute();
+        }) : null;
     }
 
     private bool HasStream => _pages.Values.Any(p => p.Stream == true && p.Connected);
     private bool HasMirrorWatcher => _pages.Values.Any(p => p.Stream == false && p.Watch && p.Connected);
     // Share the squarest connected stream viewer's width. Mirror watchers require 16:9.
-    private int TargetWidth => HasMirrorWatcher
-        ? 1920 : _pages.Values.Where(p => p.Stream == true && p.Connected)
-            .Select(p => StreamingSeatLaunch.PresentationWidth(p.Aspect, _maxWidth)).DefaultIfEmpty(1920).Min();
+    private int TargetWidth => _shape.Width;
 
     private void Recompute(bool explicitMirror = false)
     {
-        if (_phase == Phase.Disarming) { _onChanged(); return; }
+        if (_phase == Phase.Disarming || _endingTimer is not null) { _onChanged(); return; }
         if (_phase is Phase.Arming or Phase.Armed)
         {
             var width = TargetWidth;
@@ -171,9 +218,46 @@ internal sealed class RenderStreamSwap : IDisposable
     {
         PresentationRevision++;
         _settleGeneration++;
+        _afterEnding = null;
         PresentationReady = false;
         MirrorRestoreComplete = false;
+        // Publish the fence before changing capture. Only attempts attached to this
+        // revision can delay it. A fresh join waits on Ready with the rest of startup.
+        if (_attached.Count != 0)
+        {
+            foreach (var page in _attached)
+                if (_pages[page].Aspect.HasValue) _ending.Add(page);
+            // Publishing the fence cancels input after these attempts have left _attached.
+            // Retire their holds now, even if release arrives after the close deadline.
+            _shape.UpdateHolds(_attached, _ => false);
+            _attached.Clear();
+            ScheduleShape();
+        }
+        if (_ending.Count != 0 && _endingTimer is null)
+        {
+            IDisposable? timer = null;
+            _endingTimer = timer = _schedule(SessionShape.CloseLimit, () =>
+            {
+                if (!_disposed && timer == _endingTimer) FinishEnding();
+            });
+        }
         _onChanged();
+    }
+
+    private void AfterEnding(Action change)
+    {
+        if (_endingTimer is null) change();
+        else _afterEnding = change;
+    }
+
+    private void FinishEnding()
+    {
+        _endingTimer?.Dispose();
+        _endingTimer = null;
+        _ending.Clear();
+        var change = _afterEnding;
+        _afterEnding = null;
+        change?.Invoke();
     }
 
     private bool ApplyPresentation(int width)
@@ -200,7 +284,7 @@ internal sealed class RenderStreamSwap : IDisposable
     private void ReassertedPresentation(bool success)
     {
         if (_disposed || _phase == Phase.Disarming || _pendingResizeWidth is not null) return;
-        if (success) Settle(PresentationWidth);
+        if (success) AfterEnding(ApplyApprovedWidth);
         else
         {
             InvalidatePresentation();
@@ -322,6 +406,22 @@ internal sealed class RenderStreamSwap : IDisposable
     {
         _pendingResizeWidth = width;
         BeginPresentationChange();
+        AfterEnding(ApplyApprovedWidth);
+    }
+
+    private void ApplyApprovedWidth()
+    {
+        // Rejoins and shape deadlines can change the approved width while old views close.
+        // Complete the replacement or resize under the same revision.
+        if (_phase == Phase.Armed && _shape.CancelResizeIfCurrent(_armedWidth)) ScheduleShape();
+        var width = TargetWidth;
+        if (_phase != Phase.Armed || width == _armedWidth)
+        {
+            _pendingResizeWidth = null;
+            Settle(PresentationWidth);
+            return;
+        }
+        _pendingResizeWidth = width;
         // Headless capture must lower the window minimum before shrinking. Observe mode reads the
         // logical viewport, so a windowed host has to apply the presentation first.
         var result = 0;
@@ -392,7 +492,11 @@ internal sealed class RenderStreamSwap : IDisposable
         _phase = Phase.Disarming;
         Snapshot = null;
         Change(failure is null ? "disarming" : "failed", failure);
-        // Publish the mirror fallback before beginning teardown, in this same main-thread turn.
+        AfterEnding(() => StartDisarm(reason));
+    }
+
+    private void StartDisarm(string reason)
+    {
         var result = _capture.Disarm(reason, lingerMs: 1500);
         if (result == 3) Disarmed();
         else if (result is not (0 or 44))
@@ -404,6 +508,14 @@ internal sealed class RenderStreamSwap : IDisposable
     private void Disarmed()
     {
         if (_disposed || _phase == Phase.Mirror) return;
+        // A capture can stop while a resize is waiting. Its old width must never
+        // be applied to a stopped or subsequently re-armed capture.
+        if (_phase != Phase.Disarming && _attached.Count != 0) BeginTransition();
+        AfterEnding(CompleteDisarm);
+    }
+
+    private void CompleteDisarm()
+    {
         var rearm = _phase == Phase.Disarming && HasStream && !_dormant;
         CancelGrace();
         _pendingResizeWidth = null;
@@ -480,6 +592,8 @@ internal sealed class RenderStreamSwap : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _shapeTimer?.Dispose();
+        _endingTimer?.Dispose();
         if (RendererOwners is { } owners)
             foreach (var page in _pages.Keys.Where(page => !SessionRenderer.IsSessionPage(page))) owners.ReleaseLegacy(page);
         _setStreamSpinesArmed(false);

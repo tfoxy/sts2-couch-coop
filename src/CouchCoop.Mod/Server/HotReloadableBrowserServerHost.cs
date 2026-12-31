@@ -95,8 +95,15 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
         if (_rendererSwap is not null) return _rendererSwap;
         _rendererSwap = CreateRendererSwap(PublishRenderer);
         _rendererSwap.RendererOwners = _sessionRenderer;
+        _runtime.HeldInputsChanged += UpdateSessionHolds;
         return _rendererSwap;
     }
+
+    private void UpdateSessionHolds() => _rendererSwap?.UpdateHolds(page =>
+        _presentationPages.TryGetValue(page, out var entry) && entry.Owner is { } owner && _runtime.HoldsInput(owner));
+
+    public bool TryAttachSessionView(string pageId, long revision)
+        => GameMainThread.Invoke(() => _rendererSwap?.TryAttachSessionView(pageId, revision) == true);
 
     public (string State, string? Reason,
         (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? Snapshot) RendererStatus
@@ -244,6 +251,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
     internal void StopRenderer()
     {
         _rendererDisposed = true;
+        _runtime.HeldInputsChanged -= UpdateSessionHolds;
         _rendererSwap?.Dispose();
     }
 

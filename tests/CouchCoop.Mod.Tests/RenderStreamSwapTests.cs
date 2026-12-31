@@ -22,6 +22,14 @@ internal static class RenderStreamSwapTests
             NullAspectConstrainsArmedSeat,
             AspectUpdateResizesInPlace,
             ArmedInvalidationDoesNotChangeEpoch,
+            ReplacementConfirmedBeforeLastClose,
+            ReplacementConfirmedAfterLastClose,
+            ResizeSupersededDuringClose,
+            ResizeCancelledDuringClose,
+            NarrowingCancelledBeforeClose,
+            WideningCancelledBeforeClose,
+            NarrowingCancelledBeforeCloseTimeout,
+            CloseTimeoutRetiresHold,
             ResizeDuringArmingWaitsForCapture,
             ResizeRefusalRearms,
             FailedResizeApplyRearms,
@@ -693,6 +701,149 @@ internal static class RenderStreamSwapTests
     private static void InvokeViewportHook(RenderStreamSwap swap, string method, params object[] args)
         => typeof(RenderStreamSwap).GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .Invoke(swap, args);
+
+    private const string ViewerA = "session:a:host-shaders";
+    private const string ViewerB = "session:b:host-shaders";
+
+    private sealed class ShapedScreen : IDisposable
+    {
+        private readonly HeadlessClientManagerTests.ReconnectClock _clock = new();
+        internal readonly FakeCapture Capture = new([]);
+        internal readonly RenderStreamSwap Swap;
+        internal readonly List<int> ReadyWidths = [];
+
+        internal ShapedScreen(double aspect = 3)
+        {
+            Swap = new RenderStreamSwap(Capture,
+                (delay, fire) => _clock.CreateTimer(_ => fire(), null, delay, Timeout.InfiniteTimeSpan),
+                _ => { }, () => { }, () =>
+                {
+                    if (Swap!.PresentationReady) ReadyWidths.Add(Swap.PresentationWidth);
+                }, _ => { }, maxWidth: 2520, time: _clock);
+            Swap.Request(ViewerA, true, aspect);
+            Capture.EmitArmed(Snapshot("first") with { RootSize = $"{Swap.PresentationWidth}x1080" });
+            Assert(Swap.TryAttachSessionView(ViewerA, Swap.PresentationRevision), "first viewer attaches");
+        }
+
+        internal void Advance(int ms) => _clock.Advance(TimeSpan.FromMilliseconds(ms));
+        public void Dispose() => Swap.Dispose();
+    }
+
+    private static void ReplacementConfirmedBeforeLastClose() => ReplacementDuringClose(reassertFirst: true);
+    private static void ReplacementConfirmedAfterLastClose() => ReplacementDuringClose(reassertFirst: false);
+
+    private static void ReplacementDuringClose(bool reassertFirst)
+    {
+        using var f = new ShapedScreen();
+        var swap = f.Swap;
+        var revision = swap.PresentationRevision;
+        swap.Request(ViewerB, true, 3);
+        Assert(swap.TryAttachSessionView(ViewerB, revision) && swap.PresentationWidth == 2520, "both viewers attach wide");
+        f.ReadyWidths.Clear();
+        InvokeViewportHook(swap, "InvalidatePresentation");
+        if (reassertFirst) InvokeViewportHook(swap, "ReassertedPresentation", true);
+        swap.Release(ViewerA);
+        const string returning = "session:a2:host-shaders";
+        swap.Request(returning, true, 3);
+        swap.Request("page", true, 1.5);
+        f.Advance(400);
+        Assert(!swap.TryAttachSessionView(returning, revision + 1), "return waits for the second viewer");
+        swap.Release(ViewerB);
+        if (!reassertFirst)
+        {
+            Assert(!swap.PresentationReady && f.Capture.PresentationSizes.Count == 0, "wait for replacement confirmation");
+            InvokeViewportHook(swap, "ReassertedPresentation", true);
+        }
+        Assert(!swap.TryAttachSessionView(returning, revision + 1) && f.ReadyWidths.Count == 0,
+            "the old width is never ready for the returning viewer");
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(1920, 1080)]), "resize the replacement to the approved width");
+        f.Capture.EmitPresentationChanged(1920);
+        Assert(f.ReadyWidths.First() == 1920 && swap.TryAttachSessionView(returning, revision + 1),
+            "first ready publication admits the returning viewer on the same revision at 1920");
+    }
+
+    private static void ResizeSupersededDuringClose()
+    {
+        using var f = new ShapedScreen();
+        var revision = f.Swap.PresentationRevision;
+        f.Swap.Request("page", true, 2);
+        f.Advance(400);
+        Assert(!f.Swap.PresentationReady, "narrowing to 2160 waits for close");
+        f.Swap.Request("page", true, 1.5);
+        f.Advance(400);
+        f.Swap.Release(ViewerA);
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(1920, 1080)]) && !f.Swap.PresentationReady,
+            "only the latest approved width reaches capture");
+        f.Capture.EmitPresentationChanged(1920);
+        Assert(f.Swap.PresentationReady && f.Swap.PresentationWidth == 1920 && f.Swap.PresentationRevision == revision + 1,
+            "one revision covers the superseded resize");
+    }
+
+    private static void ResizeCancelledDuringClose()
+    {
+        using var f = new ShapedScreen(2);
+        var revision = f.Swap.PresentationRevision;
+        f.Swap.Request(ViewerA, true, 3);
+        f.Advance(2000);
+        Assert(!f.Swap.PresentationReady, "widening to 2520 waits for close");
+        f.Swap.Request("page", true, 2);
+        f.Advance(400);
+        f.Swap.Release(ViewerA);
+        Assert(f.Capture.PresentationSizes.Count == 0 && f.Swap.PresentationRevision == revision + 1
+            && f.Swap.PresentationReady && f.Swap.PresentationWidth == 2160, "return to armed width settles without resizing");
+    }
+
+    private static void NarrowingCancelledBeforeClose() => ReturnToArmedWidth(narrowing: true);
+    private static void WideningCancelledBeforeClose() => ReturnToArmedWidth(narrowing: false);
+    private static void NarrowingCancelledBeforeCloseTimeout() => ReturnToArmedWidth(narrowing: true, timeout: true);
+
+    private static void ReturnToArmedWidth(bool narrowing, bool timeout = false)
+    {
+        var aspect = narrowing ? 3 : 2;
+        var width = narrowing ? 2520 : 2160;
+        using var f = new ShapedScreen(aspect);
+        var swap = f.Swap;
+        var revision = swap.PresentationRevision;
+        if (narrowing) swap.Request("page", true, 2);
+        else swap.Request(ViewerA, true, 3);
+        f.Advance(narrowing ? 400 : 2000);
+        Assert(!swap.PresentationReady && swap.PresentationRevision == revision + 1, "resize waits for close");
+
+        f.Advance(100);
+        swap.Request("page", true, aspect);
+        Assert(!swap.PresentationReady, "return to the armed width still waits for close");
+        if (timeout) f.Advance(1900);
+        else swap.Release(ViewerA);
+        Assert(f.Capture.PresentationSizes.Count == 0 && swap.PresentationRevision == revision + 1
+            && swap.PresentationReady && swap.PresentationWidth == width, "cancel before the return delay elapses");
+
+        const string returning = "session:a2:host-shaders";
+        swap.Request(returning, true, aspect);
+        Assert(swap.TryAttachSessionView(returning, revision + 1), "rejoin attaches at the original width");
+        f.Advance(2000);
+        Assert(f.Capture.PresentationSizes.Count == 0 && swap.PresentationRevision == revision + 1
+            && swap.PresentationReady && swap.PresentationWidth == width, "no second resize after rejoin");
+    }
+
+    private static void CloseTimeoutRetiresHold()
+    {
+        using var f = new ShapedScreen();
+        var swap = f.Swap;
+        swap.UpdateHolds(page => page == ViewerA);
+        swap.Request(ViewerB, true, 2);
+        f.Advance(400);
+        Assert(swap.PresentationReady, "a held pointer delays the first resize");
+        f.Advance(3000);
+        Assert(!swap.PresentationReady && f.Capture.PresentationSizes.Count == 0, "the hold limit starts the close wait");
+        swap.UpdateHolds(_ => false);
+        f.Advance(2000);
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(2160, 1080)]), "close deadline allows resize before release");
+        f.Capture.EmitPresentationChanged(2160);
+        Assert(swap.TryAttachSessionView(ViewerB, swap.PresentationRevision), "second viewer attaches after timeout");
+        swap.Request(ViewerB, true, 1.5);
+        f.Advance(400);
+        Assert(!swap.PresentationReady, "the cancelled pointer cannot delay the next narrowing");
+    }
 
     private static void ResizeDuringArmingWaitsForCapture()
     {
