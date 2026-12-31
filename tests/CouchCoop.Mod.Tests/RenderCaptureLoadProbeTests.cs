@@ -53,7 +53,6 @@ internal static class RenderCaptureLoadProbeTests
         StreamingSeatLaunch.ClearInherited(psi);
         manager.ApplyStreamingSeatLocked(1, psi, "/unused");
         Check(!psi.Environment.ContainsKey(StreamingSeatRole.EnvironmentVariable), "blocked capture launches a classic seat");
-        Check(manager.RenderStreamLanOffer(null) is null, "blocked capture has no offer");
         Check(manager.RenderStreamUnavailableReason == "native-load-blocked", "blocked capture has its own reason code");
         manager.ApplyStreamingSeatLocked(2, new ProcessStartInfo(), "/unused");
         Check(calls.SequenceEqual([Path.GetFullPath("/capture/windows/render_stream_capture.dll")]),
@@ -75,8 +74,7 @@ internal static class RenderCaptureLoadProbeTests
         Check(probes == 1 && loads == 0, "blocked image never reaches LoadExtension");
         Check(outcome.Deferred.EnsureLoaded() == failure && probes == 1, "later uses keep the refusal without another map");
         using var manager = Manager(new(Extension, "/capture/calibration"), probe);
-        Check(manager.RenderStreamLanOffer(null) is null && manager.RenderStreamUnavailableReason == "native-load-blocked",
-            "host refusal also disables seat offers");
+        Check(manager.RenderStreamUnavailableReason == "native-load-blocked", "host refusal also disables seat streaming");
     }
 
     private static void NetModuleRefusalKeepsWebSocketStreaming()
@@ -99,7 +97,6 @@ internal static class RenderCaptureLoadProbeTests
             }
             Check(probes.Count == 2, "capture and net module are each mapped once");
             Check(manager.RenderStreamUnavailableReason is null && probe.BlockedReason is null, "net refusal never disables streaming");
-            Check(manager.RenderStreamLanOffer(null) == (false, false, true), "offer drops WebTransport after net refusal");
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }

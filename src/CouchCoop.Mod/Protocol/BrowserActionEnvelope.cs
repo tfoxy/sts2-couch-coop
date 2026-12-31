@@ -90,17 +90,6 @@ public sealed record BrowserInputRequestEnvelope(
     //
     // Absent on every non-pad message, so the wire stays byte-identical for every existing client.
     string? Input = null,
-    // POINTER TARGET (hover/click only, all four or none). The node the viewer pointed at, as
-    // the render stream DREW it: `TargetScene` is the instance scene and `TargetPath` the node's path inside that
-    // instance (render-stream `item_meta` scene/path), `LocalX`/`LocalY` the point in the node's own coordinates.
-    // The host keeps the coordinate when it still lands on that node and otherwise moves it onto the node
-    // (PointerTargetPlacement, `retarget: "when-missed"`). Absent: the coordinate path, byte-identical to before.
-    string? TargetScene = null,
-    string? TargetPath = null,
-    double? LocalX = null,
-    double? LocalY = null,
-    // Decimal Godot instance id; when present it is authoritative over scene/path.
-    string? TargetInstance = null,
     long? PresentationEpoch = null,
     bool? Ack = null,
     long? PresentationRevision = null,

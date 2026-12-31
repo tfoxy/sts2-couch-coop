@@ -5,12 +5,6 @@ REPO_ROOT="$(cd "$HERE/.." && pwd)"
 # shellcheck source=../scripts/lib/renderer-source-roots.sh
 source "$REPO_ROOT/scripts/lib/renderer-source-roots.sh"
 APP="$(couchcoop_couch_client_root "$REPO_ROOT")"
-# The release gate vendors the app's settings rules; they must match the checkout the pack is built against.
-vendored="$REPO_ROOT/scripts/lib/couch_client_settings_schema.py"
-if ! diff -q <(sed '1,/^"""$/d' "$vendored") <(sed '1,1d' "$APP/tools/settings_schema.py") >/dev/null; then
-  echo "error: $vendored differs from $APP/tools/settings_schema.py; re-vendor it" >&2
-  exit 1
-fi
 mkdir -p "$HERE/build"
 "$HERE/build.sh" | tee "$HERE/build/build.log"
 # shellcheck source=../scripts/lib/client-pack-godot.sh

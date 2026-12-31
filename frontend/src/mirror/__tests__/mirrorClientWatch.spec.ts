@@ -107,28 +107,15 @@ describe("pointer target input", () => {
     }
   });
 
-  it("sends a decimal instance id when present and omits it otherwise", () => {
-    const { client, socket } = connect(true);
-    const target = { kind: "hover", coordX: 10, coordY: 20,
-      targetScene: "res://button.tscn", targetPath: ".", localX: 1, localY: 2 } as const;
-    client.sendInput({ ...target, targetInstance: "18446744073709551615" });
-    client.sendInput(target);
-    expect(socket.sentOfType("input")).toEqual([
-      { type: "input", requestId: "input:1", ...target, targetInstance: "18446744073709551615" },
-      { type: "input", requestId: "input:2", ...target }
-    ]);
-    client.close();
-  });
-
-  it("sends the ack marker only when true and returns the id used on the wire", () => {
+  it("returns the id used on the wire, and null when the send fails", () => {
     const { client, socket } = connect(false);
     const send = vi.spyOn(socket, "send");
     const hover = { kind: "hover", coordX: 10, coordY: 20 } as const;
     expect(client.sendInput(hover)).toBe("input:1");
-    expect(client.sendInput({ ...hover, ack: true })).toBe("input:2");
+    expect(client.sendInput(hover)).toBe("input:2");
     expect(send.mock.calls).toEqual([
       ['{"type":"input","requestId":"input:1","kind":"hover","coordX":10,"coordY":20}'],
-      ['{"type":"input","requestId":"input:2","kind":"hover","coordX":10,"coordY":20,"ack":true}']
+      ['{"type":"input","requestId":"input:2","kind":"hover","coordX":10,"coordY":20}']
     ]);
     send.mockImplementationOnce(() => { throw new Error("socket closed during send"); });
     expect(client.sendInput(hover)).toBeNull();
@@ -136,22 +123,6 @@ describe("pointer target input", () => {
     expect(client.sendInput(hover)).toBeNull();
   });
 
-  it("dispatches input results with and without a frame until unsubscribed", () => {
-    const { client, socket } = connect(false);
-    const listener = vi.fn();
-    const remove = client.onInputResult(listener);
-    const withFrame = { type: "input-result", requestId: "input:1", success: true, frame: 42 };
-    const withoutFrame = { type: "input-result", requestId: "input:2", code: "host-access-denied" };
-    socket.emit(withFrame);
-    socket.emit(withoutFrame);
-    expect(listener).toHaveBeenNthCalledWith(1, expect.objectContaining(withFrame));
-    expect(listener).toHaveBeenNthCalledWith(2, expect.objectContaining(withoutFrame));
-    expect(listener.mock.calls[1]?.[0]).not.toHaveProperty("frame");
-    remove();
-    socket.emit(withFrame);
-    expect(listener).toHaveBeenCalledTimes(2);
-    client.close();
-  });
 });
 
 describe("warm ack guard observation", () => {
@@ -347,32 +318,6 @@ describe("stream gate", () => {
     // ...and no ack is credited for a frame that was never rendered.
     client.sendSceneAck();
     expect(socket.sentOfType("scene-ack")).toHaveLength(0);
-  });
-
-  it("carries stream intent on the first watch and keeps watch-off bytes unchanged", async () => {
-    const { client, socket } = connect(false);
-    await Promise.resolve();
-    client.sendWatch(true, "stream");
-    client.sendWatch(true, "stream");
-    client.sendWatch(false);
-    expect(socket.sentOfType("watch")).toEqual([
-      { type: "watch", on: true, renderer: "stream", rendererProtocol: 2 },
-      { type: "watch", on: false }
-    ]);
-    client.close();
-  });
-
-  it("retains stream intent until a connecting socket can flush the watch", async () => {
-    const { client, socket } = connect(false);
-    socket.readyState = 0;
-    client.sendWatch(true, "stream");
-    expect(socket.sentOfType("watch")).toEqual([]);
-    socket.readyState = MockWebSocket.OPEN;
-    await Promise.resolve();
-    expect(socket.sentOfType("watch")).toEqual([
-      { type: "watch", on: true, renderer: "stream", rendererProtocol: 2 }
-    ]);
-    client.close();
   });
 
   it("flips the gate both ways with exactly one control message per real change", async () => {

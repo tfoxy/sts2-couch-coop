@@ -42,15 +42,12 @@ internal sealed partial class BrowserServerRouteTests
         host.Ready = true;
         host.Width = 2520;
         Expect(!Allows(1), "wide geometry is never admitted for a mirror");
-        host.Stream = true;
-        Expect(Allows(1), "stream input uses settled presentation independently of mirror watch");
         Set("_watchRequested", false);
-        Expect(Allows(1), "gating mirror bytes does not gate the stream controller");
+        Expect(!Allows(1), "a seat that stopped watching takes no input");
         Set("_rendererProtocol2", false);
         Expect(!Allows(null), "input without a displayed epoch is never admitted, even at the socket's initial epoch");
         Set("_rendererPageReason", "renderer-update-required");
         Expect(!Allows(1), "a page that asked for a renderer without protocol 2 cannot inject input");
-        host.Stream = false;
         host.Width = 1920;
         Set("_watchRequested", true);
         Expect(!Allows(1) && (bool)typeof(CouchCoopWebSocketConnection).GetProperty("MirrorRestorePending",
@@ -98,7 +95,6 @@ internal sealed partial class BrowserServerRouteTests
         await AssertHostPresentationFencesAsync();
         await AssertInputRevisionFencesAsync();
         await AssertRevisionRestartsMirrorAsync();
-        AssertArmedConnectionKeepsPointerBinding();
         InputCoalescerTests.Run();
         Console.WriteLine("Presentation fences: 26 assertions plus input coalescer cases passed.");
     }
@@ -108,7 +104,7 @@ internal sealed partial class BrowserServerRouteTests
         foreach (var headless in new[] { true, false })
         {
             var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
-            var host = new PresentationTestHost { Stream = true, PresentationRevision = 4 };
+            var host = new PresentationTestHost { PresentationRevision = 4 };
             var access = new TestHostBrowserAccess();
             access.Set(true);
             var type = typeof(CouchCoopWebSocketConnection);
@@ -118,7 +114,17 @@ internal sealed partial class BrowserServerRouteTests
                     (Action<bool>)(_ => { }), null, null, headless, true, false, false,
                     new ConnectionArrivalLog(), null, access, null, null, host]);
             using var socket = new PresentationSocket();
-            type.GetField("_socket", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(connection, socket);
+            void Set(string name, object value) => type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(connection, value);
+            Set("_socket", socket);
+            // A watching page that has the whole scene of the current presentation.
+            void SeeScene()
+            {
+                Set("_fullPresentationEpoch", host.Epoch);
+                Set("_fullPresentationRevision", host.PresentationRevision);
+            }
+            Set("_watchRequested", true);
+            SeeScene();
             Task Queue(string id, long? revision) => (Task)type.GetMethod("QueueInputAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(connection, [new BrowserInputRequestEnvelope("input", id, "key", Key: "KeyA",
                     PresentationEpoch: host.Epoch, PresentationRevision: revision), CancellationToken.None])!;
@@ -161,6 +167,7 @@ internal sealed partial class BrowserServerRouteTests
                     {
                         Expect(entered.Wait(TimeSpan.FromSeconds(5)), "the game thread is held before the drain");
                         var calls = runtime.Calls.Count;
+                        SeeScene();
                         var previousDrain = Drain();
                         var id = withRevision ? "queued-before-resize" : "legacy-queued-before-resize";
                         await Queue(id, withRevision ? host.PresentationRevision : null);
@@ -184,14 +191,18 @@ internal sealed partial class BrowserServerRouteTests
     internal static async Task RunInputResultsAsync()
     {
         var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
-        var host = new PresentationTestHost { Stream = true };
+        var host = new PresentationTestHost();
         var type = typeof(CouchCoopWebSocketConnection);
         var connection = (CouchCoopWebSocketConnection)type.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
             [runtime.NewEnvelopeFactory(), new ConcurrentDictionary<Guid, CouchCoopWebSocketConnection>(),
                 (Func<CouchCoopSceneObserver?>)(() => null), (Action)(() => { }), (Action)(() => { }),
                 (Action<bool>)(_ => { }), null, null, true, true, false, false,
                 new ConnectionArrivalLog(), null, null, null, null, host]);
-        type.GetField("_rendererProtocol2", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(connection, true);
+        void Set(string name, object value) => type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(connection, value);
+        Set("_rendererProtocol2", true);
+        Set("_watchRequested", true);
+        Set("_fullPresentationEpoch", 1L);
+        Set("_fullPresentationRevision", 0L);
         using var socket = new PresentationSocket();
         type.GetField("_socket", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(connection, socket);
         var prior = GameMainThread.Source;
@@ -228,7 +239,7 @@ internal sealed partial class BrowserServerRouteTests
         void Set(string name, object value) => type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(connection, value);
         bool Allows(long epoch) => (bool)type.GetMethod("AllowsPresentationInput", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(connection, [epoch, null])!;
         var send = type.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
-            .Single(m => m.Name == "SendBytesAsync" && m.GetParameters().Length == 10);
+            .Single(m => m.Name == "SendBytesAsync" && m.GetParameters().Length == 9);
         var gate = (SemaphoreSlim)type.GetField("_sendGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!;
         using var socket = new PresentationSocket();
         Set("_socket", socket);
@@ -241,7 +252,7 @@ internal sealed partial class BrowserServerRouteTests
         Set("_fullPresentationEpoch", -1L);
         Set("_fullPresentationRevision", -1L);
         Task Send(long epoch, bool full, long revision = 0) => (Task)send.Invoke(connection,
-            [Encoding.UTF8.GetBytes("scene"), CancellationToken.None, epoch, 0L, null, false, full, epoch, revision, null])!;
+            [Encoding.UTF8.GetBytes("scene"), CancellationToken.None, epoch, 0L, null, false, full, epoch, revision])!;
         await gate.WaitAsync();
         Task oldFull;
         try
@@ -319,6 +330,10 @@ internal sealed partial class BrowserServerRouteTests
         Set("_rendererProtocol2", true);
         using var socket = new PresentationSocket();
         Set("_socket", socket);
+        // A watching page that has the whole scene of the current presentation.
+        Set("_watchRequested", true);
+        Set("_fullPresentationEpoch", 17L);
+        Set("_fullPresentationRevision", 0L);
         Sync();
         Expect(host.Claims == 1 && host.Watching, "an allowed host viewer claims and updates its presentation page");
         var calls = runtime.Calls.Count;
@@ -363,37 +378,25 @@ internal sealed partial class BrowserServerRouteTests
                 "host scenes carry the presentation epoch rather than the access generation");
         Expect(Allows(18), "a matching host full scene opens mirror input");
         var send = type.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
-            .Single(m => m.Name == "SendBytesAsync" && m.GetParameters().Length == 10);
+            .Single(m => m.Name == "SendBytesAsync" && m.GetParameters().Length == 9);
         var gate = (SemaphoreSlim)type.GetField("_sendGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!;
         await gate.WaitAsync();
         var sends = socket.Sends;
         var old = (Task)send.Invoke(connection, [Encoding.UTF8.GetBytes("old-host-full"), CancellationToken.None,
-            access.State.Generation, 0L, null, false, true, 18L, 0L, null])!;
+            access.State.Generation, 0L, null, false, true, 18L, 0L])!;
         host.Epoch = 19;
         Set("_streamPresentationEpoch", 19L);
         gate.Release();
         await old;
         Expect(socket.Sends == sends && !Allows(19), "a host full serialized before resize cannot unlock the next epoch at the send gate");
-        host.Stream = true;
-        var pending = new BrowserEnvelope("session", "pending-host-view", DirectView: true,
-            RenderStream: StreamingSeatDescriptor.BuildRelayed(("127.0.0.1:13346", new string('d', 64), "", "1920x1080", StreamingSeatLaunch.StreamVersion), new string('c', 32)),
-            RendererState: new("armed", null, true, 19, true, 1920, 1080));
-        await gate.WaitAsync();
-        var pendingSend = (Task)send.Invoke(connection, [Array.Empty<byte>(), CancellationToken.None,
-            null, null, pending, false, false, 0L, 0L, null])!;
         access.Set(false);
-        gate.Release();
-        await pendingSend;
-        using (var session = JsonDocument.Parse(socket.LastBytes!))
-            Expect(!session.RootElement.TryGetProperty("renderStream", out _) && !session.RootElement.TryGetProperty("rendererState", out _),
-                "host access revoked behind the send gate removes previously decorated capture credentials and state");
         await Queue(19, "revoked-host-access");
         using (var rejected = JsonDocument.Parse(socket.LastBytes!))
             Expect(rejected.RootElement.GetProperty("code").GetString() == "host-access-denied" && runtime.Calls.Count == calls,
                 "matching presentation cannot bypass revoked host access");
         Sync();
         Expect(host.Releases == 1, "revoked host access releases its presentation page");
-        Console.WriteLine("Host presentation fences: 11 assertions passed.");
+        Console.WriteLine("Host presentation fences: 10 assertions passed.");
     }
 
     private static async Task AssertRevisionRestartsMirrorAsync()
@@ -455,31 +458,6 @@ internal sealed partial class BrowserServerRouteTests
             Expect(!Allows(2), "stopping scene streaming revokes its delivered full even on the same revision");
         }
         Console.WriteLine("Mirror revision restart: 14 assertions passed (headless and host).");
-    }
-
-    private static void AssertArmedConnectionKeepsPointerBinding()
-    {
-        var runtime = new RecordingSpirectlRuntime();
-        var factory = runtime.NewEnvelopeFactory();
-        var host = new PresentationTestHost { Stream = true, PresentationRevision = 3 };
-        var type = typeof(CouchCoopWebSocketConnection);
-        var connection = (CouchCoopWebSocketConnection)type.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
-            [factory, new ConcurrentDictionary<Guid, CouchCoopWebSocketConnection>(),
-                (Func<CouchCoopSceneObserver?>)(() => null), (Action)(() => { }), (Action)(() => { }),
-                (Action<bool>)(_ => { }), null, null, true, true, false, false,
-                new ConnectionArrivalLog(), null, null, null, null, host]);
-        var executor = new BrowserInputExecutor(factory.RuntimeHost, () => new RevisionPointerTarget());
-        type.GetField("_inputExecutor", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(connection, executor);
-        var press = new BrowserInputRequestEnvelope("input", "press", "click", CoordX: 100, CoordY: 100,
-            Pressed: true, LocalX: 0, LocalY: 0, TargetInstance: "1");
-        var move = new BrowserInputRequestEnvelope("input", "move", "hover", CoordX: 160, CoordY: 100);
-        Expect(executor.PlaceTarget(press).CoordX == 300, "a connection opened while armed binds a retargeted press");
-        connection.OnRendererChanged();
-        Expect(executor.PlaceTarget(move).CoordX == 360, "a same-revision publication preserves the held drag offset");
-        host.PresentationRevision++;
-        connection.OnRendererChanged();
-        Expect(executor.PlaceTarget(move).CoordX == 160, "a new revision discards the held drag offset");
-        Console.WriteLine("Armed connection pointer binding: 3 assertions passed.");
     }
 
     private sealed class PresentationSocket : WebSocket

@@ -32,30 +32,21 @@ function connect() {
 }
 
 describe("mirrorClient — renderer requests", () => {
-  it("sends stream and mirror requests separately from the join", () => {
+  it("sends the renderer request separately from the join", () => {
     const { client, socket } = connect();
     client.sendJoin(" Alice ", "p:1003");
-    client.sendRenderer("stream", 2340 / 1080);
-    client.sendRenderer("mirror", 2340 / 1080);
+    client.sendRenderer("mirror");
     expect(socket.sent).toEqual([
       { type: "join", rendererProtocol: 2, requestId: "join:1", name: "Alice", playerId: "p:1003" },
-      { type: "renderer", rendererProtocol: 2, renderer: "stream", aspect: 2340 / 1080 },
       { type: "renderer", rendererProtocol: 2, renderer: "mirror" }
     ]);
-    client.close();
-  });
-
-  it.each([undefined, NaN, Infinity, -Infinity, 0, -1])("omits an unusable aspect (%s)", (aspect) => {
-    const { client, socket } = connect();
-    client.sendRenderer("stream", aspect);
-    expect(socket.sent).toEqual([{ type: "renderer", rendererProtocol: 2, renderer: "stream" }]);
     client.close();
   });
 
   it("drops requests while the socket is not open", () => {
     const { client, socket } = connect();
     socket.readyState = 0;
-    client.sendRenderer("stream");
+    client.sendRenderer("mirror");
     client.close();
     client.sendRenderer("mirror");
     expect(socket.sent).toEqual([]);

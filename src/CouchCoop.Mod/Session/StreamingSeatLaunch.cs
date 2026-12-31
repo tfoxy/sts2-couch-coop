@@ -357,7 +357,7 @@ internal static class StreamingSeatLaunch
     /// </param>
     internal static IReadOnlyDictionary<string, string> Environment(
         Config config, int hubPort, string? evidenceDirectory, IReadOnlyList<string> allowedOrigins,
-        LanLaunch? lan = null, int hostBrowserPort = 0, string? streamAudio = null, TextureLaunch? textures = null,
+        LanLaunch? lan = null, string? streamAudio = null, TextureLaunch? textures = null,
         bool webTransportOnLan = false)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -380,8 +380,6 @@ internal static class StreamingSeatLaunch
             ["GRC_EVIDENCE_DIR"] = evidenceDirectory ?? throw new ArgumentNullException(nameof(evidenceDirectory)),
 #endif
             ["GRC_LIVE_ALLOWED_ORIGINS"] = string.Join(',', allowedOrigins),
-            [Server.CouchCoopSeatStillSource.HostOriginEnvironmentVariable] = hostBrowserPort > 0
-                ? $"http://127.0.0.1:{hostBrowserPort.ToString(CultureInfo.InvariantCulture)}" : "",
             ["GRC_LIVE_MAX_CONNECTIONS"] = "64",
             ["GRC_LIVE_MAX_TRACKS"] = "64",
             // A page that freezes while joining cannot send its hello until it runs again. The default, 5 s, ended
@@ -529,7 +527,7 @@ internal static class StreamingSeatLaunch
                     or TextureDeliveryEnvironmentVariable
                     or CouchCoopPhoneTexturePrepareJob.RoleEnvironmentVariable
                     or CouchCoopPhoneTexturePrepareJob.ManifestEnvironmentVariable
-                    or Server.CouchCoopSeatStillSource.HostOriginEnvironmentVariable or Audio.Seat.GrcAudioCue.EnvironmentVariable)
+                    or Audio.Seat.GrcAudioCue.EnvironmentVariable)
             {
                 psi.Environment.Remove(key);
             }

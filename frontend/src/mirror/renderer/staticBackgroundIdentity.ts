@@ -50,7 +50,7 @@ export function tryParseRoomBackgroundSceneId(path: string | null | undefined): 
   return match ? match[1] : null;
 }
 
-/** Minimal identity shared by the node mirror and render-stream metadata adapters. */
+/** The minimal identity of a mirrored node that the static background matching reads. */
 export interface StaticBackgroundIdentity {
   readonly name?: string | null;
   /** Only populated on the scene root, not on every item owned by that scene. */

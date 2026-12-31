@@ -43,10 +43,8 @@ public sealed record CouchCoopStaticBackgroundState(
 // `session` envelopes to EVERY connection — gated ones included — when the published value changes, so clients
 // learn the new URL.
 //
-// Room stills use the host's publish, including on seats. Character-select stills use the seat's own pick.
-// The probe runs whenever anybody shows a still, including viewers whose host socket is gated. Screen and
-// demand triggers fold into the one queued probe; char-select also subscribes to its mounted root's child-entry/exit
-// and screen visibility signals while stream static-background demand lasts.
+// Room stills use the host's publish, including on seats. The probe runs whenever anybody shows a still, including
+// viewers whose host socket is gated. Screen and demand triggers fold into the one queued probe.
 // (CouchCoopStaticBackgroundProbeScheduler):
 //   1. OnSceneDelta — the mirror scene stream's SCREEN signature changed (the discriminator
 //      ResendSessionsIfSceneScreenChanged keys on), or a late event/room backdrop mounted. Runs only while a
@@ -112,19 +110,15 @@ public sealed class CouchCoopStaticBackgroundTracker
     public CouchCoopStaticBackgroundTracker(
         Action? onPublishedChanged = null,
         Action<string>? log = null,
-        Action<CouchCoopStaticBackgroundState>? warmVariant = null,
-        Func<CouchCoopStaticBackgroundState, Task<CouchCoopStaticBackgroundResult>>? renderStill = null)
+        Action<CouchCoopStaticBackgroundState>? warmVariant = null)
     {
         _onPublishedChanged = onPublishedChanged;
         _log = log ?? CouchCoopLog.Stderr;
         _warmVariant = warmVariant;
-        _stillSource = new(() => new CouchCoopSeatStillSource(renderStill ?? (_ => Task.FromResult(
-            CouchCoopStaticBackgroundResult.Failure(new CouchCoopAssetHttpError("unavailable", "No still provider."))))));
         _scheduler = new CouchCoopStaticBackgroundProbeScheduler(
             ScheduleProbeOnMainThread,
             ArmFollowUpTimerOnMainThread,
             _log);
-        _characterSelectSubscription = new(() => _scheduler.TrySchedule("character-select scene"));
     }
 
     // The screen fingerprint last seen (scene-observer thread; cleared by ResetScreenBaseline when the observer
@@ -142,60 +136,6 @@ public sealed class CouchCoopStaticBackgroundTracker
     // the node's removal already swept its subtree off the wire).
     private ulong _stampedInstanceId;
     private readonly string _identityPrefix = Guid.NewGuid().ToString("N");
-    private string? _desiredStreamHide;
-    private volatile bool _characterSelectProbeDesired;
-    private readonly CharacterSelectProbeSubscription _characterSelectSubscription;
-    private ulong _characterSelectScreenInstanceId;
-    // Allocate saved engine modes only in the engine-guarded probe, never during server construction.
-    private StreamBackgroundHideSet? _streamBackgroundHide;
-    private readonly Lazy<CouchCoopSeatStillSource> _stillSource;
-    private readonly StreamStillLifetime _stillLifetime = new();
-    private ulong _stillNodeId;
-    private ulong _stillViewportId;
-    private SeatStillAdmission? _streamStillSource;
-    private readonly SeatStillSelection _stillSelection = new();
-    private CouchCoopStaticBackgroundState? _stillState;
-
-
-    public void SetDesiredStreamHide(string? descriptorId)
-    {
-        if (string.Equals(Volatile.Read(ref _desiredStreamHide), descriptorId, StringComparison.Ordinal)) return;
-        Volatile.Write(ref _desiredStreamHide, descriptorId);
-        if (CouchCoopMod.EngineAvailable) _scheduler.TrySchedule("stream-background");
-    }
-
-    public void SetStreamStillSource(string? source, string? sourceFor)
-    {
-        var admission = source is null && sourceFor is null ? null : new SeatStillAdmission(source, sourceFor);
-        if (Volatile.Read(ref _streamStillSource) == admission) return;
-        Volatile.Write(ref _streamStillSource, admission);
-        if (CouchCoopMod.EngineAvailable) _scheduler.TrySchedule("stream still source");
-    }
-
-    public void SetCharacterSelectProbeDesired(bool desired)
-    {
-        if (_characterSelectProbeDesired == desired) return;
-        _characterSelectProbeDesired = desired;
-        if (CouchCoopMod.EngineAvailable) _scheduler.TrySchedule("character-select demand");
-    }
-
-    // Picks change the image identity, but the mounted container must stay hidden throughout the swap.
-    internal static string? StreamHideIdentity(CouchCoopStaticBackgroundState? state)
-    {
-        if (state?.Id is not { } id) return null;
-        return BackgroundSceneFamilies.TryParseCharacterSelectBackgroundId(state.ScenePath) is not null
-            && id.EndsWith(":" + state.Url, StringComparison.Ordinal)
-                ? id[..^(state.Url.Length + 1)]
-                : id;
-    }
-
-    internal string? DesiredStreamHideForTest => Volatile.Read(ref _desiredStreamHide);
-    internal string? StreamStillSourceForTest => Volatile.Read(ref _streamStillSource)?.Path;
-    internal string? StreamStillSourceIdentityForTest => Volatile.Read(ref _streamStillSource)?.SourceFor;
-
-    internal static bool MatchesStreamBackground(string? desiredId, string? currentId)
-        => !string.IsNullOrEmpty(desiredId) && string.Equals(desiredId, currentId, StringComparison.Ordinal);
-
     /// <summary>
     /// Stage-B walk skip: the server's unanimity aggregate changed. Stores the new verdict and schedules the
     /// deferred main-thread probe, which stamps/un-stamps the located combat bg root accordingly. Inert in a
@@ -272,7 +212,7 @@ public sealed class CouchCoopStaticBackgroundTracker
     {
         var signature = delta.ScreenType + "|" + delta.ScreenInstanceId;
         if (string.Equals(signature, Volatile.Read(ref _lastScreenSignature), StringComparison.Ordinal)
-            && !CarriesUnpublishedEventBackdrop(delta, _characterSelectProbeDesired))
+            && !CarriesUnpublishedEventBackdrop(delta))
         {
             return;
         }
@@ -291,14 +231,13 @@ public sealed class CouchCoopStaticBackgroundTracker
     // True when this delta upserts an event-backdrop scene root the current publish does not already name —
     // the late-mount re-probe condition. Pure over the delta + the published volatile, so it is unit-testable
     // and costs one strict-parse per CHANGED node (the overwhelming majority have no SceneFilePath at all).
-    internal static bool CarriesUnpublishedEventBackdrop(RuntimeSceneDelta delta, bool includeCharacterSelect = false)
+    internal static bool CarriesUnpublishedEventBackdrop(RuntimeSceneDelta delta)
     {
         foreach (var upsert in delta.Upserts)
         {
             if (upsert.SceneFilePath is not { Length: > 0 } path
                 || (CouchCoopStaticBackgroundProvider.TryParseEventBackgroundId(path) is null
-                    && BackgroundSceneFamilies.TryParseRoomBackgroundId(path) is null
-                    && (!includeCharacterSelect || BackgroundSceneFamilies.TryParseCharacterSelectBackgroundId(path) is null)))
+                    && BackgroundSceneFamilies.TryParseRoomBackgroundId(path) is null))
             {
                 continue;
             }
@@ -343,8 +282,7 @@ public sealed class CouchCoopStaticBackgroundTracker
             // the combat one is what the viewer is looking at. Rooms (the shop) coexist with neither.
             next = LocateCombatBackground(root, out bgRoot)
                 ?? LocateEventBackground(root, out bgRoot)
-                ?? LocateRoomBackground(root, out bgRoot)
-                ?? (_characterSelectProbeDesired ? LocateCharacterSelectBackground(root, out bgRoot) : null);
+                ?? LocateRoomBackground(root, out bgRoot);
         }
 
         // Stage-B stamping half: apply the current desired-skip verdict to the LOCATED root (the node whose
@@ -354,312 +292,8 @@ public sealed class CouchCoopStaticBackgroundTracker
         {
             next = next with { Id = _identityPrefix + ":" + bgRoot.GetInstanceId() + ":" + next.Url };
         }
-        var characterSelect = BackgroundSceneFamilies.TryParseCharacterSelectBackgroundId(next?.ScenePath) is not null;
-        UpdateCharacterSelectSignalRoot(_characterSelectProbeDesired && (next is null || characterSelect),
-            characterSelect ? bgRoot : null);
-        ApplyStreamSkip(characterSelect ? null : bgRoot);
+        ApplyStreamSkip(bgRoot);
         PublishAndNotify(next);
-        ApplyStreamBackgroundHide(bgRoot, next, characterSelect);
-    }
-
-    private static CouchCoopStaticBackgroundState? LocateCharacterSelectBackground(Node root, out Node? bgRoot)
-    {
-        bgRoot = null;
-        var found = FindCharacterSelectBackgroundRoot<Node>(root,
-            node => [.. node.GetChildren()], node => node.SceneFilePath,
-            node => node.GetParent() is Control parent && parent.Name == "AnimatedBg" ? parent : null,
-            node => node.GetParent() is CanvasItem screen && screen.IsVisibleInTree());
-        if (found is null)
-        {
-            return null;
-        }
-
-        bgRoot = found.Value.Node;
-        return new CouchCoopStaticBackgroundState(found.Value.ScenePath, [], null,
-            CouchCoopStaticBackgroundProvider.BuildImageUrl(StaticBackgroundFamily.CharacterSelect, found.Value.Id, null));
-    }
-
-    internal static (string ScenePath, string Id, TNode Node)? FindCharacterSelectBackgroundRoot<TNode>(
-        TNode root, Func<TNode, IReadOnlyList<TNode>> children, Func<TNode, string?> scenePath,
-        Func<TNode, TNode?> animatedParent, Func<TNode, bool> screenVisible) where TNode : class
-    {
-        var found = FindBackgroundSceneRoot(root, children, scenePath,
-            BackgroundSceneFamilies.TryParseCharacterSelectBackgroundId);
-        if (found is not { } background || animatedParent(background.Node) is not { } parent) return null;
-        // The hide root may carry our own hide; only its screen determines whether the still is current.
-        if (!screenVisible(parent)) return null;
-        var mounted = children(parent);
-        for (var i = mounted.Count - 1; i >= 0; i--)
-        {
-            if (scenePath(mounted[i]) is { } path
-                && BackgroundSceneFamilies.TryParseCharacterSelectBackgroundId(path) is { } id)
-            {
-                return (path, id, parent);
-            }
-        }
-        return null;
-    }
-
-    internal const string MainMenuScenePath = "res://scenes/screens/main_menu.tscn";
-
-    // Earlier sibling branches are occluded by the opaque still. Later siblings remain live above it.
-    internal static IReadOnlyList<TNode> FindOccludedPredecessors<TNode>(TNode root,
-        Func<TNode, TNode?> parent, Func<TNode, IReadOnlyList<TNode>> children,
-        Func<TNode, string?> scenePath, Func<TNode, bool> isControl, Func<TNode, bool> eligible)
-        where TNode : class
-    {
-        var result = new List<TNode>();
-        for (var branch = root; parent(branch) is { } ancestor && isControl(ancestor); branch = ancestor)
-        {
-            foreach (var sibling in children(ancestor))
-            {
-                if (ReferenceEquals(sibling, branch)) break;
-                if (eligible(sibling)) result.Add(sibling);
-            }
-            if (scenePath(ancestor) == MainMenuScenePath) break;
-        }
-        return result;
-    }
-
-    internal static bool IsOccludedPredecessor(int zIndex, bool zAsRelative, bool topLevel)
-        => zIndex == 0 && zAsRelative && !topLevel;
-
-    // Main thread only. Hold an instance id so freed screens do not leave a managed node reference behind.
-    private void UpdateCharacterSelectSignalRoot(bool desired, Node? root)
-    {
-        _characterSelectSubscription.Update(desired, root?.GetInstanceId() ?? 0,
-            id => GodotObject.InstanceFromId(id) is Node previous && previous.IsInsideTree(),
-            (id, subscribed) =>
-            {
-                if (subscribed)
-                {
-                    if (GodotObject.InstanceFromId(id) is not Node node) return;
-                    node.ChildEnteredTree += OnCharacterSelectChildChanged;
-                    node.ChildExitingTree += OnCharacterSelectChildChanged;
-                    if (node.GetParent() is CanvasItem screen)
-                    {
-                        _characterSelectScreenInstanceId = screen.GetInstanceId();
-                        screen.VisibilityChanged += OnCharacterSelectChanged;
-                    }
-                }
-                else
-                {
-                    if (GodotObject.InstanceFromId(id) is Node node)
-                    {
-                        node.ChildEnteredTree -= OnCharacterSelectChildChanged;
-                        node.ChildExitingTree -= OnCharacterSelectChildChanged;
-                    }
-                    if (_characterSelectScreenInstanceId != 0
-                        && GodotObject.InstanceFromId(_characterSelectScreenInstanceId) is CanvasItem screen)
-                        screen.VisibilityChanged -= OnCharacterSelectChanged;
-                    _characterSelectScreenInstanceId = 0;
-                }
-            });
-    }
-
-    private void OnCharacterSelectChildChanged(Node child) => OnCharacterSelectChanged();
-
-    private void OnCharacterSelectChanged()
-    {
-        // Signal callbacks only schedule; the folded probe reads the tree after the frame boundary.
-        _characterSelectSubscription.Changed(_characterSelectProbeDesired);
-    }
-
-    internal sealed class CharacterSelectProbeSubscription(Action scheduleProbe)
-    {
-        internal ulong RootId { get; private set; }
-
-        internal void Update(bool desired, ulong locatedRootId, Func<ulong, bool> isInsideTree,
-            Action<ulong, bool> setSubscribed)
-        {
-            // Empty or hidden containers still observe the next pick or reveal; detach or demand loss retires them.
-            var nextId = desired ? locatedRootId : 0;
-            if (desired && nextId == 0 && RootId != 0 && isInsideTree(RootId)) nextId = RootId;
-            if (RootId == nextId) return;
-            if (RootId != 0) setSubscribed(RootId, false);
-            RootId = nextId;
-            if (RootId != 0) setSubscribed(RootId, true);
-        }
-
-        internal void Changed(bool desired)
-        {
-            if (desired) scheduleProbe();
-        }
-    }
-
-    // Main thread only. Retire the previous root before considering a new room's descriptor.
-    private void ApplyStreamBackgroundHide(Node? bgRoot, CouchCoopStaticBackgroundState? state, bool characterSelect)
-    {
-        var descriptorId = StreamHideIdentity(state);
-        var desired = MatchesStreamBackground(Volatile.Read(ref _desiredStreamHide), descriptorId);
-        // The still is best effort; the hide below is not. A failure here must never leave the live root showing.
-        try
-        {
-            _stillLifetime.Update(desired, bgRoot is CanvasItem ? bgRoot.GetInstanceId() : 0, state,
-                id => GodotObject.InstanceFromId(id) is CanvasItem item && item.IsInsideTree(),
-                () => InsertStreamStill((CanvasItem)bgRoot!, state!), RetireStreamStill);
-            if (_stillLifetime.RootId != 0)
-            {
-                RefreshStreamStill(state!);
-                UpdateStreamStillPlacement(state!);
-            }
-        }
-        catch (Exception exception)
-        {
-            _log($"stream-bg still update failed: {exception.GetType().Name}: {exception.Message}");
-        }
-        var predecessors = desired && characterSelect && bgRoot is not null
-            ? FindOccludedPredecessors<Node>(bgRoot, node => node.GetParent(),
-                node => [.. node.GetChildren()], node => node.SceneFilePath, node => node is Control,
-                node => node.GetInstanceId() != _stillNodeId && node is CanvasItem item
-                    && IsOccludedPredecessor(item.ZIndex, item.ZAsRelative, item.TopLevel))
-                .Select(node => node.GetInstanceId()).ToArray()
-            : [];
-        (_streamBackgroundHide ??= new()).Apply(desired, bgRoot is CanvasItem ? bgRoot.GetInstanceId() : 0,
-            predecessors,
-            id => GodotObject.InstanceFromId(id) is CanvasItem item ? (item.Visible, item.ProcessMode) : null,
-            (id, visible, processMode) =>
-            {
-                if (GodotObject.InstanceFromId(id) is not CanvasItem item) return;
-                item.Visible = visible;
-                item.ProcessMode = processMode;
-            });
-    }
-
-    private void OnStreamBackgroundChanged() => _scheduler.TrySchedule("stream background visibility");
-
-    private void InsertStreamStill(CanvasItem root, CouchCoopStaticBackgroundState state)
-    {
-        var parent = root.GetParent();
-        var node = new Node2D { Name = "CouchCoopSeatStill", ZIndex = root.ZIndex, ZAsRelative = root.ZAsRelative };
-        CouchCoopStreamSkip.Stamp(node);
-        var placeholder = new ColorRect
-        {
-            Name = "Placeholder", Color = new Color("#181818"), MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        CouchCoopStreamSkip.Stamp(placeholder);
-        node.AddChild(placeholder);
-        var sprite = new Sprite2D { Name = "Still", Centered = false };
-        CouchCoopStreamSkip.Stamp(sprite);
-        node.AddChild(sprite);
-        parent.AddChild(node);
-        parent.MoveChild(node, root.GetIndex());
-        _stillNodeId = node.GetInstanceId();
-        root.VisibilityChanged += OnStreamBackgroundChanged;
-        root.TreeExiting += OnStreamBackgroundChanged;
-        var viewport = root.GetViewport();
-        _stillViewportId = viewport.GetInstanceId();
-        viewport.SizeChanged += OnStreamBackgroundChanged;
-        _log($"stream-bg engaged id={state.Id} reason=static demand");
-    }
-
-    private void RefreshStreamStill(CouchCoopStaticBackgroundState state)
-    {
-        _stillState = state;
-        var source = Volatile.Read(ref _streamStillSource);
-        if (!_stillSelection.Update(state.Id, source)) return;
-        // Detach the old texture before the source retires it. Loading and failure keep the same dark node.
-        if (GodotObject.InstanceFromId(_stillNodeId) is Node2D node)
-            node.GetNode<Sprite2D>("Still").Texture = null;
-        _stillSource.Value.Retire();
-        if (_stillSelection.Source is not { } path) return;
-        var generation = _stillLifetime.Generation;
-        var requestGeneration = _stillSelection.Generation;
-        _stillSource.Value.Request(state, path, texture =>
-        {
-            if (!_stillLifetime.IsCurrent(generation)
-                || !_stillSelection.IsCurrent(requestGeneration, Published?.Id, Volatile.Read(ref _streamStillSource))
-                || !MatchesStreamBackground(Volatile.Read(ref _desiredStreamHide), StreamHideIdentity(state))
-                || GodotObject.InstanceFromId(_stillLifetime.RootId) is not CanvasItem live || !live.IsInsideTree()
-                || GodotObject.InstanceFromId(_stillNodeId) is not Node2D still) return;
-            if (texture is not null) still.GetNode<Sprite2D>("Still").Texture = texture;
-            UpdateStreamStillPlacement(_stillState!);
-        });
-    }
-
-    private void UpdateStreamStillPlacement(CouchCoopStaticBackgroundState state)
-    {
-        if (GodotObject.InstanceFromId(_stillNodeId) is not Node2D node) return;
-        // Cancel the sibling parent's transform without TopLevel, preserving the background's draw order.
-        node.Transform = Transform2D.Identity;
-        node.Transform = node.GetGlobalTransform().AffineInverse();
-        var viewport = node.GetViewportRect().Size;
-        node.GetNode<ColorRect>("Placeholder").Size = viewport;
-        var family = TryResolveVariantTarget(state)?.Family ?? StaticBackgroundFamily.Events;
-        var parentGlobal = node.GetGlobalTransform();
-        var transform = CouchCoopSeatStillPlacement.LocalTransform(family, state.CombatFrame, viewport.X,
-            new System.Numerics.Matrix3x2(parentGlobal.X.X, parentGlobal.X.Y, parentGlobal.Y.X, parentGlobal.Y.Y,
-                parentGlobal.Origin.X, parentGlobal.Origin.Y));
-        node.GetNode<Sprite2D>("Still").Transform = new Transform2D(
-            new Vector2(transform.M11, transform.M12), new Vector2(transform.M21, transform.M22),
-            new Vector2(transform.M31, transform.M32));
-    }
-
-    private void RetireStreamStill(string reason)
-    {
-        if (GodotObject.InstanceFromId(_stillLifetime.RootId) is CanvasItem root)
-        {
-            root.VisibilityChanged -= OnStreamBackgroundChanged;
-            root.TreeExiting -= OnStreamBackgroundChanged;
-        }
-        if (GodotObject.InstanceFromId(_stillViewportId) is Viewport viewport)
-            viewport.SizeChanged -= OnStreamBackgroundChanged;
-        if (GodotObject.InstanceFromId(_stillNodeId) is Node2D node)
-        {
-            node.GetNode<Sprite2D>("Still").Texture = null;
-            node.Visible = false;
-            node.QueueFree();
-        }
-        _stillNodeId = _stillViewportId = 0;
-        _stillSelection.Retire();
-        _stillState = null;
-        _stillSource.Value.Retire();
-        _log($"stream-bg retired id={_stillLifetime.Descriptor} reason={reason}");
-    }
-
-    // Instance ids keep freed screens out of the saved state. All hides share the mounted root's lifetime.
-    internal sealed class StreamBackgroundHideSet
-    {
-        private ulong _rootId;
-        private readonly Dictionary<ulong, (bool Visible, Node.ProcessModeEnum ProcessMode)> _saved = [];
-
-        internal void Apply(bool desired, ulong rootId, IReadOnlyList<ulong> predecessors,
-            Func<ulong, (bool Visible, Node.ProcessModeEnum ProcessMode)?> read,
-            Action<ulong, bool, Node.ProcessModeEnum> write)
-        {
-            var targets = desired && rootId != 0 ? predecessors.Append(rootId).ToHashSet() : [];
-            foreach (var id in _saved.Keys.ToArray())
-            {
-                if (rootId == _rootId && targets.Contains(id)) continue;
-                var saved = _saved[id];
-                if (read(id) is { } current)
-                {
-                    // Restore each property only while it still holds our value.
-                    var visible = current.Visible ? current.Visible : saved.Visible;
-                    var processMode = current.ProcessMode == Node.ProcessModeEnum.Disabled ? saved.ProcessMode : current.ProcessMode;
-                    if (visible != current.Visible || processMode != current.ProcessMode) write(id, visible, processMode);
-                }
-                _saved.Remove(id);
-            }
-            _rootId = desired ? rootId : 0;
-            foreach (var id in targets)
-            {
-                if (read(id) is not { } current) continue;
-                if (_saved.TryGetValue(id, out var saved))
-                {
-                    // A later probe can hide a newly shown predecessor without losing the game's newer state.
-                    _saved[id] = (current.Visible ? current.Visible : saved.Visible,
-                        current.ProcessMode == Node.ProcessModeEnum.Disabled ? saved.ProcessMode : current.ProcessMode);
-                }
-                else
-                {
-                    if (id != rootId && !current.Visible) continue;
-                    _saved.Add(id, current);
-                }
-                if (current.Visible || current.ProcessMode != Node.ProcessModeEnum.Disabled)
-                    write(id, false, Node.ProcessModeEnum.Disabled);
-            }
-        }
     }
 
     // Main thread only (probe body). Reconciles OUR stamp with (a) the located combat bg root and (b) the
@@ -923,8 +557,7 @@ public sealed class CouchCoopStaticBackgroundTracker
     // nested instances (props inside underdocks_bg_01_c.tscn) from being mistaken for the layer; the depth cap
     // bounds the probe on any unexpected scene shape. A placeholder with nothing instanced contributes nothing
     // (legal: the live room may mount no variant there) — the render's selector honors per-placeholder absence.
-    // Hidden branches contribute nothing. Read local visibility below the bg root because the stream still
-    // can hide the root itself.
+    // Hidden branches contribute nothing. Visibility is read locally, below the bg root.
     // The traversal is GENERIC over (children, scenePath, visibility) accessors purely so it is unit-testable:
     // the test host has Godot loaded but no engine, so a real Node tree cannot be built (it segfaults) — the
     // tests drive this same code over a plain record tree. The live call site below passes the Godot accessors.
@@ -1022,11 +655,6 @@ public sealed class CouchCoopStaticBackgroundTracker
         if (CouchCoopStaticBackgroundProvider.TryParseEventBackgroundId(state.ScenePath) is { } eventId)
         {
             return (StaticBackgroundFamily.Events, eventId);
-        }
-
-        if (BackgroundSceneFamilies.TryParseCharacterSelectBackgroundId(state.ScenePath) is { } characterId)
-        {
-            return (StaticBackgroundFamily.CharacterSelect, characterId);
         }
 
         if (BackgroundSceneFamilies.TryParseRoomBackgroundId(state.ScenePath) is { } roomId)

@@ -247,67 +247,6 @@ describe("SettingsPanel — saving a viewer's choices", () => {
     wrapper.unmount();
   });
 
-  it.each([
-    { key: "streamReceiverWorker", testId: "mirror-stream-receiver-worker" },
-    { key: "streamLowLatencyCanvas", testId: "mirror-stream-low-latency-canvas" }
-  ] as const)("offers $key only for the stream and saves each toggle", async ({ key, testId }) => {
-    const previousRenderer = mirrorSettings.runtimeRenderer;
-    const previousValue = mirrorSettings[key];
-    mirrorSettings.runtimeRenderer = "mirror";
-    mirrorSettings[key] = false;
-    const wrapper = mountPanel();
-    const row = `[data-testid="${testId}"]`;
-    try {
-      expect(wrapper.find(row).exists()).toBe(false);
-      mirrorSettings.runtimeRenderer = "stream";
-      await wrapper.vm.$nextTick();
-      const checkbox = wrapper.get<HTMLInputElement>(row);
-      expect(checkbox.element.checked).toBe(false);
-      await wrapper.get(`[data-testid="mirror-help-${key}"]`).trigger("click");
-      expect(wrapper.get(`[data-testid="mirror-help-bubble-${key}"]`).text()).toBe(en[`settings.help.${key}`]);
-      await checkbox.setValue(true);
-      expect(mirrorSettings[key]).toBe(true);
-      expect(saved()).toEqual({ [key]: true });
-      expect(serverSettingsPayload(mirrorSettings)).not.toHaveProperty(key);
-      await checkbox.setValue(false);
-      expect(saved()).toEqual({ [key]: false });
-    } finally {
-      wrapper.unmount();
-      mirrorSettings.runtimeRenderer = previousRenderer;
-      mirrorSettings[key] = previousValue;
-    }
-  });
-
-  it("offers the low-latency float buffer only while low-latency drawing is on, and saves it", async () => {
-    const previous = {
-      renderer: mirrorSettings.runtimeRenderer,
-      lowLatency: mirrorSettings.streamLowLatencyCanvas,
-      floatBuffer: mirrorSettings.streamLowLatencyFloatBuffer
-    };
-    mirrorSettings.runtimeRenderer = "stream";
-    mirrorSettings.streamLowLatencyCanvas = false;
-    mirrorSettings.streamLowLatencyFloatBuffer = false;
-    const wrapper = mountPanel();
-    const row = '[data-testid="mirror-stream-low-latency-float-buffer"]';
-    try {
-      expect(wrapper.find(row).exists()).toBe(false);
-      mirrorSettings.streamLowLatencyCanvas = true;
-      await wrapper.vm.$nextTick();
-      await wrapper.get('[data-testid="mirror-help-streamLowLatencyFloatBuffer"]').trigger("click");
-      expect(wrapper.get('[data-testid="mirror-help-bubble-streamLowLatencyFloatBuffer"]').text())
-        .toBe(en["settings.help.streamLowLatencyFloatBuffer"]);
-      await wrapper.get<HTMLInputElement>(row).setValue(true);
-      expect(mirrorSettings.streamLowLatencyFloatBuffer).toBe(true);
-      expect(saved()).toEqual({ streamLowLatencyFloatBuffer: true });
-      expect(serverSettingsPayload(mirrorSettings)).not.toHaveProperty("streamLowLatencyFloatBuffer");
-    } finally {
-      wrapper.unmount();
-      mirrorSettings.runtimeRenderer = previous.renderer;
-      mirrorSettings.streamLowLatencyCanvas = previous.lowLatency;
-      mirrorSettings.streamLowLatencyFloatBuffer = previous.floatBuffer;
-    }
-  });
-
   it("saves the two SERVER-tied preferences: refresh rate (slider AND preset) and tween replay", async () => {
     const wrapper = mountPanel();
     await wrapper.get('input[type="range"]').setValue(37);

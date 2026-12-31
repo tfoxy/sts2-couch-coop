@@ -201,36 +201,20 @@ public sealed partial class CouchCoopWebSocketConnection
                         && renderer.ValueKind == JsonValueKind.String
                         && renderer.GetString() is "stream" or "mirror")
                     {
-                        var wantsStream = renderer.GetString() == "stream";
                         _rendererProtocol2 = document.RootElement.TryGetProperty("rendererProtocol", out var protocol)
                             && protocol.ValueKind == JsonValueKind.Number && protocol.TryGetInt32(out var version) && version == 2;
-                        // Without protocol 2 the page cannot follow presentation epochs, so neither renderer is served.
+                        // Without protocol 2 the page cannot follow presentation epochs, so it is reloaded.
                         if (!_rendererProtocol2)
                         {
                             await ReloadForRendererUpdateAsync(cancellationToken).ConfigureAwait(false);
                             continue;
                         }
-                        var aspect = document.RootElement.TryGetProperty("aspect", out var value) ? BrowserAspect.Read(value) : null;
-                        if (!_isHeadlessClient && HasSelfRenderStream)
-                        {
-                            _hostRenderStreamRequested = wantsStream;
-                            // Stop the mirror subscription before capture attach can schedule another full walk.
-                            if (wantsStream)
-                                await SetSceneStreamingAsync(false, AccessState.Generation, Interlocked.Read(ref _watchEpoch)).ConfigureAwait(false);
-                        }
-                        if (_rendererSwapHost is not null)
-                        {
-                            if (!RequestPageRenderer(wantsStream, aspect))
-                            {
-                                await SetSceneStreamingAsync(false, AccessState.Generation, Interlocked.Read(ref _watchEpoch)).ConfigureAwait(false);
-                                await ResendSessionAsync(null, cancellationToken).ConfigureAwait(false);
-                            }
-                        }
-                        else
-                        {
-                            _fallbackRendererState = wantsStream ? new("failed", "no-capture") : new("mirror");
-                            await ResendSessionAsync(null, cancellationToken).ConfigureAwait(false);
-                        }
+                        // This page draws with its own renderer only. A page that still asks for the stream was offered
+                        // it by an earlier host: the refusal holds for this socket, and every request is answered with a
+                        // session, which that page waits for before it shows its mirror again.
+                        _streamRefused |= renderer.GetString() == "stream";
+                        RequestPageRenderer(false, null);
+                        await ResendSessionAsync(null, cancellationToken).ConfigureAwait(false);
                     }
                     continue;
                 }
@@ -240,15 +224,6 @@ public sealed partial class CouchCoopWebSocketConnection
                     // A watch request supplies demand, never authorization. Malformed/absent `on` means off.
                     var on = document.RootElement.TryGetProperty("on", out var onElement)
                         && onElement.ValueKind == JsonValueKind.True;
-                    // Stream intent can precede the renderer request, so the first watch need not start a
-                    // node mirror that this page will never draw. It does not arm capture or grant access.
-                    if (on && !_isHeadlessClient && HasSelfRenderStream
-                        && document.RootElement.TryGetProperty("renderer", out var watchRenderer)
-                        && watchRenderer.ValueKind == JsonValueKind.String && watchRenderer.GetString() == "stream"
-                        && document.RootElement.TryGetProperty("rendererProtocol", out var watchProtocol)
-                        && watchProtocol.ValueKind == JsonValueKind.Number
-                        && watchProtocol.TryGetInt32(out var watchVersion) && watchVersion == 2)
-                        _hostRenderStreamRequested = true;
                     SetWatchRequested(on);
                     if (on && AccessState.Allowed && !_isHeadlessClient && ConnectionRegistry.Shared.AttemptId(session.Id) is null)
                     {
@@ -310,54 +285,6 @@ public sealed partial class CouchCoopWebSocketConnection
                             _wantsStaticBg = staticBg;
                             _onStaticBgChanged?.Invoke(staticBg);
                         }
-
-                        var streamChanged = false;
-                        if (settings.StreamClientDecor is bool decor && decor != _wantsStreamClientDecor)
-                        {
-                            _wantsStreamClientDecor = decor;
-                            streamChanged = true;
-                        }
-                        if (settings.StreamClientFlipbooks is bool flipbooks && flipbooks != _streamClientFlipbooks)
-                        {
-                            _streamClientFlipbooks = flipbooks;
-                            streamChanged = true;
-                        }
-                        if (settings.StreamClientTweens is bool tweens && tweens != _wantsStreamClientTweens)
-                        {
-                            _wantsStreamClientTweens = tweens;
-                            streamChanged = true;
-                        }
-                        if (settings.StreamStaticParticles is bool streamStaticParticles && streamStaticParticles != _wantsStreamStaticParticles)
-                        {
-                            _wantsStreamStaticParticles = streamStaticParticles;
-                            streamChanged = true;
-                        }
-                        if (settings.StreamStaticBg is bool streamStaticBg && streamStaticBg != _wantsStreamStaticBg)
-                        {
-                            _wantsStreamStaticBg = streamStaticBg;
-                            streamChanged = true;
-                        }
-                        if (settings.StreamStaticBgReady is { } ready && ready != StreamStaticBgReady)
-                        {
-                            Volatile.Write(ref _streamStaticBgReady, ready);
-                            streamChanged = true;
-                        }
-                        if (settings.StreamStaticBgSource is not null || settings.StreamStaticBgSourceFor is not null || !_wantsStreamStaticBg)
-                        {
-                            var previous = StreamStaticBgAdmission;
-                            var admission = _wantsStreamStaticBg ? new SeatStillAdmission(
-                                settings.StreamStaticBgSource is null ? previous?.Path
-                                    : CouchCoopSeatStillSource.ValidSourcePath(settings.StreamStaticBgSource),
-                                settings.StreamStaticBgSourceFor is null ? previous?.SourceFor
-                                    : CouchCoopSeatStillSource.ValidSourceFor(settings.StreamStaticBgSourceFor)) : null;
-                            if (admission != previous)
-                            {
-                                Volatile.Write(ref _streamStaticBgSource, admission);
-                                streamChanged = true;
-                            }
-                        }
-                        if (!_wantsStreamStaticBg) Volatile.Write(ref _streamStaticBgReady, null);
-                        if (streamChanged) _onStaticBgChanged?.Invoke(_wantsStaticBg);
 
                         var generation = AccessState.Generation;
                         ExecuteWithAccess(generation, Interlocked.Read(ref _watchEpoch), () => { ApplyBrowserSettings(settings); return true; }, false);

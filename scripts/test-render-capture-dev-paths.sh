@@ -7,21 +7,16 @@ scratch="$(mktemp -d "$repo_root/.local/render-capture-dev-paths.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 couch="$scratch/couch"
 wire="$scratch/scenewire"
-core="$couch/.sts2/render-stream-client-web"
 out="$scratch/capture"
 
 unset COUCHCOOP_SKIP_RENDER_STREAM COUCHCOOP_RENDER_CAPTURE_CALIBRATION_SOURCE COUCHCOOP_STREAM_AUDIO
 export RIG_EXEC_HELD=fixture COUCHCOOP_SCENEWIRE_ROOT="$wire" COUCHCOOP_RENDER_CAPTURE_OUT="$out"
 export CMAKE="$scratch/bin/cmake" PATH="$scratch/bin:$PATH"
-mkdir -p "$scratch/bin" "$core" "$couch/scripts/lib" "$couch/eng/render-capture/linux" \
-  "$wire/packages/render-stream-client/scripts" "$wire/render-stream/"{capture,scripts/lib,rs-net,third_party/basis_universal}
+mkdir -p "$scratch/bin" "$couch/scripts/lib" "$couch/eng/render-capture/linux" \
+  "$wire/render-stream/"{capture,scripts/lib,rs-net,third_party/basis_universal}
 cp "$repo_root/scripts/"{build-render-capture.sh,build-render-stream.sh} "$couch/scripts/"
 cp "$repo_root/scripts/lib/"{renderer-source-roots.sh,render-capture-stamp.sh} "$couch/scripts/lib/"
 printf '{}\n' > "$couch/eng/render-capture/linux/fixture.json"
-printf 'core\n' > "$core/rs_gsw_wasm_client.js"
-printf 'core\n' > "$core/rs_gsw_wasm_bg.wasm"
-printf '{"rs_core_tree":"0123456789ab"}\n' > "$core/build.json"
-printf 'echo 0123456789ab\n' > "$wire/packages/render-stream-client/scripts/core-tree.sh"
 
 cat > "$CMAKE" <<'EOF'
 #!/usr/bin/env bash
@@ -89,7 +84,7 @@ git -C "$wire" -c user.email=fixture@example.invalid -c user.name=fixture commit
 capture="$out/linux/librender_stream_capture.so"
 net="$out/linux/librender_stream_net.so"
 summary="$("$couch/scripts/build-render-stream.sh" --no-dev-paths)"
-jq -e '.core == "skipped" and .capture == "built"' <<<"$summary" >/dev/null
+jq -e '(has("core") | not) and .capture == "built"' <<<"$summary" >/dev/null
 [[ "$(cat "$out/configures")" == '-DSCENEWIRE_DEV_PATHS=OFF' ]]
 if grep -aFq 'perf-timeline.jsonl' "$capture" || grep -aFq 'wt-audio.json' "$net"; then
   echo 'OFF build produced a library with development markers' >&2
@@ -97,14 +92,14 @@ if grep -aFq 'perf-timeline.jsonl' "$capture" || grep -aFq 'wt-audio.json' "$net
 fi
 
 summary="$("$couch/scripts/build-render-stream.sh")"
-jq -e '.core == "skipped" and .capture == "built"' <<<"$summary" >/dev/null
+jq -e '(has("core") | not) and .capture == "built"' <<<"$summary" >/dev/null
 expected_configures=$'-DSCENEWIRE_DEV_PATHS=OFF\n-DSCENEWIRE_DEV_PATHS=ON'
 [[ "$(cat "$out/configures")" == "$expected_configures" ]]
 grep -aFq 'perf-timeline.jsonl' "$capture"
 grep -aFq 'wt-audio.json' "$net"
 
 summary="$("$couch/scripts/build-render-stream.sh")"
-jq -e '.core == "skipped" and .capture == "skipped"' <<<"$summary" >/dev/null
+jq -e '(has("core") | not) and .capture == "skipped"' <<<"$summary" >/dev/null
 [[ "$(cat "$out/configures")" == "$expected_configures" ]]
 [[ "$(cat "$out/build-linux/cached-mode")" == ON ]]
 [[ "$(cat "$out/build-linux/no-dev-paths/cached-mode")" == OFF ]]

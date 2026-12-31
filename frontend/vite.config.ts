@@ -7,7 +7,6 @@ import { defineConfig, type Plugin } from "vite";
 
 import { rendererSourceRoots } from "../scripts/lib/renderer-source-roots.mjs";
 import { freshSiblingSources } from "./vite-plugins/freshSiblingSources";
-import { renderStreamClientAssets } from "./vite-plugins/renderStreamClientAssets";
 
 function yamlValue(text: string, key: string): string | undefined {
   const pattern = new RegExp(`^\\s*${key}\\s*:\\s*(?:"([^"]*)"|'([^']*)'|([^#\\r\\n]+))\\s*(?:#.*)?$`, "m");
@@ -228,8 +227,6 @@ export default defineConfig({
   // entry, so the remaining chunks must stay relative to that entry on either origin.
   publicDir: false,
   base: "./",
-  // The stream receiver dynamically imports its WebTransport carrier inside the worker.
-  worker: { format: "es" },
   build: {
     assetsDir: "app",
     emptyOutDir: true,
@@ -247,8 +244,6 @@ export default defineConfig({
   plugins: [
     vue(),
     msdfGeneratorAssets(),
-    // Static render-stream assets and `virtual:couch-render-stream-core` report core availability.
-    renderStreamClientAssets({ dir: fromHere("../.sts2/render-stream-client-web"), scenewireRoot }),
     couchCoopBootManifest(),
     // Opt-in only; when set it TAKES PRECEDENCE over the `/bg` proxy entry below (which is omitted in that case).
     ...(devBgFixtureDir ? [devBgFromFs(devBgFixtureDir)] : []),
@@ -275,20 +270,12 @@ export default defineConfig({
       "@spirectl/presentation/render": spirectl("render/index.ts"),
       // DOM-free Spine/geoclip parsing and sampling. The stage owns I/O, decode and GPU residency.
       "@spirectl/presentation/spine": spirectl("spine/index.ts"),
-      // Scenewire's render-stream client powers the new renderer (Beta).
-      // renderStreamClientAssets serves its wasm by URL.
+      // The Website's tunnel to the host (boot/websiteBoot.ts, tunnel/peerSession.ts).
       "@scenewire/direct-peer": scenewire("direct-peer/src/index.ts"),
-      "@scenewire/render-stream-client/audio/runtime": scenewire("render-stream-client/src/audio"),
-      "@scenewire/render-stream-client/audio": scenewire("render-stream-client/src/audio.ts"),
-      "@scenewire/render-stream-client/worker": scenewire("render-stream-client/src/worker-client.ts"),
-      "@scenewire/render-stream-client/worker-entry": scenewire("render-stream-client/src/worker-entry.ts"),
-      "@scenewire/render-stream-client/extensions": scenewire("render-stream-client/src/extensions-entry.ts"),
-      "@scenewire/render-stream-client": scenewire("render-stream-client/src/index.ts"),
       // The keyboard and gamepad captures behind couch's adapter (mirror/keyPadInput.ts). Subpaths above the bare
       // entry: Vite matches `find` or `find + "/"` prefixes, so the bare alias would otherwise swallow them.
       "@scenewire/input/keyboard": scenewire("input/src/keyboard.ts"),
       "@scenewire/input/gamepad": scenewire("input/src/gamepad.ts"),
-      "@scenewire/input/pointer": scenewire("input/src/pointer.ts"),
       "@scenewire/input": scenewire("input/src/index.ts"),
       // godot-scene-web's canvas stack, used by the mirror's canvas renderer (mirror/canvas/, mirror/renderer/):
       // the draw-list package (`canvas`), its subpath entries, the canvas effects, and the GPU glyph path. Subpath
@@ -364,8 +351,7 @@ export default defineConfig({
       "/res": resilientAssetProxy(),
       "/spines": resilientAssetProxy(),
       "/geoclips": resilientAssetProxy(),
-      "/ws": resilientProxy({ ws: true }),
-      "/render-stream": resilientProxy({ ws: true })
+      "/ws": resilientProxy({ ws: true })
     }
   }
 });

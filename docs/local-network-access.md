@@ -14,15 +14,15 @@ public origin with a normal certificate, and the host addressed by its literal I
 ## WebRTC tunnel
 
 **The tunnel is off by default for now.** Bulk transfer over the data channel is much slower than direct LAN HTTP
-on phones, so the first load of the new renderer's resources takes several times longer. Without the tunnel, the
+on phones, so a first load through it takes several times longer. Without the tunnel, the
 host does not put `f` in the Website QR and every engine uses the direct path below. Set `COUCHCOOP_LAN_RTC=1` in
 the game's environment to turn the tunnel back on, for example to test it. iPhone and iPad have no Website path
 while it is off: use the plain LAN link or Direct address (HTTPS).
 
 When the Website QR includes `f`, the browser can open an encrypted WebRTC data channel directly to the host's
 LAN port. The QR pins the host certificate's SHA-256 fingerprint: no certificate installation or trust setup is
-needed. The tunnel carries the client's HTTP requests and WebSockets, including render-stream resources, and
-works on iPhone and iPad without the direct path's mixed-content exemption.
+needed. The tunnel carries the client's HTTP requests and WebSockets and works on iPhone and iPad without the
+direct path's mixed-content exemption.
 
 A link that carries `f` tries the tunnel first on every engine, then direct HTTP; on Chromium that avoids the Local
 Network Access prompt. For any other candidate host, WebKit (Safari on macOS and every browser on iPhone and iPad)
@@ -61,10 +61,7 @@ These restrictions apply to direct HTTP and WebSocket traffic; tunnel traffic us
   connection may not be initiated from a page loaded over HTTPS"), before any network request and regardless of
   the permission. Loopback (`ws://127.0.0.1`) and `wss://` always construct. On a browser that throws, the Website
   link boots the app and then cannot open the game socket.
-- Secure WebSocket from a public page to a private address is also in Local Network Access scope. The new
-  renderer's default stream and resources use the same selected host endpoint as the control connection. The
-  browser server handles their origin authorization; the capture's internal origin list does not exclude the
-  Website bootstrap. Relaying does not remove mixed-content or Local Network Access restrictions. The host's own
+- Secure WebSocket from a public page to a private address is also in Local Network Access scope. The host's own
   HTTPS link (Direct address (HTTPS) or the secure origin) remains a private-address page.
 
 **Service workers are the exception.** Inside a service worker the private-IP exemption does not apply: a worker's

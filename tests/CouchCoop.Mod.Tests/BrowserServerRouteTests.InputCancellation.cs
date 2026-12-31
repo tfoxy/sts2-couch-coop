@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Reflection;
 using System.Text.Json;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
@@ -140,45 +139,5 @@ internal sealed partial class BrowserServerRouteTests
         }
         finally { GameMainThread.Source = prior; }
         Console.WriteLine($"Shared host access cancellation: {checks} assertions passed.");
-    }
-
-    internal static async Task RunSharedPresentationCancellationAsync()
-    {
-        var capture = RenderStreamSelf.Enabled;
-        RenderStreamSelf.MarkLoaded();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var token = deadline.Token;
-        var checks = 0;
-        void Check(bool condition, string label) { Expect(condition, label); checks++; }
-        try
-        {
-            await OwnershipViewAsync(seat: true, realSwap: true, token, async (host, runtime, open) =>
-            {
-                using var a = await open(true, null);
-                using var b = await open(true, null);
-                await a.EdgeAsync(true, host.SessionPublication, token, Check);
-                var baseline = runtime.InputCancellations;
-                var revision = host.SessionPublication.Revision;
-                Check(host.SessionPublication.Width == 2340, "both viewers begin with the wider presentation");
-                await SendRendererAsync((ClientWebSocket)b.Socket, "stream", "1.7777777777777777");
-                await SendControlAsync((ClientWebSocket)b.Socket, """{"type":"session-refresh","requestId":"shared-resize"}""");
-                using (await ReadSessionAsync((ClientWebSocket)b.Socket, "shared-resize")) { }
-                Check(host.SessionPublication.Revision == revision + 1 && host.SessionPublication.Ready
-                    && host.SessionPublication.Width == 1920,
-                    "shared seat publishes one new settled presentation revision");
-                Check(runtime.InputCancellations == baseline + 1, "a presentation change cancels shared input once");
-                await b.EdgeAsync(true, host.SessionPublication, token, Check);
-                await b.EdgeAsync(false, host.SessionPublication, token, Check);
-                await a.LeaveAsync(false, token);
-                await b.LeaveAsync(false, token);
-                Check(runtime.InputCancellations == baseline + 1, "retired presentation input does not cancel again on departure");
-            }, legacyAspect: "2.1666666666666665");
-        }
-        finally
-        {
-            typeof(RenderStreamSelf).GetProperty(nameof(RenderStreamSelf.Enabled), BindingFlags.Public | BindingFlags.Static)!
-                .SetValue(null, capture);
-        }
-        Console.WriteLine($"Shared presentation cancellation: {checks} assertions passed.");
     }
 }

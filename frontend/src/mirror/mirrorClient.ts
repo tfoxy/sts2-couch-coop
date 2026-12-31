@@ -1,4 +1,3 @@
-import type { RenderStreamTapEcho } from "@scenewire/render-stream-client";
 import {
   applySceneDelta,
   createMirrorState,
@@ -13,13 +12,11 @@ import {
   parseSeatNotice,
   normalizeHostAccess,
   type BrowserHostAccess,
-  type BrowserInputResultEnvelope,
   type BrowserJoinProgress,
   type BrowserSeatNotice,
   type BrowserSessionEnvelope
 } from "@/protocol/browserEnvelope";
 import type { MirrorActionMessage } from "@/mirror/mapNodeTap";
-import { createHandTargets, type HandTargets } from "@/stream-ext/handTargets";
 import {
   collectClientVitals,
   defaultClientVitalsSources,
@@ -29,7 +26,6 @@ import { publishAtlasManifest } from "@/mirror/imagePrefetch";
 import { reproRecorder } from "@/mirror/reproRecorder";
 import { sceneAblation } from "@/mirror/sceneAblation";
 import { emitWarmAckTrace, warmAckTraceEnabled } from "@/mirror/warmAckTrace";
-import { latInput, pageLatProbe, type LatInput } from "@/mirror/latProbe";
 import { wirePhase, wirePhaseFlushTail } from "@/mirror/wirePhaseTrace";
 import { publishAssetVersion } from "@/join/assetVersion";
 import { hostWebSocketCtor } from "@/tunnel/hostTunnel";
@@ -59,13 +55,10 @@ let nextWarmTraceClientId = 0;
 // comma-separated `modifiers`, `pressed`: down/up, omitted = a tap). Mirrors the host's BrowserInputRequestEnvelope
 // (which still ALSO accepts `elementId`/offset for the spirectl CLI — the mirror client just never sends them).
 export interface MirrorInputMessage {
-  // The stage and app forward this symbol through their spreads. JSON omits it from the wire.
-  [latInput]?: LatInput;
   // `pad` is the BROWSER GAMEPAD leg (keyPadInput.ts): a device-neutral controller token in `input` plus the
   // `pressed` edge, and nothing else — no coordinate, because a pad press is not a place on the stage. The host
   // names the game's own abstract controller input from the token, so the seat enters native controller mode.
   presentationEpoch?: number;
-  presentationRevision?: number;
   kind: "hover" | "click" | "key" | "pad";
   button?: "left" | "right" | "middle" | "wheel-up" | "wheel-down";
   coordX?: number;
@@ -77,26 +70,12 @@ export interface MirrorInputMessage {
   // the pre-gamepad wire. C# twin: BrowserInputRequestEnvelope.Input.
   input?: string;
   pressed?: boolean;
-  inputEcho?: RenderStreamTapEcho;
   // COALESCED WHEEL TICKS. How many identical notches this ONE message stands for. The eager-scroll
   // wheel path folds every notch accumulated within an animation frame into a single send (the host injects one
   // queued input per game-thread turn, so a per-notch message stream arrives as a visible trickle). Only ever set
   // on a full `wheel-up`/`wheel-down` click, and OMITTED (not 1) for a single tick, so an un-coalesced wheel event
   // serialises byte-identically to the pre-feature wire. The host clamps 1..20.
   count?: number;
-  // POINTER TARGET (hover/click only, identity plus local coordinates). The node the viewer pointed at, as the render stream drew
-  // it — its instance scene and its path inside that instance (render-stream `item_meta` scene/path) — and the point
-  // in that node's own coordinates. The seat keeps `coordX/coordY` when they still land on that node and otherwise
-  // moves the event onto it (C# PointerTargetPlacement). OMITTED when no node was named, so the old mirror and every
-  // untargeted message serialise byte-identically to before. C# twin: BrowserInputRequestEnvelope.TargetScene/….
-  targetScene?: string;
-  targetPath?: string;
-  // Decimal Godot instance id, preserved as a string beyond JavaScript integer precision.
-  targetInstance?: string;
-  localX?: number;
-  localY?: number;
-  // Request the seat's process frame at injection.
-  ack?: true;
 }
 
 // The semantic action a mirror viewer uses to park a scrollable surface at an absolute offset.
@@ -163,19 +142,6 @@ export interface MirrorSettingsPayload {
   refreshRate?: number;
   freezeParticles?: boolean;
   freezeSpines?: boolean;
-  streamFreezeSpines?: boolean;
-  streamClientDecor?: boolean;
-  streamClientTweens?: boolean;
-  streamClientFlipbooks?: boolean;
-  // The seat's current static-background descriptor URL, only after the HOST still loads. Empty retracts it;
-  // absent leaves the connection's vote unchanged. Separate from the node mirror's staticBg walk-skip vote.
-  streamStaticBgReady?: string;
-  streamStaticBg?: boolean;
-  // Admitted host still path + query; empty keeps the seat's placeholder until a source is admitted.
-  streamStaticBgSource?: string;
-  // Full seat descriptor identity for which that source was admitted. Empty retracts it.
-  streamStaticBgSourceFor?: string;
-  streamStaticParticles?: boolean;
   freezeDecor?: boolean;
   tweenReplay?: boolean;
   // Stage-B walk skip: this viewer's "Static background" setting, independent of image readiness or failure.
@@ -214,8 +180,6 @@ function publishAssetCacheToken(token: string | null): void {
 }
 
 export interface MirrorClient {
-  readonly handTargets: HandTargets;
-  retireHandTargets(): void;
   /** Opaque, opt-in harness correlation only. */
   diagnosticTraceId?: number;
   hostAccess: BrowserHostAccess;
@@ -233,8 +197,6 @@ export interface MirrorClient {
   session: BrowserSessionEnvelope | null;
   // Returns the request id, or null when the input could not be sent.
   sendInput(message: MirrorInputMessage): string | null;
-  onInputResult(listener: (result: BrowserInputResultEnvelope) => void): () => void;
-  requestClockSamples?(n: number): number;
   // Send a SEMANTIC action (`{type:"action"}`). The mirror drives gameplay with REAL INPUT, not semantic
   // actions; this channel is for the narrow cases the
   // maintainer has signed off — map travel (`select-map-node`, which also carries the run-global vote a synthetic
@@ -263,10 +225,9 @@ export interface MirrorClient {
   // not pull — or render — a multiplayer host's game in the background). ON: the host replies with a fresh FULL
   // keyframe. The INITIAL value rides the connect URL (`?watch=0`) because only that can suppress the host's
   // connect-time keyframe. Idempotent; a change made before the socket opens is flushed on open.
-  // A usable host capture announces stream intent so watch-on does not start its unused node mirror.
-  sendWatch(on: boolean, renderer?: "stream"): void;
-  // Ask this seat to switch renderer. `aspect` sets the stream's width when starting it; no-op when not open.
-  sendRenderer(renderer: "stream" | "mirror", aspect?: number): void;
+  sendWatch(on: boolean): void;
+  // Tell the host this viewer draws the game itself (the old renderer); no-op when not open.
+  sendRenderer(renderer: "mirror"): void;
   // Whether this client currently wants the scene stream (the gate's live value).
   watching: boolean;
   // Send a co-op join request (name-choosing form). The host replies with a `session` message; if the server
@@ -275,10 +236,6 @@ export interface MirrorClient {
   // `playerId` (the picked seat's "p:{netId}") is sent only when the join came from a roster BUTTON; it lets the
   // host resolve the exact seat instead of matching the label, which is what makes a rejoin land on the right netId.
   sendJoin(name: string, playerId?: string): void;
-  // Ask the connected instance to send its `session` envelope again (`{type:"session-refresh"}`). The new renderer
-  // asks once when its hub refused the token or ended. An optional id distinguishes the answer from queued
-  // renderer updates. No-op when not open.
-  requestSession(requestId?: string): void;
   // Retire a local join attempt after timeout/rollback. Late replies cannot reopen its view.
   // This does not cancel a server-side spawn or alter the connection's watch request.
   cancelPendingJoin(): void;
@@ -385,15 +342,7 @@ export function connectMirrorClient(options: {
   // sent exactly once and a pre-open change is flushed on open.
   let watching = options.watch !== false;
   let hostWatching = watching;
-  const handTargets = createHandTargets();
-  const clearHandTargets = () => handTargets.replace([]);
-  let acceptsHandTargets = true;
   const client: MirrorClient = {
-    handTargets,
-    retireHandTargets() {
-      acceptsHandTargets = false;
-      clearHandTargets();
-    },
     hostAccess: normalizeHostAccess(null),
     sceneGeneration: null,
     scenePresentationEpoch: null,
@@ -404,14 +353,12 @@ export function connectMirrorClient(options: {
     session: null,
     watching,
     sendInput,
-    onInputResult,
     sendAction,
     sendSceneAck,
     sendClientFramePresented,
     sendClientViewError,
     sendClientVitals,
     sendJoin,
-    requestSession,
     cancelPendingJoin,
     sendSettings,
     sendWatch,
@@ -459,11 +406,6 @@ export function connectMirrorClient(options: {
   // Cleared in exact lockstep with `joinPending` — the two answer the same question from different angles.
   let joinRequestId: string | null = null;
   let inputSequence = 0;
-  let inputResultListeners: Set<(result: BrowserInputResultEnvelope) => void> | undefined;
-  const inputRequestPrefix = pageLatProbe
-    ? `input:${crypto.getRandomValues(new Uint32Array(4)).join("-")}:`
-    : "input:";
-  const clockSamples = pageLatProbe ? new Map<number, number>() : undefined;
   let settingsSequence = 0;
   let actionSequence = 0;
   // How many scene deltas have been APPLIED since the last `scene-ack` left this client — the flow-control
@@ -494,7 +436,7 @@ export function connectMirrorClient(options: {
 
   // A suspended phone may resume with an OPEN socket that never produces close/error. Validate the round trip
   // once when the page returns or the network comes back; ordinary connected time adds no recurring probe.
-  // Negative echo tokens cannot collide with RTT timestamps or clock-sample tokens.
+  // Negative echo tokens cannot collide with RTT timestamps.
   function checkConnectionAfterWake(): void {
     if (closed || client.status !== "connected" || wakeDocument?.visibilityState === "hidden") return;
     if (socket.readyState !== WebSocketCtor.OPEN) {
@@ -532,7 +474,6 @@ export function connectMirrorClient(options: {
 
   function finishConnection(): void {
     closed = true;
-    clearHandTargets();
     stopWakeChecks();
     stopPing();
     cancelPendingJoin();
@@ -596,28 +537,6 @@ export function connectMirrorClient(options: {
     }
   }
 
-  if (clockSamples) {
-    let nextClockToken = 2 ** 48;
-    client.requestClockSamples = (n) => {
-      if (socket.readyState !== WebSocketCtor.OPEN || !Number.isFinite(n)) return 0;
-      let sent = 0;
-      const limit = Math.min(Math.floor(n), 256 - clockSamples.size);
-      while (sent < limit) {
-        const tSend = performance.now();
-        // Reserve tokens above the page clock to keep this burst separate from the RTT panel.
-        const token = nextClockToken++;
-        try {
-          socket.send(JSON.stringify({ type: "ping", t0: token }));
-        } catch {
-          break;
-        }
-        clockSamples.set(token, tSend);
-        sent += 1;
-      }
-      return sent;
-    };
-  }
-
   function sendPing(): void {
     sendProbe(networkBucket, false);
     sendProbe(gameBucket, true);
@@ -668,34 +587,23 @@ export function connectMirrorClient(options: {
   }
 
   function sendInput(message: MirrorInputMessage): string | null {
-    // Gated on hostAccess.allowed (the viewer is authorized to control this seat), NOT on `watching`: the old
-    // mirror only controlled while it pulled the node-geometry scene, but the new renderer controls the
-    // same seat through the stream while `watch` is off, and a receive-only page has no `sendInput` wired.
+    // Gated on hostAccess.allowed (the viewer is authorized to control this seat), NOT on `watching`: control does
+    // not depend on pulling the node-geometry scene, and a receive-only page has no `sendInput` wired.
     if (!client.hostAccess.allowed || socket.readyState !== WebSocketCtor.OPEN
-      || (presentationEpoch !== null && (!presentationReady || message.presentationEpoch !== presentationEpoch))
-      || (message.presentationRevision !== undefined
-        && message.presentationRevision !== client.session?.rendererState?.presentationRevision)) {
+      || (presentationEpoch !== null && (!presentationReady || message.presentationEpoch !== presentationEpoch))) {
       return null;
     }
     inputSequence += 1;
-    const requestId = `${inputRequestPrefix}${inputSequence}`;
+    const requestId = `input:${inputSequence}`;
     let sentId: string | null = null;
     try {
-      const payload = JSON.stringify({ type: "input", requestId, ...message, ack: message.ack === true ? true : undefined });
-      const probe = pageLatProbe && message[latInput];
-      const sendMs = probe ? performance.now() : 0;
+      const payload = JSON.stringify({ type: "input", requestId, ...message });
       socket.send(payload);
       sentId = requestId;
-      if (probe) probe.stream.sent(requestId, probe, sendMs);
     } catch {
       // A racing close between the readyState check and send — drop it; input is best-effort.
     }
     return sentId;
-  }
-
-  function onInputResult(listener: (result: BrowserInputResultEnvelope) => void): () => void {
-    (inputResultListeners ??= new Set()).add(listener);
-    return () => { inputResultListeners?.delete(listener); };
   }
 
   function sendAction(message: MirrorActionMessage): string | null {
@@ -805,10 +713,7 @@ export function connectMirrorClient(options: {
     }
   }
 
-  let watchRenderer: "stream" | undefined;
-
-  function sendWatch(on: boolean, renderer?: "stream"): void {
-    watchRenderer = on ? renderer : undefined;
+  function sendWatch(on: boolean): void {
     if (on !== watching) {
       awaitingFullScene = true;
       client.sceneGeneration = null;
@@ -828,19 +733,17 @@ export function connectMirrorClient(options: {
     }
     hostWatching = watching;
     try {
-      socket.send(JSON.stringify({ type: "watch", on: watching,
-        ...(watching && watchRenderer === "stream" ? { renderer: "stream", rendererProtocol: 2 } : {}) }));
+      socket.send(JSON.stringify({ type: "watch", on: watching }));
     } catch {
       // Racing close — drop it; a reconnect re-establishes the gate through the connect URL.
       hostWatching = !watching;
     }
   }
 
-  function sendRenderer(renderer: "stream" | "mirror", aspect?: number): void {
+  function sendRenderer(renderer: "mirror"): void {
     if (socket.readyState !== WebSocketCtor.OPEN) return;
     try {
-      socket.send(JSON.stringify({ type: "renderer", rendererProtocol: 2, renderer,
-        ...(renderer === "stream" && finiteAspect(aspect) ? { aspect } : {}) }));
+      socket.send(JSON.stringify({ type: "renderer", rendererProtocol: 2, renderer }));
     } catch {
       // Racing close — drop it; a reconnect applies the saved choice after its first session.
     }
@@ -872,17 +775,6 @@ export function connectMirrorClient(options: {
     }
   }
 
-  function requestSession(requestId?: string): void {
-    if (socket.readyState !== WebSocketCtor.OPEN) {
-      return;
-    }
-    try {
-      socket.send(JSON.stringify({ type: "session-refresh", ...(requestId ? { requestId } : {}) }));
-    } catch {
-      // Racing close — drop it; a reconnect sends a fresh session anyway.
-    }
-  }
-
   function cancelPendingJoin(): void {
     joinPending = false;
     joinRequestId = null;
@@ -895,8 +787,7 @@ export function connectMirrorClient(options: {
     // Connection capabilities remain available while the shared host is private.
     if (!client.hostAccess.allowed) {
       payload = Object.fromEntries(Object.entries(payload).filter(([key]) =>
-        key === "staticBg" || key === "streamStaticBg" || key === "streamStaticBgSource" || key === "streamStaticBgSourceFor"
-        || key === "streamClientFlipbooks" || key === "trailDrive" || key === "tweenReplay"));
+        key === "staticBg" || key === "trailDrive" || key === "tweenReplay"));
       if (Object.keys(payload).length === 0) return;
     }
     settingsSequence += 1;
@@ -942,12 +833,10 @@ export function connectMirrorClient(options: {
     }
     client.hostAccess = access;
     if (client.session) client.session = { ...client.session, hostAccess: access };
-    if (clear || !access.allowed) clearHandTargets();
   }
 
   socket.addEventListener("message", (event) => {
     if (closed) return;
-    const clockRecvMs = clockSamples?.size ? performance.now() : 0;
     const data = String((event as MessageEvent).data);
     // REPRO RECORDER — the INCOMING tap, deliberately the first statement after the string coercion: ABOVE the
     // JSON.parse (a malformed frame is evidence too) and ABOVE the `watching` gate below, so the stragglers a
@@ -967,30 +856,12 @@ export function connectMirrorClient(options: {
       return;
     }
 
-    if ((raw as { type?: unknown } | null)?.type === "hand-targets") {
-      if (acceptsHandTargets && client.session && client.hostAccess.allowed) {
-        let envelope;
-        try { envelope = parseBrowserEnvelopeValue(raw); }
-        catch { return; }
-        if (envelope.type === "hand-targets") handTargets.replace(envelope.holders);
-      }
-      return;
-    }
-
     // `pong` carries the client's `t0` back — compute RTT and skip the render path. `mainThread:true` echoes the
     // game-variant ping (answered from the game's main thread), so it lands in the game bucket; anything else is
     // the network variant.
     if (raw && typeof raw === "object" && (raw as { type?: unknown }).type === "pong") {
       const t0 = (raw as { t0?: unknown }).t0;
       if (typeof t0 === "number") {
-        const tSend = clockSamples?.get(t0);
-        if (tSend !== undefined && clockSamples?.delete(t0)) {
-          const seatMonoUs = (raw as { seatMonoUs?: unknown }).seatMonoUs;
-          if (typeof seatMonoUs === "number" && Number.isFinite(seatMonoUs)) {
-            pageLatProbe?.recordClock({ t_send: tSend, t_recv: clockRecvMs, seatMonoUs });
-          }
-          return;
-        }
         const mainThread = (raw as { mainThread?: unknown }).mainThread === true;
         if (t0 < 0) {
           if (!mainThread && t0 === wakeToken) cancelWakeProbe();
@@ -1021,14 +892,8 @@ export function connectMirrorClient(options: {
       return;
     }
 
-    // Raw input replies are independent of the UI and of the scene watch gate.
+    // Raw input replies are of no use to this page.
     if (raw && typeof raw === "object" && (raw as { type?: unknown }).type === "input-result") {
-      if (inputResultListeners?.size) {
-        const result = parseBrowserEnvelopeValue(raw);
-        if (result.type === "input-result") {
-          for (const listener of inputResultListeners) listener(result);
-        }
-      }
       return;
     }
 
@@ -1235,7 +1100,6 @@ export function connectMirrorClient(options: {
 
   function close() {
     closed = true;
-    clearHandTargets();
     stopWakeChecks();
     stopPing();
     socket.close();
@@ -1289,11 +1153,6 @@ export function readScrollAck(raw: unknown): MirrorScrollAck | null {
     requestedY: finiteWireNumber(bag["requestedY"]),
     surface: typeof surface === "string" ? surface : null
   };
-}
-
-// A streaming-seat request's `aspect` is sent only as a finite positive number (JSON has no NaN; it would be `null`).
-function finiteAspect(aspect: number | undefined): aspect is number {
-  return typeof aspect === "number" && Number.isFinite(aspect) && aspect > 0;
 }
 
 // One value out of the result's string bag, or null. Deliberately NOT bare `Number(...)`: `Number("")` and

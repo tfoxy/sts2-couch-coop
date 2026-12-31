@@ -23,8 +23,6 @@ import {
   REFRESH_RATE_MAX,
   REFRESH_RATE_MIN,
   SERVER_SETTING_KEYS,
-  STREAM_SHADER_MODES,
-  STREAM_PACING_MODES,
   serverSettingsPayload,
   staticBgWireValue,
   TEXT_METHODS,
@@ -382,66 +380,6 @@ describe("createMirrorSettings — URL overrides", () => {
     expect(build(quality(), "?raiseHand=off", fakeStorage({ raiseHandCards: true })).raiseHandCards).toBe(false);
   });
 
-  it("honors the saved receiver preference and lets the URL override it for the session", () => {
-    const storage = fakeStorage({ streamReceiverWorker: false });
-    expect(build(quality(), "", storage).streamReceiverWorker).toBe(false);
-    expect(build(quality(), "?receiverWorker=1", storage).streamReceiverWorker).toBe(true);
-    expect(readStoredMirrorSettings(storage)).toEqual({ streamReceiverWorker: false });
-    persistMirrorSetting("streamReceiverWorker", true, storage);
-    expect(build(quality(), "", storage).streamReceiverWorker).toBe(true);
-    expect(build(quality(), "?receiverWorker=0", storage).streamReceiverWorker).toBe(false);
-    expect(readStoredMirrorSettings(storage)).toEqual({ streamReceiverWorker: true });
-    const invalidStorage = fakeStorage({ streamReceiverWorker: "true" });
-    expect(readStoredMirrorSettings(invalidStorage)).toEqual({});
-    expect(build(quality(), "", invalidStorage).streamReceiverWorker).toBe(build().streamReceiverWorker);
-  });
-
-  it("uses the low-latency drawing default without saving it on an unrelated settings change", () => {
-    const storage = fakeStorage();
-    const affected = quality({ lowLatencyCanvasSeedOff: true });
-    expect(build(affected, "", storage).streamLowLatencyCanvas).toBe(false);
-    expect(build(quality({ lowLatencyCanvasSeedOff: false }), "", storage).streamLowLatencyCanvas).toBe(true);
-    expect(build().streamLowLatencyCanvas).toBe(true);
-    expect(storage.raw()).toBeNull();
-    persistMirrorSetting("streamReceiverWorker", true, storage);
-    expect(readStoredMirrorSettings(storage)).toEqual({ streamReceiverWorker: true });
-    expect(build(affected, "", storage).streamLowLatencyCanvas).toBe(false);
-  });
-
-  it("honors a saved low-latency drawing choice over either device default", () => {
-    for (const saved of [true, false]) {
-      const storage = fakeStorage({ streamLowLatencyCanvas: saved });
-      expect(build(quality({ lowLatencyCanvasSeedOff: saved }), "", storage).streamLowLatencyCanvas).toBe(saved);
-    }
-    expect(build(quality(), "", fakeStorage({ streamLowLatencyCanvas: "false" })).streamLowLatencyCanvas).toBe(true);
-  });
-
-  it("seeds the low-latency float buffer from the device and keeps a saved choice", () => {
-    const storage = fakeStorage();
-    expect(build(quality({ lowLatencyFloatBufferSeedOn: true }), "", storage).streamLowLatencyFloatBuffer).toBe(true);
-    expect(build(quality(), "", storage).streamLowLatencyFloatBuffer).toBe(false);
-    expect(storage.raw()).toBeNull();
-    for (const saved of [true, false]) {
-      const stored = fakeStorage({ streamLowLatencyFloatBuffer: saved });
-      expect(build(quality({ lowLatencyFloatBufferSeedOn: !saved }), "", stored).streamLowLatencyFloatBuffer).toBe(saved);
-    }
-  });
-
-  it.each([
-    ["1", true], ["0", false], ["on", true], ["off", false]
-  ] as const)("applies ?lowLatencyCanvas=%s over the device default and storage without saving", (value, enabled) => {
-    const search = `?lowLatencyCanvas=${value}`;
-    const oppositeDefault = quality({ lowLatencyCanvasSeedOff: enabled });
-    const empty = fakeStorage();
-    expect(build(oppositeDefault, search, empty).streamLowLatencyCanvas).toBe(enabled);
-    expect(empty.raw()).toBeNull();
-    for (const saved of [true, false]) {
-      const storage = fakeStorage({ streamLowLatencyCanvas: saved });
-      expect(build(oppositeDefault, search, storage).streamLowLatencyCanvas).toBe(enabled);
-      expect(storage.raw()).toBe(JSON.stringify({ streamLowLatencyCanvas: saved }));
-    }
-  });
-
   it("seeds the static background ON unless the URL says ?staticBg=off", () => {
     expect(build(quality(), "").staticBgEnabled).toBe(true);
     expect(build(quality(), "?staticBg=on").staticBgEnabled).toBe(true);
@@ -641,80 +579,6 @@ describe("createMirrorSettings — the repro recorder (and the build that exclud
   });
 });
 
-describe("stream pacing preference", () => {
-  it("defaults to fidelity with no connection fallback", () => {
-    expect(STREAM_PACING_MODES).toEqual(["fidelity", "balanced"]);
-    expect(build()).toMatchObject({ streamPacing: "fidelity", streamPacingFallback: false });
-  });
-
-  it.each(STREAM_PACING_MODES)("persists and reloads %s", (mode) => {
-    const storage = fakeStorage();
-    expect(PERSISTED_SETTING_KEYS).toContain("streamPacing");
-    persistMirrorSetting("streamPacing", mode, storage);
-    expect(readStoredMirrorSettings(storage)).toEqual({ streamPacing: mode });
-    expect(build(quality(), "", storage).streamPacing).toBe(mode);
-  });
-
-  it.each(["auto", "invalid", true, 1, null])("drops invalid stored pacing %s", (streamPacing) => {
-    const storage = fakeStorage({ streamPacing });
-    expect(readStoredMirrorSettings(storage)).toEqual({});
-    expect(build(quality(), "", storage).streamPacing).toBe("fidelity");
-  });
-
-  it.each(STREAM_PACING_MODES)("seeds ?pacing=%s for the session without writing storage", (mode) => {
-    const saved = mode === "balanced" ? "fidelity" : "balanced";
-    const storage = fakeStorage({ streamPacing: saved });
-    expect(build(quality(), `?pacing=${mode}`, storage).streamPacing).toBe(mode);
-    expect(readStoredMirrorSettings(storage)).toEqual({ streamPacing: saved });
-    expect(build(quality(), "", storage).streamPacing).toBe(saved);
-    expect(build(quality(), "?pacing=invalid", storage).streamPacing).toBe(saved);
-  });
-
-  it("keeps fallback session-only and both pacing fields off the host payload", () => {
-    const storage = fakeStorage({ streamPacingFallback: true });
-    const settings = build(quality(), "", storage);
-    expect(settings.streamPacingFallback).toBe(false);
-    expect(readStoredMirrorSettings(storage)).toEqual({});
-    expect(NEVER_PERSISTED_SETTING_KEYS).toContain("streamPacingFallback");
-    for (const renderer of ["mirror", "stream"] as const) {
-      settings.runtimeRenderer = renderer;
-      const before = serverSettingsPayload(settings);
-      settings.streamPacing = "balanced";
-      settings.streamPacingFallback = true;
-      expect(serverSettingsPayload(settings)).toEqual(before);
-      for (const key of ["streamPacing", "streamPacingFallback"]) {
-        expect(before).not.toHaveProperty(key);
-        expect(SERVER_SETTING_KEYS as readonly string[]).not.toContain(key);
-      }
-    }
-  });
-});
-
-describe("stream shader preference", () => {
-  it("defaults to dynamic independently of old shader settings and URL overrides", () => {
-    expect(STREAM_SHADER_MODES).toEqual(["dynamic", "static"]);
-    const settings = build(quality(), "?shaders=off", fakeStorage({ shaderMode: "static" }));
-    expect(settings.streamShaderMode).toBe("dynamic");
-    expect(settings.shaderMode).toBe("off");
-  });
-
-  it.each(STREAM_SHADER_MODES)("persists and reloads %s without changing the old shader preference", (mode) => {
-    const storage = fakeStorage({ shaderMode: "off" });
-    expect(PERSISTED_SETTING_KEYS).toContain("streamShaderMode");
-    persistMirrorSetting("streamShaderMode", mode, storage);
-    expect(readStoredMirrorSettings(storage)).toEqual({ shaderMode: "off", streamShaderMode: mode });
-    expect(build(quality(), "", storage)).toMatchObject({ shaderMode: "off", streamShaderMode: mode });
-  });
-
-  it.each(["off", "dynamic-half", "dynamic-quarter", "invalid", true, 1, null])(
-    "drops invalid stored stream shader mode %s", (streamShaderMode) => {
-      const storage = fakeStorage({ streamShaderMode });
-      expect(readStoredMirrorSettings(storage)).toEqual({});
-      expect(build(quality(), "", storage).streamShaderMode).toBe("dynamic");
-    }
-  );
-});
-
 describe("the persisted key set", () => {
   it("covers every field of the store exactly once, split between saved and never-saved", () => {
     const all = Object.keys(build()).sort();
@@ -889,17 +753,6 @@ describe("persistMirrorSetting / readStoredMirrorSettings", () => {
 });
 
 describe("serverSettingsPayload", () => {
-  it.each(["mirror", "stream"] as const)("sends static particle demand only under stream + static (%s)", (renderer) => {
-    const s = build(quality({}));
-    s.runtimeRenderer = renderer;
-    for (const mode of ["dynamic", "static"] as const) {
-      s.streamParticleMode = mode;
-      const payload = serverSettingsPayload(s);
-      if (renderer === "stream" && mode === "static") expect(payload.streamStaticParticles).toBe(true);
-      else expect(payload).not.toHaveProperty("streamStaticParticles");
-    }
-  });
-
   it("extracts ONLY the server-side fields (no client render modes / UI state)", () => {
     const s = build(quality({ shadersEnabled: false }));
     s.refreshRate = 30;
@@ -918,7 +771,7 @@ describe("serverSettingsPayload", () => {
     });
     // Lockstep with the watch list: every payload key is fed by SERVER_SETTING_KEYS entries. The two documented
     // name differences are staticBgEnabled → staticBg and trailDriveCapable → trailDrive.
-    const expectedPayloadKeys = SERVER_SETTING_KEYS.filter((key) => !["streamClientDecor", "streamClientTweens"].includes(key)).map((key) => {
+    const expectedPayloadKeys = SERVER_SETTING_KEYS.map((key) => {
       if (key === "staticBgEnabled") return "staticBg";
       if (key === "trailDriveCapable") return "trailDrive";
       return key;

@@ -31,11 +31,8 @@ internal static class HostPerformanceEnvelopeTests
         SessionEnvelopeReportsAnInstalledInstancesFlags();
         RequiredNullableSessionFieldsSerializeAsNull();
         SettingsMessageCarriesTheThreeFreezes();
-        StreamDecorReportsEffectiveState();
         StreamFreezeSpinesDefaultsOff();
-        StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently(isHeadlessClient: true, isHeadlessDisplay: false);
-        StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently(isHeadlessClient: false, isHeadlessDisplay: true);
-        StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently(isHeadlessClient: false, isHeadlessDisplay: false);
+        StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently();
     }
 
     // THE user-visible bug, as a rule: a windowed host holds `_freeze* = true` (env defaults) and has no Timer, no
@@ -137,52 +134,20 @@ internal static class HostPerformanceEnvelopeTests
         Assert(parsed.RefreshRate is null && parsed.TweenReplay is null, "settings: absent fields stay null (unchanged)");
     }
 
-    private static void StreamDecorReportsEffectiveState()
-    {
-        using var restore = SuspenderState.Push(installed: true, particles: true, spines: true, decor: true);
-        var type = typeof(CouchCoopStreamDecorFreeze);
-        var active = type.GetField("_active", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var tweens = type.GetField("_tweensActive", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var prior = (active.GetValue(null), tweens.GetValue(null));
-        try
-        {
-            foreach (var frozen in new[] { false, true })
-            foreach (var playback in new[] { false, true })
-            {
-                active.SetValue(null, frozen);
-                tweens.SetValue(null, playback);
-                var envelope = CreateSessionEnvelope();
-                Assert(envelope.StreamDecorFrozen == frozen, "session reports effective decor freeze independently");
-                Assert(envelope.StreamClientTweens == playback, "session reports effective tween preference");
-                var json = JsonSerializer.SerializeToElement(envelope, BrowserJson.Options);
-                Assert(json.GetProperty("streamDecorFrozen").GetBoolean() == frozen, "decor wire preserves false and true");
-                Assert(json.GetProperty("streamClientTweens").GetBoolean() == playback, "tween wire preserves false and true");
-                Assert(envelope.FreezeDecor == true, "stream state never replaces the old renderer's freeze");
-            }
-        }
-        finally
-        {
-            active.SetValue(null, prior.Item1);
-            tweens.SetValue(null, prior.Item2);
-        }
-    }
-
     private static void StreamFreezeSpinesDefaultsOff()
     {
         Assert(!CouchCoopHeadlessVisualSuspender.StreamFreezeSpines, "stream spine stills default off");
     }
 
-    private static void StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently(bool isHeadlessClient, bool isHeadlessDisplay)
+    private static void StreamFreezeSpinesSettingsAreStoredAndEchoedIndependently()
     {
         using var restore = SuspenderState.Push(installed: true, particles: true, spines: true, decor: true);
         var previous = CouchCoopHeadlessVisualSuspender.StreamFreezeSpines;
-        var wasHeaded = CouchCoopStreamSpineStills.IsHeadedInstance;
         // Call the settings body with EngineAvailable off to keep logging and reconciliation out of native Godot.
         var apply = typeof(CouchCoopWebSocketConnection).GetMethod("ApplyBrowserSettingsInGodot",
             BindingFlags.Static | BindingFlags.NonPublic)!;
         try
         {
-            CouchCoopStreamSpineStills.ConfigureInstance(isHeadlessClient, isHeadlessDisplay);
             CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(false);
             foreach (var (request, expected) in new[]
             {
@@ -213,7 +178,6 @@ internal static class HostPerformanceEnvelopeTests
         }
         finally
         {
-            CouchCoopStreamSpineStills.ConfigureInstance(isHeadlessClient: false, isHeadlessDisplay: !wasHeaded);
             CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(previous);
         }
     }

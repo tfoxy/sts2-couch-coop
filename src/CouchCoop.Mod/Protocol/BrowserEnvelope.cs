@@ -51,9 +51,6 @@ public sealed record BrowserEnvelope(
     bool? FreezeDecor = null,
     // Stream-specific seat preference; independent of the old-renderer freezes above.
     bool? StreamFreezeSpines = null,
-    // Actual capture suspension, independent of each page's saved preference.
-    bool? StreamDecorFrozen = null,
-    bool? StreamClientTweens = null,
     // The game's own Settings -> Text Effects preference on THIS instance, so the mirror's animated rich text
     // (wavy / bouncing) obeys the same switch the player at the keyboard set. It cannot be inferred client-side:
     // the game leaves the effect markup in the label's string and skips the per-character transform instead, so a
@@ -85,28 +82,9 @@ public sealed record BrowserEnvelope(
     string? ConnectionAttemptId = null,
     // Shared-port seat route, mutually exclusive with HeadlessMirrorPort. Opaque to the browser.
     string? HeadlessMirrorPath = null,
-    // This arm's render-stream descriptor, only on a connection whose page Origin the hub allows. The token is a
-    // credential: it travels on this already-authorized socket only, never in a log line or a URL.
-    BrowserRenderStreamDto? RenderStream = null,
-    // The new renderer on the LAN: on the HOST's connections only, while a capture is configured, what its
-    // streaming seat would offer this page, so the page can tell whether it could use the stream before it joins.
-    // Null (omitted) with no capture.
-    BrowserRenderStreamLanDto? RenderStreamLan = null,
     BrowserRendererStateDto? RendererState = null,
-    // Host capture availability, independent of whether a seat is currently streaming. A reason code only;
-    // executable identity and operator paths stay in the host log. Omitted when configured or on older hosts.
-    string? RenderStreamUnavailableReason = null,
-    // Effective enemy-intent suspension, independent of the ring and flame suspension.
-    bool? StreamIntentsFrozen = null,
     // A session device is using this screen. The browser adopts the values that hold and sends individual edits.
     bool? SettingsInUse = null);
-
-// The `renderStreamLan` wire shape: { "webTransport": true, "tls": true, "ws": false } (camelCased by BrowserJson).
-// `webTransport`: the seat serves WebTransport (any secure-context page can use it). `tls`: the seat serves wss with a
-// certificate of this host's (Direct-IP HTTPS or the secure origin) that names THIS page's host. `ws`: the seat serves
-// plain ws to LAN pages, which it always does (beside wss when the host has a certificate). A page reading a host
-// without `ws` takes `tls: false` as plain ws.
-public sealed record BrowserRenderStreamLanDto(bool WebTransport, bool Tls, bool Ws, bool? Relay = null);
 
 // The wire shape Stage B also consumes: { "scenePath": "res://scenes/backgrounds/<id>/<id>_background.tscn",
 // "url": "/bg/<id>?layers=<digest>&v=1" } (camelCased by BrowserJson).
@@ -141,13 +119,6 @@ public sealed record BrowserErrorEnvelope(
     string? Route = null,
     string? GameVersion = null,
     string? LogPath = null);
-
-public sealed record BrowserHandTarget(string InstanceId, bool Single);
-
-public sealed record BrowserHandTargetsEnvelope(IReadOnlyList<BrowserHandTarget> Holders)
-{
-    public string Type => "hand-targets";
-}
 
 // BrowserPongEnvelope + BrowserSettingsRequestEnvelope moved to CouchCoop.MirrorProtocol (namespace
 // CouchCoop.MirrorProtocol.Envelopes) — wire bytes unchanged. See ServerDtos.cs in the shared library.

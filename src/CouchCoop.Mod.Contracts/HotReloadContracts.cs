@@ -41,7 +41,6 @@ public interface IHotRendererSwapHost
     // Completion follows presentation and visual-suspender restoration, independently of early fallback state.
     bool MirrorRestoreComplete => true;
     long PresentationRevision => 0;
-    string? StreamSessionId => null;
     bool WantsRenderStream(string pageId);
     void RequestRenderer(string pageId, bool wantsStream, double? aspect);
     void ReleaseRenderer(string pageId);

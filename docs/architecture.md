@@ -152,15 +152,14 @@ If an input target enters later, the host removes the group from its ancestors.
 Each browser seat still requires a headless game process. The host therefore trades the cost of multiple rendered video streams for the CPU and memory cost of multiple game clients. Network delays and missed or late scene updates can also produce visual differences that would not occur in a native client.
 
 Browsers sharing a player also share its game viewport. An active old-renderer viewer keeps that viewport at
-1920×1080; stream-only viewers may use a wider presentation. Renderer transitions retain the last compatible
-scene with input disabled until the replacement presentation is ready, and presentation epochs fence stale
-scene updates and gameplay input.
+1920×1080; stream-only viewers may use a wider presentation. When the picture changes, stream clients
+[join the new one](#session-picture-shape), and presentation epochs fence stale scene updates and gameplay
+input.
 
-Windowed and headless hosts can also stream their own view. When capture configuration resolves,
-an authorized host-view browser can select the new renderer. The browser uses the same presentation
-negotiation as a streaming seat; the host relays its own stream to a private loopback capture instead of
-a seat connection. Host access checks remain in force,
-and presentation epochs fence scene delivery and input during renderer changes.
+Windowed and headless hosts can also stream their own view. When capture configuration resolves, an
+authorized client of the new renderer that watches the host's view gets that stream. It is described as a
+streaming seat's is; the host relays its own stream to a private loopback capture instead of a seat
+connection. Host access checks remain in force.
 
 A windowed host first loads its capture when the host opens the QR/join panel from the lobby or pause
 menu, or when any browser connects for a seat or the host's view. It starts in lean tracking mode,
@@ -169,8 +168,8 @@ Plain multiplayer without couch use never loads the capture or installs its nati
 created before that first use, such as an animated main-menu background, may be missing from the stream
 until the player leaves that screen.
 
-A host-view request for the new renderer attaches the capture and starts streaming. After the last
-streaming viewer leaves or switches to the old renderer, a short grace period allows reconnection
+A host-view request for the stream attaches the capture and starts streaming. After the last
+streaming viewer leaves, a short grace period allows reconnection
 before capture stops and detaches back to lean tracking. A later request attaches it again. The picture
 letterboxes inside the player's window, which is never resized, and stopping the stream restores the
 player's display settings. Headless hosts and streaming seats load their capture at startup and keep
@@ -186,15 +185,9 @@ The browser translates touch gestures into the same classes of input expected by
 - Long presses expose card details that would normally be reached through mouse input.
 - Layout and input coordinates are adjusted together when controls are enlarged or spread across a wider display.
 
-For the new renderer, streaming seats grant the browser each item's instance ID and effective mouse filter.
+Streaming seats grant their stream clients each item's instance ID and effective mouse filter.
 The render-stream client uses those host filters and Godot tree order to pick pointer targets. CouchCoop's
 role groups identify widgets for touch adaptations; they do not override the host's filters.
-
-Pointer messages can carry `targetInstance` as a decimal string alongside the target's scene, path and local
-coordinates. The seat resolves the instance first and uses it even if the scene or path has changed. An invalid
-or stale instance preserves the supplied coordinate without trying scene and path. Messages without an instance
-retain scene-and-path resolution. A resolved target only moves the input coordinate when that coordinate would
-miss it; the game handles the resulting input normally.
 
 ## Validation
 

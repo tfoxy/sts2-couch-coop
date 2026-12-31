@@ -21,23 +21,17 @@ namespace CouchCoop.Mod.Protocol;
 public sealed class BrowserInputExecutor(ISemanticActionSource actions, string? connection = null, Func<bool>? current = null)
 {
     private static readonly RateLimitedDiagnosticLog FailureLog = new(CouchCoopLog.Stderr);
-    private static readonly RateLimitedDiagnosticLog TargetLog = new(CouchCoopLog.Stderr, TimeSpan.FromSeconds(10));
     private static readonly RateLimitedDiagnosticLog HostOnlyLog = new(CouchCoopLog.Stderr, TimeSpan.Zero);
     private readonly ISemanticActionSource _actions = actions ?? throw new ArgumentNullException(nameof(actions));
     private readonly Func<long> _frameSource = static () => CouchCoopMod.EngineAvailable
         ? (long)Godot.Engine.GetProcessFrames() : uint.MaxValue;
     private readonly Action<InputEchoTag, bool> _markInputApplied = RenderStreamInputEcho.MarkInputApplied;
-    // This connection's pointer-target placement and press binding. Built on the first pointer message.
-    private PointerTargetPlacement? _placement;
-    private readonly Func<PointerTargetPlacement> _createPlacement = CreatePlacement;
     private readonly Func<BrowserInputRequestEnvelope, bool> _hostOnly = request => HostOnlyInputGuard.Refuses(
         request.Kind, request.CoordX, request.CoordY, request.ElementId, request.Key, request.Input);
 
-    internal BrowserInputExecutor(ISemanticActionSource actions, Func<IPointerTargetFinder> finder,
-        Func<BrowserInputRequestEnvelope, bool>? hostOnly = null, Func<long>? frameSource = null,
-        Func<Godot.Rect2?>? viewportBounds = null, Action<InputEchoTag, bool>? markInputApplied = null) : this(actions)
+    internal BrowserInputExecutor(ISemanticActionSource actions, Func<BrowserInputRequestEnvelope, bool>? hostOnly,
+        Func<long>? frameSource = null, Action<InputEchoTag, bool>? markInputApplied = null) : this(actions)
     {
-        _createPlacement = () => new PointerTargetPlacement(finder(), viewportBounds: viewportBounds);
         _hostOnly = hostOnly ?? _hostOnly;
         _frameSource = frameSource ?? _frameSource;
         _markInputApplied = markInputApplied ?? _markInputApplied;
@@ -45,8 +39,6 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions, string? 
 
     public BrowserActionResultEnvelope? Execute(BrowserInputRequestEnvelope request)
         => Execute(request, SeatLatProbe.Current);
-
-    internal void ResetPointerBinding() => _placement?.Reset();
 
     internal BrowserActionResultEnvelope? Execute(BrowserInputRequestEnvelope request, SeatLatProbe? probe)
     {
@@ -70,10 +62,8 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions, string? 
         EmbeddableActionRequest? action;
         try
         {
-            if (request.Kind is BrowserInputKinds.Hover or BrowserInputKinds.Click) request = PlaceTarget(request);
             if (_hostOnly(request))
             {
-                _placement = null;
                 HostOnlyLog.Write("host-only-ui", "input refused code=host-only-ui");
                 try { if (_actions is CouchCoopRuntimeHost runtime) runtime.CancelInjectedInput(); }
                 catch (Exception ex) { FailureLog.Write("input-cancel-failed", $"input cancellation failed: {ex}"); }
@@ -128,45 +118,6 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions, string? 
         FailureLog.Write("input-failed", $"input failed: {BrowserJson.Serialize(result)}");
         return Error(requestId, BrowserActionErrorCodes.InternalFailure, "The game could not apply the input.");
     }
-
-    // A hover/click that names a pointer target (or arrives while a press is bound to one) goes where the
-    // placement puts it; anything else is returned as is. Runs on the game thread (the connection's drain invokes
-    // Execute there), which the placement's node reads need. An element-addressed request is never touched.
-    internal BrowserInputRequestEnvelope PlaceTarget(BrowserInputRequestEnvelope request)
-    {
-        if (!string.IsNullOrWhiteSpace(request.ElementId) || request.CoordX is not { } x || request.CoordY is not { } y
-            || !double.IsFinite(x) || !double.IsFinite(y))
-        {
-            return request;
-        }
-
-        var target = PointerTargetRef.From(request);
-        if (target is null && _placement is null)
-        {
-            return request; // the old coordinate path: nothing named, nothing ever bound
-        }
-
-        _placement ??= _createPlacement();
-        var pressed = request.Kind == BrowserInputKinds.Click ? request.Pressed : null;
-        var placed = _placement.Place(new Godot.Vector2((float)x, (float)y), target, pressed, request.Button,
-            isHover: request.Kind == BrowserInputKinds.Hover, requestPoint: (x, y));
-        if (target is not null)
-        {
-            TargetLog.Write("pointer-target", $"[pointer-target] {_placement.Stats}");
-        }
-
-        return placed.X == (float)x && placed.Y == (float)y
-            ? request
-            : request with { CoordX = placed.X, CoordY = placed.Y };
-    }
-
-    // Creating the viewport delegate resolves GodotSharp, so defer it until pointer placement is needed.
-    private static PointerTargetPlacement CreatePlacement()
-        => new(new GodotPointerTargetFinder(), viewportBounds: GetViewportBounds);
-
-    private static Godot.Rect2? GetViewportBounds()
-        => Godot.Engine.GetMainLoop() is Godot.SceneTree { Root: { } root } && Godot.GodotObject.IsInstanceValid(root)
-            ? root.GetVisibleRect() : null;
 
     // Element id is authoritative — when present, leave the coordinate null so spirectl resolves the live rect.
     // An empty-space/cursor message instead carries a design-space coordinate (== game pixels: gamescope -W/-H).

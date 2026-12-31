@@ -4,8 +4,29 @@ using static TestAssert.InvalidOperation;
 
 internal static class RenderStreamItemTaggerTests
 {
+    // The prediction trace's generator (client-guest/trace) writes scenes by group name, outside this program.
+    // It must use the names the tagger publishes, every one of them.
+    private static void PredictionTraceNamesTheSameGroups()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "client-guest", "trace", "groups.ts")))
+            root = root.Parent;
+        Expect(root is not null, "the prediction trace's group names are in the repository");
+        var traced = System.Text.RegularExpressions.Regex
+            .Matches(File.ReadAllText(Path.Combine(root!.FullName, "client-guest", "trace", "groups.ts")),
+                "const RS_GROUP_\\w+ = \"(\\w+)\"")
+            .Select(match => match.Groups[1].Value).Order(StringComparer.Ordinal).ToArray();
+        var published = typeof(RenderStreamItemTagger)
+            .GetFields(BindingFlags.NonPublic | BindingFlags.Static)
+            .Where(field => field.IsLiteral && field.Name.EndsWith("Group", StringComparison.Ordinal))
+            .Select(field => (string)field.GetRawConstantValue()!).Order(StringComparer.Ordinal).ToArray();
+        Expect(published.Length > 0 && traced.SequenceEqual(published),
+            "the prediction trace and the item tagger name the same groups");
+    }
+
     public static void Run()
     {
+        PredictionTraceNamesTheSameGroups();
         Action[] tests =
         [
             StrictCardGlowRegistration,

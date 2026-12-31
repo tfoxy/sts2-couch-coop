@@ -148,19 +148,13 @@ public sealed partial class CouchCoopBrowserServer
         lock (_observerGate)
         {
             _generationStopped = true;
-            _streamParticleFreezeDesired = false;
-            CouchCoopStreamStaticParticles.SetDesired(false);
-            _streamDecorFreezeDesired = false;
-            _streamIntentsFreezeDesired = false;
-            _streamClientTweensDesired = false;
+            _streamEffectsDesired = false;
             CouchCoopStreamTweenAnnouncer.SetDesired(false);
-            CouchCoopStreamDecorFreeze.SetDesired(false, false, false);
+            CouchCoopStreamDecorFreeze.SetDesired(false, false);
             _rendererSubscription?.Dispose();
             _rendererSubscription = null;
-            if (_decorSubscribed) CouchCoopStreamDecorFreeze.Changed -= OnStreamDecorChanged;
             _browserSettingsSubscription?.Dispose();
             _browserSettingsSubscription = null;
-            _decorSubscribed = false;
             if (_headlessManager is not null) _headlessManager.SeatStatusChanged -= ResendSessions;
             _mirrorConnectionCount = 0;
             _streamingMirrorConnectionCount = 0;
@@ -194,9 +188,6 @@ public sealed partial class CouchCoopBrowserServer
         lock (_observerGate)
         {
             _gatedStaticBgViewerCount = 0;
-            _streamStaticBgViewerCount = 0;
-            _streamStaticBgPageCount = 0;
-            _staticBgTracker?.SetDesiredStreamHide(null);
             StopScreenProbeLocked();
         }
     }

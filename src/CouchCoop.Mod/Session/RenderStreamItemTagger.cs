@@ -10,8 +10,8 @@ namespace CouchCoop.Mod.Session;
 /// <summary>
 /// The streaming seat's item-identity tags.
 ///
-/// <para><b>Why.</b> The render-stream client's opt-in extension modules (couch <c>stream-ext/raisedHand.ts</c> and
-/// <c>viewScale.ts</c>) match items by the <c>item_meta</c> fields the host grants: <c>scene</c>, <c>path</c>,
+/// <para><b>Why.</b> A stream client's touch and layout modules (the raised hand, the view scale) match items by
+/// the <c>item_meta</c> fields the host grants: <c>scene</c>, <c>path</c>,
 /// <c>script</c> and the mod's own groups. <c>scene</c> + <c>path</c> name an item's authored scene position; they
 /// are NOT enough for a pooled hand holder (its path is the card that happens to fill it), a targeting arrow, a
 /// creature HUD group (identified by its PARENT's scene), or the card-reward screen's NCard descendants. For those,
@@ -28,8 +28,8 @@ namespace CouchCoop.Mod.Session;
 /// </remarks>
 internal static class RenderStreamItemTagger
 {
-    // The mod's own group names (the frontend's stream-ext/groups.ts asks for exactly these). Both copies are pinned
-    // to tests/fixtures/render-stream/item-groups.json (role key = this const's name minus "Group", snake_cased).
+    // The mod's own group names (stream clients ask for exactly these). These and the prediction trace's copy
+    // (client-guest/trace/groups.ts) are pinned to tests/fixtures/render-stream/item-groups.json (role key = this const's name minus "Group", snake_cased).
     internal const string HandHolderGroup = "couchcoop_rs_hand_holder";
     internal const string HandRootGroup = "couchcoop_rs_hand_root";
     internal const string HandContainerGroup = "couchcoop_rs_hand_container";
@@ -136,7 +136,6 @@ internal static class RenderStreamItemTagger
         // The capture's GRC_ADOPT=arm covers anything pre-existing; walking here keeps a node added between the
         // mod's very early Init and the SceneTree's existence tagged too.
         TagRecursive(root);
-        HandTargetReporter.Reseed();
         CouchCoopLog.Info("[rs-tag] render-stream item tagger ready");
     }
 

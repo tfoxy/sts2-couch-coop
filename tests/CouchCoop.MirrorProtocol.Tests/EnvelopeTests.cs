@@ -16,11 +16,8 @@ internal static class EnvelopeTests
         RejectsMalformedCurrentSessionFields();
         RejectsNonSessionType();
         SerializesClientMessagesCamelCaseOmitNull();
-        PointerInstanceRoundTrips();
         StreamFreezeSpinesRoundTrips();
-        StreamStaticBackgroundReadyRoundTrips();
         StreamStaticParticlesRoundTrips();
-        StreamClientSettingsRoundTrip();
         PongSeatClockIsOptional();
         RunFinishedReloadRoundTrips();
         RunFinishedSeatNoticeRoundTrips();
@@ -384,27 +381,6 @@ internal static class EnvelopeTests
         }
     }
 
-    private static void StreamClientSettingsRoundTrip()
-    {
-        foreach (var decor in new bool?[] { null, false, true })
-        foreach (var tweens in new bool?[] { null, false, true })
-        foreach (var flipbooks in new bool?[] { null, false, true })
-        {
-            var message = new SettingsMessage(StreamClientDecor: decor, StreamClientTweens: tweens, StreamClientFlipbooks: flipbooks);
-            var json = ProtocolJson.Serialize(message);
-            var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-            Check.That(JsonSerializer.Deserialize<SettingsMessage>(json, options) == message, "stream client wishes round-trip");
-            var request = JsonSerializer.Deserialize<BrowserSettingsRequestEnvelope>(json, options)!;
-            Check.Equal(request.StreamClientDecor, decor, "server reads decor wish");
-            Check.Equal(request.StreamClientTweens, tweens, "server reads tween wish");
-            Check.Equal(request.StreamClientFlipbooks, flipbooks, "server reads flip-book capability");
-            using var doc = JsonDocument.Parse(json);
-            Check.That(doc.RootElement.TryGetProperty("streamClientDecor", out _) == decor.HasValue, "decor omission");
-            Check.That(doc.RootElement.TryGetProperty("streamClientTweens", out _) == tweens.HasValue, "tweens omission");
-            Check.That(doc.RootElement.TryGetProperty("streamClientFlipbooks", out _) == flipbooks.HasValue, "flip-books omission");
-        }
-    }
-
     private static void StreamStaticParticlesRoundTrips()
     {
         foreach (var demand in new bool?[] { null, false, true })
@@ -420,48 +396,6 @@ internal static class EnvelopeTests
             Check.That(doc.RootElement.TryGetProperty("streamStaticParticles", out _) == demand.HasValue,
                 "absent particle demand is omitted but an explicit retraction survives");
             if (demand is null) Check.Equal(json, """{"type":"settings"}""", "off preserves the old settings bytes");
-        }
-    }
-
-    private static void StreamStaticBackgroundReadyRoundTrips()
-    {
-        foreach (var value in new string?[] { null, "", "mounted-room-1" })
-        foreach (var demand in new bool?[] { null, false, true })
-        {
-            var message = new SettingsMessage(StaticBg: false, StreamStaticBgReady: value, StreamStaticBg: demand);
-            var json = ProtocolJson.Serialize(message);
-            var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-            Check.That(JsonSerializer.Deserialize<SettingsMessage>(json, options) == message,
-                "stream background readiness round-trips absent, retracted and loaded");
-            var request = JsonSerializer.Deserialize<BrowserSettingsRequestEnvelope>(json, options)!;
-            Check.Equal(request.StreamStaticBg, message.StreamStaticBg, "stream demand precedes readiness independently");
-            Check.Equal(request.StreamStaticBgReady, value, "server reads descriptor-specific stream readiness");
-            Check.Equal(request.StaticBg, false, "node-mirror vote remains independent");
-            using var doc = JsonDocument.Parse(json);
-            Check.That(doc.RootElement.TryGetProperty("streamStaticBgReady", out _) == (value is not null),
-                "absent readiness is omitted but an empty retraction survives");
-            Check.That(doc.RootElement.TryGetProperty("streamStaticBg", out _) == demand.HasValue,
-                "absent demand is omitted but an explicit false survives");
-            if (value is null && demand is null)
-                Check.Equal(json, """{"staticBg":false,"type":"settings"}""",
-                    "absent stream background field keeps old settings bytes");
-        }
-    }
-
-    private static void PointerInstanceRoundTrips()
-    {
-        foreach (var instance in new string?[] { null, "18446744073709551615" })
-        {
-            var input = new InputMessage("input:3", "hover", CoordX: 10, CoordY: 20,
-                TargetScene: "res://button.tscn", TargetPath: ".", LocalX: 1, LocalY: 2, TargetInstance: instance);
-            var json = ProtocolJson.Serialize(input);
-            var restored = JsonSerializer.Deserialize<InputMessage>(json,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            Check.That(restored == input, "pointer input round-trips with and without instance");
-            using var doc = JsonDocument.Parse(json);
-            Check.That(doc.RootElement.TryGetProperty("targetInstance", out var field) == (instance is not null),
-                "targetInstance omitted when absent");
-            if (instance is not null) Check.Equal(field.GetString(), instance, "instance stays a decimal string");
         }
     }
 

@@ -301,7 +301,7 @@ internal static class SessionHandCaptureTests
             var renderer = OwnedRenderer();
             using var viewer = SessionHandCapture.Subscribe(Arm, () => { }, new(), out var read,
                 ownership: (renderer, "legacy"));
-            Expect(renderer.ClaimLegacy("other"), "an old page can join before the first selection");
+            Expect(renderer.Claim("other", parametersOnly: false), "an old page can join before the first selection");
             SessionHandCapture.Connected(11);
             Sample(1);
             Select(11, FirstStream, 1, 1);
@@ -309,7 +309,7 @@ internal static class SessionHandCaptureTests
             Select(11, FirstStream, 2, 2);
             Sample(66, 450);
             Expect(read() is null, "a second owner blocks adoption without a second subscription or connection");
-            renderer.Release("legacy:other", age);
+            renderer.Release("other", age);
             Expect(age == 499 ? read()?.Frame == 2 : read() is null,
                 "owner release grants only the newest fresh picture even after the history wraps");
             Sample(67, 501);

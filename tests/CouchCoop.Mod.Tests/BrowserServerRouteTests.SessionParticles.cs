@@ -95,48 +95,6 @@ internal sealed partial class BrowserServerRouteTests
                     check(host.StillParticles == headless, "a stored wish reaches the screen when sent by its only viewer");
                     await Leave(returned, returning.Done);
 
-                    if (!headless)
-                    {
-                        CouchCoopStreamStaticParticles.SetArmed(true);
-                        var legacy = await ConnectSessionAsync(server, token, origin: null, path: "/ws?" + StreamingQuery);
-                        using var page = legacy.Socket;
-                        using (await ReadSessionAsync(page)) { }
-                        await SendRendererAsync(page, "stream");
-                        await SendControlAsync(page, """{"type":"settings","streamStaticParticles":true}""");
-                        await PingLegacy();
-                        check(host.Pages.Any(p => p.Requested) && server.StreamParticleFreezeDesiredForTest
-                            && CouchCoopStreamStaticParticles.FreezeRequested && !host.StillParticles,
-                            "the legacy stream page can opt in when the screen setting is off");
-                        var mixed = await Join(join);
-                        using var session = mixed.Socket;
-                        check(!StillParticles(mixed.First) && mixed.First.GetProperty("inUse").GetBoolean()
-                            && !server.StreamParticleFreezeDesiredForTest && !CouchCoopStreamStaticParticles.FreezeRequested,
-                            "a session viewer inhibits the legacy wish, and sees the screen setting");
-                        await Ask(session, true);
-                        check(CouchCoopStreamStaticParticles.FreezeRequested, "the screen setting can hold beside a legacy viewer");
-                        await SendControlAsync(page, """{"type":"settings","streamStaticParticles":false}""");
-                        await PingLegacy();
-                        check(CouchCoopStreamStaticParticles.FreezeRequested, "a legacy viewer cannot override the screen setting");
-                        await Ask(session, false);
-                        check(!CouchCoopStreamStaticParticles.FreezeRequested, "the session viewer can release particles again");
-                        await SendControlAsync(page, """{"type":"settings","streamStaticParticles":true}""");
-                        await PingLegacy();
-                        check(!CouchCoopStreamStaticParticles.FreezeRequested, "the legacy vote waits until the session leaves");
-                        await Leave(session, mixed.Done);
-                        check(await WaitForAsync(() => CouchCoopStreamStaticParticles.FreezeRequested),
-                            "the remaining legacy viewer's wish holds again");
-                        page.Abort();
-                        await legacy.Done.WaitAsync(token);
-                        check(!CouchCoopStreamStaticParticles.FreezeRequested, "the last page leaves with the screen setting still off");
-                        CouchCoopStreamStaticParticles.SetArmed(false);
-
-                        async Task PingLegacy()
-                        {
-                            await SendControlAsync(page, """{"type":"ping","t0":1}""");
-                            _ = await ReadNextWsMessageOfTypeAsync(page, "pong");
-                        }
-                    }
-
                     var old = await Join(ProfileJoinText.Replace("parametersOnly", "host"));
                     using var oldSocket = old.Socket;
                     check(SameJson(old.First, SettingsRecord("\"refresh_rate\":60,\"stream_freeze_spines\":false")),
@@ -153,7 +111,6 @@ internal sealed partial class BrowserServerRouteTests
         {
             SessionTouch.Process = prior;
             CouchCoopStreamStaticParticles.SetArmed(false);
-            CouchCoopStreamStaticParticles.SetDesired(false);
             CouchCoopStreamStaticParticles.ConfigureInstance(false, false);
         }
     }

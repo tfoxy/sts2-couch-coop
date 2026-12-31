@@ -1,23 +1,19 @@
 import { computed, ref, watch, type Ref } from "vue";
 
 import { createAudioEngine, type AudioEngineHandle } from "@/audio/audioEngine";
-import { createStreamAudioEngine } from "@/audio/streamAudioEngine";
 import { audioTakeIndexUrl, buildAudioHostWebSocketUrl, buildAudioRenderWebSocketUrl, buildAudioSeatWebSocketUrl } from "@/mirror/mirrorClient";
 import { mirrorSettings } from "@/mirror/mirrorSettings";
-import { sessionStreamAudioEndpoint } from "@/mirror/renderStreamAvailability";
-import type { BrowserHostAccess, BrowserSessionEnvelope } from "@/protocol/browserEnvelope";
+import type { BrowserHostAccess } from "@/protocol/browserEnvelope";
 
 export type AudioRoute = { kind: "seat"; route: string | number } | { kind: "host" } | null;
 
 export function useMirrorAudio({
-  joined, directView, audioRoute, rendererSession, hostAccess, reproParams
+  joined, directView, audioRoute, hostAccess
 }: {
   joined: Readonly<Ref<boolean>>;
   directView: Readonly<Ref<boolean>>;
   audioRoute: Readonly<Ref<AudioRoute>>;
-  rendererSession: Readonly<Ref<BrowserSessionEnvelope | null>>;
   hostAccess: Readonly<Ref<BrowserHostAccess | undefined>>;
-  reproParams: URLSearchParams | null;
 }) {
   const audioUnavailable = ref(false);
   let audioEngine: AudioEngineHandle | null = null;
@@ -52,32 +48,21 @@ export function useMirrorAudio({
   }
   watch(hostAccess, reopenHostAudioLane, { flush: "sync" });
 
-  const streamAudioEndpoint = computed(() => audioRoute.value?.kind === "seat"
-    ? sessionStreamAudioEndpoint(mirrorSettings.runtimeRenderer, rendererSession.value?.renderStream)
-    : null);
-  watch([() => mirrorSettings.audio, hasView, audioRoute, () => JSON.stringify(streamAudioEndpoint.value)], ([enabled, viewing, target]) => {
+  watch([() => mirrorSettings.audio, hasView, audioRoute], ([enabled, viewing, target]) => {
     audioUnavailable.value = false;
     if (!enabled || !viewing || target === null || typeof document === "undefined") { stopAudioEngine(); return; }
     if (target.kind === "seat" && typeof target.route !== "string") {
       stopAudioEngine(); audioUnavailable.value = true; return;
     }
     const seatUrl = target.kind === "host" ? buildAudioHostWebSocketUrl() : buildAudioSeatWebSocketUrl(target.route);
-    const stream = streamAudioEndpoint.value;
-    const identity = target.kind === "host" ? "host" : stream ? JSON.stringify([target.route, stream]) : "legacy";
+    const identity = target.kind === "host" ? "host" : "seat";
     if (audioEngine && audioEngineIdentity === identity) {
-      if (identity === "legacy") audioEngine.setSeatUrl(seatUrl);
+      if (identity === "seat") audioEngine.setSeatUrl(seatUrl);
       return;
     }
     stopAudioEngine();
     audioEngineIdentity = identity;
-    if (stream) {
-      const demand = new URL(seatUrl);
-      demand.searchParams.set("lane", "stream-audio");
-      audioEngine = createStreamAudioEngine({ endpoint: stream, demandUrl: demand.href, seatUrl,
-        audioDiag: reproParams?.get("audioDiag") === "1",
-        onGestureRequired: armAudioGesture,
-        onUnavailable: () => { audioUnavailable.value = true; } });
-    } else audioEngine = createAudioEngine({
+    audioEngine = createAudioEngine({
       seatUrl, renderUrl: buildAudioRenderWebSocketUrl(), indexUrl: audioTakeIndexUrl(),
       onUnavailable: () => { audioUnavailable.value = true; },
       onSeatLaneClosed: target.kind === "host" ? reopenHostAudioLane : undefined

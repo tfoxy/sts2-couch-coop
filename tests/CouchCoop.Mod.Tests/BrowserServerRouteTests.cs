@@ -307,9 +307,6 @@ internal sealed partial class BrowserServerRouteTests
         // …and the host-authority half: a gated seat viewer keeps the host's publish live and warm.
         await AssertGatedStaticBgViewerKeepsHostPublishLiveAsync(root.Path);
         await AssertStaticBackgroundEnvelopeAsync();
-        AssertStreamBackgroundTruthTable();
-        AssertCharacterSelectBackgroundHide();
-        await AssertStreamBackgroundDemandAsync(root.Path);
         await AssertStaticBackgroundEnvelopeAsync();
         // Performance report routes (same reason for a dedicated server: both recorders are process-wide).
         await AssertPerfReportRoutesAsync(root.Path);

@@ -57,9 +57,6 @@ SH
 printf '#!/usr/bin/env bash\necho "unexpected fixture gh call" >&2\nexit 88\n' > "$scratch/bin/gh"
 chmod +x "$scratch/bin/git" "$scratch/bin/gh"
 export PATH="$scratch/bin:$PATH"
-printf 'fixture key\n' > "$scratch/pack.pem"
-export COUCH_PACK_SIGNING_KEY="$scratch/pack.pem"
-unset COUCH_PACK_DEV_PUBLISHER
 
 run_reject() {
   local expected="$1"; shift
@@ -95,10 +92,4 @@ ln -s godot-scenewire "$scratch/godot-scene-web"
 run_reject 'godot-scenewire and godot-scene-web must be separate checkouts' env
 cmp "$scratch/pins.json" "$fixture/release-dependencies.json"
 
-run_reject 'COUCH_PACK_SIGNING_KEY must name the client pack release key file' env -u COUCH_PACK_SIGNING_KEY
-cmp "$scratch/pins.json" "$fixture/release-dependencies.json"
-run_reject 'COUCH_PACK_SIGNING_KEY must name the client pack release key file' env COUCH_PACK_SIGNING_KEY="$scratch/absent.pem"
-cmp "$scratch/pins.json" "$fixture/release-dependencies.json"
-run_reject 'unset COUCH_PACK_DEV_PUBLISHER to cut a release' env COUCH_PACK_DEV_PUBLISHER=1
-cmp "$scratch/pins.json" "$fixture/release-dependencies.json"
-echo 'test-cut-release: 11 cases passed'
+echo 'test-cut-release: 8 cases passed'

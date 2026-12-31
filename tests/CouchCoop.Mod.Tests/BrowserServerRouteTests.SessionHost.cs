@@ -72,6 +72,8 @@ internal sealed partial class BrowserServerRouteTests
                 TraceSessionInput(sink, envelope.RuntimeHost);
                 screen.Touch = new TouchModControl(seat: true, _ => { });
                 await OnGameThread(() => screen.Touch.DecideNothing("test"));
+                // A browser page on the seat meets the same renderer swap a real seat has.
+                await using var real = host.HostedRoot is not null ? screen.UseRealSwap(envelope.RuntimeHost, root.Path) : null;
                 await using var seat = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
                     new CapturingAssetAdapter(), envelope, preferredPort: 0, isHeadlessClient: true,
                     rendererSwapHost: screen, hostBrowserAccess: access);
@@ -109,7 +111,7 @@ internal sealed partial class BrowserServerRouteTests
                     if (await opening is { } pipe) await pipe.DisposeAsync();
                     await beat;
                 }
-            }, address, manager: manager, facts: facts);
+            }, address, manager: manager, facts: facts, realSwap: host.HostedRoot is not null);
         }
         finally
         {

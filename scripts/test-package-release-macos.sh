@@ -8,7 +8,7 @@ trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/couch/scripts/lib" "$scratch/bin"
 cp "$repo_root/scripts/package-release.sh" "$scratch/couch/scripts/"
 cp "$repo_root/scripts/lib/release-"*.sh "$repo_root/scripts/lib/renderer-source-roots.sh" \
-  "$repo_root/scripts/lib/client-pack.sh" "$scratch/couch/scripts/lib/"
+  "$scratch/couch/scripts/lib/"
 cat > "$scratch/bin/git" <<'SH'
 #!/usr/bin/env bash
 # Stop after the macOS preflight, before packaging begins.
@@ -38,28 +38,6 @@ run_reject no-host-licences 'missing macOS capture file: couch_host-THIRD_PARTY_
 printf 'fixture licences\n' > "$COUCHCOOP_MACOS_CAPTURE_DIR/couch_host-THIRD_PARTY_LICENSES.txt"
 run_reject complete 'requires a clean working tree' bash "$scratch/couch/scripts/package-release.sh"
 ! grep -q 'omits render-capture/macos/' "$scratch/complete.log"
-# Past the clean-tree check, a release needs the pack release key and the release publisher.
-mkdir -p "$scratch/clean-bin"
-printf '#!/usr/bin/env bash\n' > "$scratch/clean-bin/git"
-chmod +x "$scratch/clean-bin/git"
-run_reject_clean() {
-  local label="$1" needle="$2"; shift 2
-  if PATH="$scratch/clean-bin:$PATH" "$@" > "$scratch/$label.log" 2>&1; then
-    echo "FAIL: accepted $label" >&2; exit 1
-  fi
-  grep -Fq "$needle" "$scratch/$label.log"
-}
-run_reject_clean no-pack-key 'releases require COUCH_PACK_SIGNING_KEY' \
-  env -u COUCH_PACK_SIGNING_KEY bash "$scratch/couch/scripts/package-release.sh"
-run_reject_clean missing-pack-key 'releases require COUCH_PACK_SIGNING_KEY' \
-  env COUCH_PACK_SIGNING_KEY="$scratch/absent.pem" bash "$scratch/couch/scripts/package-release.sh"
-printf 'fixture key\n' > "$scratch/pack.pem"
-run_reject_clean dev-publisher 'unset COUCH_PACK_DEV_PUBLISHER' \
-  env COUCH_PACK_SIGNING_KEY="$scratch/pack.pem" COUCH_PACK_DEV_PUBLISHER=1 \
-  bash "$scratch/couch/scripts/package-release.sh"
-run_reject_clean snapshot-no-key-check 'no STS2 reference lane' \
-  env -u COUCH_PACK_SIGNING_KEY bash "$scratch/couch/scripts/package-release.sh" --snapshot
-! grep -q 'COUCH_PACK_SIGNING_KEY' "$scratch/snapshot-no-key-check.log"
 # Stage the snapshot sources from a linked worktree whose HEAD differs from the default sibling.
 awk '/^  for name in .*sibling_repos/ { selected = 1 }
   selected { print }
@@ -111,7 +89,7 @@ source "$scratch/net-licenses.sh"
 grep -Fxq -- --macos "$scratch/license-args"
 # Run only the capture packaging section with fixture builders, never the packager itself.
 awk '/^capture_targets=\(linux windows\)/ { selected = 1 }
-  selected && /^\[\[ -s .*render-stream-client-web/ { exit }
+  selected && /^# The shared host library/ { exit }
   selected { print }
 ' "$repo_root/scripts/package-release.sh" > "$scratch/captures.sh"
 cat > "$scratch/couch/scripts/build-render-capture.sh" <<'SHBUILD'
@@ -476,4 +454,4 @@ mkdir -p "$scratch/linked/sts2-better-touch"
   [[ "$(couchcoop_better_touch_root "$scratch/linked/couch/.worktrees/round")" -ef "$scratch/linked/sts2-better-touch" ]]
   [[ "$(CouchCoopBetterTouchRoot="$scratch/chosen" couchcoop_better_touch_root "$scratch/linked/couch")" == "$scratch/chosen" ]]
 )
-echo 'test-package-release-macos: 42 cases plus client source and browser build checks passed'
+echo 'test-package-release-macos: 38 cases plus client source and browser build checks passed'

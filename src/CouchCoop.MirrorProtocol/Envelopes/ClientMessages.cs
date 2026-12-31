@@ -42,14 +42,6 @@ public sealed record InputMessage(
     string? Modifiers = null,
     bool? Pressed = null,
     int? Count = null,
-    // Pointer target (hover/click): the node the viewer pointed at (render-stream item_meta scene + path) and the
-    // point in it. Omitted (null) when the viewer named none.
-    string? TargetScene = null,
-    string? TargetPath = null,
-    double? LocalX = null,
-    double? LocalY = null,
-    // Decimal Godot instance id; when present it is authoritative over scene/path.
-    string? TargetInstance = null,
     long? PresentationEpoch = null,
     InputEchoTag? InputEcho = null)
 {
@@ -89,7 +81,7 @@ public sealed record PingMessage(double T0, bool? MainThread = null)
 }
 
 // `{type:"settings", requestId?, refreshRate?, freezeParticles?, freezeSpines?, freezeDecor?, tweenReplay?,
-// staticBg?, trailDrive?, streamFreezeSpines?, streamStaticBgReady?}` — a server-side settings change.
+// staticBg?, trailDrive?, streamFreezeSpines?, streamStaticParticles?}` — a server-side settings change.
 // Every field optional; the host treats an absent field as unchanged. Mirrors MirrorSettingsPayload + the host's
 // BrowserSettingsRequestEnvelope.
 public sealed record SettingsMessage(
@@ -107,16 +99,8 @@ public sealed record SettingsMessage(
     bool? TrailDrive = null,
     // Stream spine stills are independent of the node-mirror spine freeze. Null leaves the seat unchanged.
     bool? StreamFreezeSpines = null,
-    // The seat's published background URL (path + query), after its host-sourced still loads. Empty retracts;
-    // null leaves the connection unchanged. Independent of the node-mirror walk-skip vote.
-    string? StreamStaticBgReady = null,
-    // Demand for the host still, before the image has loaded. Independent of readiness and StaticBg.
-    bool? StreamStaticBg = null,
     // Per-page CPU particle freeze vote. Omit-null preserves the faithful stream's settings bytes.
-    bool? StreamStaticParticles = null,
-    bool? StreamClientDecor = null,
-    bool? StreamClientTweens = null,
-    bool? StreamClientFlipbooks = null)
+    bool? StreamStaticParticles = null)
 {
     public string Type => "settings";
 }

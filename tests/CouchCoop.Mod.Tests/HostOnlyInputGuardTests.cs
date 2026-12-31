@@ -19,8 +19,7 @@ internal static class HostOnlyInputGuardTests
         PointerChecksUseTheInjectedPixel();
         UnresolvedPointerCoordinatesFailClosed();
         RefusedInputNeverReachesInjection();
-        GuardRunsAfterTargetPlacement();
-        Console.WriteLine("HostOnlyInputGuardTests: 12 tests passed");
+        Console.WriteLine("HostOnlyInputGuardTests: 11 tests passed");
     }
 
     private static void ModalLeasesBlockUntilTheLastClose()
@@ -180,7 +179,7 @@ internal static class HostOnlyInputGuardTests
         foreach (var kind in new[] { BrowserInputKinds.Hover, BrowserInputKinds.Click, BrowserInputKinds.Key, BrowserInputKinds.Pad })
         {
             var actions = new Actions();
-            var executor = new BrowserInputExecutor(actions, () => new Finder(), _ => true);
+            var executor = new BrowserInputExecutor(actions, _ => true);
             var request = new BrowserInputRequestEnvelope("input", "refused-" + kind, kind,
                 CoordX: 1, CoordY: 2, Key: "Enter", Input: "faceSouth");
             var result = executor.Execute(request);
@@ -189,20 +188,9 @@ internal static class HostOnlyInputGuardTests
             Expect(actions.Count == 0, "a refusal injects no action");
         }
         var allowed = new Actions();
-        Expect(new BrowserInputExecutor(allowed, () => new Finder(), _ => false).Execute(
+        Expect(new BrowserInputExecutor(allowed, _ => false).Execute(
             new BrowserInputRequestEnvelope("input", "allowed", BrowserInputKinds.Key, Key: "Enter")) is { Success: true }
             && allowed.Count == 1, "unprotected input still reaches injection");
-    }
-
-    private static void GuardRunsAfterTargetPlacement()
-    {
-        var actions = new Actions();
-        var rect = new Rect2(100, 200, 40, 30);
-        var executor = new BrowserInputExecutor(actions, () => new Finder(), request => ReachesPointer(rect, request));
-        var result = executor.Execute(new BrowserInputRequestEnvelope("input", "retargeted", BrowserInputKinds.Click,
-            CoordX: 0, CoordY: 0, TargetInstance: "1", LocalX: 10, LocalY: 10));
-        Expect(result?.Code == "host-only-ui" && actions.Count == 0,
-            "a safe submitted point retargeted onto host UI is refused at its final coordinate");
     }
 
     private static bool ReachesPointer(Rect2 rect, BrowserInputRequestEnvelope request)
@@ -216,21 +204,6 @@ internal static class HostOnlyInputGuardTests
             Count++;
             return new EmbeddableActionResult(true, null, null);
         }
-    }
-
-    private sealed class Finder : IPointerTargetFinder
-    {
-        public IReadOnlyList<IPointerTargetNode> Find(string scene, string path, bool fresh) => [];
-        public IPointerTargetNode? FindInstance(ulong id) => id == 1 ? new Target() : null;
-    }
-
-    private sealed class Target : IPointerTargetNode
-    {
-        public bool IsAlive => true;
-        public bool IsVisibleCanvasItem => true;
-        public Transform2D CanvasTransform => new(0f, new Vector2(100, 200));
-        public Vector2? ControlSize => new Vector2(40, 30);
-        public bool MatchesIdentity(string scene, string path) => false;
     }
 
     private static void Expect(bool condition, string message)

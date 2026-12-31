@@ -51,7 +51,7 @@ internal static class InputMappingTests
         Assert(!queue.WouldCoalesce(wheel) && queue.Enqueue(wheel), "wheel coalescing cannot lose an echo");
 
         var actions = new Actions();
-        var executor = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false);
+        var executor = new BrowserInputExecutor(actions, _ => false);
         var badTags = new[]
         {
             "null", "false", "[]", "{}", "42", "\"tag\"",
@@ -82,7 +82,7 @@ internal static class InputMappingTests
         var marks = new List<(InputEchoTag Tag, bool Verified, int Delivered, int Thread)>();
         void Mark(InputEchoTag echo, bool verified)
             => marks.Add((echo, verified, actions.Count, Environment.CurrentManagedThreadId));
-        var executor = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false,
+        var executor = new BrowserInputExecutor(actions, _ => false,
             frameSource: () => 101, markInputApplied: Mark);
         var result = executor.Execute(click);
         Assert(result is { RequestId: "input:42", Success: true, Frame: null } && marks.SequenceEqual([(tag, false, 1, thread)]),
@@ -99,12 +99,11 @@ internal static class InputMappingTests
 
         foreach (var refused in new[] { true, false })
         {
-            var failed = new BrowserInputExecutor(new Actions { Success = false }, () => throw new Exception("no target"),
-                _ => refused, markInputApplied: Mark);
+            var failed = new BrowserInputExecutor(new Actions { Success = false }, _ => refused, markInputApplied: Mark);
             Assert(failed.Execute(click) is { Success: null } && marks.Count == 2,
                 "neither host refusal nor failed injection marks a tag");
         }
-        var unavailable = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false,
+        var unavailable = new BrowserInputExecutor(actions, _ => false,
             markInputApplied: (_, _) => throw new InvalidOperationException());
         Assert(unavailable.Execute(click) == result, "capture failure preserves the successful input result");
     }
@@ -112,7 +111,7 @@ internal static class InputMappingTests
     private static void SuccessfulDiscreteInputsAreAcknowledged()
     {
         var actions = new Actions();
-        var executor = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false);
+        var executor = new BrowserInputExecutor(actions, _ => false);
         foreach (var kind in new[] { BrowserInputKinds.Click, BrowserInputKinds.Key, BrowserInputKinds.Pad })
         foreach (var pressed in new bool?[] { true, false, null })
         {
@@ -130,7 +129,7 @@ internal static class InputMappingTests
     private static void SuccessfulHoverStaysSilent()
     {
         var actions = new Actions();
-        var executor = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false);
+        var executor = new BrowserInputExecutor(actions, _ => false);
         var result = executor.Execute(new BrowserInputRequestEnvelope("input", "hover", BrowserInputKinds.Hover,
             CoordX: 10, CoordY: 20));
         Assert(result is null && actions.Count == 1, "applied pointer motion stays silent");
@@ -140,7 +139,7 @@ internal static class InputMappingTests
     {
         var frameReads = 0;
         var executor = new BrowserInputExecutor(new Actions { Success = false },
-            () => throw new Exception("no target"), _ => false,
+            _ => false,
             () => ++frameReads);
         var result = executor.Execute(new BrowserInputRequestEnvelope("input", "failed", BrowserInputKinds.Key, Key: "Enter"));
         Assert(result is { Success: null }, "failures omit the optional success flag");
@@ -153,7 +152,7 @@ internal static class InputMappingTests
     private static void MarkedInputsReplyWithInjectionFrame()
     {
         var actions = new Actions();
-        var executor = new BrowserInputExecutor(actions, () => throw new Exception("no target"), _ => false,
+        var executor = new BrowserInputExecutor(actions, _ => false,
             () => 40 + actions.Count);
         var hover = System.Text.Json.JsonSerializer.Deserialize<BrowserInputRequestEnvelope>(
             """{"type":"input","requestId":"hover","kind":"hover","coordX":10,"coordY":20,"ack":true}""",

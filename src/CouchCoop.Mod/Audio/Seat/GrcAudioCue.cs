@@ -31,8 +31,6 @@ public static unsafe class GrcAudioCue
         => audio == "off" ? null : host == HostOptIn ? HostOptIn : SessionOnly;
     /// <summary>Whether a seat with this value binds its capture's audio.</summary>
     internal static bool Binds(string? value, string? audio) => value is HostOptIn or SessionOnly && audio != "off";
-    /// <summary>Whether this seat's browser pages may be given its track.</summary>
-    public static bool PagesMayHear => Environment.GetEnvironmentVariable(EnvironmentVariable) == HostOptIn;
     internal static GrcAudioCueBinding? Binding => Volatile.Read(ref _binding);
     internal static bool Enabled => Volatile.Read(ref _binding) is not null;
     internal static bool Active => Volatile.Read(ref _binding)?.Active == true;
@@ -54,8 +52,8 @@ public static unsafe class GrcAudioCue
         Volatile.Write(ref _binding, new(table, attach, input));
     }
 
-    /// <summary>Only the current arm's streaming seat descriptor may carry its separate audio credential: a
-    /// page's under <see cref="PagesMayHear"/>, a session client's when its join asks.</summary>
+    /// <summary>Only the current arm's streaming seat descriptor may carry its separate audio credential: a session
+    /// client's when its join asks.</summary>
     public static string? CredentialFor(string? viewToken)
     {
         var value = Volatile.Read(ref _credential);

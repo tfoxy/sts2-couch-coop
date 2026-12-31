@@ -339,8 +339,8 @@ export function lowLatencyFloatBufferSeedOn(quality: RenderQuality): boolean {
   return quality.lowLatencyFloatBufferSeedOn === true;
 }
 
-/** The Rust canvas stage cannot ask for another drawing buffer, so it starts synchronized wherever the stream's
- *  low-latency canvas would need one. */
+/** The Rust canvas stage cannot ask for another drawing buffer, so it starts synchronized wherever a plain
+ *  low-latency canvas would be broken or would need one. */
 export function rustDesyncSeedOff(quality: RenderQuality): boolean {
   return lowLatencyCanvasSeedOff(quality) || lowLatencyFloatBufferSeedOn(quality);
 }

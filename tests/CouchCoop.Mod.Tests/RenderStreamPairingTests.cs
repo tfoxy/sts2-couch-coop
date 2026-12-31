@@ -43,17 +43,14 @@ internal static class RenderStreamPairingTests
         await AnUnavailableEvidenceDirectorySkipsOnlyItsCaptureAsync();
         await AReusedSeatKeepsItsRoleAsync();
         await AJoinsAspectDoesNotSetLaunchWidthAsync();
-        DescriptorOnlyForTheStreamingSeatAndAnAllowedOrigin();
+        DescriptorDescribesOnlyAnArmedSeatsOwnRoute();
         DescriptorNeedsAWellFormedToken();
-        DescriptorOffersWebTransportWithItsCertificate();
         DescriptorJsonOmitsAbsentMembers();
         LanPageOriginsAreTheHostsOwnPages();
         LanLaunchListensOnEveryInterface();
         LanPairReachesLaunchWithoutFiles();
         LanReadsTheSecureOriginCertificate();
         await LanReadsTheDirectIpLeafAsync();
-        LanDescriptorMatrix();
-        LanOfferIsAlwaysMade();
         TheTokenIsNeverLogged();
         HostCaptureVariableIsConfigurationNotAWarning();
         RunItemTaggerTests();
@@ -162,7 +159,6 @@ internal static class RenderStreamPairingTests
         var expected = new Dictionary<string, string>
         {
             ["COUCHCOOP_STREAMING_SEAT"] = "1",
-            ["COUCHCOOP_HOST_BROWSER_ORIGIN"] = "",
             ["COUCHCOOP_RENDER_CAPTURE_EXTENSION"] = Extension,
             ["GRC_MODE"] = "standby",
             ["GRC_HEADLESS_TEXTURE_RELEASE"] = "always",
@@ -568,110 +564,59 @@ internal static class RenderStreamPairingTests
 
     private static void DescriptorsAcceptOnlyTheCurrentStreamProtocol()
     {
-        var env = SeatEnvironment(auth: "token");
-        const string origin = "http://127.0.0.1:13337";
         var route = new string('c', 32);
         var supported = Snapshot(version: 24);
-        Assert(StreamingSeatDescriptor.Build(supported, origin, env.GetValueOrDefault) is { Protocol: 24 },
-            "direct descriptors accept wire version 24");
         Assert(StreamingSeatDescriptor.BuildRelayed(supported, route) is { Protocol: 24 },
-            "relayed descriptors accept wire version 24");
+            "descriptors accept wire version 24");
         foreach (var available in new[] { false, true })
         {
-            var direct = StreamingSeatDescriptor.Build(supported, origin, env.GetValueOrDefault, inputEcho: available);
-            var relayed = StreamingSeatDescriptor.BuildRelayed(supported, route, inputEcho: available);
-            foreach (var descriptor in new[] { direct, relayed })
-            {
-                var json = BrowserJson.Serialize(descriptor);
-                Assert(descriptor is not null && (available ? json.Contains("\"inputEcho\":true") : !json.Contains("inputEcho")),
-                    "only a capture with input echo support advertises it");
-            }
+            var descriptor = StreamingSeatDescriptor.BuildRelayed(supported, route, inputEcho: available);
+            var json = BrowserJson.Serialize(descriptor);
+            Assert(descriptor is not null && (available ? json.Contains("\"inputEcho\":true") : !json.Contains("inputEcho")),
+                "only a capture with input echo support advertises it");
         }
 
-        var unsupported = Snapshot(version: 25);
-        Assert(StreamingSeatDescriptor.Build(unsupported, origin, env.GetValueOrDefault) is null,
-            "direct descriptors reject unsupported wire version 25");
-        Assert(StreamingSeatDescriptor.BuildRelayed(unsupported, route) is null,
-            "relayed descriptors reject unsupported wire version 25");
+        Assert(StreamingSeatDescriptor.BuildRelayed(Snapshot(version: 25), route) is null,
+            "descriptors reject unsupported wire version 25");
     }
 
-    private static void DescriptorOnlyForTheStreamingSeatAndAnAllowedOrigin()
+    private static void DescriptorDescribesOnlyAnArmedSeatsOwnRoute()
     {
-        var env = SeatEnvironment(auth: "token");
-        var ok = StreamingSeatDescriptor.Build(Snapshot(), "http://127.0.0.1:13337", env.GetValueOrDefault);
-        Assert(ok is not null && ok.Url == "ws://127.0.0.1:13366/render-stream" && ok.ResourceBase == "http://127.0.0.1:13366"
+        var route = new string('c', 32);
+        var ok = StreamingSeatDescriptor.BuildRelayed(Snapshot(), route);
+        Assert(ok is not null && ok.Url == $"/render-stream/{route}/ws" && ok.ResourceBase == $"/render-stream/{route}"
                && ok.Token == Token && ok.Protocol == StreamingSeatLaunch.StreamVersion && ok.Presentation is [1920, 1080],
-            "an armed seat's allowed page gets this arm's descriptor");
-        Assert(StreamingSeatDescriptor.Build(Snapshot(), "http://localhost:13337", env.GetValueOrDefault) is not null,
-            "the localhost spelling of the host page too");
-        foreach (var origin in new string?[] { null, "", "http://192.168.1.20:13337", "https://127.0.0.1:13338",
-                     "http://127.0.0.1:13337/", "HTTP://127.0.0.1:13337" })
-            Assert(StreamingSeatDescriptor.Build(Snapshot(), origin, env.GetValueOrDefault) is null,
-                $"no descriptor for origin '{origin}'");
-        Assert(StreamingSeatDescriptor.Build(null, "http://127.0.0.1:13337", env.GetValueOrDefault) is null,
-            "no armed snapshot: no descriptor");
-        Assert(StreamingSeatDescriptor.Build(Snapshot(listen: "0.0.0.0:13366"), "http://127.0.0.1:13337", env.GetValueOrDefault) is null,
-            "a non-loopback listener without LAN exposure is never described");
-        var open = SeatEnvironment(auth: "none");
-        Assert(StreamingSeatDescriptor.Build(Snapshot(token: ""), "http://127.0.0.1:13337", open.GetValueOrDefault) is { Token: null },
-            "a hub without token auth is described with no token");
+            "an armed seat gets this arm's descriptor, on its own route");
+        foreach (var bad in new string?[] { null, "", new string('c', 31), new string('g', 32) })
+            Assert(StreamingSeatDescriptor.BuildRelayed(Snapshot(), bad) is null, $"no descriptor for route '{bad}'");
+        Assert(StreamingSeatDescriptor.BuildRelayed(null, route) is null, "no armed snapshot: no descriptor");
+        foreach (var listen in new[] { "0.0.0.0:13366", "192.168.1.77:13366", "127.0.0.1:65536" })
+            Assert(StreamingSeatDescriptor.BuildRelayed(Snapshot(listen: listen), route) is null,
+                $"a capture listening on '{listen}' is never described");
         var nextToken = new string('8', 64);
-        var next = StreamingSeatDescriptor.Build(Snapshot(nextToken, rootSize: "2340x1080", listen: "127.0.0.1:13376"),
-            "http://127.0.0.1:13337", env.GetValueOrDefault);
-        Assert(next is { Token: var fresh, Presentation: [2340, 1080], Url: "ws://127.0.0.1:13376/render-stream" } && fresh == nextToken,
-            "the next arm's token, listen and presentation replace the launch environment's facts");
+        var next = StreamingSeatDescriptor.BuildRelayed(Snapshot(nextToken, rootSize: "2340x1080", listen: "127.0.0.1:13376"), route);
+        Assert(next is { Token: var fresh, Presentation: [2340, 1080] } && fresh == nextToken,
+            "the next arm's token and presentation replace the earlier ones");
     }
 
     private static void DescriptorNeedsAWellFormedToken()
     {
-        var env = SeatEnvironment(auth: "token");
         foreach (var bad in new[] { "", new string('A', 64), new string('7', 63), "not hex" })
-            Assert(StreamingSeatDescriptor.Build(Snapshot(token: bad), "http://127.0.0.1:13337", env.GetValueOrDefault) is null,
+            Assert(StreamingSeatDescriptor.BuildRelayed(Snapshot(token: bad), new string('c', 32)) is null,
                 "a malformed armed token is never handed out");
-    }
-
-    private static void DescriptorOffersWebTransportWithItsCertificate()
-    {
-        var hash = new string('c', 64);
-        var env = new Dictionary<string, string>(SeatEnvironment(auth: "token")) { ["GRC_LIVE_CARRIERS"] = "ws,wt" };
-        var both = StreamingSeatDescriptor.Build(Snapshot(hash: hash), "http://127.0.0.1:13337", env.GetValueOrDefault);
-        Assert(both?.WebTransport is { Url: "https://127.0.0.1:13366/render-stream", CertificateHashes: [var pinned] } && pinned == hash,
-            "wt listed: this arm's certificate pins the hub at the armed listen address");
-        Assert(both!.Url == "ws://127.0.0.1:13366/render-stream", "the WebSocket url stays as the fallback");
-        var nextHash = new string('d', 64);
-        Assert(StreamingSeatDescriptor.Build(Snapshot(hash: nextHash), "http://127.0.0.1:13337", env.GetValueOrDefault)
-            ?.WebTransport?.CertificateHashes is [var fresh] && fresh == nextHash, "a later arm replaces the certificate hash too");
-        foreach (var bad in new[] { "", new string('C', 64), new string('c', 63) })
-            Assert(StreamingSeatDescriptor.Build(Snapshot(hash: bad), "http://127.0.0.1:13337", env.GetValueOrDefault)
-                is { WebTransport: null }, "a missing or malformed hash offers only WebSocket");
-        var wsOnly = new Dictionary<string, string>(env) { ["GRC_LIVE_CARRIERS"] = "ws" };
-        Assert(StreamingSeatDescriptor.Build(Snapshot(hash: hash), "http://127.0.0.1:13337", wsOnly.GetValueOrDefault)
-            is { WebTransport: null }, "wt not listed: no webTransport");
-        var lanWt = new Dictionary<string, string>(env) { ["GRC_LIVE_WT_LISTEN"] = "0.0.0.0:13366" };
-        Assert(StreamingSeatDescriptor.Build(Snapshot(hash: hash), "http://127.0.0.1:13337", lanWt.GetValueOrDefault)
-            is { WebTransport: null }, "a non-loopback wt listener without LAN exposure is not described");
     }
 
     private static void DescriptorJsonOmitsAbsentMembers()
     {
-        // The client's validator is strict: an unknown key or an explicit null `webTransport` fails the descriptor.
-        var plain = BrowserJson.Serialize(new BrowserRenderStreamDto("ws://127.0.0.1:13366/render-stream",
-            "http://127.0.0.1:13366", Token, 16, [1920, 1080]));
-        Assert(!plain.Contains("webTransport", StringComparison.Ordinal), $"no webTransport member at all: {plain}");
+        var plain = BrowserJson.Serialize(new BrowserRenderStreamDto("/render-stream/x/ws",
+            "/render-stream/x", Token, 16, [1920, 1080]));
         Assert(!plain.Contains("presentationRevision", StringComparison.Ordinal), "the endpoint omits the renderer revision");
-        var wt = BrowserJson.Serialize(new BrowserRenderStreamDto("ws://127.0.0.1:13366/render-stream",
-            "http://127.0.0.1:13366", Token, 16, [1920, 1080],
-            new BrowserRenderStreamWebTransportDto("https://127.0.0.1:13366/render-stream", [new string('c', 64)])));
-        Assert(wt.Contains("\"webTransport\":{\"url\":\"https://127.0.0.1:13366/render-stream\",\"certificateHashes\":[\"", StringComparison.Ordinal),
-            $"the client's key names: {wt}");
         Assert(BrowserJson.Serialize(new BrowserRendererStateDto("mirror"))
             == """{"state":"mirror","restoreComplete":true,"presentationEpoch":0,"presentationReady":true,"presentationWidth":1920,"presentationHeight":1080,"presentationRevision":0}""",
             "a restored renderer state publishes the initial revision and omits its absent reason");
         Assert(BrowserJson.Serialize(new BrowserRendererStateDto("mirror", RestoreComplete: false, PresentationRevision: 7))
             == """{"state":"mirror","restoreComplete":false,"presentationEpoch":0,"presentationReady":true,"presentationWidth":1920,"presentationHeight":1080,"presentationRevision":7}""",
             "early fallback publishes the renderer revision and distinguishes pending restoration");
-        var unpinned = BrowserJson.Serialize(new BrowserRenderStreamWebTransportDto("https://h:1/render-stream"));
-        Assert(unpinned == "{\"url\":\"https://h:1/render-stream\"}", $"no certificateHashes member when unpinned: {unpinned}");
     }
 
     // ---- Streaming the new renderer to the host's LAN pages -------------------------------------------------------
@@ -832,105 +777,6 @@ internal static class RenderStreamPairingTests
         }
     }
 
-    private static void LanDescriptorMatrix()
-    {
-        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var request = new CertificateRequest("CN=lan", key, HashAlgorithmName.SHA256);
-        var san = new SubjectAlternativeNameBuilder();
-        san.AddIpAddress(LanAddress);
-        request.CertificateExtensions.Add(san.Build());
-        using var leaf = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        var chain = leaf.ExportCertificatePem() + "\n" + leaf.ExportCertificatePem() + "\n";
-        Assert(!StreamingSeatDescriptor.CertificateCovers("invalid PEM", "192.168.1.77"), "invalid PEM names no host");
-        var env = new Dictionary<string, string>(SeatEnvironment(auth: "token"))
-        {
-            ["GRC_LIVE_EXPOSE"] = "lan",
-            ["GRC_LIVE_LISTEN"] = "0.0.0.0:13366",
-            ["GRC_LIVE_WT_LISTEN"] = "0.0.0.0:13366",
-            ["GRC_LIVE_CARRIERS"] = "ws,wt",
-            ["GRC_LIVE_TLS_CERT_PEM"] = chain,
-            ["GRC_LIVE_ALLOWED_ORIGINS"] = "http://127.0.0.1:13337,http://localhost:13337,http://192.168.1.77:13337,"
-                + "https://192.168.1.77:13337,https://192-168-1-77.my.local-ip.co:13337",
-        };
-        // The pair is the Direct-IP leaf: it names the IP, not the secure-origin host name.
-        BrowserRenderStreamDto? D(IDictionary<string, string> e, string origin, string certificateHash = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
-            => StreamingSeatDescriptor.Build(Snapshot(hash: certificateHash, listen: e["GRC_LIVE_LISTEN"]), origin,
-                k => e.TryGetValue(k, out var v) ? v : null, StreamingSeatDescriptor.CertificateCovers);
-
-        var loop = D(env, "http://127.0.0.1:13337");
-        Assert(loop is { Url: "ws://127.0.0.1:13366/render-stream", ResourceBase: "http://127.0.0.1:13366" }
-               && loop.WebTransport?.Url == "https://127.0.0.1:13366/render-stream",
-            "the loopback page under LAN: the hub on loopback, as before, plus WebTransport");
-
-        var httpsIp = D(env, "https://192.168.1.77:13337");
-        Assert(httpsIp is { Url: "wss://192.168.1.77:13366/render-stream", ResourceBase: "https://192.168.1.77:13366" }
-               && httpsIp.WebTransport?.Url == "https://192.168.1.77:13366/render-stream" && httpsIp.Token == Token,
-            "an https LAN page the certificate names: wss and WebTransport at the page's host, with the token");
-
-        var httpsName = D(env, "https://192-168-1-77.my.local-ip.co:13337");
-        Assert(httpsName?.WebTransport?.Url == "https://192-168-1-77.my.local-ip.co:13366/render-stream",
-            "an https page the certificate does not name: WebTransport (pinned by hash, any host name)");
-        Assert(D(env, "https://192-168-1-77.my.local-ip.co:13337", "") is null,
-            "... and with no WebTransport either, nothing it could use: no descriptor");
-
-        var httpIp = D(env, "http://192.168.1.77:13337");
-        Assert(httpIp is { Url: "wss://192.168.1.77:13366/render-stream", WebTransport: null },
-            "a plain-http LAN page on a hub that refuses LAN plaintext: no WebTransport (not a secure context); wss");
-        var both = new Dictionary<string, string>(env) { [StreamingSeatDescriptor.LanPlaintextEnvironmentVariable] = "allow" };
-        Assert(D(both, "http://192.168.1.77:13337") is
-               { Url: "ws://192.168.1.77:13366/render-stream", ResourceBase: "http://192.168.1.77:13366", WebTransport: null },
-            "a hub serving LAN plaintext beside wss: the plain-http page gets plain ws, no certificate to trust");
-        Assert(D(both, "http://192-168-1-77.my.local-ip.co:13337") is null, "... still only for an origin the host allowed");
-        Assert(D(both, "https://192.168.1.77:13337") is { Url: "wss://192.168.1.77:13366/render-stream" },
-            "... and an https page keeps wss");
-
-        var plain = new Dictionary<string, string>(env);
-        plain.Remove("GRC_LIVE_TLS_CERT_PEM");
-        var httpPlain = D(plain, "http://192.168.1.77:13337");
-        Assert(httpPlain is { Url: "ws://192.168.1.77:13366/render-stream", ResourceBase: "http://192.168.1.77:13366", WebTransport: null },
-            "no host certificate: a plain-http LAN page gets plain ws (F6)");
-        var httpsPlain = D(plain, "https://192.168.1.77:13337");
-        Assert(httpsPlain?.WebTransport is not null && httpsPlain.Url.StartsWith("ws://", StringComparison.Ordinal),
-            "no host certificate, an https page: WebTransport (its ws fallback is mixed content and cannot help)");
-        Assert(D(plain, "https://192.168.1.77:13337", "") is null, "... and without WebTransport: no descriptor");
-
-        var nameOnly = new Dictionary<string, string>(env) { ["GRC_LIVE_CARRIERS"] = "ws" };
-        Assert(D(nameOnly, "http://192-168-1-77.my.local-ip.co:13337") is null, "an origin the host did not allow: none");
-
-        var loopbackHub = new Dictionary<string, string>(env) { ["GRC_LIVE_LISTEN"] = "127.0.0.1:13366" };
-        loopbackHub.Remove("GRC_LIVE_EXPOSE");
-        Assert(D(loopbackHub, "https://192.168.1.77:13337") is null, "a LAN page on a loopback-only hub (no lan exposure): none");
-        var lanListenNoExpose = new Dictionary<string, string>(env);
-        lanListenNoExpose.Remove("GRC_LIVE_EXPOSE");
-        Assert(D(lanListenNoExpose, "http://127.0.0.1:13337") is null, "0.0.0.0 without lan exposure is not this host's launch");
-    }
-
-    private static void LanOfferIsAlwaysMade()
-    {
-        using var unconfigured = new Harness(configured: false);
-        Assert(unconfigured.Manager.RenderStreamLanOffer("https://192.168.1.77:13337") is null, "no capture: no offer");
-        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var request = new CertificateRequest("CN=wild", key, HashAlgorithmName.SHA256);
-        var san = new SubjectAlternativeNameBuilder();
-        san.AddDnsName("*.my.local-ip.co");
-        request.CertificateExtensions.Add(san.Build());
-        using var leaf = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(9));
-        using var lan = new Harness(configured: true);
-        lan.Manager.StreamingSeatLanContext = () => new StreamingSeatLan.Context([LanAddress], null, "my.local-ip.co",
-            new StreamingSeatLan.TlsPair("secure-origin", leaf.ExportCertificatePem(), "k"));
-        Assert(lan.Manager.RenderStreamLanOffer("https://192-168-1-77.my.local-ip.co:13337") is (false, true, true),
-            "no net module, a certificate naming this page's host: tls, and plain ws (served beside it)");
-        Assert(lan.Manager.RenderStreamLanOffer("http://192.168.1.77:13337") is (false, false, true),
-            "the same certificate does not name an IP page: no tls for it, but plain ws for its plain-http page");
-        Assert(lan.Manager.RenderStreamLanOffer(null) is (false, false, true), "no Origin: no certificate it could name");
-        using var plain = new Harness(configured: true);
-        plain.Manager.StreamingSeatLanContext = () => new StreamingSeatLan.Context([LanAddress], null, null, null);
-        Assert(plain.Manager.RenderStreamLanOffer("http://192.168.1.77:13337") is (false, false, true),
-            "no certificate at all: plain ws for a plain-http LAN page (CAR9)");
-        var json = BrowserJson.Serialize(new BrowserRenderStreamLanDto(true, false, true));
-        Assert(json == "{\"webTransport\":true,\"tls\":false,\"ws\":true}", $"the wire shape: {json}");
-    }
-
     private static void TheTokenIsNeverLogged()
     {
         var root = RepoRoot();
@@ -943,12 +789,12 @@ internal static class RenderStreamPairingTests
             }
         }
 
-        var connection = File.ReadAllText(Path.Combine(root, "src", "CouchCoop.Mod", "Server", "CouchCoopWebSocketConnection.Send.cs"));
-        var at = connection.IndexOf("private BrowserEnvelope WithRenderStream(", StringComparison.Ordinal);
-        Assert(at >= 0, "the connection attaches the descriptor in one place");
-        var body = connection[at..connection.IndexOf("\n    }\n", at, StringComparison.Ordinal)];
+        var connection = File.ReadAllText(Path.Combine(root, "src", "CouchCoop.Mod", "Server", "CouchCoopWebSocketConnection.SessionView.cs"));
+        var at = connection.IndexOf("private BrowserRenderStreamDto WithOwnAudio(", StringComparison.Ordinal);
+        Assert(at >= 0, "the connection attaches the audio credential in one place");
+        var body = connection[at..connection.IndexOf(";\n", at, StringComparison.Ordinal)];
         Assert(!body.Contains("Log", StringComparison.Ordinal), "attaching the descriptor logs nothing");
-        Assert(body.Contains("if (_isHeadlessClient && descriptor is not null\n            && Audio.Seat.GrcAudioCue.CredentialFor(", StringComparison.Ordinal),
+        Assert(body.Contains("_asksAudio && _isHeadlessClient && Audio.Seat.GrcAudioCue.CredentialFor(viewToken)", StringComparison.Ordinal),
             "only a streaming seat obtains the audio credential for its descriptor");
 
         // The host's launch line names the hub and the evidence dir; the token does not exist yet on the host.
@@ -1165,7 +1011,7 @@ internal static class RenderStreamPairingTests
     }
 
     // TWO-SIDED LOCKSTEP (C# side): the tagger's `<Role>Group` consts equal tests/fixtures/render-stream/item-groups.json,
-    // keyed by role (`HandHolderGroup` ↔ `hand_holder`). The frontend's stream-ext/__tests__/groups.spec.ts asserts its
+    // keyed by role (`HandHolderGroup` ↔ `hand_holder`). client-guest/trace/groups.spec.ts asserts its
     // `RS_GROUP_<ROLE>` exports equal the same table, so a name renamed on one side only fails a test.
     private static void ItemTaggerGroupNamesMatchTheSharedTable()
     {
@@ -1212,16 +1058,6 @@ internal static class RenderStreamPairingTests
             Assert(bare.SequenceEqual(withParent), $"{name}'s groups do not depend on its parent");
         }
     }
-
-    private static Dictionary<string, string> SeatEnvironment(string auth) => new()
-    {
-        ["GRC_LIVE_ALLOWED_ORIGINS"] = "http://127.0.0.1:13337, http://localhost:13337",
-        ["GRC_LIVE_LISTEN"] = "127.0.0.1:13366",
-        ["GRC_STREAM_VERSION"] = "24",
-        ["GRC_LIVE_AUTH"] = auth,
-        ["GRC_EVIDENCE_DIR"] = "/home/p/ev",
-        ["GRC_ROOT_SIZE"] = "presentation:1920x1080",
-    };
 
     // The real environment preparation over a fake process launch, with no game or capture loaded.
     private sealed class Harness : IDisposable

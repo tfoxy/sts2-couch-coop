@@ -29,9 +29,8 @@
 // `computeSceneInfo` resolves and stamps as data-scene-file / data-scene-node-path — the same tuple viewScale.ts's
 // ENTRIES and mirrorRenderer's isDrawingTools / isMenuReticle matchers key on.
 //
-// This module is PURE (no DOM, no query reads), like viewScale.ts. Both consumers apply its result only while
-// readability scaling is enabled: the old mirror's nodeStyles.ts / canvas/buildDrawList.ts and the render-stream
-// client's stream-ext/clipAxis.ts module.
+// This module is PURE (no DOM, no query reads), like viewScale.ts. Its consumers, nodeStyles.ts and
+// canvas/buildDrawList.ts, apply its result only while readability scaling is enabled.
 
 export interface ClipAxisEntry {
   /** Owning instanced scene, matched EXACTLY against `computeSceneInfo().file`. */

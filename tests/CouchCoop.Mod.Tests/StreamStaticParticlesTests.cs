@@ -10,40 +10,19 @@ internal static class StreamStaticParticlesTests
     public static void Run()
     {
         _assertions = 0;
-        (bool Armed, bool[] Pages, bool Expected)[] votes =
-        [
-            (true, [true, true], true),
-            (true, [true, false], false),
-            (true, [false, true], false),
-            (true, [true], true),
-            (true, [false], false),
-            (true, [], false),
-            (false, [true, true], false),
-            (false, [], false),
-        ];
-        foreach (var (armed, pages, expected) in votes)
-            Assert(CouchCoopBrowserServer.ComputeStreamParticleFreezeDesired(armed, pages) == expected,
-                "only an armed capture with unanimous nonempty stream-page demand freezes particles");
-        Assert(!CouchCoopBrowserServer.ComputeStreamParticleFreezeDesired(true, [true, true], sessionWatching: true),
-            "a session viewer suppresses the unanimous legacy wish");
         foreach (var (seat, headless, expected) in new[] { (true, false, true), (false, true, true), (false, false, false) })
         {
             CouchCoopStreamStaticParticles.SetArmed(false);
-            CouchCoopStreamStaticParticles.SetDesired(false);
             CouchCoopStreamStaticParticles.ConfigureInstance(seat, headless);
             Assert(CouchCoopStreamStaticParticles.StillParticles == expected && !CouchCoopStreamStaticParticles.FreezeRequested,
                 "the default belongs to the process and stays dormant until capture arms");
             CouchCoopStreamStaticParticles.SetArmed(true);
             Assert(CouchCoopStreamStaticParticles.FreezeRequested == expected, "capture arming alone honors the process setting");
             CouchCoopStreamStaticParticles.SetStillParticles(true);
-            Assert(CouchCoopStreamStaticParticles.FreezeRequested, "turn on while capture is armed without a legacy vote");
+            Assert(CouchCoopStreamStaticParticles.FreezeRequested, "turn on while capture is armed");
             CouchCoopStreamStaticParticles.SetStillParticles(false);
             Assert(!CouchCoopStreamStaticParticles.FreezeRequested, "turn off while capture is armed");
-            CouchCoopStreamStaticParticles.SetDesired(true);
-            Assert(CouchCoopStreamStaticParticles.FreezeRequested, "legacy vote can hold with the setting off");
             CouchCoopStreamStaticParticles.SetStillParticles(true);
-            CouchCoopStreamStaticParticles.SetDesired(false);
-            Assert(CouchCoopStreamStaticParticles.FreezeRequested, "the setting holds even after legacy demand disappears");
             CouchCoopStreamStaticParticles.SetArmed(false);
             Assert(!CouchCoopStreamStaticParticles.FreezeRequested && CouchCoopStreamStaticParticles.StillParticles,
                 "disarming keeps the setting and releases the particles");
@@ -120,11 +99,6 @@ internal static class StreamStaticParticlesTests
             CouchCoopStreamStaticParticles.SetStillParticles(false);
             Assert(!CouchCoopStreamStaticParticles.FreezeRequested, "off releases the held loopers before the next activation");
         }
-        CouchCoopStreamStaticParticles.SetDesired(true);
-        Assert(CouchCoopStreamStaticParticles.PlanFreeze(false, CouchCoopStreamStaticParticles.WarmExistingOnActivation)
-            == StreamParticleFreezePlan.HoldCurrent,
-            "legacy demand also preserves a running looper on an armed capture");
-        CouchCoopStreamStaticParticles.SetDesired(false);
         CouchCoopStreamStaticParticles.SetArmed(false);
         CouchCoopStreamStaticParticles.SetStillParticles(true);
         CouchCoopStreamStaticParticles.SetArmed(true);

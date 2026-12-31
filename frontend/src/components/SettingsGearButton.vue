@@ -35,7 +35,7 @@ function anchorPanel(element: HTMLElement | null): void {
   }
 }
 
-// Rotation mounts the fixed gear for either renderer. Move an open panel under that visible button once laid out.
+// Rotation mounts the fixed gear. Move an open panel under that visible button once laid out.
 watchPostEffect(() => {
   if (props.compact && settings.panelOpen) anchorPanel(button.value);
 });

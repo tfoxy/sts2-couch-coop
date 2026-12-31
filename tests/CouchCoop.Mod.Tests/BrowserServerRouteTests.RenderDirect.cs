@@ -37,7 +37,7 @@ internal sealed partial class BrowserServerRouteTests
         // The stream requests that reached the seat's pipe.
         int Relayed() => host.Arrivals.Count(path => path.StartsWith("/render-stream/", StringComparison.Ordinal));
         var route = host.RenderStreamSeatRoute!;
-        var origins = new[] { CouchCoopWebOrigin.DefaultOrigin, null };
+        var origins = new[] { RelayPageOrigin, null };
 
         // One request both ways, each from the same starting state.
         async Task<string> SameAsync(string label, string status, Action? arrange = null, int hubRequests = 0)
@@ -97,7 +97,7 @@ internal sealed partial class BrowserServerRouteTests
         Reset();
         var pipeToken = Environment.GetEnvironmentVariable(SeatBrowserPipe.TokenEnvironmentVariable);
         Environment.SetEnvironmentVariable(SeatBrowserPipe.TokenEnvironmentVariable, null);
-        try { await fixture.AssertWebSocketAsync(CouchCoopWebOrigin.DefaultOrigin); }
+        try { await fixture.AssertWebSocketAsync(fixture.PageOrigin); }
         finally { Environment.SetEnvironmentVariable(SeatBrowserPipe.TokenEnvironmentVariable, pipeToken); }
         RelayExpect(Relayed() == 1, "a seat without the route is relayed through its pipe");
 
@@ -202,7 +202,7 @@ internal sealed partial class BrowserServerRouteTests
     private static async Task AssertExitedSeatStreamAsync(RenderRelayFixture fixture)
     {
         fixture.Host.Arrivals.Clear();
-        foreach (var origin in new[] { CouchCoopWebOrigin.DefaultOrigin, null })
+        foreach (var origin in new[] { RelayPageOrigin, null })
         {
             var exited = Encoding.ASCII.GetString(await ViewerExchangeAsync(fixture,
                 StreamRequest(fixture.Host.RenderStreamSeatRoute!, origin)));
@@ -230,7 +230,7 @@ internal sealed partial class BrowserServerRouteTests
             }
         };
         var limit = RenderStreamRelay.ResponseTimeout + TimeSpan.FromSeconds(15);
-        var origins = new[] { CouchCoopWebOrigin.DefaultOrigin, null };
+        var origins = new[] { RelayPageOrigin, null };
         var directly = origins.Select(origin => ViewerExchangeAsync(fixture, StreamRequest(route, origin), limit: limit))
             .ToArray();
         foreach (var _ in origins)
@@ -280,7 +280,7 @@ internal sealed partial class BrowserServerRouteTests
             });
             try
             {
-                await fixture.AssertWebSocketAsync(CouchCoopWebOrigin.DefaultOrigin);
+                await fixture.AssertWebSocketAsync(fixture.PageOrigin);
                 RelayExpect(connections == 2 && relayed() == 1 && fixture.HubRequests == 1,
                     $"a malformed admission falls back to the pipe once: {connections} connections, {relayed()} relayed");
             }
@@ -313,7 +313,7 @@ internal sealed partial class BrowserServerRouteTests
             try
             {
                 var answer = Encoding.ASCII.GetString(await ViewerExchangeAsync(fixture,
-                    StreamRequest(fixture.Host.RenderStreamSeatRoute!, CouchCoopWebOrigin.DefaultOrigin)));
+                    StreamRequest(fixture.Host.RenderStreamSeatRoute!, RelayPageOrigin)));
                 RelayExpect(answer.StartsWith("HTTP/1.1 502 ", StringComparison.Ordinal) && connections == 1
                     && fixture.HubConnections == 0, $"the host does not connect to {listen} as {origin}: {answer}");
             }
@@ -331,7 +331,7 @@ internal sealed partial class BrowserServerRouteTests
             peer.Client.LingerState = new LingerOption(true, 0);
         };
         var answer = Encoding.ASCII.GetString(await ViewerExchangeAsync(fixture,
-            StreamRequest(route, CouchCoopWebOrigin.DefaultOrigin, $"X-Long: {new string('x', 20_000)}\r\n")));
+            StreamRequest(route, RelayPageOrigin, $"X-Long: {new string('x', 20_000)}\r\n")));
         RelayExpect(answer.StartsWith("HTTP/1.1 502 ", StringComparison.Ordinal) && fixture.HubConnections == 1
             && !fixture.Host.Arrivals.Any(path => path.StartsWith("/render-stream/", StringComparison.Ordinal)),
             $"a hub that drops the request is not tried again: {answer}");
@@ -367,7 +367,7 @@ internal sealed partial class BrowserServerRouteTests
     private static async Task AssertSeatStreamReleaseAsync(RenderRelayFixture fixture, Action reset,
         Action<int, Action> onRead, string route, int slots)
     {
-        var request = Encoding.ASCII.GetBytes(StreamRequest(route, CouchCoopWebOrigin.DefaultOrigin));
+        var request = Encoding.ASCII.GetBytes(StreamRequest(route, RelayPageOrigin));
         var limit = TimeSpan.FromSeconds(5);
 
         // Runs the host's handler for one viewer and waits for everything the case opened to end.
@@ -509,7 +509,7 @@ internal sealed partial class BrowserServerRouteTests
     }
 
     private static string StreamRequest(string route, string? origin, string extra = "")
-        => $"GET /render-stream/{route}/ws HTTP/1.1\r\nHost: relay.test:13337\r\n"
+        => $"GET /render-stream/{route}/ws HTTP/1.1\r\nHost: {RelayPageHost}\r\n"
             + (origin is null ? "" : $"Origin: {origin}\r\n")
             + "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
             + extra + "\r\n";

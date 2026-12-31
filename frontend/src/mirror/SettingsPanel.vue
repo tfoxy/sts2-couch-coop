@@ -12,9 +12,6 @@ import { setComparisonStageBackend } from "@/mirror/rendererFactory";
 import { IMPLEMENTED_RUST_TEXT_METHODS } from "@/mirror/renderer/stage/textMethods";
 import {
   EFFECT_MODES,
-  STREAM_PARTICLE_MODES,
-  STREAM_PACING_MODES,
-  STREAM_SHADER_MODES,
   TEXT_METHODS,
   effectivePanelSetting,
   mirrorSettings,
@@ -23,26 +20,13 @@ import {
   REFRESH_RATE_MAX,
   REFRESH_RATE_MIN,
   REFRESH_RATE_STEP,
-  streamRendererActive,
   type EffectMode,
   type TextMethod,
   type MirrorSettings,
   type PersistedSettingKey,
-  type QualityChoice,
-  type StreamPacing,
-  type StreamForcedKey
+  type QualityChoice
 } from "@/mirror/mirrorSettings";
 import { SEAT_SETTING_FIELDS } from "@/mirror/seatSettings";
-import {
-  renderStreamAvailability,
-  renderStreamContext,
-  renderStreamCoreCause,
-  renderStreamChoosable,
-  retryRenderStream,
-  syncRuntimeRenderer,
-  type RenderStreamCoreCause,
-  type RenderStreamUnavailableReason
-} from "@/mirror/renderStreamAvailability";
 import { applyQualityChoice } from "@/mirror/qualityPreset";
 import { detectedRenderQualityTier, type RenderQualityTier } from "@/render/quality";
 
@@ -96,87 +80,18 @@ const props = withDefaults(
     audioUnavailable: false
   }
 );
-const emit = defineEmits<{ audioGesture: []; streamStillsChange: []; refreshRatePreset: [] }>();
+const emit = defineEmits<{ audioGesture: []; refreshRatePreset: [] }>();
 
 const settings = mirrorSettings;
 const { hasSafeArea } = useSafeArea();
 const canvasActive = computed(() => settings.runtimeStage === "canvas");
-// "Use new renderer (Beta)" is drawing: every row it does not support yet is disabled and shows its forced value
-// (mirrorSettings' STREAM_RENDER_OVERRIDES), and Stage is disabled on its saved value.
-const streamActive = computed(() => streamRendererActive(settings));
 const availableTextMethods = computed(() => TEXT_METHODS.filter((method) => method.available({ implemented: IMPLEMENTED_RUST_TEXT_METHODS })));
 const failureReason = computed(() => settings.stage === "canvas" && rendererRuntimeStatus.requested.backend === "canvas" &&
   rendererRuntimeStatus.phase === "failed" ? rendererRuntimeStatus.reason : null);
 const audioUsesHttp = computed(() => hostBase().startsWith("http://"));
 const audioHelpText = computed(() => `${t("settings.help.audio")}${audioUsesHttp.value ? t("settings.help.audioHttp") : ""}`);
 
-// The checkbox always reflects the saved choice. MirrorApp requests it on the joined seat socket;
-// a saved choice can be switched off if this device can no longer draw. A host refusal disables the control.
-const NEW_RENDERER_REASON_KEYS: Record<RenderStreamUnavailableReason, import("@/i18n").MessageKey> = {
-  // Refined by its cause below (CORE_CAUSE_KEYS); this is the load-failure sentence.
-  "core-build": "settings.newRendererCoreLoadFailed",
-  "no-webgl2": "settings.newRendererNoWebgl2",
-  "host-view": "settings.newRendererHostView",
-  "host-update": "settings.newRendererHostUpdate",
-  "host-unavailable": "settings.newRendererHostUnavailable",
-  "needs-proxy": "settings.newRendererNeedsProxy",
-  // Refined below for a choosable stream before a join.
-  "not-streaming": "settings.newRendererNoCapture"
-};
-// `core-build` says what is wrong with the core and, for a dev build, what fixes it. A release always carries a
-// verified core (scripts/verify-release-archive.sh), so a player only ever sees the load failure.
-const CORE_CAUSE_KEYS: Record<RenderStreamCoreCause, import("@/i18n").MessageKey> = {
-  missing: "settings.newRendererCoreMissing",
-  stale: "settings.newRendererCoreStale",
-  unverified: "settings.newRendererCoreUnverified",
-  "load-failed": "settings.newRendererCoreLoadFailed"
-};
-const newRenderer = computed<boolean>({
-  get: () => settings.renderer === "stream",
-  set: (on) => {
-    if (on && !renderStreamChoosable.value) return;
-    settings.renderer = on ? "stream" : "mirror";
-    persistMirrorSetting("renderer", settings.renderer);
-    // A deliberate switch is a fresh start: forget this session's stop, then derive what renders.
-    renderStreamContext.stopped = null;
-    syncRuntimeRenderer(settings);
-  }
-});
-const newRendererDisabled = computed(() => renderStreamAvailability.value.reason === "host-unavailable"
-  || (!renderStreamChoosable.value && settings.renderer !== "stream"));
-const newRendererReason = computed(() => {
-  const reason = renderStreamAvailability.value.reason;
-  if (reason === "host-unavailable") {
-    switch (renderStreamContext.hostUnavailableReason) {
-      case "no-matching-record":
-      case "operator-record-mismatch": return t("settings.newRendererGameUnsupported");
-      case "no-capture":
-      case "os-unsupported":
-      case "library-validation":
-      case "library-missing": return t("settings.newRendererComputerUnavailable");
-      default: return t("settings.newRendererHostUnavailable");
-    }
-  }
-  if (renderStreamContext.stopped) return null;
-  if (settings.renderer === "stream" && !renderStreamContext.returningToMirror
-    && (renderStreamContext.rendererState?.state === "arming"
-    || (renderStreamContext.sessionEndpoint !== null && !renderStreamContext.firstFrame))) {
-    return t("settings.newRendererSwitching");
-  }
-  if (reason === null) return null;
-  if (reason === "core-build") return t(CORE_CAUSE_KEYS[renderStreamCoreCause.value ?? "load-failed"]);
-  if (reason === "not-streaming") {
-    if (renderStreamContext.seatJoined && renderStreamChoosable.value) return null;
-    // Before a join: the choice applies when this viewer joins, or this host cannot stream at all.
-    return t(renderStreamChoosable.value ? "settings.newRendererAppliesOnJoin" : "settings.newRendererNoCapture");
-  }
-  return t(NEW_RENDERER_REASON_KEYS[reason]);
-});
-const newRendererStopped = computed(() => settings.renderer === "stream"
-  && renderStreamAvailability.value.reason !== "host-unavailable" ? renderStreamContext.stopped : null);
-
 function selectStage(value: "dom" | "canvas"): void {
-  if (streamActive.value) return;
   settings.stage = value;
   settings.runtimeStage = value;
   persistMirrorSetting("stage", value);
@@ -218,7 +133,7 @@ function bind<K extends PersistedSettingKey>(key: K): WritableComputedRef<Mirror
 // summary of the rows.
 const quality = computed<QualityChoice>({
   get: () => effectivePanelSetting(settings, "quality"),
-  set: (value) => { if (!canvasActive.value && !streamActive.value) applyQualityChoice(settings, value); }
+  set: (value) => { if (!canvasActive.value) applyQualityChoice(settings, value); }
 });
 
 // The rung auto-detection makes of THIS device, for the Auto entry's label ("Auto (Medium)"). Read once —
@@ -231,26 +146,11 @@ function qualityLabel(choice: QualityChoice): string {
     : t(QUALITY_TIER_LABELS[choice]);
 }
 
-// The render rows the Rust canvas (and the new renderer) force: the effective value is shown, a write is refused.
-const renderBlocked = computed(() => canvasActive.value || streamActive.value);
-const streamReceiverWorker = bind("streamReceiverWorker");
-const streamLowLatencyCanvas = bind("streamLowLatencyCanvas");
-const streamLowLatencyFloatBuffer = bind("streamLowLatencyFloatBuffer");
-const streamPacing = computed<StreamPacing>({
-  get: () => settings.streamPacing,
-  set: (value) => {
-    settings.streamPacing = value;
-    persistMirrorSetting("streamPacing", value);
-  }
-});
+// The Rust canvas forces some render rows: the effective value is shown, a write is refused.
 const shaderMode = computed<EffectMode>({
   get: () => effectivePanelSetting(settings, "shaderMode"),
   set: (value) => {
-    if (streamActive.value) {
-      if (value !== "dynamic" && value !== "static") return;
-      settings.streamShaderMode = value;
-      persistMirrorSetting("streamShaderMode", value);
-    } else if (!canvasActive.value) {
+    if (!canvasActive.value) {
       settings.shaderMode = value;
       persistMirrorSetting("shaderMode", value);
     }
@@ -259,11 +159,7 @@ const shaderMode = computed<EffectMode>({
 const particleMode = computed<EffectMode>({
   get: () => effectivePanelSetting(settings, "particleMode"),
   set: (value) => {
-    if (streamActive.value) {
-      if (value !== "dynamic" && value !== "static") return;
-      settings.streamParticleMode = value;
-      persistMirrorSetting("streamParticleMode", value);
-    } else if (!canvasActive.value) {
+    if (!canvasActive.value) {
       settings.particleMode = value;
       persistMirrorSetting("particleMode", value);
     }
@@ -272,23 +168,12 @@ const particleMode = computed<EffectMode>({
 const staticBgEnabled = computed<boolean>({
   get: () => effectivePanelSetting(settings, "staticBgEnabled"),
   set: (value) => {
-    if (streamActive.value) {
-      settings.streamStaticBg = value;
-      persistMirrorSetting("streamStaticBg", value);
-    } else if (!canvasActive.value) {
+    if (!canvasActive.value) {
       settings.staticBgEnabled = value;
       persistMirrorSetting("staticBgEnabled", value);
     }
   }
 });
-const streamStaticBgMode = computed<MirrorSettings["streamStaticBgMode"]>({
-  get: () => settings.streamStaticBgMode,
-  set: (value) => {
-    settings.streamStaticBgMode = value;
-    persistMirrorSetting("streamStaticBgMode", value);
-  }
-});
-const streamCompressedTextures = bind("streamCompressedTextures");
 const textMethod = computed<TextMethod>({
   get: () => settings.textMethod,
   set: (value) => {
@@ -298,72 +183,32 @@ const textMethod = computed<TextMethod>({
     applyViewerTextMethod();
   }
 });
-// `bind` for a row the new renderer may force: it SHOWS the forced value while the stream draws and refuses the
-// write, so nothing the viewer saved is touched (un-checking the beta shows it again). `persist` is false for the
-// host-truth freezes, which are never saved.
-function forcedBind<K extends StreamForcedKey>(key: K, persist = true): WritableComputedRef<MirrorSettings[K]> {
-  return computed({
-    get: () => effectivePanelSetting(settings, key),
-    set: (value) => {
-      if (streamActive.value) return;
-      settings[key] = value;
-      if (persist) persistMirrorSetting(key as K & PersistedSettingKey, value as MirrorSettings[K & PersistedSettingKey]);
-    }
-  });
-}
-
-// Widescreen stretch updates the active stream's requested width. A shared seat uses its squarest viewer
-// (at least 16:9), re-arming capture when that width changes.
+// Widescreen stretch changes the stage's design width.
 const stretchEnabled = bind(SEAT_SETTING_FIELDS.stretch.field);
 const safeAreaPaddingEnabled = bind("safeAreaPaddingEnabled");
-// Raise held card and Un-focus on release run as the held-card stream-ext module plus the input channel's peek /
-// drag gesture, so they are the viewer's under the new renderer too.
 const raiseHeldCard = bind("raiseHeldCard");
 const unfocusOnRelease = bind("unfocusOnRelease");
-// Tap to focus is the viewer's under the new renderer too. The input channel implements the touch two-step
-// on the hit item's identity, so the saved value chooses whether a touch tap focuses first or plays immediately.
 const tapToFocus = bind("tapToFocus");
-// Confirm tap runs as the confirm-tap stream-ext module plus the input channel's confirm gesture (a DOM button).
 const confirmTap = bind("confirmTap");
-// Raise hand cards and Readability scaling run as render-stream extension modules under the new renderer, so
-// they are the viewer's there too — their saved value chooses whether the module attaches.
 const raiseHandCards = bind("raiseHandCards");
 const uiScaling = bind("uiScaling");
-const backstopOcclusion = forcedBind("backstopOcclusion");
+const backstopOcclusion = bind("backstopOcclusion");
 const refreshRate = bind(SEAT_SETTING_FIELDS.refresh_rate.field);
-const tweenReplay = computed<boolean>({
-  get: () => effectivePanelSetting(settings, "tweenReplay"),
-  set: (value) => {
-    const key = streamActive.value ? "streamClientTweens" : "tweenReplay";
-    settings[key] = value;
-    persistMirrorSetting(key, value);
-  }
-});
+const tweenReplay = bind("tweenReplay");
 const latencyOverlay = bind("latencyOverlay");
 const audio = bind("audio");
 const audioUnavailable = computed(() => props.audioUnavailable);
-const reproRecorder = forcedBind("reproRecorder");
-const freezeParticles = forcedBind("freezeParticles", false);
-const freezeSpines = computed<boolean>({
-  get: () => effectivePanelSetting(settings, "freezeSpines"),
-  set: (value) => {
-    if (streamActive.value) {
-      settings.streamFreezeSpines = value;
-      settings.streamStillsPreference = value;
-      persistMirrorSetting("streamStillsPreference", value);
-      emit("streamStillsChange");
-    } else settings.freezeSpines = value;
-  }
-});
-const freezeDecor = computed<boolean>({
-  get: () => effectivePanelSetting(settings, "freezeDecor"),
-  set: (value) => {
-    if (streamActive.value) {
-      settings.streamClientDecor = value;
-      persistMirrorSetting("streamClientDecor", value);
-    } else settings.freezeDecor = value;
-  }
-});
+const reproRecorder = bind("reproRecorder");
+// The freezes are the host's truth, so they are written to the store and never saved.
+function hostBind<K extends "freezeParticles" | "freezeSpines" | "freezeDecor">(key: K): WritableComputedRef<MirrorSettings[K]> {
+  return computed({
+    get: () => settings[key],
+    set: (value) => { settings[key] = value; }
+  });
+}
+const freezeParticles = hostBind("freezeParticles");
+const freezeSpines = hostBind("freezeSpines");
+const freezeDecor = hostBind("freezeDecor");
 
 // Whether THIS BUILD ships the repro recorder's row at all (buildFlags). A published build sets
 // `VITE_REPRO_UI=off` and the row below — and its help tip — are compiled out, because a developer tool in an end
@@ -390,32 +235,24 @@ function fmt(value: number | null): string {
 const REFRESH_PRESETS = [24, 30, 40, 60] as const;
 
 const networkOk = computed(() => props.latency.p95 !== null && props.latency.p95 <= TARGET_MS);
-// "Game (end-to-end)" times the old renderer's main-thread ping echo, which says nothing about how fast the stream's
-// own frames arrive, so its row reads "—" while the new renderer draws.
-const hasGame = computed(() => props.latency.gameCount > 0 && !streamActive.value);
+const hasGame = computed(() => props.latency.gameCount > 0);
 
 // The "Host performance" section acts on whichever game serves this connection, and that changes what the freezes
 // MEAN: on a per-seat headless instance nobody is looking at the frozen animation (the browser re-runs it), while
 // under direct view the frozen game is the one on the host's TV.
-const hostPerfNote = computed(() =>
-  props.directView
-    ? t("settings.hostOwn") : t(streamActive.value ? "settings.hostStream" : "settings.hostHeadless")
-);
+const hostPerfNote = computed(() => t(props.directView ? "settings.hostOwn" : "settings.hostHeadless"));
 
 // ---------------------------------------------------------------------------------------------------------
 // Row help ("?" tips)
 // ---------------------------------------------------------------------------------------------------------
 
 type HelpId =
-  | "newRenderer"
   | "stage"
   | "textMethod"
   | "quality"
   | "shaders"
   | "particles"
-  | "streamCompressedTextures"
   | "staticBg"
-  | "streamStaticBgMode"
   | "stretch"
   | "safeAreaPadding"
   | "raiseCard"
@@ -426,10 +263,6 @@ type HelpId =
   | "uiScaling"
   | "backstop"
   | "repro"
-  | "streamPacing"
-  | "streamReceiverWorker"
-  | "streamLowLatencyCanvas"
-  | "streamLowLatencyFloatBuffer"
   | "refreshRate"
   | "tweenReplay"
   | "freezeParticles"
@@ -443,21 +276,14 @@ type HelpId =
 // One description per row: what it does, and what it trades (performance vs fidelity). Kept in ONE object so a
 // row added without help text is obvious at review time.
 const HELP_KEYS: Record<HelpId, import("@/i18n").MessageKey> = {
-  newRenderer: "settings.help.newRenderer",
   stage: "settings.help.stage",
   textMethod: "settings.help.textMethod",
   quality: "settings.help.quality",
   shaders: "settings.help.shaders", particles: "settings.help.particles", staticBg: "settings.help.staticBg",
-  streamCompressedTextures: "settings.help.streamCompressedTextures",
   stretch: "settings.help.stretch", raiseCard: "settings.help.raiseCard", unfocus: "settings.help.unfocus",
   safeAreaPadding: "settings.help.safeAreaPadding",
   tapFocus: "settings.help.tapFocus", confirmTap: "settings.help.confirmTap", raiseHand: "settings.help.raiseHand",
   uiScaling: "settings.help.uiScaling", backstop: "settings.help.backstop", repro: "settings.help.repro",
-  streamPacing: "settings.help.streamPacing",
-  streamReceiverWorker: "settings.help.streamReceiverWorker",
-  streamLowLatencyCanvas: "settings.help.streamLowLatencyCanvas",
-  streamLowLatencyFloatBuffer: "settings.help.streamLowLatencyFloatBuffer",
-  streamStaticBgMode: "settings.help.streamStaticBgMode",
   refreshRate: "settings.help.refreshRate", tweenReplay: "settings.help.tweenReplay",
   freezeParticles: "settings.help.freezeParticles", freezeSpines: "settings.help.freezeSpines",
   freezeDecor: "settings.help.freezeDecor", networkRtt: "settings.help.networkRtt",
@@ -548,34 +374,21 @@ onBeforeUnmount(() => setHelpListeners(false));
 
       <div class="settings-group">
         <p class="settings-group-label">{{ t('settings.thisDevice') }}</p>
-        <!-- FIRST in the group, before Stage: the new renderer replaces what every row below configures. -->
-        <div class="settings-item">
-          <label class="settings-row">
-            <input type="checkbox" v-model="newRenderer" :disabled="newRendererDisabled" data-testid="mirror-renderer" />
-            <span>{{ t('settings.newRenderer') }}</span>
-          </label>
-          <SettingsHelpTip v-bind="help('newRenderer', t('settings.newRenderer'))" />
-        </div>
-        <p v-if="newRendererReason" class="settings-note" role="status" data-testid="mirror-renderer-reason">{{ newRendererReason }}</p>
-        <p v-if="newRendererStopped" role="status" data-testid="mirror-renderer-stopped">
-          {{ t('settings.newRendererStopped', { reason: newRendererStopped }) }}
-          <button type="button" @click="retryRenderStream()">{{ t('boot.tryAgain') }}</button>
-        </p>
         <div class="settings-item">
           <label class="settings-row settings-row-select">
             <span>{{ t('settings.stage') }}</span>
-            <select v-model="stage" :disabled="streamActive" data-testid="mirror-stage">
+            <select v-model="stage" data-testid="mirror-stage">
               <option value="dom">{{ t('settings.stageDom') }}</option>
               <option value="canvas">{{ t('settings.stageCanvas') }}</option>
             </select>
           </label>
-          <SettingsHelpTip v-bind="help('stage', t('settings.stage'), 'below', streamActive ? t('settings.help.stageStream') : undefined)" />
+          <SettingsHelpTip v-bind="help('stage', t('settings.stage'))" />
         </div>
         <p v-if="failureReason" role="status" data-testid="mirror-stage-failure">
           {{ t('settings.stageFailure', { reason: failureReason }) }}
           <button type="button" @click="retryCanvas">{{ t('boot.tryAgain') }}</button>
         </p>
-        <div v-if="canvasActive && !streamActive && availableTextMethods.length > 1" class="settings-item">
+        <div v-if="canvasActive && availableTextMethods.length > 1" class="settings-item">
           <label class="settings-row settings-row-select">
             <span>{{ t('settings.textMethod') }}</span>
             <select v-model="textMethod" data-testid="mirror-text-method">
@@ -588,7 +401,7 @@ onBeforeUnmount(() => setHelpListeners(false));
         <div class="settings-item">
           <label class="settings-row settings-row-select">
             <span>{{ t('settings.quality') }}</span>
-            <select v-model="quality" :disabled="renderBlocked" data-testid="mirror-quality">
+            <select v-model="quality" :disabled="canvasActive" data-testid="mirror-quality">
               <option v-for="choice in QUALITY_CHOICES" :key="choice" :value="choice">{{ qualityLabel(choice) }}</option>
             </select>
           </label>
@@ -597,27 +410,20 @@ onBeforeUnmount(() => setHelpListeners(false));
         <div class="settings-item">
           <label class="settings-row settings-row-select">
             <span>{{ t('settings.shaders') }}</span>
-            <select v-model="shaderMode" :disabled="canvasActive && !streamActive" data-testid="mirror-shader-mode">
-              <option v-for="mode in (streamActive ? STREAM_SHADER_MODES : EFFECT_MODES)" :key="mode" :value="mode">{{ t(EFFECT_MODE_LABELS[mode]) }}</option>
+            <select v-model="shaderMode" :disabled="canvasActive" data-testid="mirror-shader-mode">
+              <option v-for="mode in EFFECT_MODES" :key="mode" :value="mode">{{ t(EFFECT_MODE_LABELS[mode]) }}</option>
             </select>
           </label>
-          <SettingsHelpTip v-bind="help('shaders', t('settings.shaders'), 'below', streamActive ? t('settings.help.streamShaders') : undefined)" />
+          <SettingsHelpTip v-bind="help('shaders', t('settings.shaders'))" />
         </div>
         <div class="settings-item">
           <label class="settings-row settings-row-select">
             <span>{{ t('settings.particles') }}</span>
-            <select v-model="particleMode" :disabled="canvasActive && !streamActive" data-testid="mirror-particle-mode">
-              <option v-for="mode in (streamActive ? STREAM_PARTICLE_MODES : EFFECT_MODES)" :key="mode" :value="mode">{{ t(EFFECT_MODE_LABELS[mode]) }}</option>
+            <select v-model="particleMode" :disabled="canvasActive" data-testid="mirror-particle-mode">
+              <option v-for="mode in EFFECT_MODES" :key="mode" :value="mode">{{ t(EFFECT_MODE_LABELS[mode]) }}</option>
             </select>
           </label>
-          <SettingsHelpTip v-bind="help('particles', t('settings.particles'), 'below', streamActive ? t('settings.help.streamParticles') : undefined)" />
-        </div>
-        <div v-if="streamActive" class="settings-item">
-          <label class="settings-row">
-            <input type="checkbox" v-model="streamCompressedTextures" data-testid="mirror-stream-compressed-textures" />
-            <span>{{ t('settings.streamCompressedTextures') }}</span>
-          </label>
-          <SettingsHelpTip v-bind="help('streamCompressedTextures', t('settings.streamCompressedTextures'))" />
+          <SettingsHelpTip v-bind="help('particles', t('settings.particles'))" />
         </div>
         <div class="settings-item">
           <label class="settings-row">
@@ -631,20 +437,10 @@ onBeforeUnmount(() => setHelpListeners(false));
         <p v-if="audioUnavailable" role="status" data-testid="mirror-audio-unavailable">{{ t('settings.audioUnavailable') }}</p>
         <div class="settings-item">
           <label class="settings-row">
-            <input type="checkbox" v-model="staticBgEnabled" :disabled="canvasActive && !streamActive" data-testid="mirror-static-bg" />
+            <input type="checkbox" v-model="staticBgEnabled" :disabled="canvasActive" data-testid="mirror-static-bg" />
             <span>{{ t('settings.staticBg') }}</span>
           </label>
-          <SettingsHelpTip v-bind="help('staticBg', t('settings.staticBg'), 'below', streamActive ? t('settings.help.streamStaticBg') : undefined)" />
-        </div>
-        <div v-if="streamActive" class="settings-item">
-          <label class="settings-row settings-row-select">
-            <span>{{ t('settings.streamStaticBgMode') }}</span>
-            <select v-model="streamStaticBgMode" :disabled="!staticBgEnabled" data-testid="mirror-stream-static-bg-mode">
-              <option value="client">{{ t('settings.streamStaticBgClient') }}</option>
-              <option value="host">{{ t('settings.streamStaticBgHost') }}</option>
-            </select>
-          </label>
-          <SettingsHelpTip v-bind="help('streamStaticBgMode', t('settings.streamStaticBgMode'))" />
+          <SettingsHelpTip v-bind="help('staticBg', t('settings.staticBg'))" />
         </div>
         <div v-if="hasSafeArea" class="settings-item">
           <label class="settings-row">
@@ -704,12 +500,7 @@ onBeforeUnmount(() => setHelpListeners(false));
         </div>
         <div class="settings-item">
           <label class="settings-row">
-            <input
-              type="checkbox"
-              v-model="backstopOcclusion"
-              :disabled="streamActive"
-              data-testid="mirror-backstop-occlusion"
-            />
+            <input type="checkbox" v-model="backstopOcclusion" data-testid="mirror-backstop-occlusion" />
             <span>{{ t('settings.backstop') }}</span>
           </label>
           <SettingsHelpTip v-bind="help('backstop', t('settings.backstop'))" />
@@ -718,7 +509,7 @@ onBeforeUnmount(() => setHelpListeners(false));
              whole row (and its tip) is compiled out of a build with VITE_REPRO_UI=off — see `reproUiEnabled`. -->
         <div v-if="reproUiEnabled" class="settings-item">
           <label class="settings-row">
-            <input type="checkbox" v-model="reproRecorder" :disabled="streamActive" data-testid="mirror-repro-recorder" />
+            <input type="checkbox" v-model="reproRecorder" data-testid="mirror-repro-recorder" />
             <span>{{ t('settings.repro') }}</span>
           </label>
           <SettingsHelpTip v-bind="help('repro', t('settings.repro'))" />
@@ -727,41 +518,6 @@ onBeforeUnmount(() => setHelpListeners(false));
 
       <div class="settings-group">
         <p class="settings-group-label">{{ t('settings.streamThisPlayer') }}</p>
-        <div v-if="streamActive" class="settings-item">
-          <label class="settings-row">
-            <input type="checkbox" v-model="streamReceiverWorker" data-testid="mirror-stream-receiver-worker" />
-            <span>{{ t('settings.streamReceiverWorker') }}</span>
-          </label>
-          <SettingsHelpTip v-bind="help('streamReceiverWorker', t('settings.streamReceiverWorker'))" />
-        </div>
-        <div v-if="streamActive" class="settings-item">
-          <label class="settings-row">
-            <input type="checkbox" v-model="streamLowLatencyCanvas" data-testid="mirror-stream-low-latency-canvas" />
-            <span>{{ t('settings.streamLowLatencyCanvas') }}</span>
-          </label>
-          <SettingsHelpTip v-bind="help('streamLowLatencyCanvas', t('settings.streamLowLatencyCanvas'))" />
-        </div>
-        <div v-if="streamActive && streamLowLatencyCanvas" class="settings-item">
-          <label class="settings-row">
-            <input type="checkbox" v-model="streamLowLatencyFloatBuffer" data-testid="mirror-stream-low-latency-float-buffer" />
-            <span>{{ t('settings.streamLowLatencyFloatBuffer') }}</span>
-          </label>
-          <SettingsHelpTip v-bind="help('streamLowLatencyFloatBuffer', t('settings.streamLowLatencyFloatBuffer'))" />
-        </div>
-        <div v-if="streamActive" class="settings-item">
-          <label class="settings-row settings-row-select">
-            <span>{{ t('settings.streamPacing') }}</span>
-            <select v-model="streamPacing" data-testid="mirror-stream-pacing">
-              <option v-for="mode in STREAM_PACING_MODES" :key="mode" :value="mode">
-                {{ t(mode === 'fidelity' ? 'settings.streamPacingFidelity' : 'settings.streamPacingBalanced') }}
-              </option>
-            </select>
-          </label>
-          <SettingsHelpTip v-bind="help('streamPacing', t('settings.streamPacing'))" />
-        </div>
-        <p v-if="streamActive && settings.streamPacingFallback" class="settings-group-note" data-testid="mirror-stream-pacing-fallback">
-          {{ t('settings.streamPacingFallback') }}
-        </p>
         <div class="settings-item settings-item-top">
           <label class="settings-row settings-row-slider">
             <span>{{ t(SEAT_SETTING_FIELDS.refresh_rate.labelKey) }}</span>
@@ -796,9 +552,9 @@ onBeforeUnmount(() => setHelpListeners(false));
         <div class="settings-item">
           <label class="settings-row">
             <input type="checkbox" v-model="tweenReplay" data-testid="mirror-tween-replay" />
-            <span>{{ t(streamActive ? 'settings.streamClientTweens' : 'settings.tweenReplay') }}</span>
+            <span>{{ t('settings.tweenReplay') }}</span>
           </label>
-          <SettingsHelpTip v-bind="help('tweenReplay', t(streamActive ? 'settings.streamClientTweens' : 'settings.tweenReplay'), 'below', streamActive ? t('settings.help.streamClientTweens') : undefined)" />
+          <SettingsHelpTip v-bind="help('tweenReplay', t('settings.tweenReplay'))" />
         </div>
       </div>
 
@@ -809,7 +565,7 @@ onBeforeUnmount(() => setHelpListeners(false));
         <p class="settings-group-note" data-testid="mirror-host-perf-note">{{ hostPerfNote }}</p>
         <div class="settings-item">
           <label class="settings-row">
-            <input type="checkbox" v-model="freezeParticles" :disabled="streamActive" data-testid="mirror-freeze-particles" />
+            <input type="checkbox" v-model="freezeParticles" data-testid="mirror-freeze-particles" />
             <span>{{ t('settings.freezeParticles') }}</span>
           </label>
           <SettingsHelpTip v-bind="help('freezeParticles', t('settings.freezeParticles'))" />
@@ -819,14 +575,14 @@ onBeforeUnmount(() => setHelpListeners(false));
             <input type="checkbox" v-model="freezeSpines" data-testid="mirror-freeze-spines" />
             <span>{{ t('settings.freezeSpines') }}</span>
           </label>
-          <SettingsHelpTip v-bind="help('freezeSpines', t('settings.freezeSpines'), 'below', streamActive ? t('settings.help.streamFreezeSpines') : undefined)" />
+          <SettingsHelpTip v-bind="help('freezeSpines', t('settings.freezeSpines'))" />
         </div>
         <div class="settings-item">
           <label class="settings-row settings-row-advanced">
             <input type="checkbox" v-model="freezeDecor" data-testid="mirror-freeze-decor" />
-            <span>{{ t(streamActive ? 'settings.streamClientDecor' : 'settings.freezeDecor') }} <em>{{ t('settings.advancedSuffix') }}</em></span>
+            <span>{{ t('settings.freezeDecor') }} <em>{{ t('settings.advancedSuffix') }}</em></span>
           </label>
-          <SettingsHelpTip v-bind="help('freezeDecor', t(streamActive ? 'settings.streamClientDecor' : 'settings.freezeDecor'), 'below', streamActive ? t('settings.help.streamClientDecor') : undefined)" />
+          <SettingsHelpTip v-bind="help('freezeDecor', t('settings.freezeDecor'))" />
         </div>
       </div>
 

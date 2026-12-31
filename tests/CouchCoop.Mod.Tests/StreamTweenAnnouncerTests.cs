@@ -11,7 +11,6 @@ internal static class StreamTweenAnnouncerTests
     internal static void Run()
     {
         GatingHasZeroCaptureWork();
-        AnyPageGating();
         DictionaryShapeAndExplicitFrom();
         HandHolderSchedules();
         FinishedRetiresWithoutCancel();
@@ -54,14 +53,6 @@ internal static class StreamTweenAnnouncerTests
             Assert(f.Capture.Begins.Count == (armed && desired ? 1 : 0), "no dictionary or capture calls while off");
             Assert(f.Capture.Cancels.Count == 0, "no cancellation work while off");
         }
-    }
-
-    private static void AnyPageGating()
-    {
-        foreach (var armed in new[] { false, true })
-        foreach (var pages in new bool[][] { [], [false], [true], [false, true], [true, false], [false, false] })
-            Assert(CouchCoopBrowserServer.ComputeStreamTweenDesired(armed, pages) == (armed && pages.Contains(true)),
-                "any interested stream page suffices");
     }
 
     private static void DictionaryShapeAndExplicitFrom()

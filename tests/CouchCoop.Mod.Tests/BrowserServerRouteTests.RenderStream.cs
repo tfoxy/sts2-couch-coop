@@ -31,8 +31,9 @@ internal sealed partial class BrowserServerRouteTests
         using (new EnvScope("COUCHCOOP_LEGACY_PAGE", "0"))
         await using (var seat = await RelayedSeat.StartAsync())
         {
-            using var session = await seat.SessionAsync(AllowedPageOrigin);
-            ExpectRenderer(session.RootElement, "mirror");
+            using var socket = await seat.ConnectAsync(AllowedPageOrigin);
+            using (var session = await ReadSessionAsync(socket)) ExpectRenderer(session.RootElement, "mirror");
+            await CloseWebSocketSilentlyAsync(socket);
         }
 
         await using (var seat = await RelayedSeat.StartAsync())
@@ -42,7 +43,7 @@ internal sealed partial class BrowserServerRouteTests
             await SendRendererAsync(socket, "stream");
             using (var session = await ReadSessionAsync(socket)) ExpectRenderer(session.RootElement, "failed", "no-capture");
             await SendRendererAsync(socket, "mirror");
-            using (var session = await ReadSessionAsync(socket)) ExpectRenderer(session.RootElement, "mirror");
+            using (var session = await ReadSessionAsync(socket)) ExpectRenderer(session.RootElement, "failed", "no-capture");
         }
 
         await AssertSessionRefreshFailureAsync(correlated: false);
@@ -86,35 +87,7 @@ internal sealed partial class BrowserServerRouteTests
         var output = await stdout + await stderr;
         Expect(process.ExitCode == 0, $"the streaming seat child passed (exit {process.ExitCode}): {output}");
         Expect(!output.Contains(RenderStreamSeatToken, StringComparison.Ordinal), "the child printed no token");
-        Console.WriteLine("render-stream descriptor routes: 7 passed.");
-    }
-
-    // This seat's capture states an audio credential. A page is given it only under the host's opt-in; without it
-    // the page's descriptor is the one of a seat that has no audio at all.
-    private static async Task AssertPageAudioCredentialAsync(RelayedSeat seat)
-    {
-        async Task<string> DescribedAsync()
-        {
-            using var session = await seat.SessionAsync(AllowedPageOrigin, wantsStream: true,
-                aspect: "2.1666666666666665");
-            return session.RootElement.GetProperty("renderStream").GetRawText();
-        }
-        var prior = Environment.GetEnvironmentVariable(GrcAudioCue.EnvironmentVariable);
-        var silent = await DescribedAsync();
-        try
-        {
-            using var armed = GrcAudioCueTests.ArmedSeat(RenderStreamSeatToken, SeatAudioToken);
-            foreach (var value in new[] { "session", null, "gsw" })
-            {
-                Environment.SetEnvironmentVariable(GrcAudioCue.EnvironmentVariable, value);
-                var described = await DescribedAsync();
-                Expect(value == "gsw"
-                        ? described.Contains($"\"audio\":{{\"token\":\"{SeatAudioToken}\"}}", StringComparison.Ordinal)
-                        : described == silent,
-                    $"a page's descriptor on a seat with {value ?? "no"} stream audio");
-            }
-        }
-        finally { Environment.SetEnvironmentVariable(GrcAudioCue.EnvironmentVariable, prior); }
+        Console.WriteLine("render-stream seat routes passed.");
     }
 
     private static async Task AssertSessionRefreshFailureAsync(bool correlated)
@@ -183,98 +156,14 @@ internal sealed partial class BrowserServerRouteTests
             await AssertQuitDuringAspectChangeAsync();
             await AssertRevisionPublicationAndCancellationAsync();
             await AssertRenderRelaySurvivesPresentationAsync();
-            await using var seat = await RelayedSeat.StartAsync(withCapture: true);
-            using var socket = await seat.ConnectAsync(AllowedPageOrigin);
-            using (var first = await ReadSessionAsync(socket)) ExpectRenderer(first.RootElement, "mirror");
-            await SendRendererAsync(socket, "stream", "2.1666666666666665");
-            using (var arming = await ReadRendererAsync(socket, "arming")) ExpectRenderer(arming.RootElement, "arming");
-            GameMainThread.Invoke(() => true);
-            Expect(seat.Capture!.ArmCalls == 1 && seat.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:2340x1080",
-                "the renderer message's aspect reaches the main-thread controller");
-            seat.Armed(RenderStreamSeatToken);
-            using (var armed = await ReadRendererAsync(socket, "armed")) ExpectDescriptor(armed.RootElement, "armed", 2340);
-            Expect(seat.StreamingDemand == 0, "arming does not flip the page's watch gate");
-
-            foreach (var origin in new[] { AllowedPageOrigin, "http://localhost:13337" })
-            {
-                using var session = await seat.SessionAsync(origin, wantsStream: true, aspect: "2.1666666666666665");
-                ExpectDescriptor(session.RootElement, $"an armed seat's session for {origin}", 2340);
-            }
-            await AssertPageAudioCredentialAsync(seat);
-            foreach (var origin in new string?[] { "http://192.168.1.20:13337", "https://127.0.0.1:13338", null })
-            {
-                using var session = await seat.SessionAsync(origin, wantsStream: true, aspect: "2.1666666666666665");
-                Expect(!session.RootElement.TryGetProperty("renderStream", out _), "the hub's origin gate still hides credentials");
-                Expect(session.RootElement.GetProperty("rendererState").GetProperty("state").GetString() == "armed",
-                    "headless sessions still report renderer state without an allowed Origin");
-            }
-            await SendControlAsync(socket, "{\"type\":\"session-refresh\"}");
-            using (var refreshed = await ReadSessionAsync(socket)) ExpectDescriptor(refreshed.RootElement, "session-refresh", 2340);
-            await SendControlAsync(socket, "{\"type\":\"session-refresh\",\"requestId\":\"stream-end:1\"}");
-            using (var refreshed = await ReadSessionAsync(socket, "stream-end:1"))
-            {
-                ExpectDescriptor(refreshed.RootElement, "correlated session-refresh", 2340);
-                Expect(refreshed.RootElement.GetProperty("requestId").GetString() == "stream-end:1",
-                    "a session refresh echoes its request id so queued renderer updates cannot settle a stream end");
-            }
-
-            // Credentials belong only to pages that explicitly ask, even while the seat is already armed.
-            using var second = await seat.ConnectAsync(AllowedPageOrigin);
-            using (var current = await ReadSessionAsync(second)) ExpectRenderer(current.RootElement, "armed");
-            await SendRendererAsync(second, "stream", "2.1666666666666665");
-            using (var current = await ReadRendererAsync(second, "armed")) ExpectDescriptor(current.RootElement, "shared arm", 2340);
-            Expect(seat.Capture.ArmCalls == 1, "a second page shares this arm without rearming");
-            await SendRendererAsync(second, "mirror");
-            using (var current = await ReadRendererAsync(second, "armed")) ExpectRenderer(current.RootElement, "armed");
-            Expect(seat.Capture.DisarmCalls == 0, "one page's mirror choice keeps the other page streaming");
-            await SendControlAsync(socket, "{\"type\":\"session-refresh\"}");
-            using (var current = await ReadSessionAsync(socket)) ExpectDescriptor(current.RootElement, "remaining wanting page", 2340);
-            await SendRendererAsync(second, "stream", "2.1666666666666665");
-            using (var current = await ReadRendererAsync(second, "armed")) ExpectDescriptor(current.RootElement, "asking again", 2340);
-            seat.DemandHost!.Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            await CloseWebSocketSilentlyAsync(socket);
-            await seat.DemandHost.Released.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            Expect(seat.Capture.DisarmCalls == 0, "closing a wanting page does not disarm");
-            await SendRendererAsync(second, "mirror");
-            using (var mirror = await ReadRendererAsync(second, "disarming")) ExpectRenderer(mirror.RootElement, "disarming");
-            GameMainThread.Invoke(() => true);
-            Expect(seat.Capture.DisarmCalls == 1, "socket close released the first page's demand");
-            seat.Disarmed();
-            // Malformed renderer/aspect values cannot turn into an accidental mirror request or fail the socket.
-            foreach (var invalid in new[] { "null", "7", "{}", "\"STREAM\"", "\"other\"" })
-                await SendControlAsync(second, "{\"type\":\"renderer\",\"renderer\":" + invalid + "}");
-            await SendRendererAsync(second, "stream", "\"wide\"");
-            using (var arming = await ReadRendererAsync(second, "arming")) ExpectRenderer(arming.RootElement, "arming");
-            GameMainThread.Invoke(() => true);
-            Expect(seat.Capture.ArmCalls == 2 && seat.Capture.Options!["GRC_ROOT_SIZE"] == "presentation:1920x1080",
-                "an invalid aspect uses the base size");
-            var nextToken = new string('8', 64);
-            seat.Armed(nextToken, width: 1920, hash: new string('d', 64));
-            using (var rearmed = await ReadRendererAsync(second, "armed"))
-            {
-                var descriptor = rearmed.RootElement.GetProperty("renderStream");
-                Expect(descriptor.GetProperty("token").GetString() == nextToken, "the next arm publishes its new token");
-                Expect(descriptor.GetProperty("webTransport").GetProperty("certificateHashes")[0].GetString() == new string('d', 64),
-                    "the next arm publishes its new certificate");
-            }
-            seat.FailStream("capture-ended");
-            using (var failed = await ReadRendererAsync(second, "failed")) ExpectRenderer(failed.RootElement, "failed", "capture-ended");
-            seat.Disarmed();
-            await CloseWebSocketSilentlyAsync(second);
-            Expect(seat.Capture.Subscriptions == 1, "signals are subscribed once across arms");
-            await seat.StopServerAsync();
-            Expect(seat.DemandHost!.Subscribers == 0, "the stopped generation unsubscribes from renderer changes");
-
             await AssertMirrorReturnRestorationAsync();
 
             await using var hotSeat = await RelayedSeat.StartAsync(withCapture: true, hotGeneration: true);
             using var beforeReload = await hotSeat.ConnectAsync(AllowedPageOrigin);
             using (var initial = await ReadSessionAsync(beforeReload)) ExpectRenderer(initial.RootElement, "mirror");
-            await SendRendererAsync(beforeReload, "stream");
-            using (var arming = await ReadRendererAsync(beforeReload, "arming")) ExpectRenderer(arming.RootElement, "arming");
-            GameMainThread.Invoke(() => true);
+            hotSeat.Request("other", wantsStream: true);
+            using (var arming = await ReadRendererAsync(beforeReload, "mirror")) ExpectRenderer(arming.RootElement, "mirror");
             hotSeat.Armed(RenderStreamSeatToken, width: 1920, sessionId: "hot-session");
-            using (var armed = await ReadRendererAsync(beforeReload, "armed")) ExpectDescriptor(armed.RootElement, "hot generation");
             hotSeat.DemandHost!.Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var reload = hotSeat.ReloadAsync();
             using (var notice = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(
@@ -287,22 +176,16 @@ internal sealed partial class BrowserServerRouteTests
             await hotSeat.DemandHost.Released.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Expect(hotSeat.DemandHost.Subscribers == 0, "the old hot generation unsubscribes");
             using var afterReload = await hotSeat.ConnectAsync(AllowedPageOrigin);
-            using (var current = await ReadSessionAsync(afterReload))
-            {
-                ExpectRenderer(current.RootElement, "armed");
-                Expect(current.RootElement.GetProperty("rendererState").GetProperty("streamSessionId").GetString() == "hot-session",
-                    "the replacement hot generation reads the existing capture session ID");
-            }
-            await SendRendererAsync(afterReload, "stream");
-            using (var current = await ReadRendererAsync(afterReload, "armed")) ExpectDescriptor(current.RootElement, "replacement generation");
+            using (var current = await ReadSessionAsync(afterReload)) ExpectRenderer(current.RootElement, "mirror");
+            Expect(hotSeat.Host!.SessionPublication.SessionId == "hot-session",
+                "the replacement hot generation reads the existing capture session ID");
             Expect(hotSeat.DemandHost.Subscribers == 1, "the replacement hot generation subscribes once");
-            await SendRendererAsync(afterReload, "mirror");
-            using (var mirror = await ReadRendererAsync(afterReload, "disarming")) ExpectRenderer(mirror.RootElement, "disarming");
-            GameMainThread.Invoke(() => true);
+            hotSeat.Request("other", wantsStream: false);
             Expect(hotSeat.Capture!.Subscriptions == 1 && hotSeat.Capture.ArmCalls == 1 && hotSeat.Capture.DisarmCalls == 1,
                 "controller demand and subscriptions survive a real hot-generation replacement");
             hotSeat.Disarmed();
             await CloseWebSocketSilentlyAsync(afterReload);
+
             await using var leaseSeat = await RelayedSeat.StartAsync(withCapture: true);
             var persistent = leaseSeat.Host!;
             persistent.ClaimPresentationPage("page", "old");
@@ -331,6 +214,10 @@ internal sealed partial class BrowserServerRouteTests
                 "replacement and mirror demand share settled base presentation");
             persistent.ReleasePresentationPage("page", "new");
             Expect(!persistent.IsPresentationPageOwner("page", "new"), "release closes input ownership immediately");
+            persistent.UpdatePresentationPage("mirror", "watcher", false, false, null);
+            persistent.UpdatePresentationPage("mirror", "watcher", true, false, null);
+            Expect(persistent.PresentationStatus.Ready && leaseSeat.Capture!.DisarmCalls == 0,
+                "a page of the old renderer that starts or stops watching keeps the capture of a reconnecting client");
             persistent.UpdatePresentationPage("page", "new", true, true, 3);
             Expect(!persistent.WantsRenderStream("page"), "released owner cannot resurrect its page without a new claim");
             for (var i = 0; i < RenderStreamSwap.MaxRetainedPages + 10; i++)
@@ -352,17 +239,21 @@ internal sealed partial class BrowserServerRouteTests
             identitySeat.DemandHost!.Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
             await CloseWebSocketSilentlyAsync(oldPageSocket);
             await identitySeat.DemandHost.Released.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            await SendRendererAsync(replacementSocket, "stream");
-            using (var arming = await ReadRendererAsync(replacementSocket, "arming")) ExpectRenderer(arming.RootElement, "arming");
-            Expect(identityHost.WantsRenderStream(pageIdentity), "normalized rendererPage leases survive a stale connection's release");
+            var leases = (System.Collections.IDictionary)typeof(HotReloadableBrowserServerHost)
+                .GetField("_presentationPages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(identityHost)!;
+            var lease = leases[pageIdentity]!;
+            Expect(leases.Count == 1 && lease.GetType().GetProperty("Owner")!.GetValue(lease) is string,
+                "normalized rendererPage leases survive a stale connection's release");
             using var anonymous = await identitySeat.ConnectAsync(AllowedPageOrigin);
-            using (var initial = await ReadSessionAsync(anonymous)) ExpectRenderer(initial.RootElement, "arming");
+            using (var initial = await ReadSessionAsync(anonymous)) ExpectRenderer(initial.RootElement, "mirror");
             using var malformed = await identitySeat.ConnectAsync(AllowedPageOrigin, "invalid");
-            using (var initial = await ReadSessionAsync(malformed)) ExpectRenderer(initial.RootElement, "arming");
+            using (var initial = await ReadSessionAsync(malformed)) ExpectRenderer(initial.RootElement, "mirror");
             var identityPages = (System.Collections.IDictionary)typeof(HotReloadableBrowserServerHost)
                 .GetField("_presentationPages", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(identityHost)!;
             Expect(identityPages.Count == 3 && !identityPages.Contains("invalid"),
                 "missing and malformed page identities fall back to separate connection leases");
+            await identitySeat.StopServerAsync();
+            Expect(identitySeat.DemandHost!.Subscribers == 0, "the stopped generation unsubscribes from renderer changes");
             return 0;
         }
         catch (Exception error)
@@ -511,92 +402,61 @@ internal sealed partial class BrowserServerRouteTests
         await using var seat = await RelayedSeat.StartAsync(withCapture: true);
         var runtime = seat.Runtime!;
         runtime.ActionSucceeds = true;
+        runtime.ReplayFullSceneOnSubscribe = true;
         using var socket = await seat.ConnectAsync(AllowedPageOrigin);
         using (var initial = await ReadSessionAsync(socket)) ExpectRenderer(initial.RootElement, "mirror");
-        await SendRendererAsync(socket, "stream");
-        using (var arming = await ReadRendererAsync(socket, "arming")) ExpectRenderer(arming.RootElement, "arming");
-        seat.Armed(RenderStreamSeatToken, width: 1920, sessionId: "armed-session");
-        using var armed = await ReadRendererAsync(socket, "armed");
-        var state = armed.RootElement.GetProperty("rendererState");
-        var epoch = state.GetProperty("presentationEpoch").GetInt64();
-        var revision = state.GetProperty("presentationRevision").GetInt64();
-        Expect(revision == seat.Host!.PresentationRevision && revision > 0, "renderer state publishes the persistent host revision");
-        Expect(state.TryGetProperty("streamSessionId", out var sessionId) && sessionId.GetString() == "armed-session",
-            "armed renderer state publishes the capture session ID");
+        await SendControlAsync(socket, "{\"type\":\"watch\",\"on\":true}");
+        Expect(await WaitForSceneSubscriptionAsync(runtime, true), "the old page watches the scene");
+        runtime.PushSceneDelta(BuildSampleSceneDelta());
+        await ReadFullSceneAsync(socket, CancellationToken.None);
 
-        GameMainThread.Invoke(() =>
+        async Task Click(string id, int x, string extra = "")
         {
-            var executor = new BrowserInputExecutor(runtime.NewEnvelopeFactory().RuntimeHost, () => new RevisionPointerTarget());
-            typeof(CouchCoopWebSocketConnection).GetField("_inputExecutor", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(seat.SingleConnection(), executor);
-            return true;
-        });
-        async Task Click(string id, int x, long currentRevision, string extra = "")
-        {
-            await SendControlAsync(socket, $$"""{"type":"input","requestId":"{{id}}","kind":"click","coordX":{{x}},"coordY":100,"presentationEpoch":{{epoch}},"presentationRevision":{{currentRevision}}{{extra}}}""");
+            var (epoch, revision) = (seat.Host!.PresentationStatus.Epoch, seat.Host.PresentationRevision);
+            await SendControlAsync(socket, $$"""{"type":"input","requestId":"{{id}}","kind":"click","coordX":{{x}},"coordY":100,"presentationEpoch":{{epoch}},"presentationRevision":{{revision}}{{extra}}}""");
             using var result = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(socket, "input-result"));
             Expect(result.RootElement.GetProperty("success").GetBoolean(), $"{id} executes through the real input route");
         }
 
-        await Click("press", 100, revision, ""","pressed":true,"targetInstance":"1","localX":0,"localY":0""");
-        Expect(runtime.LastActionRequest is { MouseX: 300, MousePressed: true }, "the press binds an offset at the old width");
+        await Click("press", 100, ""","pressed":true""");
+        Expect(runtime.LastActionRequest is { MouseX: 100, MousePressed: true }, "the press is held in the game");
         var cancellations = runtime.InputCancellations;
-        await SendRendererAsync(socket, "stream", "3");
-        await SendControlAsync(socket, """{"type":"session-refresh","requestId":"resize-pending"}""");
-        using (var pending = await ReadSessionAsync(socket, "resize-pending"))
+        var before = seat.Host!.PresentationRevision;
+        seat.Request("other", wantsStream: true);
+        var armed = seat.Host.PresentationRevision;
+        Expect(armed > before && runtime.InputCancellations == cancellations + 1,
+            "the arm moves the revision and cancels already injected input");
+        seat.Armed(RenderStreamSeatToken, width: 1920, sessionId: "armed-session");
+        await ReadFullSceneAsync(socket, CancellationToken.None);
+        using (var settled = await ReadSessionRefreshedAsync(socket, "arm-settled"))
         {
-            state = pending.RootElement.GetProperty("rendererState");
-            Expect(state.GetProperty("presentationEpoch").GetInt64() == epoch
-                && state.GetProperty("presentationRevision").GetInt64() == revision + 1
-                && !state.GetProperty("presentationReady").GetBoolean(), "resize publishes a new unready revision on the same epoch");
-            Expect(state.GetProperty("streamSessionId").GetString() == "armed-session",
-                "the pending resize retains the previous session ID");
-        }
-        Expect(runtime.InputCancellations == cancellations + 1, "resizing cancels already injected input");
-        GameMainThread.Invoke(() => { seat.Capture!.EmitPresentationChanged(2520, "resized-session"); return true; });
-        await SendControlAsync(socket, """{"type":"session-refresh","requestId":"resize-settled"}""");
-        using (var settled = await ReadSessionAsync(socket, "resize-settled"))
-        {
-            state = settled.RootElement.GetProperty("rendererState");
-            Expect(state.GetProperty("presentationEpoch").GetInt64() == epoch
-                && state.GetProperty("presentationRevision").GetInt64() == revision + 1
-                && state.GetProperty("presentationReady").GetBoolean(), "settled renderer state retains the resize revision");
-            ExpectDescriptor(settled.RootElement, "resized stream", 2520);
-            Expect(state.GetProperty("streamSessionId").GetString() == "resized-session",
-                "settled renderer state publishes the replacement capture session ID");
-            Expect(!settled.RootElement.GetProperty("renderStream").TryGetProperty("streamSessionId", out _),
-                "the endpoint descriptor excludes the capture session ID");
+            var state = settled.RootElement.GetProperty("rendererState");
+            Expect(state.GetProperty("presentationRevision").GetInt64() == armed
+                && state.GetProperty("presentationReady").GetBoolean(), "renderer state publishes the persistent host revision");
+            Expect(!settled.RootElement.TryGetProperty("renderStream", out _), "the old page is told no endpoint");
         }
         Expect(runtime.InputCancellations == cancellations + 1, "settlement does not repeat cancellation");
-        await Click("after-resize", 200, revision + 1);
-        Expect(runtime.LastActionRequest is { MouseX: 200 }, "the next pointer input does not inherit the cancelled binding");
-        Console.WriteLine("Renderer revision publication and cancellation: 13 checks plus renderer and descriptor assertions passed.");
+        await Click("after-arm", 200);
+        Expect(runtime.LastActionRequest is { MouseX: 200 }, "the next pointer input lands after the cancellation");
     }
 
-    private sealed class RevisionPointerTarget : IPointerTargetFinder, IPointerTargetNode
+    private static async Task<JsonDocument> ReadSessionRefreshedAsync(ClientWebSocket socket, string requestId)
     {
-        public bool IsAlive => true;
-        public bool IsVisibleCanvasItem => true;
-        public Godot.Transform2D CanvasTransform => new(0, new Godot.Vector2(300, 100));
-        public Godot.Vector2? ControlSize => new Godot.Vector2(100, 100);
-        public bool MatchesIdentity(string scene, string path) => true;
-        public IReadOnlyList<IPointerTargetNode> Find(string scene, string path, bool fresh) => [];
-        public IPointerTargetNode? FindInstance(ulong instanceId) => instanceId == 1 ? this : null;
+        await SendControlAsync(socket, "{\"type\":\"session-refresh\",\"requestId\":\"" + requestId + "\"}");
+        return await ReadSessionAsync(socket, requestId);
     }
 
+    // A seat whose screen is still coming back from a session client's width sends the old page no scene.
     private static async Task AssertMirrorReturnRestorationAsync()
     {
         await using var seat = await RelayedSeat.StartAsync(withCapture: true, deferRestore: true);
-        using var socket = await seat.ConnectAsync(AllowedPageOrigin);
-        using (var initial = await ReadSessionAsync(socket)) ExpectRenderer(initial.RootElement, "mirror");
-        await SendRendererAsync(socket, "stream", "2.1666666666666665");
-        using (var arming = await ReadRendererAsync(socket, "arming")) ExpectRenderer(arming.RootElement, "arming");
+        seat.Request("other", wantsStream: true, 21.0 / 9);
         seat.Armed(RenderStreamSeatToken);
-        using (var armed = await ReadRendererAsync(socket, "armed")) ExpectDescriptor(armed.RootElement, "return test", 2340);
-        await SendRendererAsync(socket, "mirror");
-        using (var fallback = await ReadRendererAsync(socket, "disarming"))
-            Expect(!fallback.RootElement.GetProperty("rendererState").GetProperty("restoreComplete").GetBoolean(),
-                "early fallback explicitly has not restored the presentation");
+        seat.Request("other", wantsStream: false);
+        using var socket = await seat.ConnectAsync(AllowedPageOrigin);
+        using (var initial = await ReadSessionAsync(socket))
+            Expect(!initial.RootElement.GetProperty("rendererState").GetProperty("restoreComplete").GetBoolean(),
+                "the screen is explicitly not restored yet");
         await SendControlAsync(socket, "{\"type\":\"watch\",\"on\":true}");
         await AssertNoSceneDeltaAsync(socket, "watch before restore cannot send a wide keyframe");
         Expect(!seat.Runtime!.SceneSubscriptionActive && seat.StreamingDemand == 0, "early watch cannot open the producer");
@@ -605,9 +465,11 @@ internal sealed partial class BrowserServerRouteTests
         await AssertNoSceneDeltaAsync(socket, "disarmed signal alone cannot resume capture");
         Expect(!seat.Runtime.SceneSubscriptionActive, "producer stays closed until deferred restoration");
         GameMainThread.Invoke(() => { seat.PendingRestore.Dequeue()(); return true; });
-        using (var restored = await ReadRendererAsync(socket, "mirror"))
-            Expect(restored.RootElement.GetProperty("rendererState").GetProperty("restoreComplete").GetBoolean(),
-                "completion session precedes the returning keyframe");
+        for (var complete = false; !complete;)
+        {
+            using var session = await ReadRendererAsync(socket, "mirror");
+            complete = session.RootElement.GetProperty("rendererState").GetProperty("restoreComplete").GetBoolean();
+        }
         Expect(await WaitForSceneSubscriptionAsync(seat.Runtime, true), "restoration automatically resumes early watch demand");
         seat.Runtime.PushSceneDelta(BuildSampleSceneDelta("native-return", 1920, true, ["native-return"]));
         using var first = JsonDocument.Parse(await ReadNextSceneDeltaMatchingAsync(socket,
@@ -615,21 +477,6 @@ internal sealed partial class BrowserServerRouteTests
         Expect(first.RootElement.GetProperty("orderedIds")[0].GetString() == "native-return",
             "the first returning full scene is produced after restoration");
         await CloseWebSocketSilentlyAsync(socket);
-    }
-
-    private static void ExpectDescriptor(JsonElement session, string where, int width = 1920)
-    {
-        Expect(session.TryGetProperty("renderStream", out var rs), $"{where}: carries renderStream");
-        Expect(rs.GetProperty("url").GetString() == "ws://127.0.0.1:13366/render-stream", $"{where}: hub url");
-        Expect(rs.GetProperty("resourceBase").GetString() == "http://127.0.0.1:13366", $"{where}: resource base");
-        Expect(rs.GetProperty("token").GetString() == RenderStreamSeatToken, $"{where}: the capture's token");
-        Expect(rs.GetProperty("protocol").GetInt32() == StreamingSeatLaunch.StreamVersion, $"{where}: seat wire version");
-        Expect(rs.GetProperty("webTransport").GetProperty("certificateHashes")[0].GetString() == new string('c', 64),
-            $"{where}: this arm's certificate");
-        Expect(session.GetProperty("rendererState").GetProperty("state").GetString() == "armed", $"{where}: armed state");
-        Expect(rs.GetProperty("presentation").EnumerateArray().Select(e => e.GetInt32()).SequenceEqual([width, 1080]),
-            $"{where}: this arm's presentation");
-        Expect(!rs.TryGetProperty("presentationRevision", out _), $"{where}: the endpoint omits the renderer revision");
     }
 
     private static void ExpectRenderer(JsonElement session, string state, string? reason = null)
@@ -719,6 +566,8 @@ internal sealed partial class BrowserServerRouteTests
         internal void Armed(string token, int width = 2340, string? hash = null, string? sessionId = null, string listen = "127.0.0.1:13366")
             => GameMainThread.Invoke(() => { Capture!.EmitArmed(new(listen, token, hash ?? new string('c', 64),
                 $"{width}x1080", StreamingSeatLaunch.StreamVersion, sessionId)); return true; });
+        // A session client's renderer choice, as far as the capture sees it.
+        internal void Request(string page, bool wantsStream, double? aspect = null) => Host!.RequestRenderer(page, wantsStream, aspect);
         internal void Disarmed() => GameMainThread.Invoke(() => { Capture!.EmitDisarmed(); return true; });
         internal void FailStream(string reason) => GameMainThread.Invoke(() => { Capture!.EmitStreamEnded(reason); return true; });
         internal Task StopServerAsync() => _server.StopGenerationAsync();
@@ -840,20 +689,6 @@ internal sealed partial class BrowserServerRouteTests
             return socket;
         }
 
-        public async Task<JsonDocument> SessionAsync(string? origin, bool wantsStream = false, string? aspect = null)
-        {
-            using var socket = await ConnectAsync(origin);
-            var session = await ReadSessionAsync(socket);
-            if (wantsStream)
-            {
-                session.Dispose();
-                await SendRendererAsync(socket, "stream", aspect);
-                session = await ReadRendererAsync(socket, "armed");
-            }
-            await CloseWebSocketSilentlyAsync(socket);
-            return session;
-        }
-
         private async Task RelayLoopAsync(string pipeName, string pipeToken)
         {
             while (!_stop.IsCancellationRequested)
@@ -945,7 +780,6 @@ internal sealed partial class BrowserServerRouteTests
         public (long Epoch, bool Ready, int Width, int Height) PresentationStatus => host.PresentationStatus;
         public (long Epoch, bool Ready, int Width, int Height, long Revision) PresentationStatusWithRevision => host.PresentationStatusWithRevision;
         public long PresentationRevision => host.PresentationRevision;
-        public string? StreamSessionId => host.StreamSessionId;
         public bool SupportsRenderStreamRelay => host.SupportsRenderStreamRelay;
         public string? RenderStreamSeatRoute => host.RenderStreamSeatRoute;
         public void ClaimPresentationPage(string pageId, string owner) => host.ClaimPresentationPage(pageId, owner);

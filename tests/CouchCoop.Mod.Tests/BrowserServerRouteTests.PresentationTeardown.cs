@@ -21,7 +21,9 @@ internal sealed partial class BrowserServerRouteTests
             foreach (var queuedReplacement in new[] { false, true })
             {
                 using var root = new TempStaticRoot();
-                var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
+                // Like the real watcher, every new scene subscription is answered with the whole scene.
+                var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true, ReplayFullSceneOnSubscribe = true };
+                runtime.PushSceneDelta(BuildSampleSceneDelta());
                 var host = new TeardownPresentationHost();
                 await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
                     new CapturingAssetAdapter(), runtime.NewEnvelopeFactory(), preferredPort: 0,
@@ -30,12 +32,14 @@ internal sealed partial class BrowserServerRouteTests
                 var connections = (ConcurrentDictionary<Guid, CouchCoopWebSocketConnection>)typeof(CouchCoopBrowserServer)
                     .GetField("_connections", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(server)!;
                 var socketUri = new UriBuilder(uri) { Scheme = "ws", Path = "/ws",
-                    Query = StaticBgQuery + "&rendererPage=" + new string('a', 32) }.Uri;
+                    Query = StreamingQuery + "&rendererPage=" + new string('a', 32) }.Uri;
                 using var old = new ClientWebSocket();
                 using var replacement = new ClientWebSocket();
                 await old.ConnectAsync(socketUri, CancellationToken.None);
                 _ = await ReadWsMessageAsync(old);
                 Check(connections.Count == 1, "initial socket owns the stable page");
+                // Input is admitted once the page has the whole scene.
+                async Task SeeSceneAsync() => _ = await ReadNextWsMessageOfTypeAsync(replacement, "scene-delta");
                 if (queuedReplacement)
                 {
                     using var entered = new ManualResetEventSlim();
@@ -55,11 +59,13 @@ internal sealed partial class BrowserServerRouteTests
                     }
                     finally { release.Set(); await blocked; }
                     _ = await ReadWsMessageAsync(replacement);
+                    await SeeSceneAsync();
                 }
                 else
                 {
                     await replacement.ConnectAsync(socketUri, CancellationToken.None);
                     _ = await ReadWsMessageAsync(replacement);
+                    await SeeSceneAsync();
                     await SendAccessJsonAsync(replacement,
                         "{\"type\":\"input\",\"requestId\":\"replacement-held\",\"kind\":\"key\",\"key\":\"KeyA\",\"pressed\":true,\"presentationEpoch\":0}");
                     _ = await ReadCorrelatedReplyAsync(replacement, "replacement-held");
@@ -90,7 +96,7 @@ internal sealed partial class BrowserServerRouteTests
         public (long Epoch, bool Ready, int Width, int Height) PresentationStatus => (0, true, 1920, 1080);
         public (string State, string? Reason, (string Listen, string Token, string CertificateHash, string RootSize, int StreamVersion)? Snapshot) RendererStatus
             => ("armed", null, ("127.0.0.1:13366", "test", "test", "1920x1080", StreamingSeatLaunch.StreamVersion));
-        public bool WantsRenderStream(string pageId) => true;
+        public bool WantsRenderStream(string pageId) => false;
         public void RequestRenderer(string pageId, bool stream, double? aspect) { }
         public void ReleaseRenderer(string pageId) { }
         public IDisposable SubscribeRendererChanged(Action handler) => new NoopCancellation();

@@ -297,10 +297,6 @@ internal static class StaticBackgroundProviderTests
         Assert(
             CouchCoopStaticBackgroundProvider.BuildImageUrl(StaticBackgroundFamily.Events, "neow", null) == $"/bg/events/neow?v=1{build}",
             "events keep v=1");
-        Assert(
-            CouchCoopStaticBackgroundProvider.BuildImageUrl(StaticBackgroundFamily.CharacterSelect, "silent", null)
-                == $"/bg/char-select/silent?v=1{build}",
-            "character-select keeps v=1");
 
         // Variant fan-out: distinct digests mint distinct keys (and neither collides with the digest-less one).
         var other = CouchCoopStaticBackgroundProvider.ComputeLayersDigest([Layers[0]])!;

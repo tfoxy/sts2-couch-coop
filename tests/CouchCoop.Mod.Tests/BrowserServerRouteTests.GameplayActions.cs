@@ -116,7 +116,6 @@ internal sealed partial class BrowserServerRouteTests
                     ("retired connection", () => Set("_closing", true), 1, false),
                     ("undeclared protocol, stale epoch", () => Set("_rendererProtocol2", false), 0, false),
                     ("old renderer protocol", () => { Set("_rendererProtocol2", false); Set("_rendererPageReason", "renderer-update-required"); }, 1, false),
-                    ("stream ready", () => { host.Stream = true; host.Width = 2520; Set("_watchRequested", false); Set("_fullPresentationEpoch", -1L); }, 1, true),
                 })
                 {
                     Reset();
@@ -176,7 +175,7 @@ internal sealed partial class BrowserServerRouteTests
             Check(!access.Started && access.ListenerCount == 0, "seat gameplay admission never acquires host privacy demand");
         }
         finally { GameMainThread.Source = prior; }
-        Console.WriteLine($"Gameplay action fences: {assertions} assertions passed (24 receipt cases, 12 queued cases, settings and seat independence).");
+        Console.WriteLine($"Gameplay action fences: {assertions} assertions passed (22 receipt cases, 12 queued cases, settings and seat independence).");
     }
 
     private sealed class GameplayActionSocket(string json) : WebSocket

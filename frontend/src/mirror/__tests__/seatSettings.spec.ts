@@ -17,9 +17,6 @@ import {
   REFRESH_RATE_MIN,
   REFRESH_RATE_STEP,
   SERVER_SETTING_KEYS,
-  STREAM_PACING_MODES,
-  STREAM_PARTICLE_MODES,
-  STREAM_SHADER_MODES,
   TEXT_METHODS,
   type MirrorSettings,
   type MirrorSettingsStorage
@@ -66,8 +63,8 @@ assert valid_presets(manifest["presets"], manifest["settings"]), "invalid format
     expect([...new Set(definitions.map(item => item.group))]).toEqual([
       "performance", "display", "controls", "sound", "advanced"
     ]);
-    const omitted = ["reproRecorder", "streamStillsPreference", "trailDriveCapable"];
-    const panelFields = new Set([...PERSISTED_SETTING_KEYS, ...SERVER_SETTING_KEYS, "streamFreezeSpines"]
+    const omitted = ["reproRecorder", "trailDriveCapable"];
+    const panelFields = new Set([...PERSISTED_SETTING_KEYS, ...SERVER_SETTING_KEYS]
       .filter(field => !omitted.includes(field)));
     expect(Object.values(SEAT_SETTING_FIELDS).map(item => item.field).sort()).toEqual([...panelFields].sort());
     for (const definition of definitions) {
@@ -76,19 +73,11 @@ assert valid_presets(manifest["presets"], manifest["settings"]), "invalid format
     }
   });
 
-  it("gates paired renderer choices and their dependent settings", () => {
-    for (const key of ["shaders", "particles", "static_bg", "freeze_spines", "freeze_decor", "tween_replay"]) {
-      expect(definitions.find(item => item.key === key)?.visibleWhen).toEqual({ key: "renderer", equals: "mirror" });
-      expect(definitions.find(item => item.key === `stream_${key}`)?.visibleWhen).toEqual({ key: "renderer", equals: "stream" });
-    }
-    expect(definitions.find(item => item.key === "text_method")?.visibleWhen)
-      .toEqual({ key: "stage", equals: "canvas" });
-    expect(definitions.find(item => item.key === "stream_static_bg_mode")?.visibleWhen)
-      .toEqual({ key: "stream_static_bg", equals: true });
-    expect(definitions.find(item => item.key === "stream_low_latency_float_buffer")?.visibleWhen)
-      .toEqual({ key: "stream_low_latency_canvas", equals: true });
-    expect(definitions.find(item => item.key === "stream_low_latency_canvas")?.visibleWhen)
-      .toEqual({ key: "renderer", equals: "stream" });
+  it("gates dependent settings", () => {
+    expect(definitions.filter(item => item.visibleWhen).map(item => [item.key, item.visibleWhen])).toEqual([
+      ["unfocus_on_release", { key: "raise_held_card", equals: true }],
+      ["text_method", { key: "stage", equals: "canvas" }]
+    ]);
   });
 
   it("agrees with the plain web defaults, before device-specific overrides", () => {
@@ -109,20 +98,11 @@ assert valid_presets(manifest["presets"], manifest["settings"]), "invalid format
     vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", maxTouchPoints: 5 });
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     try {
-      const web = createMirrorSettings({
-        ...plainQuality,
-        ios: true,
-        lowLatencyCanvasSeedOff: true,
-        lowLatencyFloatBufferSeedOn: true
-      }, "", { storage: null });
+      const web = createMirrorSettings({ ...plainQuality, ios: true }, "", { storage: null });
       const overrides: Partial<MirrorSettings> = {
         stage: "canvas",
         shaderMode: "off",
         particleMode: "off",
-        streamCompressedTextures: true,
-        streamStaticBg: true,
-        streamLowLatencyCanvas: false,
-        streamLowLatencyFloatBuffer: true,
         safeAreaPaddingEnabled: true
       };
       for (const definition of definitions) {
@@ -136,16 +116,11 @@ assert valid_presets(manifest["presets"], manifest["settings"]), "invalid format
 
   it("agrees with the web enum vocabulary and stored-value validators", () => {
     const options = {
-      renderer: ["mirror", "stream"],
       quality: QUALITY_CHOICES,
       shaders: EFFECT_MODES,
-      stream_shaders: STREAM_SHADER_MODES,
       particles: EFFECT_MODES,
-      stream_particles: STREAM_PARTICLE_MODES,
-      stream_pacing: STREAM_PACING_MODES,
       stage: ["dom", "canvas"],
-      text_method: TEXT_METHODS.map(method => method.id),
-      stream_static_bg_mode: ["client", "host"]
+      text_method: TEXT_METHODS.map(method => method.id)
     };
     const enums = definitions.filter(item => item.type === "enum");
     expect(enums.map(item => item.key).sort()).toEqual(Object.keys(options).sort());

@@ -6,8 +6,6 @@ unset STS2_HEAVY_REENTRY
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=lib/renderer-source-roots.sh
 source "$repo_root/scripts/lib/renderer-source-roots.sh"
-# shellcheck source=lib/client-pack.sh
-source "$repo_root/scripts/lib/client-pack.sh"
 config_path="${CouchCoopLocalConfigPath:-$repo_root/sts2.local.yaml}"
 configuration="${COUCHCOOP_CONFIGURATION:-Debug}"
 # `sts2 game deploy --build` exports the absolute directory it will copy into the mods folder.
@@ -27,11 +25,6 @@ and the old browser page into frontend-legacy/. Prepare the client checkout as d
 Builds the shared host library when its sources in the Couch Client checkout changed, into couch-host/<system>/,
 and that checkout's host dialog pack into couch-host/couch_host_ui.pck.
 Builds the new renderer's parts when stale (scripts/build-render-stream.sh); COUCHCOOP_SKIP_RENDER_STREAM=1 skips.
-Builds the native client pack with client-pack/build.sh and stages it in client-pack/ beside frontend/, as a
-release does. It always signs with the private companion's development key as the development publisher, never
-with COUCH_PACK_SIGNING_KEY. Without the companion, the official non-mono Godot 4.8 editor (COUCH_PACK_GODOT or
-mise) or the pack signing tool it skips the pack with a note;
-COUCHCOOP_REQUIRE_CLIENT_PACK=1 makes that an error.
 EOF
 }
 
@@ -175,27 +168,9 @@ else
   printf 'Local build version guard skipped: %s\n' "${skip_reasons[*]}" >&2
 fi
 
-# Decided before anything is written, so a required pack that cannot be built fails fast.
-client_pack_skip=""
 couch_client_root="$(couchcoop_couch_client_root "$repo_root")"
 if [[ ! -x "$couch_client_root/scripts/build-hosted-web.sh" ]]; then
   echo "build-local-mod: need a Couch Client checkout with scripts/build-hosted-web.sh at $couch_client_root (set COUCHCOOP_COUCH_CLIENT_ROOT)" >&2
-  exit 1
-fi
-# shellcheck source=lib/client-pack-godot.sh
-source "$repo_root/scripts/lib/client-pack-godot.sh"
-client_pack_godot="$(couch_pack_godot)"
-# client-pack/build.sh refuses any other editor, so the same test here keeps that failure out of a half-written deploy.
-if [[ ! -f "$couch_client_root/tools/sign-pack.py" ]]; then
-  client_pack_skip="no pack signing tool at $couch_client_root/tools/sign-pack.py"
-elif ! couch_pack_godot_matches "$client_pack_godot"; then
-  client_pack_skip="no Godot $COUCH_PACK_GODOT_VERSION editor (official non-mono; install it with mise or set COUCH_PACK_GODOT)"
-elif [[ ! -d "$repo_root/private" ]]; then
-  # The development key lives in the companion; a local deploy never signs with any other key.
-  client_pack_skip='no development key (the private companion at private/ holds it)'
-fi
-if [[ -n "$client_pack_skip" && "${COUCHCOOP_REQUIRE_CLIENT_PACK:-}" == 1 ]]; then
-  echo "build-local-mod: COUCHCOOP_REQUIRE_CLIENT_PACK=1 but the client pack cannot be built: $client_pack_skip" >&2
   exit 1
 fi
 
@@ -246,10 +221,9 @@ dotnet build "$repo_root/src/CouchCoop.Mod.HotReload/CouchCoop.Mod.HotReload.csp
 mkdir -p "$output_dir"
 
 "$repo_root/scripts/build-msdf-generator.sh"
-# "Use new renderer (Beta)": the client core, the streaming seat's capture and its net module, each rebuilt only
-# when stale, and render-capture/ deployed beside the assemblies (where StreamingSeatLaunch finds it, as in a
-# release). Before the frontend build, which emits the core into frontend-legacy/app/render-stream/. Its summary goes to
-# stderr: this script's own last stdout line is the JSON `sts2 game deploy` reads.
+# The new renderer's game side: the streaming seat's capture and its net module, rebuilt only when stale, and
+# render-capture/ deployed beside the assemblies (where StreamingSeatLaunch finds it, as in a release). Its summary
+# goes to stderr: this script's own last stdout line is the JSON `sts2 game deploy` reads.
 # COUCHCOOP_SKIP_RENDER_STREAM=1 skips it.
 "$repo_root/scripts/build-render-stream.sh" --payload "$output_dir" >&2
 if [[ "${COUCHCOOP_STREAM_AUDIO:-}" == gsw && "${COUCHCOOP_SKIP_RENDER_STREAM:-}" != 1 ]]; then
@@ -315,19 +289,8 @@ fi
 rm -f "$output_dir/hot-reload/CouchCoop.Mod.HotReload.deps.json" \
       "$output_dir/hot-reload/CouchCoop.Mod.HotReload.runtimeconfig.json"
 
-# The native client pack, staged exactly as a release stages it, so this host serves it at /client-pack/.
-# It is signed with the development key as the development publisher whatever the caller exported: the app pins
-# the release publisher to the release key, and a local build of unreleased code must never carry either. A pack
-# from an earlier deploy is removed first, so a skipped build never leaves a stale pack being served.
+# No native client pack is shipped. One from an earlier deploy is removed, so this host does not go on serving it.
 rm -rf "$output_dir/client-pack"
-if [[ -n "$client_pack_skip" ]]; then
-  echo "build-local-mod: skipping the client pack: $client_pack_skip" >&2
-else
-  env -u COUCH_PACK_SIGNING_KEY -u COUCH_PACK_VERSION COUCH_PACK_DEV_PUBLISHER=1 \
-    COUCHCOOP_COUCH_CLIENT_ROOT="$couch_client_root" COUCH_PACK_GODOT="$client_pack_godot" \
-    "$repo_root/client-pack/build.sh" >&2
-  couchcoop_install_client_pack "$repo_root/client-pack/build/client-pack" "$output_dir"
-fi
 
 # Last, because it stamps what was actually published: a dev manifest version that cannot lose the
 # game's Workshop-vs-local version comparison, plus the build-info.txt that says which source commit,

@@ -15,8 +15,7 @@
 //      quality.ts — the one device-dependent part of a static mode is the backing-store scale it renders its
 //      single frame at). Note what this means for the QUALITY row: `auto` decides the device levers only and
 //      never pushes rows, so detection cannot silently change what a viewer sees.
-//   2. device seed — the WebKit first-visit canvas stage, iPhone safe-area padding, stream lite options,
-//      low-latency drawing, and two old-renderer effect decisions.
+//   2. device seed — the WebKit first-visit canvas stage, iPhone safe-area padding and two effect decisions.
 //      The hard-off FLOOR (`?debug` /
 //      `?quality=minimum` / a software-WebGL phone has no usable GPU path, so both effect modes read `off` there
 //      and the panel says so honestly), which layers 3 and 4 cannot lift; and the iOS EFFECT SEED (both families
@@ -28,11 +27,8 @@
 //      shared debug link must not silently redefine the phone's saved preference. Change the setting in the panel
 //      afterwards and THAT is saved, as always.
 //   5. The Rust canvas runtime overrides incompatible render values without changing the DOM preferences.
-//   6. The NEW RENDERER (Beta, `runtimeRenderer === "stream"`) overrides every row it does not support yet with a
-//      forced value (STREAM_RENDER_OVERRIDES), again without writing a saved preference. It outranks layer 5:
-//      while the stream draws, neither DOM nor canvas stage is mounted.
 //
-// NEVER PERSISTED (see NEVER_PERSISTED_SETTING_KEYS): `freeze*` and `streamFreezeSpines` are HOST truth, re-seeded per
+// NEVER PERSISTED (see NEVER_PERSISTED_SETTING_KEYS): `freeze*` is HOST truth, re-seeded per
 // connection from the serving instance; `panelOpen`/`panelAnchorTop` are momentary UI; `effectModePinned` is a
 // per-session adaptive-controller flag; `spineMode` is a dev-only `?spineMode=` override with no panel control,
 // so it has nothing viewer-set to save.
@@ -41,7 +37,6 @@ import { reactive, toRaw } from "vue";
 import { isIphonePlatform, isWebKitBrowser } from "@/platform";
 
 import { REPRO_UI_ENABLED } from "@/mirror/buildFlags";
-import { isBrowserTouchDevice } from "@/mirror/touchDevice";
 import {
   defaultSettingsStorage,
   MIRROR_SETTINGS_STORAGE_KEY,
@@ -50,8 +45,6 @@ import {
 } from "@/mirror/settingsStorage";
 import {
   effectModeOverride,
-  lowLatencyCanvasSeedOff,
-  lowLatencyFloatBufferSeedOn,
   parseRenderQualityTier,
   rustCanvasRenderQuality,
   particlesHardOff,
@@ -64,8 +57,6 @@ import {
   type RenderQualityTier
 } from "@/render/quality";
 import type { MirrorSettingsPayload } from "@/mirror/mirrorClient";
-import { hostBase } from "@/join/hostBase";
-import { tunnelRequestUrl } from "@/tunnel/hostTunnel";
 import { seatBoolSetting, seatEnumSetting, seatRangeSetting } from "@/mirror/seatSettings";
 
 const refreshRateSetting = seatRangeSetting("refresh_rate");
@@ -195,20 +186,6 @@ export function parseSpineMode(raw: string | null): SpineMode {
 // back to raster text, which preserves browser fallback coverage. The fidelity-floor census is observational;
 // it reports low-ppem glyph runs without changing the selected text path.
 
-/** Which renderer draws the game: the node-geometry mirror, or the render-stream (the "new renderer", Beta). */
-export type MirrorRenderer = "mirror" | "stream";
-/** Which live carrier the new renderer's client opens (godot-scene-web's `RenderStreamCarrier`). */
-export type RenderStreamCarrierChoice = "auto" | "websocket" | "webtransport";
-
-export const STREAM_PACING_MODES = ["fidelity", "balanced"] as const;
-export type StreamPacing = typeof STREAM_PACING_MODES[number];
-
-export const STREAM_SHADER_MODES = ["dynamic", "static"] as const;
-export type StreamShaderMode = typeof STREAM_SHADER_MODES[number];
-
-export const STREAM_PARTICLE_MODES = ["dynamic", "static"] as const;
-export type StreamParticleMode = typeof STREAM_PARTICLE_MODES[number];
-
 export interface MirrorSettings {
   /** Public stage choice; a fresh WebKit viewer starts on canvas, other viewers on DOM. */
   stage: "dom" | "canvas";
@@ -216,51 +193,6 @@ export interface MirrorSettings {
   textMethod: TextMethod;
   /** The live renderer request. A failed Rust canvas can use DOM without changing the saved choice. */
   runtimeStage: "dom" | "canvas";
-  /**
-   * "Use new renderer (Beta)": draw the game through godot-scene-web's render-stream client (the game's own draw
-   * calls) instead of the node-geometry mirror. The SAVED choice, layered `?renderer=stream|mirror` for the
-   * session. It applies only while the feature is available (renderStreamAvailability.ts); a saved `stream` on an
-   * instance that does not stream stays saved and applies when the seat next streams.
-   */
-  renderer: MirrorRenderer;
-  /**
-   * What actually renders now. `stream` only while `renderer` asks for it AND the feature is available AND it has
-   * not stopped this session (a failed stream drops this to `mirror` and keeps `renderer`) — the
-   * `stage`/`runtimeStage` pattern. Every forced row in STREAM_RENDER_OVERRIDES keys off this field.
-   */
-  runtimeRenderer: MirrorRenderer;
-  /**
-   * The QA endpoint (`?renderStream=<ws url>`), session-only. Until the host hands a seat's descriptor out in its
-   * `session` envelope this is the only way to point the new renderer at a stream. Validated at parse:
-   * anything but an absolute ws(s) URL is dropped.
-   */
-  renderStreamUrl: string | null;
-  /**
-   * QA only (`?rsCarrier=auto|websocket|webtransport`, default `auto`), session-only: the client's `carrier`. `auto`
-   * prefers WebTransport on a secure page and falls back to the socket once; `websocket` forces ws/wss, so a QA leg can
-   * prove wss on a page that would otherwise choose WebTransport.
-   */
-  renderStreamCarrier: RenderStreamCarrierChoice;
-  // Stream-only settings. Keep the instance's spine stills report separate from the viewer's request.
-  streamFreezeSpines: boolean;
-  streamStillsPreference: boolean | undefined;
-  streamPacing: StreamPacing;
-  /** Whether balanced fell back for the current connection; never saved. */
-  streamPacingFallback: boolean;
-  streamShaderMode: StreamShaderMode;
-  streamParticleMode: StreamParticleMode;
-  streamCompressedTextures: boolean;
-  streamStaticBg: boolean;
-  streamStaticBgMode: "client" | "host";
-  streamClientDecor: boolean;
-  streamClientTweens: boolean;
-  streamReceiverWorker: boolean;
-  streamLowLatencyCanvas: boolean;
-  /** Ask the low-latency canvas for a 16-bit float drawing buffer. */
-  streamLowLatencyFloatBuffer: boolean;
-  /** Effective capture state, adopted on every seat session; never a saved vote. */
-  streamDecorFrozen: boolean;
-  streamIntentsFrozen: boolean;
   // CLIENT render (browser-only) — THE QUALITY ROW (see QualityChoice). `auto` (the default) leaves this device to
   // auto-detection and leaves every row below at its product default; a rung is this device's tier AND a preset
   // over the three rows it implies (shaders, particles, static background — qualityPreset.ts). The rows stay
@@ -417,8 +349,6 @@ export const SERVER_SETTING_KEYS = [
   "refreshRate",
   "freezeParticles",
   "freezeSpines",
-  "streamClientDecor",
-  "streamClientTweens",
   "freezeDecor",
   "tweenReplay",
   "staticBgEnabled",
@@ -437,24 +367,11 @@ export { MIRROR_SETTINGS_STORAGE_KEY, type MirrorSettingsStorage };
 
 /** Fields a viewer can set IN THE PANEL — exactly the fields that are saved. */
 export type PersistedSettingKey =
-  | "renderer"
   | "stage"
   | "textMethod"
   | "quality"
   | "shaderMode"
   | "particleMode"
-  | "streamStillsPreference"
-  | "streamPacing"
-  | "streamShaderMode"
-  | "streamParticleMode"
-  | "streamCompressedTextures"
-  | "streamStaticBg"
-  | "streamStaticBgMode"
-  | "streamClientDecor"
-  | "streamClientTweens"
-  | "streamReceiverWorker"
-  | "streamLowLatencyCanvas"
-  | "streamLowLatencyFloatBuffer"
   | "safeAreaPaddingEnabled"
   | "stretchEnabled"
   | "raiseHeldCard"
@@ -472,8 +389,6 @@ export type PersistedSettingKey =
   | "tweenReplay";
 
 export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
-  // The new-renderer checkbox. A new key in the existing versioned blob needs no bump: older builds ignore it.
-  "renderer",
   "stage",
   "textMethod",
   // PERSISTED, and load-bearing beyond the panel: quality.ts reads this same saved value to resolve the device
@@ -481,18 +396,6 @@ export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
   "quality",
   "shaderMode",
   "particleMode",
-  "streamStillsPreference",
-  "streamPacing",
-  "streamShaderMode",
-  "streamParticleMode",
-  "streamCompressedTextures",
-  "streamStaticBg",
-  "streamStaticBgMode",
-  "streamClientDecor",
-  "streamClientTweens",
-  "streamReceiverWorker",
-  "streamLowLatencyCanvas",
-  "streamLowLatencyFloatBuffer",
   "safeAreaPaddingEnabled",
   "stretchEnabled",
   "raiseHeldCard",
@@ -515,7 +418,7 @@ export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
 
 // The DENYLIST, stated as data so a new field can't quietly join the saved set by accident (a spec asserts the
 // two lists together cover every key of MirrorSettings):
-//   freeze*/streamFreezeSpines — HOST truth. The serving instance reports what IT has frozen and the panel adopts that per
+//   freeze*          — HOST truth. The serving instance reports what IT has frozen and the panel adopts that per
 //                      connection; a saved copy would push a stale answer onto a different game.
 //   panelOpen/Anchor — momentary UI (and the anchor is a measured pixel of a layout that no longer exists).
 //   effectModePinned — a per-session flag for the adaptive controller, not a preference.
@@ -524,24 +427,14 @@ export const PERSISTED_SETTING_KEYS: readonly PersistedSettingKey[] = [
 //                      there is no viewer-set value to remember. It moves to the saved set the day the panel
 //                      grows a checkbox for it.
 //   keyboard         — the keyboard capture's twin of `gamepad`, for the same reason and on the same terms.
-//   runtimeRenderer  — the live renderer; it drops to `mirror` when a stream fails, and `renderer` stays saved.
-//   renderStream*    — the QA endpoint is per session (`?renderStream=`), like every endpoint: a stream address
-//                      describes one host's seat, never this viewer. The QA carrier (`?rsCarrier=`) is also session-only.
 export const NEVER_PERSISTED_SETTING_KEYS = [
   "runtimeStage",
-  "runtimeRenderer",
-  "renderStreamUrl",
-  "renderStreamCarrier",
   "effectModePinned",
   "spineMode",
   "gamepad",
   "keyboard",
   "freezeParticles",
   "freezeSpines",
-  "streamFreezeSpines",
-  "streamDecorFrozen",
-  "streamIntentsFrozen",
-  "streamPacingFallback",
   "freezeDecor",
   // textEffects — the GAME's setting, not this viewer's. Same reasoning as the freezes: a saved copy would speak
   // for a preference that has since moved, and there is no panel control here to correct it with.
@@ -555,26 +448,6 @@ export const NEVER_PERSISTED_SETTING_KEYS = [
 ] as const;
 
 export type StoredMirrorSettings = Partial<Pick<MirrorSettings, PersistedSettingKey>>;
-
-export function parseMirrorRenderer(raw: unknown): MirrorRenderer | undefined {
-  return raw === "mirror" || raw === "stream" ? raw : undefined;
-}
-
-/** `?renderStream=`: an absolute ws(s) URL, or null. Anything else is dropped rather than half-used. */
-export function parseRenderStreamUrl(raw: string | null): string | null {
-  if (!raw) return null;
-  try {
-    const url = new URL(raw);
-    return url.protocol === "ws:" || url.protocol === "wss:" ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-/** `?rsCarrier=auto|websocket|webtransport`; anything else is `auto`. */
-export function parseRenderStreamCarrier(raw: string | null): RenderStreamCarrierChoice {
-  return raw === "websocket" || raw === "webtransport" ? raw : "auto";
-}
 
 function boolValue(raw: unknown): boolean | undefined {
   return typeof raw === "boolean" ? raw : undefined;
@@ -611,24 +484,11 @@ function refreshRateValue(raw: unknown): number | undefined {
 // Per-key validation, so a hand-edited / half-written / older-schema blob can only ever DROP fields — never feed
 // the store a mode string the renderer doesn't know or an fps the host would refuse.
 const STORED_VALIDATORS: { [K in PersistedSettingKey]: (raw: unknown) => MirrorSettings[K] | undefined } = {
-  renderer: parseMirrorRenderer,
   stage: (raw) => raw === "dom" || raw === "canvas" ? raw : undefined,
   textMethod: parseTextMethod,
   quality: qualityChoiceValue,
   shaderMode: effectModeValue,
   particleMode: effectModeValue,
-  streamStillsPreference: boolValue,
-  streamPacing: (raw) => raw === "fidelity" || raw === "balanced" ? raw : undefined,
-  streamShaderMode: (raw) => raw === "dynamic" || raw === "static" ? raw : undefined,
-  streamParticleMode: (raw) => raw === "dynamic" || raw === "static" ? raw : undefined,
-  streamCompressedTextures: boolValue,
-  streamStaticBg: boolValue,
-  streamStaticBgMode: (raw) => raw === "client" || raw === "host" ? raw : undefined,
-  streamClientDecor: boolValue,
-  streamClientTweens: boolValue,
-  streamReceiverWorker: boolValue,
-  streamLowLatencyCanvas: boolValue,
-  streamLowLatencyFloatBuffer: boolValue,
   safeAreaPaddingEnabled: boolValue,
   stretchEnabled: boolValue,
   raiseHeldCard: boolValue,
@@ -789,80 +649,18 @@ export function adoptGameTextEffects(
 }
 
 // Rust canvas requires a host static background. Image failures do not change the value sent to the host.
-// The new renderer draws the live background from the stream, so it never asks for the host's stills.
 export function staticBgWireValue(settings: MirrorSettings): boolean {
-  if (streamRendererActive(settings)) return false;
   return settings.runtimeStage === "canvas" || settings.staticBgEnabled;
 }
 
-// ---------------------------------------------------------------------------------------------------------
-// The new renderer (Beta) — forced rows
-// ---------------------------------------------------------------------------------------------------------
-//
-// THE ONE TABLE of what the render-stream does not support yet. While
-// `runtimeRenderer === "stream"` each row here is disabled in the panel and SHOWS the value below, which may differ
-// from the old renderer's default; its setter refuses. Nothing is ever written: un-checking the beta (or a stream
-// failing back to the old renderer) shows every row as the viewer left it. When a feature lands, its row leaves
-// this table (and its spec), and the panel binds it normally again.
-//
-// Rows NOT here are supported as saved: Audio, Safe-area padding, Refresh rate, Show overlay (and the network RTT),
-// Widescreen stretch, which updates the active stream's requested width (shared seats use the squarest viewer), and
-// Raise hand cards and Readability scaling, which run as opt-in render-stream extension modules
-// (stream-ext/raisedHand.ts and viewScale.ts) on the viewer's saved value. Stage is disabled but keeps its saved
-// value — see STREAM_DISABLED_ROWS. Tap to focus uses the viewer's setting. The input channel
-// (streamInput.ts) implements the touch two-step on the hit item's identity. Raise held card, Un-focus on release
-// and Confirm tap leave this table too: they run as the held-card and confirm-tap stream-ext modules plus the input
-// channel's peek / confirm gestures. Spine freeze, shaders, particles and static background use their own stream-scoped
-// keys instead of the old renderer's defaults.
-export type StreamForcedKey =
-  | "quality"
-  | "backstopOcclusion" | "reproRecorder" | "freezeParticles";
-
-export const STREAM_RENDER_OVERRIDES: { readonly [K in StreamForcedKey]: MirrorSettings[K] } = {
-  // No client lever: the stream draws what the game draws.
-  quality: "high",
-  // A DOM-mirror compositing optimization.
-  backstopOcclusion: false,
-  // Records the node-geometry wire and input, neither of which exists here.
-  reproRecorder: false,
-  // A freeze on the streaming seat would freeze what is streamed.
-  freezeParticles: false
-};
-
-/** Rows disabled under the new renderer that keep showing their saved value (they choose between old backends). */
-export const STREAM_DISABLED_ROWS = ["stage"] as const;
-
-/** Whether the new renderer is what draws the game now (the forced rows apply). */
-export function streamRendererActive(settings: MirrorSettings): boolean {
-  return settings.runtimeRenderer === "stream";
-}
-
-/** The forced value of one row while the new renderer draws, or undefined when the row is the viewer's. */
-export function streamForcedValue<K extends StreamForcedKey>(settings: MirrorSettings, key: K): MirrorSettings[K] | undefined {
-  return streamRendererActive(settings) ? STREAM_RENDER_OVERRIDES[key] : undefined;
-}
-
 /**
- * What the settings panel SHOWS for a row: the stream-specific choice or forced value, else the Rust canvas overlay (for
- * the render rows it owns), else the store. A read-only overlay — never a write.
- *
- * Deliberately separate from `effectiveMirrorRenderSettings`, which is the DOM/canvas renderer's own input: the
- * stream unmounts that renderer, and flipping its inputs on the way out would only make it rebuild effect
- * runtimes it is about to dispose.
+ * What the settings panel SHOWS for a row the Rust canvas overlay may own: the overlay's value there, else the
+ * store. A read-only overlay — never a write.
  */
-export function effectivePanelSetting<K extends StreamForcedKey | "shaderMode" | "particleMode" | "staticBgEnabled" | "freezeSpines" | "freezeDecor" | "tweenReplay">(settings: MirrorSettings, key: K): MirrorSettings[K] {
-  if (streamRendererActive(settings)) {
-    if (key === "shaderMode") return settings.streamShaderMode as MirrorSettings[K];
-    if (key === "particleMode") return settings.streamParticleMode as MirrorSettings[K];
-    if (key === "staticBgEnabled") return settings.streamStaticBg as MirrorSettings[K];
-    if (key === "freezeSpines") return settings.streamFreezeSpines as MirrorSettings[K];
-    if (key === "freezeDecor") return settings.streamClientDecor as MirrorSettings[K];
-    if (key === "tweenReplay") return settings.streamClientTweens as MirrorSettings[K];
-  }
-  const forced = key in STREAM_RENDER_OVERRIDES ? streamForcedValue(settings, key as StreamForcedKey) : undefined;
-  if (forced !== undefined) return forced as MirrorSettings[K];
-  const canvasOverlay: Partial<MirrorSettings> = effectiveMirrorRenderSettings(settings);
-  return key in RUST_RENDER_SETTINGS ? canvasOverlay[key] as MirrorSettings[K] : settings[key];
+export function effectivePanelSetting<K extends "quality" | "shaderMode" | "particleMode" | "staticBgEnabled">(
+  settings: MirrorSettings, key: K
+): MirrorSettings[K] {
+  return effectiveMirrorRenderSettings(settings)[key] as MirrorSettings[K];
 }
 
 /** Rust's supported scene contract is an overlay, never a write to DOM preferences. */
@@ -895,36 +693,15 @@ export function effectiveMirrorQuality(settings: MirrorSettings = mirrorSettings
 // Two entries' payload keys differ from their store keys: `staticBgEnabled` is sent as `staticBg`, and
 // `trailDriveCapable` is sent as `trailDrive`.
 //
-// Old-renderer freeze preferences are sent unchanged; stream spine stills use their own optional field.
-// The native capture override controls suspension. `staticBg`
-// off (see staticBgWireValue) and `tweenReplay` off (it only feeds the node-mirror wire, which nobody watches while
-// the stream draws); every other field is sent as saved — `refreshRate` is the one that matters, since the capture
-// publishes per host frame. The store is untouched, so the next push after the beta is switched off restores the
-// instance's freezes and its tween replay.
-export function serverSettingsPayload(settings: MirrorSettings, staticBackgroundUrl?: string | null, seatStaticBackgroundId = ""): MirrorSettingsPayload {
-  const stream = streamRendererActive(settings);
-  const hostStaticBg = settings.streamStaticBg && settings.streamStaticBgMode === "host";
-  let source = "";
-  if (stream && hostStaticBg && staticBackgroundUrl) {
-    const url = tunnelRequestUrl(staticBackgroundUrl, hostBase() || "http://background.invalid");
-    source = url.pathname + url.search;
-  }
+export function serverSettingsPayload(settings: MirrorSettings): MirrorSettingsPayload {
   return {
     refreshRate: settings.refreshRate,
     freezeParticles: settings.freezeParticles,
     freezeSpines: settings.freezeSpines,
     freezeDecor: settings.freezeDecor,
-    tweenReplay: stream ? false : settings.tweenReplay,
+    tweenReplay: settings.tweenReplay,
     staticBg: staticBgWireValue(settings),
-    trailDrive: settings.trailDriveCapable,
-    ...(stream ? {
-      streamStaticBg: hostStaticBg,
-      streamStaticBgSource: source,
-      streamStaticBgSourceFor: source ? seatStaticBackgroundId : "",
-      streamClientDecor: settings.streamClientDecor,
-      streamClientTweens: settings.streamClientTweens
-    } : {}),
-    ...(stream && settings.streamParticleMode === "static" ? { streamStaticParticles: true } : {})
+    trailDrive: settings.trailDriveCapable
   };
 }
 
@@ -968,15 +745,7 @@ export function createMirrorSettings(
   const stage = params.get("stage") === "dom" || params.get("stage") === "canvas"
     ? params.get("stage") as "dom" | "canvas"
     : saved.stage ?? (isWebKitBrowser(userAgent, maxTouchPoints) ? "canvas" : seatEnumSetting("stage", ["dom", "canvas"]));
-  // `?renderer=` wins for the session, then the saved checkbox. `runtimeRenderer` starts on the old renderer and is
-  // promoted by `syncRuntimeRenderer` (renderStreamAvailability.ts) once the feature is known to be available.
-  const renderer = parseMirrorRenderer(params.get("renderer")) ?? saved.renderer ?? seatEnumSetting("renderer", ["mirror", "stream"]);
-  const streamLite = isBrowserTouchDevice();
   return reactive<MirrorSettings>({
-    renderer,
-    runtimeRenderer: "mirror",
-    renderStreamUrl: parseRenderStreamUrl(params.get("renderStream")),
-    renderStreamCarrier: parseRenderStreamCarrier(params.get("rsCarrier")),
     stage,
     textMethod: parseTextMethod(params.get("textMethod")) ?? saved.textMethod
       ?? seatEnumSetting("text_method", TEXT_METHODS.map(method => method.id)),
@@ -998,30 +767,6 @@ export function createMirrorSettings(
     particleMode: particlesHardOff(quality)
       ? "off"
       : (effectModeOverride(search, "particles") ?? saved.particleMode ?? seededParticleMode(quality)),
-    streamFreezeSpines: seatBoolSetting("stream_freeze_spines"),
-    streamStillsPreference: saved.streamStillsPreference,
-    streamPacing: STORED_VALIDATORS.streamPacing(params.get("pacing")) ?? saved.streamPacing
-      ?? seatEnumSetting("stream_pacing", STREAM_PACING_MODES),
-    streamPacingFallback: false,
-    // Shaders, particles and spines stay live everywhere: they cost little and a frozen one loses fidelity.
-    streamShaderMode: saved.streamShaderMode ?? seatEnumSetting("stream_shaders", STREAM_SHADER_MODES),
-    streamParticleMode: saved.streamParticleMode ?? seatEnumSetting("stream_particles", STREAM_PARTICLE_MODES),
-    // On for phones and tablets (graphics and heap memory), off for desktop browsers, which take block textures.
-    streamCompressedTextures: saved.streamCompressedTextures ?? (streamLite || seatBoolSetting("stream_compressed_textures")),
-    // The background is the one lite row phones and tablets default to: it is the GPU-heavy layer, and the weakest
-    // part of a phone is its GPU. The client freezes it from textures (`streamStaticBgMode` "client").
-    streamStaticBg: saved.streamStaticBg ?? (streamLite || seatBoolSetting("stream_static_bg")),
-    streamStaticBgMode: saved.streamStaticBgMode ?? seatEnumSetting("stream_static_bg_mode", ["client", "host"]),
-    streamClientDecor: saved.streamClientDecor ?? seatBoolSetting("stream_freeze_decor"),
-    streamClientTweens: saved.streamClientTweens ?? seatBoolSetting("stream_tween_replay"),
-    streamReceiverWorker: params.get("receiverWorker") === "0" ? false
-      : urlOffFlag(params, "receiverWorker") ?? saved.streamReceiverWorker ?? seatBoolSetting("stream_receiver_worker"),
-    streamLowLatencyCanvas: params.get("lowLatencyCanvas") === "0" ? false
-      : urlOffFlag(params, "lowLatencyCanvas") ?? saved.streamLowLatencyCanvas
-        ?? (!lowLatencyCanvasSeedOff(quality) && seatBoolSetting("stream_low_latency_canvas")),
-    streamLowLatencyFloatBuffer: saved.streamLowLatencyFloatBuffer ?? (lowLatencyFloatBufferSeedOn(quality) || seatBoolSetting("stream_low_latency_float_buffer")),
-    streamDecorFrozen: false,
-    streamIntentsFrozen: false,
     effectModePinned: false,
     safeAreaPaddingEnabled: saved.safeAreaPaddingEnabled ?? (isIphonePlatform(userAgent) || seatBoolSetting("safe_area_padding")),
     stretchEnabled: urlOffFlag(params, "stretch") ?? saved.stretchEnabled ?? seatBoolSetting("stretch"),

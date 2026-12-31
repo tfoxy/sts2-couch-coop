@@ -45,56 +45,24 @@ public sealed partial class CouchCoopWebSocketConnection
     }
 
     private Task SendEnvelopeAsync(BrowserEnvelope envelope)
-        => SendBytesAsync([], CancellationToken.None, sessionEnvelope: WithRenderStream(envelope));
+        => SendBytesAsync([], CancellationToken.None, sessionEnvelope: WithRendererState(envelope));
 
-    // Admitted self-view pages get renderer state; only negotiated, requesting pages get credentials.
-    private BrowserEnvelope WithRenderStream(BrowserEnvelope envelope)
+    // The old page draws with its own renderer, so no session carries an offer or a descriptor of the stream. A seat's
+    // page gets the presentation facts, which hold its mirror and input back while a session client has the seat's
+    // screen at another width. An older page reads any renderer state on the host's screen as an offer of the stream,
+    // so there it gets one only with a refusal.
+    private BrowserEnvelope WithRendererState(BrowserEnvelope envelope)
     {
         if (!string.Equals(envelope.Type, "session", StringComparison.Ordinal)) return envelope;
-        if (!_isHeadlessClient) envelope = WithRenderStreamLan(envelope);
-        if (!IsSelfRenderStreamPage) return envelope with { RenderStream = null, RendererState = null };
-        // Read the input fence before the descriptor so an older snapshot cannot carry a newer revision.
+        var refusal = _rendererPageReason ?? (_streamRefused ? StreamRefusedReason : null);
+        if (!IsSelfRenderStreamPage || !HoldsPresentation) return envelope with { RendererState = null };
+        var state = refusal is null ? "mirror" : "failed";
+        if (_rendererSwapHost is not { } swap) return envelope with { RendererState = new(state, refusal) };
         var presentation = Presentation;
-        BrowserRendererStateDto RendererState(string state, string? reason, bool restored, string? streamSessionId = null)
-            => new(state, reason, restored, presentation.Epoch, presentation.Ready, presentation.Width, presentation.Height,
-                presentation.Revision, streamSessionId);
-        if (_rendererPageReason is { } pageReason)
-            return envelope with { RenderStream = null,
-                RendererState = RendererState("failed", pageReason, _rendererSwapHost?.MirrorRestoreComplete ?? true) };
-        if (_rendererSwapHost is not { } swap) return envelope with { RendererState = _fallbackRendererState };
-        var captureSessionId = swap.StreamSessionId;
-        var status = swap.RendererStatus;
-        var relay = swap as IHotRenderStreamRelayHost;
-        var descriptor = swap.WantsRenderStream(RendererPageId)
-            ? _isHeadlessClient && Environment.GetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable) == "1"
-                ? StreamingSeatDescriptor.Build(status.Snapshot, _requestOrigin,
-                    Environment.GetEnvironmentVariable, StreamingSeatDescriptor.CertificateCovers, RenderStreamInputEcho.Supported)
-                : relay is { SupportsRenderStreamRelay: true } && _rendererProtocol2
-                    ? StreamingSeatDescriptor.BuildRelayed(status.Snapshot, relay.RenderStreamSeatRoute, RenderStreamInputEcho.Supported)
-                    : null
-            : null;
-        if (_isHeadlessClient && descriptor is not null
-            && Audio.Seat.GrcAudioCue.CredentialFor(status.Snapshot?.Token) is { } audioToken
-            && Audio.Seat.GrcAudioCue.PagesMayHear)
-            descriptor = descriptor with { Audio = new(audioToken) };
         return envelope with
         {
-            RenderStream = descriptor,
-            RendererState = RendererState(status.State, status.Reason, swap.MirrorRestoreComplete, captureSessionId),
-        };
-    }
-
-    // On the HOST, every session carries the LAN streaming offer while a capture is configured. Before a join
-    // it decides whether the page can choose the new renderer and whether its join asks for the stream.
-    private BrowserEnvelope WithRenderStreamLan(BrowserEnvelope envelope)
-    {
-        if (_headlessManager is not { } manager) return envelope;
-        var offer = manager.RenderStreamLanOffer(_requestOrigin);
-        return envelope with
-        {
-            RenderStreamLan = offer is { } lan ? new BrowserRenderStreamLanDto(lan.WebTransport, lan.Tls, lan.Ws,
-                (_rendererSwapHost as IHotRenderStreamRelayHost)?.SupportsRenderStreamRelay == true ? true : null) : null,
-            RenderStreamUnavailableReason = manager.RenderStreamUnavailableReason,
+            RendererState = new(state, refusal, swap.MirrorRestoreComplete, presentation.Epoch, presentation.Ready,
+                presentation.Width, presentation.Height, presentation.Revision),
         };
     }
 
@@ -106,7 +74,7 @@ public sealed partial class CouchCoopWebSocketConnection
 
     private async Task SendBytesAsync(byte[] bytes, CancellationToken cancellationToken,
         long? sceneGeneration = null, long? sceneWatchEpoch = null, BrowserEnvelope? sessionEnvelope = null, bool accessUpdate = false, bool sceneFull = false,
-        long scenePresentationEpoch = 0, long scenePresentationRevision = 0, HandTargetDelivery? handTargets = null)
+        long scenePresentationEpoch = 0, long scenePresentationRevision = 0)
     {
         if (_layered) return;
         var socket = _socket;
@@ -118,7 +86,6 @@ public sealed partial class CouchCoopWebSocketConnection
         await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (handTargets is not null && !handTargets.IsAllowed()) return;
             var watchEpoch = sceneWatchEpoch ?? -1;
             if (sceneGeneration is { } generation)
             {
@@ -127,12 +94,11 @@ public sealed partial class CouchCoopWebSocketConnection
                     if (!AllowsSceneFrame(generation, watchEpoch, scenePresentationEpoch, scenePresentationRevision)) return;
                 }
             }
-            BrowserEnvelope? sentSession = null;
             if (sessionEnvelope is not null || accessUpdate)
             {
                 var state = AccessState;
                 var access = new BrowserHostAccess(state.Allowed, state.Reason, state.Generation, state.SceneResetGeneration);
-                sentSession = sessionEnvelope is not null ? WithRenderStream(sessionEnvelope) with { HostAccess = access } : null;
+                var sentSession = sessionEnvelope is not null ? WithRendererState(sessionEnvelope) with { HostAccess = access } : null;
                 if (sentSession is not null && (SettingsInUse || _sentSettingsInUse))
                 {
                     var sampled = sentSession;
@@ -140,9 +106,6 @@ public sealed partial class CouchCoopWebSocketConnection
                         .ConfigureAwait(false) ?? sampled;
                     _sentSettingsInUse = sentSession.SettingsInUse == true;
                 }
-                // The other device's capture is still active. Its effective freezes cannot seed this page.
-                if (sentSession?.RendererState is { State: "failed", Reason: EffectsRefusal })
-                    sentSession = sentSession with { FreezeParticles = null, FreezeSpines = null, FreezeDecor = null };
                 bytes = sentSession is not null
                     ? Encoding.UTF8.GetBytes(BrowserJson.Serialize(sentSession))
                     : Encoding.UTF8.GetBytes(BrowserJson.Serialize(new BrowserHostAccessEnvelope("host-access", access)));
@@ -180,9 +143,6 @@ public sealed partial class CouchCoopWebSocketConnection
                         }
                     }
                 }
-                if (sentSession is not null)
-                    SyncHandTargets(sentSession.RenderStream is not null && sentSession.HostAccess is { Allowed: true } access
-                        ? access.Generation : null);
             }
         }
         finally

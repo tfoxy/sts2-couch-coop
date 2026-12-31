@@ -14,6 +14,7 @@ using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 using Spirectl.Sts2.Core.Actions;
+using Spirectl.Sts2.Core.SceneInspection;
 using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
@@ -267,7 +268,6 @@ internal sealed partial class BrowserServerRouteTests
             => RealHost?.RendererStatus ?? ("armed", null, ($"127.0.0.1:{Port}", Token, Hash, $"{Width}x{Height}", 24));
         public long PresentationRevision => RealHost?.PresentationRevision ?? Revision;
         public bool MirrorRestoreComplete => RealHost?.MirrorRestoreComplete ?? true;
-        public string? StreamSessionId => RealHost?.StreamSessionId;
         public (long Epoch, bool Ready, int Width, int Height) PresentationStatus => RealHost?.PresentationStatus ?? (1, true, Width, Height);
         private event Action? Changed;
         public IDisposable SubscribeRendererChanged(Action handler)
@@ -382,7 +382,8 @@ internal sealed partial class BrowserServerRouteTests
     // session-host <certificate.pem> <key.pem> <hub-port> <hub-token-file> <width> <height> [late]
     // Optional suffix after [late]: shared, or seat <name> <seat-port> <seat-token-file> <audio-token-file>.
     // Both identify devices in the execution and picture log. The latter runs the seat behind the public host.
-    // hosted <frontend-directory> serves both built pages on the same listener as the session.
+    // hosted <frontend-directory> serves both built pages on the same listener as the session, alone or before seat.
+    // The scene command holds a marker scene for whichever page subscribes, now or later.
     // The runner owns the HTTPS certificate, the parameters-only hub and the allowed client origin.
     // COUCHCOOP_SESSION_WEBTRANSPORT works as on a host, over the fixture's own port; SESSION_HOST_WT_HASH is the
     // hub's certificate hash, and SESSION_HOST_WT_UDP=closed offers it with no UDP socket bound.
@@ -404,6 +405,14 @@ internal sealed partial class BrowserServerRouteTests
         var options = args.Skip(host.DelayAttempt ? 8 : 7).ToArray();
         var screen = host;
         ListeningModule? sound = null;
+        if (options is ["hosted", var frontend, ..])
+        {
+            RenderStreamSelf.MarkLoaded();
+            host.HostedRoot = frontend;
+            // The old renderer's page asks a seat for a main-thread ping, and there is no engine to defer to.
+            GameDeferred.Enqueue = work => _ = Task.Run(() => GameMainThread.Invoke(() => { work(); return true; }));
+            options = options[2..];
+        }
         if (options is ["seat", var name, var port, var viewFile, var audioFile])
         {
             screen = new SessionHost
@@ -417,11 +426,6 @@ internal sealed partial class BrowserServerRouteTests
             return;
         }
         host.TraceDevices = options is ["shared"];
-        if (options is ["hosted", var frontend])
-        {
-            RenderStreamSelf.MarkLoaded();
-            host.HostedRoot = frontend;
-        }
         await WithSessionServerAsync(host, Run, address, realSwap: host.HostedRoot is not null);
 
         async Task Run(CouchCoopBrowserServer server, RecordingSpirectlRuntime runtime, TestHostBrowserAccess access)
@@ -458,13 +462,11 @@ internal sealed partial class BrowserServerRouteTests
                 {
                     case "mirror" when host.HostedRoot is not null:
                         Expect(runtime.SceneSubscriptionActive, "shared mirror is watching the host scene");
-                        var scene = BuildSampleSceneDelta();
-                        var marker = scene.Upserts.Single() with
-                        {
-                            Name = "Marker", NodeType = "ColorRect", NinePatch = false,
-                            FillColor = new(1, 0, 1, 1, "#ff00ffff"),
-                        };
-                        runtime.PushSceneDelta(scene with { Upserts = [marker] });
+                        runtime.PushSceneDelta(MarkerScene());
+                        break;
+                    case "scene" when host.HostedRoot is not null:
+                        runtime.ReplayFullSceneOnSubscribe = true;
+                        runtime.PushSceneDelta(MarkerScene());
                         break;
                     case "sound" when sound is not null:
                         Console.WriteLine($"session sound opens={sound.Opened.Length} closes={sound.Closes}");
@@ -484,6 +486,18 @@ internal sealed partial class BrowserServerRouteTests
                 Console.WriteLine($"session {command} receipts={host.Receipts} releases={screen.Releases} cancellations={runtime.InputCancellations}");
             }
         }
+    }
+
+    // The sample scene's node as a flat magenta rectangle, which a browser test can find on the picture.
+    private static RuntimeSceneDelta MarkerScene()
+    {
+        var scene = BuildSampleSceneDelta();
+        var marker = scene.Upserts.Single() with
+        {
+            Name = "Marker", NodeType = "ColorRect", NinePatch = false,
+            FillColor = new(1, 0, 1, 1, "#ff00ffff"),
+        };
+        return scene with { Upserts = [marker] };
     }
 
     private static async Task<(ClientWebSocket Socket, Task Done)> ConnectSessionAsync(CouchCoopBrowserServer server,

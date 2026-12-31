@@ -22,12 +22,6 @@ public sealed partial class CouchCoopBrowserServer
         }
 
         var route = TryParseStaticBackgroundRoute(request.RawPath);
-        if (route is null && Uri.UnescapeDataString(request.RawPath).StartsWith("/bg/char-select/", StringComparison.Ordinal))
-        {
-            await HttpResponseWriter.WriteJsonErrorAsync(stream, HttpStatusCode.NotFound,
-                "unknown-background", "Character-select background was not found.", cancellationToken).ConfigureAwait(false);
-            return;
-        }
         // `layers` must look like the digest BuildImageUrl minted (short lowercase hex); anything else is a
         // garbled URL, rejected before it can fragment the cache. `v` is accepted as an opaque cache-buster.
         // An EVENT URL carrying `layers=` is garbled too: event backdrops mount no layer variants, so no such
@@ -52,7 +46,7 @@ public sealed partial class CouchCoopBrowserServer
             || !digestValid
             || !frameValid
             || (bg.Family != StaticBackgroundFamily.Combat && digest is not null)
-            || (bg.Family is StaticBackgroundFamily.Combat or StaticBackgroundFamily.CharacterSelect && frame is not null))
+            || (bg.Family is StaticBackgroundFamily.Combat && frame is not null))
         {
             await HttpResponseWriter.WriteJsonErrorAsync(
                 stream,
@@ -175,16 +169,8 @@ public sealed partial class CouchCoopBrowserServer
             family = StaticBackgroundFamily.Rooms;
             id = id[roomsSegment.Length..];
         }
-        else if (id.StartsWith("char-select/", StringComparison.Ordinal))
-        {
-            family = StaticBackgroundFamily.CharacterSelect;
-            id = id["char-select/".Length..];
-        }
 
-        var valid = family == StaticBackgroundFamily.CharacterSelect
-            ? CouchCoop.MirrorProtocol.SceneModel.BackgroundSceneFamilies.IsValidCharacterSelectBackgroundId(id)
-            : CouchCoopStaticBackgroundProvider.IsValidBackgroundId(id);
-        return valid ? (family, id) : null;
+        return CouchCoopStaticBackgroundProvider.IsValidBackgroundId(id) ? (family, id) : null;
     }
 
     // Asset routes carry the resource path readably (/res/images/icon.png) and the route mints the

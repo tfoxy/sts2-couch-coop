@@ -225,18 +225,18 @@ to a separate capture port. Direct capture exposure is reserved for explicit QA 
 - **Authorization.** CouchCoop validates the browser origin before forwarding. Route resolution uses server-owned
   seat state and rejects expired or unavailable seats; the routes cannot select arbitrary upstream addresses or
   paths. The capture still validates its per-arm token, delivered only over the authorized control connection to
-  pages requesting the new renderer. Tokens are not placed in URLs or logs.
+  clients of the new renderer. Tokens are not placed in URLs or logs.
 - **Resources.** Resource routes preserve bearer authentication, conditional requests, compression and private
   caching. The relay translates the capture's internal-origin CORS response into a grant for the original validated
   browser origin. Failed requests are not turned into reusable cached resources.
 - **Input.** Rendering traffic and resources use the relay; gameplay input continues over the player's CouchCoop
   control socket. Input is tied to the presentation actually displayed and rejected when its presentation epoch
-  is stale. A renderer transition cancels held input before changing the coordinate space.
+  is stale. A change of picture cancels held input before changing the coordinate space.
 - **Confidentiality.** The external transport matches the selected host endpoint: HTTPS uses secure WebSocket and
   HTTPS resource requests; HTTP uses unencrypted WebSocket and HTTP. The relay does not add encryption to an HTTP
   connection or bypass browser mixed-content and Local Network Access restrictions.
 - **Failure isolation.** A refused or timed-out rendering request is handled as a request failure rather than proof
-  that the player's game instance has failed. The browser can return to a restored old-renderer presentation.
+  that the player's game instance has failed.
 
 The public Website bootstrap uses the selected host endpoint under the same browser restrictions as its control
 connection; see [local-network-access.md](local-network-access.md).
@@ -284,8 +284,7 @@ A session client that asks can receive the audio of its own player's game instan
   just as it does not end that client's watching.
 - **To whom.** Only a client whose join asked for sound is told the track's credential, over its control connection.
   The credential is separate from the stream's: it gives access to that instance's sound, not to its picture or its
-  input. The host's view has none, and the older page gets none unless the host sets
-  `COUCHCOOP_STREAM_AUDIO=gsw`.
+  input. The host's view has none, and the older page gets none.
 - **Confidentiality.** As for the stream: an `http://` host sends it unencrypted.
 - **Switching it off.** Set `COUCHCOOP_AUDIO=off` before launching the host.
 

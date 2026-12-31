@@ -109,22 +109,18 @@ if (args is ["render-stream-warmup", ..])
 if (args is ["stream-tweens", ..])
 {
     StreamTweenAnnouncerTests.Run();
-    await BrowserServerRouteTests.RunStreamClientDecorAsync();
     return;
 }
 
 if (args is ["stream-decor", ..])
 {
     StreamDecorFreezeTests.Run();
-    StreamIntentAnnouncerTests.Run();
-    await BrowserServerRouteTests.RunStreamClientDecorAsync();
     return;
 }
 
 if (args is ["stream-static-particles", ..])
 {
     StreamStaticParticlesTests.Run();
-    await BrowserServerRouteTests.RunStreamStaticParticlesAsync();
     return;
 }
 
@@ -347,19 +343,18 @@ if (args is [StreamingSeatRoleTests.Verb, ..])
     return;
 }
 
-// `-- pointer-targets`: pointer-target placement alone (pure).
-if (args is [PointerTargetPlacementTests.Verb, ..])
-{
-    PointerTargetPlacementTests.Run();
-    return;
-}
-
 // `dotnet run --project tests/CouchCoop.Mod.Tests -- render-stream-pairing` runs the new renderer's host half ALONE:
 // every capture seat's standby launch environment and the seat's descriptor (pure), then the
 // descriptor over a real seat socket relayed through the seat pipe (a child process that IS the streaming seat).
 if (args is [RenderCaptureAvailabilityTests.Verb, ..])
 {
     RenderCaptureAvailabilityTests.Run();
+    return;
+}
+
+if (args is ["older-page"])
+{
+    await BrowserServerRouteTests.RunOlderPageAsync();
     return;
 }
 
@@ -372,7 +367,6 @@ if (args is ["render-stream-tagger", ..])
 
 if (args is ["hand-targets", ..])
 {
-    HandTargetEnvelopeTests.Run();
     HandTargetReporterTests.Run();
     return;
 }
@@ -490,12 +484,6 @@ if (args is ["host-guards", ..])
 if (args is ["blitz-dread-lobby", ..])
 {
     BlitzDreadLobbyTests.Run();
-    return;
-}
-
-if (args is ["renderer-availability", ..])
-{
-    await BrowserServerRouteTests.RunRendererAvailabilityRoutesAsync();
     return;
 }
 
@@ -984,19 +972,12 @@ if (args is ["stream-card-reward", ..])
     return;
 }
 
-if (args is ["host-render-scene-demand", ..])
-{
-    await BrowserServerRouteTests.RunHostRenderSceneDemandAsync();
-    return;
-}
-
 if (args is ["renderer-swap", ..])
 {
     RenderStreamSwapTests.Run();
-    await BrowserServerRouteTests.RunHostRenderSceneDemandAsync();
     await BrowserServerRouteTests.RunPresentationFencesAsync();
     await BrowserServerRouteTests.RunPresentationTeardownAsync();
-    await BrowserServerRouteTests.RunSharedPresentationCancellationAsync();
+    await BrowserServerRouteTests.RunOlderPageAsync();
     await BrowserServerRouteTests.RunOverlappingInputReloadAsync();
     await BrowserServerRouteTests.RunLoaderInputReloadAsync();
     await BrowserServerRouteTests.RunGameplayActionFencesAsync();
@@ -1165,8 +1146,6 @@ if (args is ["seat-timeout", ..])
 // is what makes a static-background change cheap to verify on its own.
 if (args is ["static-bg", ..])
 {
-    SeatStillSourceTests.Run();
-    SeatStillNodeTests.Run();
     await StaticBackgroundProviderTests.RunAsync();
     await StaticBackgroundEventsTests.RunAsync();
     StaticBackgroundLayerProbeTests.Run();
@@ -1249,7 +1228,6 @@ if (args is ["beta-targets", ..])
     Leg(nameof(HeadlessAssetLoadingActivityTests), HeadlessAssetLoadingActivityTests.TargetsResolve);
     Leg(nameof(HeadlessViewportTests), HeadlessViewportTests.TargetsResolve);
     Leg(nameof(StreamStaticParticlesTests), StreamStaticParticlesTests.StartTargetsResolveWithoutTheEngine);
-    Leg(nameof(StreamDecorFreezeTests), StreamDecorFreezeTests.TargetsResolve);
     Leg(nameof(StreamDesignPlacementTests), StreamDesignPlacementTests.TargetsResolve);
     Leg(nameof(StreamMapDrawingToolsTests), StreamMapDrawingToolsTests.TargetsResolve);
     Leg(nameof(StreamHandPlacementTests), StreamHandPlacementTests.TargetsResolve);
@@ -1461,7 +1439,6 @@ await RunGroupAsync(() => BrowserServerRouteTests.RunSessionRoutesAsync(null));
 await RunGroupAsync(BrowserServerRouteTests.RunSessionPlayersAsync);
 RunGroup(SessionShapeTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunSessionLeaveAsync);
-RunGroup(HandTargetEnvelopeTests.Run);
 RunGroup(HandTargetReporterTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunRenderStreamDescriptorRoutesAsync);
 // The composite Steam+ENet host — its shape (a missed override silently makes a message type Steam-only)
@@ -1487,11 +1464,8 @@ RunGroup(HeadlessParticleFreezeExemptionTests.Run);
 RunGroup(HeadlessSpineFreezeTests.Run);
 RunGroup(StreamSpineStillsTests.Run);
 RunGroup(StreamDecorFreezeTests.Run);
-RunGroup(StreamIntentAnnouncerTests.Run);
 RunGroup(StreamTweenAnnouncerTests.Run);
-await RunGroupAsync(BrowserServerRouteTests.RunStreamClientDecorAsync);
 RunGroup(StreamStaticParticlesTests.Run);
-await RunGroupAsync(BrowserServerRouteTests.RunStreamStaticParticlesAsync);
 await RunGroupAsync(HeadlessAssetLoadingActivityTests.RunAsync);
 // Geoclip round: all three freeze walks skip an OFF-SCREEN EXTRACTION subtree (they DFS from SceneTree.Root, so
 // they otherwise freeze the detached rig a bake is posing and it returns one pose repeated) — and skip nothing
@@ -1511,7 +1485,7 @@ RunGroup(HeadlessProcessExitTests.Run);
 RunGroup(RenderStreamCaptureQuitTests.Run);
 RunGroup(RenderStreamSwapTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunPresentationTeardownAsync);
-await RunGroupAsync(BrowserServerRouteTests.RunSharedPresentationCancellationAsync);
+await RunGroupAsync(BrowserServerRouteTests.RunOlderPageAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunOverlappingInputReloadAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunLoaderInputReloadAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunGameplayActionFencesAsync);
@@ -1537,8 +1511,6 @@ await RunGroupAsync(SeatControlChannelEvidenceTests.RunAsync);
 await RunGroupAsync(HeadlessConnectionLifecycleTests.RunAsync);
 RunGroup(InputMappingTests.Run);
 await RunGroupAsync(BrowserServerRouteTests.RunInputResultsAsync);
-// The host's `when-missed` placement of pointer messages that name a target.
-RunGroup(PointerTargetPlacementTests.Run);
 // …and the gamepad half of the same translation (`kind: "pad"`): token + edge onto spirectl's controller-input
 // action, and — the assertions that matter — nothing else. A pad press addresses no point on screen, so a
 // coordinate leaking onto one would be a silently different action.
@@ -1730,8 +1702,6 @@ RunGroup(QrRasterTests.Run);
 RunGroup(HostTransportAlertTests.Run);
 // The /bg/ static-background image producer (grammar, single-flight, fallback chain, headless guard)
 // and the tracker's publish/change contract. The route + envelope halves ride BrowserServerRouteTests below.
-RunGroup(SeatStillSourceTests.Run);
-RunGroup(SeatStillNodeTests.Run);
 await RunGroupAsync(StaticBackgroundProviderTests.RunAsync);
 // …and the EVENT family (/bg/events/<id>): grammar, the single literal-scene rung on the shared belt, the
 // digest-less contract, and the tracker's event-backdrop BFS locate.
@@ -1752,7 +1722,6 @@ RunGroup(WalkSkipUnanimityTests.Run);
 var tests = new BrowserServerRouteTests();
 await RunGroupAsync(BrowserServerRouteTests.RunCouchPlayJoinRoutesAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunHostAccessRoutesAsync);
-await RunGroupAsync(BrowserServerRouteTests.RunHostRenderSceneDemandAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunClientPackRoutesAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunHostedPageRoutesAsync);
 await RunGroupAsync(tests.RunAsync, "BrowserServerRouteTests.RunAsync");

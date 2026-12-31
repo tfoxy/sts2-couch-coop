@@ -627,8 +627,8 @@ internal static class HeadlessConnectionLifecycleTests
                 "capture refusal keeps its own issue and seat detail even before cloud isolation is declared");
             Assert(issue.Summary == "This player's game couldn't load the new renderer."
                 && issue.Action == "Retry — the next attempt uses the classic renderer.", "capture refusal names the retry remedy");
-            Assert(manager.RenderStreamLanOffer(null) is null && manager.RenderStreamUnavailableReason == "native-load-blocked",
-                "seat refusal disables subsequent streaming offers");
+            Assert(manager.RenderStreamUnavailableReason == "native-load-blocked",
+                "seat refusal disables subsequent streaming");
 
             retryId = BeginAttempt();
             member = true;

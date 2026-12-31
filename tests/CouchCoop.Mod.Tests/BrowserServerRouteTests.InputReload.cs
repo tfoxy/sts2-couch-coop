@@ -185,7 +185,9 @@ internal sealed partial class BrowserServerRouteTests
         {
             await CouchCoopGameFactsTests.WithSourceAsync(new CouchCoopGameFactsTests.FakeFacts(), async () =>
             {
-                var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true };
+                // Like the real watcher, every new scene subscription is answered with the whole scene.
+                var runtime = new RecordingSpirectlRuntime { ActionSucceeds = true, ReplayFullSceneOnSubscribe = true };
+                runtime.PushSceneDelta(BuildSampleSceneDelta());
                 var game = runtime.NewEnvelopeFactory().RuntimeHost;
                 await using var host = new HotReloadableBrowserServerHost(game, root.Path, IPAddress.Loopback,
                     TestPorts.ReserveEphemeralPort())
@@ -217,25 +219,6 @@ internal sealed partial class BrowserServerRouteTests
                         using (await ReadSessionAsync(socket)) { }
                         await ReadAccessStatusAsync(socket, true);
                     }
-                    async Task Stream(ClientWebSocket socket)
-                    {
-                        await SendRendererAsync(socket, "stream", "1.7777777777777777");
-                        if (capture.CurrentState != "armed")
-                        {
-                            using (await ReadRendererAsync(socket, "arming")) { }
-                            main.Invoke(() =>
-                            {
-                                capture.EmitArmed(new("127.0.0.1:13366", new string('e', 64), "",
-                                    "1920x1080", 24, "reload-arm"));
-                                return true;
-                            });
-                        }
-                        while (true)
-                        {
-                            using var armed = await ReadRendererAsync(socket, "armed");
-                            if (armed.RootElement.TryGetProperty("renderStream", out _)) break;
-                        }
-                    }
                     var presentation = typeof(HotReloadableBrowserServerHost).GetField("_presentationPages",
                         BindingFlags.Instance | BindingFlags.NonPublic)!;
                     string Owner()
@@ -246,7 +229,7 @@ internal sealed partial class BrowserServerRouteTests
                     }
 
                     await Open(a);
-                    await Stream(a);
+                    await ReadFullSceneAsync(a, token);
                     using var oldViewer = new InputViewer(a, first.InitialDone.Task, true);
                     var oldOwner = Owner();
                     await oldViewer.EdgeAsync(true, host.SessionPublication, token, Check);
@@ -264,10 +247,10 @@ internal sealed partial class BrowserServerRouteTests
                         "reload cancels the old generation before its stop completes");
 
                     await Open(b);
-                    await Stream(b);
+                    await ReadFullSceneAsync(b, token);
                     using var newViewer = new InputViewer(b, Task.CompletedTask, true);
                     var owner = Owner();
-                    Check(owner != oldOwner && host.SessionRenderer.Owns("legacy:" + page),
+                    Check(owner != oldOwner && host.IsPresentationPageOwner(page, owner),
                         "new generation claims the same renderer page while the old one stops");
                     await newViewer.EdgeAsync(true, host.SessionPublication, token, Check);
                     Check(runtime.InputCancellations == baseline + 1, "replacement press survives the swap");
@@ -291,8 +274,7 @@ internal sealed partial class BrowserServerRouteTests
                     await Task.WhenAll(first.InitialDone.Task, first.LateDone.Task).WaitAsync(token);
                     Check(runtime.InputCancellations == baseline + 1,
                         "old monitor stop and both late disconnects preserve the new press");
-                    Check(host.IsPresentationPageOwner(page, owner) && host.SessionRenderer.Owns("legacy:" + page),
-                        "old teardown leaves the new page and renderer owner intact");
+                    Check(host.IsPresentationPageOwner(page, owner), "old teardown leaves the new page and renderer owner intact");
                     await newViewer.EdgeAsync(false, host.SessionPublication, token, Check);
                 }
                 finally

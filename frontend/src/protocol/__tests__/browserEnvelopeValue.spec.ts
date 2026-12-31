@@ -52,21 +52,6 @@ const SESSION = {
 };
 
 describe("parseBrowserEnvelopeValue — the string and object entry points agree", () => {
-  it("preserves hand holder IDs beyond JavaScript integer precision", () => {
-    const frame = { type: "hand-targets", holders: [{ instanceId: "18446744073709551615", single: false }] };
-    expect(parseBrowserEnvelopeValue(frame)).toEqual(frame);
-    expect(parseBrowserEnvelope(JSON.stringify(frame))).toEqual(frame);
-  });
-
-  it.each([
-    null, {}, [null], ["42"], [{ instanceId: 42, single: true }], [{ instanceId: "42", single: 1 }],
-    [{ instanceId: "", single: true }], [{ instanceId: "01", single: true }],
-    [{ instanceId: "18446744073709551616", single: true }],
-    [{ instanceId: "42", single: true }, { instanceId: "42", single: false }]
-  ].map((holders) => [holders]))("rejects malformed hand holders (%j)", (holders) => {
-    expect(() => parseBrowserEnvelopeValue({ type: "hand-targets", holders })).toThrow("Invalid hand target");
-  });
-
   it("accepts a successful input result without inventing an error code", () => {
     const result = { type: "input-result", requestId: "input:1", success: true };
     for (const parsed of [parseBrowserEnvelopeValue(result), parseBrowserEnvelope(JSON.stringify(result))]) {
@@ -80,20 +65,6 @@ describe("parseBrowserEnvelopeValue — the string and object entry points agree
     const result = { type: "input-result", requestId: "input:1", success: true };
     expect(parseBrowserEnvelopeValue({ ...result, frame: 0 })).toMatchObject({ ...result, frame: 0 });
     expect(parseBrowserEnvelopeValue({ ...result, frame: "42" })).not.toHaveProperty("frame");
-  });
-
-  it("carries a /24 stream descriptor and drops an unsupported protocol", () => {
-    const renderStream = { url: "/render-stream/seat/ws", resourceBase: "/render-stream/seat", token: null, protocol: 24 };
-    expect(parseBrowserEnvelopeValue({ ...SESSION, renderStream })).toMatchObject({ renderStream });
-    expect(parseBrowserEnvelopeValue({ ...SESSION, renderStream: { ...renderStream, protocol: 25 } }))
-      .toMatchObject({ renderStream: null });
-  });
-
-  it("carries host capture reason codes without treating them as renderer descriptors", () => {
-    expect(parseBrowserEnvelopeValue({ ...SESSION, renderStreamUnavailableReason: "no-matching-record" }))
-      .toMatchObject({ renderStreamUnavailableReason: "no-matching-record" });
-    expect(parseBrowserEnvelopeValue({ ...SESSION, renderStreamUnavailableReason: { detail: "private" } }))
-      .toMatchObject({ renderStreamUnavailableReason: null });
   });
 
   it("preserves the run completion reload reason", () => {

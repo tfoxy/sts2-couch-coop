@@ -555,12 +555,9 @@ internal static class RenderStreamSwapTests
         foreach (var newMirror in new[] { false, true })
         {
             using var f = new Fixture();
-            var owners = new SessionRenderer();
-            CouchCoop.Mod.Legacy.LegacyPage.RegisterPresentation(f.Swap, owners);
             f.Swap.Request("wide", true, 2340d / 1080);
             f.Capture.EmitArmed(Snapshot("wide") with { RootSize = "2340x1080" });
-            Assert(f.Swap.PresentationWidth == 2340, "the initial legacy stream is wide");
-            Assert(owners.Claim("owner", parametersOnly: false), "session joins host shaders");
+            Assert(f.Swap.PresentationWidth == 2340, "the initial stream is wide");
             f.Swap.Request(SessionRenderer.PagePrefix + "owner" + SessionRenderer.HostShadersSuffix, true);
             Assert(f.Capture.PresentationSizes.SequenceEqual([(1920, 1080)]) && !f.Swap.PresentationReady,
                 "joining the session requests base width before admitting its view");

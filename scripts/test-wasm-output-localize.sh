@@ -35,14 +35,11 @@ stub_producer "$scene_web/packages/canvas/msdf-generator/scripts/build-web.sh" G
   msdf_generator.js msdf_generator_bg.wasm
 stub_producer "$scenewire/packages/canvas-rs/rust-prototype/scripts/build-web.sh" GSW_RUST_PROTOTYPE_OUT \
   rust_prototype.js rust_prototype_bg.wasm
-stub_producer "$scenewire/packages/render-stream-client/scripts/build-web.sh" GSW_RENDER_STREAM_CLIENT_OUT \
-  rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm build.json basis_transcoder.wasm basis-worker.js
 
 # wrapper:output dir:a file the producer writes
 cases=(
   "build-msdf-generator:msdf-generator-web:msdf_generator_bg.wasm"
   "build-rust-prototype:rust-prototype-web:rust_prototype_bg.wasm"
-  "build-render-stream-client:render-stream-client-web:rs_gsw_wasm_bg.wasm"
 )
 for entry in "${cases[@]}"; do
   IFS=: read -r wrapper dir produced <<<"$entry"

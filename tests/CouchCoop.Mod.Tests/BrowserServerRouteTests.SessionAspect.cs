@@ -143,10 +143,7 @@ internal sealed partial class BrowserServerRouteTests
             foreach (var release in new[] { true, false })
                 await DragResizeAsync(release, token, check);
             await DropAndReturnAsync(token, check);
-            foreach (var pagesFirst in new[] { true, false })
-            foreach (var pagesLeaveFirst in new[] { true, false })
-                await MixedShapeAsync(pagesFirst, pagesLeaveFirst, token, check);
-            await MixedShapeAsync(pagesFirst: false, pagesLeaveFirst: true, token, check, mirrorFirst: true);
+            await MixedShapeAsync(token, check);
             await ShapeClientAsync(token, check);
         }
         finally

@@ -49,7 +49,6 @@ internal interface ISessionFixture
 
 public sealed partial class CouchCoopWebSocketConnection
 {
-    private const string EffectsRefusal = "Another device shows this screen with a different setting for game effects. Leave and join again. If it keeps happening, that device has to leave first.";
 
     private sealed record SessionJoin(string Attempt, bool Direct, string? Path, string? Rejection);
     private bool _layered;

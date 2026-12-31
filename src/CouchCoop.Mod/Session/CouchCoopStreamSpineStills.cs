@@ -25,12 +25,6 @@ public static class CouchCoopStreamSpineStills
     private static volatile bool _active;
     private static int _generation;
 
-    // Latch the instance role at startup so settings requests can read it off the game thread.
-    public static bool IsHeadedInstance { get; private set; }
-
-    internal static void ConfigureInstance(bool isHeadlessClient, bool isHeadlessDisplay)
-        => IsHeadedInstance = !isHeadlessClient && !isHeadlessDisplay;
-
     internal static bool IsActive => _active;
     internal static bool ShouldFreeze(bool armed, bool streamFreezeSpines) => armed && streamFreezeSpines;
 

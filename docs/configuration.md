@@ -12,8 +12,8 @@ the picker. The new page ignores old options such as `lang`, `renderer`, `stage`
 `h`, `f` and `tunnel` parameters.
 
 For the deprecated client, choose **Open the older page** in settings or open `/legacy/` at
-the same address. The link on that page returns to `/`. The older page can use the original
-mirror renderer alongside a session client watching the same player. The host serves no
+the same address. The link on that page returns to `/`. The older page draws with the original
+mirror renderer, alongside a session client watching the same player. The host serves no
 separate install manifest or service worker for the older page. Over HTTPS, opening `/`
 replaces the old service worker and clears its CouchCoop caches. The new worker keeps the
 offline page and fetches the current app from the host on each visit.
@@ -54,7 +54,7 @@ on `PATH`. It also needs `wasm-opt` 123 (Binaryen), as every WebAssembly build h
 installed on first use, otherwise put it on `PATH` or set `WASM_OPT`. Use `-p:CouchClientPredictor=false` to build without the predictor or its toolchain.
 For the local build wrapper, run `CouchClientPredictor=false scripts/build-local-mod.sh`.
 
-`scripts/build-local-mod.sh` also builds what "Use new renderer (Beta)" needs, from the sibling godot-scenewire checkout: the browser client's wasm core, the streaming seat's capture extension and its WebTransport net module. Each is rebuilt only when its sources changed (`scripts/build-render-stream.sh`; a first build takes about two minutes and needs cargo, wasm-bindgen 0.2.129, wasm-opt 123 and cmake, a fresh one about 0.1 s), and the capture is deployed as `render-capture/` beside the assemblies, as a release lays it out. Set `COUCHCOOP_SKIP_RENDER_STREAM=1` to skip that step; the deploy then has no new renderer, and its settings panel says so.
+`scripts/build-local-mod.sh` also builds the new renderer's game side from the sibling godot-scenewire checkout: the streaming seat's capture extension and its WebTransport net module (the hosted page builds its own stream receiver). Each is rebuilt only when its sources changed (`scripts/build-render-stream.sh`; a first build takes about two minutes and needs cargo and cmake, a fresh one about 0.1 s), and the capture is deployed as `render-capture/` beside the assemblies, as a release lays it out. Set `COUCHCOOP_SKIP_RENDER_STREAM=1` to skip that step; the deploy then has no new renderer.
 
 Keep `spirectl`, `godot-scenewire` and `godot-scene-web` beside your CouchCoop checkout. A snapshot build also needs `godot-couch-client` and `sts2-better-touch`, found beside the main checkout from a linked worktree too; `COUCHCOOP_COUCH_CLIENT_ROOT` and `CouchCoopBetterTouchRoot` select other checkouts. A development build takes its copy of the touch mod from `CouchCoopBetterTouchRoot` (default `../sts2-better-touch`) and carries none without it. `COUCHCOOP_SCENEWIRE_ROOT` selects the stream sources and defaults to `../godot-scenewire`. `COUCHCOOP_SCENE_WEB_ROOT` selects the scene sources and defaults to `../godot-scene-web`. `COUCHCOOP_SPIRECTL_ROOT` selects the spirectl presentation sources the dev server aliases and defaults to `../spirectl`. Frontend typechecking resolves these sibling paths from `frontend/tsconfig.json`.
 
@@ -598,8 +598,10 @@ is not truncated.
 
 ## Streaming the new renderer over the LAN
 
-Couch Client streams a player's game from their game instance to the browser. On the older page,
-choose **Use new renderer (Beta)** to use streaming.
+Couch Client streams a player's game from their game instance to the browser. The older page at `/legacy/` does not
+stream: it draws the game with its own renderer from the scene state. A choice of the new renderer that an earlier
+version of that page stored is ignored.
+
 The stream and its rendering resources use the same host endpoint as the page's game connection: WebSocket
 for HTTP hosts and secure WebSocket for HTTPS hosts. Viewing in a browser does not require exposing separate capture
 ports or enabling UDP. The host forwards these requests through its private seat connection to a capture
@@ -608,12 +610,6 @@ are offered [WebTransport](#webtransport-for-session-clients) by default, which 
 To enable that direct QA mode, set `COUCHCOOP_RENDER_STREAM_DIRECT=1` before launching the host; normal viewing
 does not require it.
 
-On phones and tablets, the older page’s stream renderer defaults to static shaders and particles and uses a still background
-created on your device where supported. It also defaults to still character poses for games running without
-a window, such as a browser player's own game. Desktop browsers start with animated effects and backgrounds
-and leave character animations alone. Saved choices in Settings override these defaults. When a game is shown
-on a TV or monitor, Freeze spines starts off. Turning it on also freezes character animations on that screen.
-
 In session clients that support minor 1, **Still particles** in Performance holds CPU-computed particles on
 the game instance serving your screen, so the stream sends less data. It starts on for games
 running without a window (including browser player instances and headless hosts), and off for games with a
@@ -621,33 +617,21 @@ window. All devices sharing a screen share this setting. It takes effect during 
 value for the lifetime of that game process, even when its last viewer leaves. Both performance presets leave
 the setting alone. GPU-computed particles still have their own device-side setting.
 
-When Still particles is on, CPU particles are held for every viewer of that screen. When it is off and no
-session client watches the screen, the old browser pages can still hold them by unanimously requesting static
-particles. Older session clients do not offer the new setting.
-
-The new renderer's **Compressed textures** setting uses compressed textures from the host when available to
-save graphics memory. It starts on for phones and tablets and off for desktop browsers. Set
+The stream offers compressed textures from the host to save graphics memory. Set
 `COUCHCOOP_RENDER_STREAM_TEXTURES=passthrough` before launching the host to disable delivery of the extra
 compressed variants. Building the render-stream client from source requires Emscripten 4.0.11. Set `EMSDK_DIR`
 if the activated SDK is outside `~/.cache/godot-render-stream/emsdk`.
 
-`COUCHCOOP_STREAM_AUDIO=gsw` opts older pages into the experimental GSW audio track; it is off for them by
-default. The host grants a separate audio credential to viewers of the stream renderer.
-[Session clients](#sound-for-session-clients) do not need it. `COUCHCOOP_AUDIO=off` takes precedence. Mirror viewers keep the existing audio lane. On the stream renderer,
-the same Audio toggle opens GSW’s audio track with its separate credential and retains the existing gesture
-and hidden-tab handling.
-With `?audioDiag=1`, `window.__couchCoopStreamAudioDiag()` returns bounded stage events and sequence counters; each track open replaces the ring.
-The stream viewer keeps a control-only `/ws?seat=<route-id>&lane=stream-audio` connection while audio
-is enabled. The host opens `/internal/audio-link` through that seat's authenticated private pipe;
-this route refuses browser origins and non-loopback clients. Only rendered PCM reaches the viewer.
-The host module binds the game's already-loaded FMOD libraries and reads banks directly from the PCK;
-no FMOD library or bank is sent to a browser. `scripts/build-render-capture.sh --fmod-only` builds the
-optional module into the capture output directory without building or deploying the frontend.
-Local builds with the flag enabled also stage the module beside the capture.
+Game instances' sound tracks come from the optional FMOD host module, and
+[session clients](#sound-for-session-clients) are given them without any setting. `COUCHCOOP_AUDIO=off` turns sound
+off. The older page plays sound through its own path. The host module binds the game's already-loaded FMOD libraries
+and reads banks directly from the PCK; no FMOD library or bank is sent to a viewer.
+`scripts/build-render-capture.sh --fmod-only` builds the optional module into the capture output directory without
+building or deploying the frontend. Local builds with `COUCHCOOP_STREAM_AUDIO=gsw` also stage the module beside the
+capture.
 
 Windowed and headless hosts offer the new renderer when the packaged `render-capture/` or the operator's
 `COUCHCOOP_RENDER_CAPTURE_EXTENSION` configuration resolves. Choose the host's view in Couch Client.
-On the older page, also tick **Use new renderer (Beta)**.
 
 A windowed host first loads its capture when you open the QR/join panel from the lobby or pause menu,
 or when any browser connects for a seat or the host's view. It starts in lean tracking mode, remembering
@@ -655,12 +639,11 @@ resources for later streaming without per-frame capture work or background threa
 multiplayer without using couch never loads the capture or installs its native hooks.
 Windowed hosts set `GRC_CANVAS_TEXTURE_RESOLVE=1` to stream CanvasTextures created before capture loaded; the resolver fails closed on builds or renderers it cannot validate.
 
-Choosing the new renderer on a host-view page attaches the capture and starts streaming. After the last
-streaming viewer leaves or switches to the old renderer, a short grace period allows reconnection
-before capture stops and detaches back to lean tracking. The next request attaches it again. The picture
-letterboxes inside the player's window, which is never resized, and stopping the stream restores the
-player's display settings. Hosts started with Godot `--headless` and streaming seats load their capture
-in standby at startup and keep it attached.
+A client that asks for the host's view attaches the capture and starts streaming. After the last
+streaming viewer leaves, a short grace period allows reconnection before capture stops and detaches back to lean
+tracking. The next request attaches it again. The picture letterboxes inside the player's window, which is never
+resized, and stopping the stream restores the player's display settings. Hosts started with Godot `--headless` and
+streaming seats load their capture in standby at startup and keep it attached.
 
 The host's capture listens only on `127.0.0.1:13346`, supports up to four capture connections, and keeps
 texture pixels available for the old renderer's `/res` routes. Development builds use the evidence directory
@@ -668,16 +651,13 @@ texture pixels available for the old renderer's `/res` routes. Development build
 streaming seat or host evidence directories. If capture configuration or loading
 fails, or capture cannot attach again, the host logs the reason and continues with the old renderer.
 
-On the older page, players can switch renderers without restarting their game instance. During a switch, the browser
-retains its last compatible scene with input disabled until the replacement is ready. Some animations
-may continue on that retained scene. Each player has an independent capture lifetime;
-the existing idle grace period allows a stream connection to reconnect without immediately discarding capture.
+Each player has an independent capture lifetime; the existing idle grace period allows a stream connection to
+reconnect without immediately discarding capture.
 
-After updating from a build without shared-endpoint streaming, restart the host. A browser page left open from
-the older build cannot use either renderer: when it asks for a renderer or sends input, the host tells it to
-reload, and it reloads into the current client.
-The Website bootstrap still follows the browser's mixed-content and Local Network Access rules described in
-[local-network-access.md](local-network-access.md). Relaying does not bypass those rules.
+A page from an earlier version that still asks this host for the stream is told that there is none, and it goes on
+with its own renderer. A page from a build without shared-endpoint streaming is told to reload, and it reloads into
+the current client. The Website bootstrap still follows the browser's mixed-content and Local Network Access rules
+described in [local-network-access.md](local-network-access.md). Relaying does not bypass those rules.
 
 See [security.md](security.md#new-renderer-over-the-lan) for authorization and transport boundaries.
 
@@ -715,12 +695,12 @@ The default is 2520 (21:9). The host limits integer values to 1920–5400 and ro
 down to an even number. An unset or invalid value uses the default. Set it to 1920 to keep
 every stream at 16:9.
 
-The older page contributes its requested width when using the new renderer.
-An old-renderer viewer keeps the picture at 1920×1080, even in a background tab that still
-requests updates. Its Widescreen stretch setting only changes the layout in that browser.
+A viewer of the older page keeps the picture at 1920×1080, even in a background tab that still
+requests updates, and stops counting when it leaves. Its Widescreen stretch setting only changes the layout in that
+browser.
 
 The first viewer sets the width before the first picture, including when a new game process
-starts for that player. By default, requests from the older page take effect immediately.
+starts for that player. By default, a change takes effect immediately.
 Once a session client reports a [picture shape](architecture.md#session-picture-shape), the
 following delays apply to everyone watching that screen, including viewers on the older page.
 
@@ -807,7 +787,6 @@ at the host. A player who turns sound on in such a client hears their seat.
   player's own in-game volumes, so browser pages hearing the same player follow them too. A client without the track
   is offered none.
 - The host's view has no audio track for session clients.
-- The older page gets this track only under `COUCHCOOP_STREAM_AUDIO=gsw`.
 - If an instance cannot set up its audio, it runs on without the track and says so in its log. Under
   `COUCHCOOP_STREAM_AUDIO=gsw` it stops instead, as it does for any other capture failure.
 - To switch it off, set `COUCHCOOP_AUDIO=off` before launching the host. That also turns off the browser pages'
@@ -897,6 +876,17 @@ Append one or more of `chrome`, `firefox` and `webkit` to select browsers. Each 
 and HTTPS, waits for the first picture and uses a control supplied by the layer B profile.
 The HTTPS test also upgrades the service worker from v0.7.4 and opens a mirror viewer on
 the same host screen.
+
+The old renderer's page has its own test, against the same staged mod directory and test build:
+
+```sh
+scripts/test-legacy-page.sh /path/to/staged/couchcoop
+```
+
+It opens today's `/legacy/` page, and the page and public Website of v0.7.4, each for a seat and for
+watching the host, with v0.7.4's new renderer as the stored choice. Every page must draw and none may
+get a stream. The first run builds the v0.7.4 page and Website from the tag into `.local/v0.7.4-page/`,
+against the sibling checkouts as they are; delete that folder to build them again.
 
 ## Diagnostic switches
 

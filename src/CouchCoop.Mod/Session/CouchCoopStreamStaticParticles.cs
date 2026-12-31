@@ -21,7 +21,6 @@ public static class CouchCoopStreamStaticParticles
     [ThreadStatic] private static bool _updatingEmitter;
     private static readonly object RequestSync = new();
     private static volatile bool _armed;
-    private static volatile bool _desired;
     private static volatile bool _stillParticles;
     private static volatile bool _active;
     private static bool _warmExisting;
@@ -45,21 +44,7 @@ public static class CouchCoopStreamStaticParticles
         Reconcile();
     }
 
-    internal static bool FreezeRequested => ShouldFreeze(_armed, _desired || _stillParticles);
-
-    // The legacy stream pages' unanimous demand. The screen's setting takes precedence.
-    // Public because the reloadable server calls the process-wide session owner in the mod assembly.
-    public static void SetDesired(bool desired)
-    {
-        lock (RequestSync)
-        {
-            if (_desired == desired) return;
-            var wasRequested = FreezeRequested;
-            _desired = desired;
-            RecordActivation(wasRequested);
-        }
-        Reconcile();
-    }
+    internal static bool FreezeRequested => ShouldFreeze(_armed, _stillParticles);
 
     internal static void SetArmed(bool armed)
     {

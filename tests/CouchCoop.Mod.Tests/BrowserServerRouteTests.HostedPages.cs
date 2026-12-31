@@ -119,41 +119,41 @@ internal sealed partial class BrowserServerRouteTests
         var resource = render + "/resources/sha256/" + new string('b', 64);
         // The runtime-free server gives 503 for an admitted socket, so the same matrix checks the actual
         // control dispatch as well as the HTTP offer, without starting a game or accepting a join.
-        foreach (var (authority, origin, secure, peer, allowed, streamAllowed) in new (string, string?, bool, string, bool, bool)[]
+        foreach (var (authority, origin, secure, peer, allowed) in new (string, string?, bool, string, bool)[]
         {
-            ("192.168.1.5:13337", "http://192.168.1.5:13337", false, "192.168.1.2", true, true),
-            ("192.168.1.5:80", "http://192.168.1.5", false, "10.1.1.2", true, true),
-            ("pc.local:13337", "http://pc.local:13337", false, "127.0.0.1", true, true),
-            ("pc.local", "http://pc.local", false, "::1", true, true),
-            ("pc.local:13337", "http://pc.local", false, "127.0.0.1", false, true),
-            ("room-2.pc.local:13337", "http://room-2.pc.local:13337", false, "172.16.1.2", true, true),
-            ("PC.Local:13337", "http://pc.local:13337", false, "127.0.0.1", true, true),
-            ("pc.local:13337", null, false, "127.0.0.1", true, true),
-            ("pc.local:13337", "https://client.example", false, "127.0.0.1", true, true),
-            ("pc.local:13337", "http://pc.local:13338", false, "127.0.0.1", false, true),
-            ("pc.local:13337", "https://pc.local:13337", false, "127.0.0.1", false, true),
-            ("pc.local:13337", "http://other.local:13337", false, "127.0.0.1", false, false),
-            ("pc.local:13337", "http://pc.local:13337/path", false, "127.0.0.1", false, false),
-            ("pc.local:13337", "http://pc.local:13337", false, "203.0.113.8", false, true),
-            ("pc.local:13337", "https://website.example", false, "127.0.0.1", false, true),
-            ("pc.local:13337", "null", false, "127.0.0.1", false, false),
-            ("foreign.example:13337", "http://foreign.example:13337", false, "192.168.1.2", false, true),
-            ("-pc.local", "http://-pc.local", false, "127.0.0.1", false, true),
-            ("pc.local.example", "http://pc.local.example", false, "127.0.0.1", false, true),
-            ("pc..local:13337", "http://pc..local:13337", false, "127.0.0.1", false, false),
-            ("pc_local.local:13337", "http://pc_local.local:13337", false, "127.0.0.1", false, true),
-            ("pc.local:0", "http://pc.local:0", false, "127.0.0.1", false, true),
-            ("127.1:13337", "http://127.0.0.1:13337", false, "127.0.0.1", false, true),
-            ("pc.local:13337", "https://pc.local:13337", true, "127.0.0.1", true, true),
-            ("pc.local:13337", "https://pc.local:13338", true, "127.0.0.1", false, true),
-            ("pc.local:13337", "http://pc.local:13337", true, "127.0.0.1", false, true),
-            ("tunnel.example:443", "https://tunnel.example", true, "203.0.113.8", true, true),
-            ("tunnel.example:443", "https://foreign.example", true, "203.0.113.8", false, false),
-            ("tunnel.example:443", "https://client.example", true, "203.0.113.8", true, true),
-            ("tunnel.example:443", null, true, "203.0.113.8", true, true),
-            ("localhost:13337", "http://localhost:13337", false, "127.0.0.1", false, true),
-            ("mypc:13337", "http://mypc:13337", false, "127.0.0.1", false, true),
-            ("100.64.0.1:13337", "http://100.64.0.1:13337", false, "127.0.0.1", false, true),
+            ("192.168.1.5:13337", "http://192.168.1.5:13337", false, "192.168.1.2", true),
+            ("192.168.1.5:80", "http://192.168.1.5", false, "10.1.1.2", true),
+            ("pc.local:13337", "http://pc.local:13337", false, "127.0.0.1", true),
+            ("pc.local", "http://pc.local", false, "::1", true),
+            ("pc.local:13337", "http://pc.local", false, "127.0.0.1", false),
+            ("room-2.pc.local:13337", "http://room-2.pc.local:13337", false, "172.16.1.2", true),
+            ("PC.Local:13337", "http://pc.local:13337", false, "127.0.0.1", true),
+            ("pc.local:13337", null, false, "127.0.0.1", true),
+            ("pc.local:13337", "https://client.example", false, "127.0.0.1", true),
+            ("pc.local:13337", "http://pc.local:13338", false, "127.0.0.1", false),
+            ("pc.local:13337", "https://pc.local:13337", false, "127.0.0.1", false),
+            ("pc.local:13337", "http://other.local:13337", false, "127.0.0.1", false),
+            ("pc.local:13337", "http://pc.local:13337/path", false, "127.0.0.1", false),
+            ("pc.local:13337", "http://pc.local:13337", false, "203.0.113.8", false),
+            ("pc.local:13337", "https://website.example", false, "127.0.0.1", false),
+            ("pc.local:13337", "null", false, "127.0.0.1", false),
+            ("foreign.example:13337", "http://foreign.example:13337", false, "192.168.1.2", false),
+            ("-pc.local", "http://-pc.local", false, "127.0.0.1", false),
+            ("pc.local.example", "http://pc.local.example", false, "127.0.0.1", false),
+            ("pc..local:13337", "http://pc..local:13337", false, "127.0.0.1", false),
+            ("pc_local.local:13337", "http://pc_local.local:13337", false, "127.0.0.1", false),
+            ("pc.local:0", "http://pc.local:0", false, "127.0.0.1", false),
+            ("127.1:13337", "http://127.0.0.1:13337", false, "127.0.0.1", false),
+            ("pc.local:13337", "https://pc.local:13337", true, "127.0.0.1", true),
+            ("pc.local:13337", "https://pc.local:13338", true, "127.0.0.1", false),
+            ("pc.local:13337", "http://pc.local:13337", true, "127.0.0.1", false),
+            ("tunnel.example:443", "https://tunnel.example", true, "203.0.113.8", true),
+            ("tunnel.example:443", "https://foreign.example", true, "203.0.113.8", false),
+            ("tunnel.example:443", "https://client.example", true, "203.0.113.8", true),
+            ("tunnel.example:443", null, true, "203.0.113.8", true),
+            ("localhost:13337", "http://localhost:13337", false, "127.0.0.1", false),
+            ("mypc:13337", "http://mypc:13337", false, "127.0.0.1", false),
+            ("100.64.0.1:13337", "http://100.64.0.1:13337", false, "127.0.0.1", false),
         })
         {
             var response = await Get(offer, authority, origin, secure, peer);
@@ -165,16 +165,11 @@ internal sealed partial class BrowserServerRouteTests
             var options = await Get(offer, authority, origin, secure, peer, method: "OPTIONS");
             Check(options.StatusLine.Contains(allowed ? "204" : "403"), "preflight matches offer admission");
             // No seat owns this route. A 410 proves origin admission reached the seat lookup.
-            async Task CheckStream(bool admitted)
-            {
-                var status = admitted ? "410" : "403";
-                Check((await Get(render + "/ws", authority, origin, secure, peer, upgrade: true)).StatusLine.Contains(status)
-                    && (await Get(resource, authority, origin, secure, peer)).StatusLine.Contains(status),
-                    $"stream and resource origin {origin ?? "(absent)"} on {authority} (secure={secure}, peer={peer}) expected {status}");
-            }
-            await CheckStream(streamAllowed);
-            using var disabledLegacy = new EnvScope(switchName, "0");
-            await CheckStream(allowed);
+            // The stream routes admit what the offer admits, with the older page switched on as here.
+            var status = allowed ? "410" : "403";
+            Check((await Get(render + "/ws", authority, origin, secure, peer, upgrade: true)).StatusLine.Contains(status)
+                && (await Get(resource, authority, origin, secure, peer)).StatusLine.Contains(status),
+                $"stream and resource origin {origin ?? "(absent)"} on {authority} (secure={secure}, peer={peer}) expected {status}");
         }
 
         var enabled = await Get(offer + "?minor=1");

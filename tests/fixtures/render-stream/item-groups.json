@@ -1,5 +1,5 @@
 {
-  "_comment": "The streaming seat's item-meta group names, keyed by role. C# RenderStreamItemTagger (<Role>Group consts) and frontend stream-ext/groups.ts (RS_GROUP_<ROLE> exports) must each equal this table exactly; RenderStreamPairingTests and stream-ext/__tests__/groups.spec.ts assert it.",
+  "_comment": "The streaming seat's item-meta group names, keyed by role. C# RenderStreamItemTagger (<Role>Group consts) and the prediction trace's client-guest/trace/groups.ts (RS_GROUP_<ROLE> exports) must each equal this table exactly; RenderStreamPairingTests and client-guest/trace/groups.spec.ts assert it.",
   "hand_holder": "couchcoop_rs_hand_holder",
   "hand_root": "couchcoop_rs_hand_root",
   "hand_container": "couchcoop_rs_hand_container",

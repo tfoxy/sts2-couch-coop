@@ -44,7 +44,7 @@ internal static class SeatLatProbeTests
         var queue = new BoundedInputQueue();
         await queue.EnqueueAsync(Input("input:1"), CancellationToken.None, probe);
         var action = new SyntheticInput(_ => { });
-        new BrowserInputExecutor(action, () => throw new InvalidOperationException(), _ => false)
+        new BrowserInputExecutor(action, _ => false)
             .Execute(queue.Take()!, probe);
         Assert(rows.Count == 0 && action.Calls == 1, "off records no rows and still replays input");
     }
@@ -73,7 +73,7 @@ internal static class SeatLatProbeTests
             probe.GodotInput("InputEventMouseButton", 25, 7, 1, true);
             probe.GodotInput("InputEventMouseButton", 26, 7, 1, false);
         });
-        var executor = new BrowserInputExecutor(actions, () => throw new InvalidOperationException(), _ => false);
+        var executor = new BrowserInputExecutor(actions, _ => false);
         while (queue.Take() is { } input)
         {
             probe.DrainStart(input.RequestId);

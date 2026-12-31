@@ -33,18 +33,18 @@ internal sealed partial class BrowserServerRouteTests
                     transport.Emit(new(LanRtcEventKind.Closed, 1, 1));
                     await transport.ResponseAsync();
                 }
-                fixture.Response = "websocket";
+                // The tunnel is the Website's way in and sends its origin. The older page it serves does not stream,
+                // so the stream routes refuse it and nothing reaches the capture.
+                var lastRequest = fixture.LastRequest;
                 transport = new Transport();
                 await using (var tunnel = new LanRtcTunnel(transport, fixture.PublicServer, LanRtcWebSocketTests.Candidate))
                 {
                     transport.WebSocketRequest($"/render-stream/{fixture.Host.RenderStreamSeatRoute}/ws", ["render-stream.24"],
                         [["Authorization", "Bearer test-token"]]);
-                    LanRtcWebSocketTests.ExpectUpgrade(await transport.ReadMessageAsync(), "render-stream.24");
-                    LanRtcWebSocketTests.EmitMessage(transport, 2, [1, 255, 2]);
-                    var echoed = await LanRtcWebSocketTests.ReadLogicalAsync(transport);
-                    Expect(echoed.Opcode == 2 && echoed.Data.SequenceEqual(new byte[] { 1, 255, 2 }), "render-stream WebSocket relay echoes bytes through the tunnel");
-                    transport.Emit(new(LanRtcEventKind.Closed, 1, 1));
-                    await transport.ResponseAsync();
+                    var response = await transport.ResponseAsync();
+                    using var head = JsonDocument.Parse(response[0].Data);
+                    Expect(head.RootElement.GetProperty("s").GetInt32() == 403 && ReferenceEquals(lastRequest, fixture.LastRequest),
+                        "the Website's tunnel gets no stream");
                 }
             });
         }

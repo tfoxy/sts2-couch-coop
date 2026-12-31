@@ -1,6 +1,5 @@
 // BROWSER KEYBOARD AND GAMEPAD — the mirror's two device-level upstream sources, beside the pointer captures
-// (inputCapture.ts for the old renderer, streamInput.ts for the new one). Both renderers create them through
-// `createKeyPadInput` below, so a key or a pad behaves the same whichever renderer draws the seat.
+// (inputCapture.ts). MirrorView creates them through `createKeyPadInput` below.
 //
 // THE CAPTURES ARE SCENEWIRE'S. `@scenewire/input/keyboard` and `./gamepad` own everything about reading
 // the devices: the key latch, the focus and chord guards, auto-repeat, blur / hidden / pagehide release, the rAF pad
@@ -430,7 +429,7 @@ export interface KeyPadInput {
   dispose(): void;
 }
 
-/** Both captures on one send path, as MirrorView and RenderStreamStage create them. */
+/** Both captures on one send path, as MirrorView creates them. */
 export function createKeyPadInput(options: KeyPadInputOptions): KeyPadInput {
   const keyboard = createCouchKeyboardCapture({
     send: options.send,

@@ -56,44 +56,6 @@ describe("browser locale negotiation", () => {
 });
 
 describe("catalogue integrity", () => {
-  it("translates stream settings help in every locale", () => {
-    for (const [locale, catalog] of Object.entries(messages)) {
-      for (const key of ["settings.help.streamFreezeSpines", "settings.help.streamShaders", "settings.help.streamParticles",
-        "settings.help.streamStaticBg", "settings.streamStaticBgMode", "settings.streamStaticBgClient",
-        "settings.help.streamStaticBgMode", "settings.hostStream", "settings.streamClientDecor", "settings.streamClientTweens",
-        "settings.help.streamClientDecor", "settings.help.streamClientTweens", "settings.streamReceiverWorker",
-        "settings.help.streamReceiverWorker", "settings.streamLowLatencyCanvas", "settings.help.streamLowLatencyCanvas",
-        "settings.streamLowLatencyFloatBuffer", "settings.help.streamLowLatencyFloatBuffer",
-        "settings.streamCompressedTextures", "settings.help.streamCompressedTextures"] as const) {
-        expect(catalog[key].trim(), `${locale}: ${key}`).not.toBe("");
-        if (locale !== "en") expect(catalog[key], `${locale}: ${key}`).not.toBe(en[key]);
-      }
-    }
-  });
-
-  it("explains the default and the effect on the game screen in every raw stream spine stills help string", () => {
-    const screenHelp = {
-      en: "This setting is off by default. If the game you're watching is also shown on a TV or monitor, turning it on freezes character animations on that screen too.",
-      "zh-Hans": "此设置默认关闭。如果你正在观看的游戏也显示在电视或显示器上，开启后，那个屏幕上的角色动画也会定格。",
-      de: "Diese Einstellung ist standardmäßig aus. Wenn das Spiel auch auf einem Fernseher oder Monitor angezeigt wird, werden die Charakteranimationen beim Einschalten auch auf diesem Bildschirm eingefroren.",
-      "es-419": "Esta opción está desactivada de forma predeterminada. Si el juego que estás viendo también se muestra en un televisor o monitor, al activarla las animaciones de los personajes también se congelan en esa pantalla.",
-      "es-ES": "Esta opción está desactivada de forma predeterminada. Si el juego que estás viendo también se muestra en un televisor o monitor, al activarla las animaciones de los personajes también se congelan en esa pantalla.",
-      fr: "Ce réglage est désactivé par défaut. Si le jeu que vous regardez est aussi affiché sur un téléviseur ou un moniteur, l’activer fige aussi les animations des personnages sur cet écran.",
-      it: "Questa impostazione è disattivata per impostazione predefinita. Se il gioco che stai guardando è visualizzato anche su un televisore o un monitor, attivandola le animazioni dei personaggi si bloccano anche su quello schermo.",
-      ja: "この設定はデフォルトでオフです。視聴中のゲームがテレビやモニターにも表示されている場合、オンにすると、その画面でもキャラクターのアニメーションが静止します。",
-      ko: "이 설정은 기본적으로 꺼져 있습니다. 보고 있는 게임이 TV나 모니터에도 표시되는 경우, 켜면 해당 화면에서도 캐릭터 애니메이션이 멈춥니다.",
-      pl: "To ustawienie jest domyślnie wyłączone. Jeśli oglądana gra jest też wyświetlana na telewizorze lub monitorze, po włączeniu animacje postaci zatrzymają się również na tym ekranie.",
-      "pt-BR": "Esta opção vem desativada por padrão. Se o jogo que você está vendo também for exibido em uma TV ou monitor, ao ativá-la as animações dos personagens também ficam congeladas nessa tela.",
-      ru: "Эта настройка по умолчанию выключена. Если игра, которую вы смотрите, также отображается на телевизоре или мониторе, при включении анимации персонажей на этом экране тоже замрут.",
-      th: "การตั้งค่านี้ปิดไว้ตามค่าเริ่มต้น หากเกมที่คุณกำลังดูแสดงบนทีวีหรือจอภาพด้วย การเปิดใช้งานจะทำให้แอนิเมชันของตัวละครบนหน้าจอนั้นหยุดนิ่งด้วย",
-      tr: "Bu ayar varsayılan olarak kapalıdır. İzlediğiniz oyun bir televizyonda veya monitörde de gösteriliyorsa, ayarı açarsanız karakter animasyonları o ekranda da donar."
-    } satisfies Record<keyof typeof messages, string>;
-    for (const [locale, help] of Object.entries(screenHelp)) {
-      const catalog = locale === "en" ? en : locale === "zh-Hans" ? messages["zh-Hans"] : rawCatalogs[`../catalogs/${locale}.json`];
-      expect(catalog["settings.help.streamFreezeSpines"], locale).toContain(help);
-    }
-  });
-
   it("has exact nonblank key and placeholder parity", () => {
     expect(Object.keys(messages)).toHaveLength(14);
     for (const catalog of Object.values(messages)) {

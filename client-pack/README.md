@@ -1,5 +1,8 @@
 # Couch seat client pack
 
+**This pack needs the earlier native Couch Client shell, which loads packs, and a CouchCoop host up to v0.7.4.**
+No release or local build of the mod ships it.
+
 This GDScript pack joins a CouchCoop seat through the native Couch Client shell's coreApi 1.
 The shell provides Scenewire's native receiver. The pack sends taps as left-button press/release
 pairs with the current presentation epoch.
@@ -42,8 +45,8 @@ keys out of the companion's Git status. Every build prints the publisher fingerp
 
 The publisher is `couch-coop` ("Couch Co-op") only when `COUCH_PACK_SIGNING_KEY` is set and
 `COUCH_PACK_DEV_PUBLISHER` is not. Otherwise it is `couch-coop-dev` ("Couch Co-op (development)").
-The app pins `couch-coop` to the couch release key, so only release builds use that ID; see
-`docs/commit-and-release.md`, "The native client pack". `COUCH_PACK_VERSION` sets the pack version;
+The app pins `couch-coop` to the couch release key, so no other key may claim that ID.
+`COUCH_PACK_VERSION` sets the pack version;
 without it the build uses the version in `client-pack/VERSION` plus `+<short commit>`, with `.dirty` for a modified tree.
 
 Install `build/client-pack/manifest.json` as `client-pack/manifest` beside the mod's `frontend/`
@@ -60,11 +63,7 @@ their defaults, non-default values and the access gate), the first-frame receipt
 readiness/access/epoch gates, input results, direct window mounting without a SubViewport,
 the overlay's content coordinates, opt-in diagnostics, receiver configuration defaults
 and overrides, and credential-free logs. It compares four raw input strings at epochs 42 and 43 to
-`tests/input-messages.txt`. The browser checks the same fixture with its own input implementation:
-
-```sh
-cd frontend && npx vitest run src/mirror/__tests__/input-parity.spec.ts
-```
+`tests/input-messages.txt`.
 
 The control contract tests use a stub coreApi and a signal-driven receiver view. The signed pack test
 also serves the pack on a loopback port and runs it through a prebuilt desktop shell. It verifies that

@@ -10,10 +10,10 @@ const { options } = ts.convertCompilerOptionsFromJson(tsconfig.compilerOptions, 
 it.each([
   ["separate Scenewire checkout", ["godot-scenewire", "godot-scene-web"], "godot-scenewire"],
   ["scene-only checkout", ["godot-scene-web"], undefined],
-] as const)("resolves stream aliases with a %s", (_layout, checkouts, expectedCheckout) => {
+] as const)("resolves Scenewire aliases with a %s", (_layout, checkouts, expectedCheckout) => {
   const aliases = [
     ["@scenewire/direct-peer", "packages/direct-peer/src/index.ts"],
-    ["@render-stream-test/loop", "packages/render-stream-client/src/loop.ts"],
+    ["@scenewire/input/keyboard", "packages/input/src/keyboard.ts"],
   ];
 
   for (const [specifier, target] of aliases) {

@@ -1,6 +1,6 @@
 import { MIRROR_DESIGN_HEIGHT, MIRROR_DESIGN_WIDTH, MIRROR_MAX_DESIGN_WIDTH } from "@/mirror/sceneTree";
 
-/** The mirror stage's design box, shared with the streaming seat's presentation request. */
+/** The mirror stage's design box. */
 export function mirrorDesignSize(frameWidth: number, frameHeight: number, stretchEnabled: boolean): { w: number; h: number } {
   if (!stretchEnabled || frameWidth <= 0 || frameHeight <= 0) {
     return { w: MIRROR_DESIGN_WIDTH, h: MIRROR_DESIGN_HEIGHT };

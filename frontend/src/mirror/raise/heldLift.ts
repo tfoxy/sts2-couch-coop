@@ -1,4 +1,4 @@
-// THE HELD-CARD LIFT (and the tooltip that rides it) — shared by the mirror and stream renderers.
+// THE HELD-CARD LIFT (and the tooltip that rides it).
 //
 // A cosmetic touch-only lift of the card this client's finger is holding: a client-side translate composed with
 // the node's own pose, never sent to the game, so the targeting-arrow tip and the drop target stay exactly at the

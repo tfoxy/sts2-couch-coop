@@ -26,10 +26,6 @@ Environment:
   COUCHCOOP_SCENEWIRE_ROOT     select a clean Scenewire checkout for snapshots.
   COUCHCOOP_COUCH_CLIENT_ROOT  select a clean Couch Client checkout for snapshots.
   CouchCoopBetterTouchRoot     select a clean Better Touch checkout for snapshots.
-  COUCH_PACK_SIGNING_KEY       path of the client pack signing key (required for releases). A
-                                snapshot without it signs with a throwaway key as the development
-                                publisher.
-  COUCH_PACK_GODOT             non-mono Godot 4.8 editor that exports the client pack.
   COUCHCOOP_RELEASE_STS2_LANE   build only these lanes (space separated); default: every lane on
                                 disk. A payload built this way is a LOCAL build: it carries fewer
                                 lanes than a release and the gate is told so explicitly.
@@ -41,8 +37,6 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$repo_root/scripts/lib/release-lanes.sh"
 # shellcheck source=lib/renderer-source-roots.sh
 source "$repo_root/scripts/lib/renderer-source-roots.sh"
-# shellcheck source=lib/client-pack.sh
-source "$repo_root/scripts/lib/client-pack.sh"
 
 sibling_repos=(spirectl godot-scenewire godot-scene-web godot-couch-client)
 # sts2-better-touch ships too, but has no NOTICE, so its licence is copied on its own.
@@ -82,23 +76,6 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
     echo "release packaging requires a clean working tree" >&2
     exit 1
   fi
-  # A release pack is signed with the couch release key as the release publisher, never with a
-  # development key: the app pins the release publisher ID to that key.
-  if [[ "$snapshot" != "1" ]]; then
-    [[ -n "${COUCH_PACK_SIGNING_KEY:-}" && -s "$COUCH_PACK_SIGNING_KEY" ]] || {
-      echo 'package-release: releases require COUCH_PACK_SIGNING_KEY, the path of the client pack release key' >&2
-      exit 1
-    }
-    [[ -z "${COUCH_PACK_DEV_PUBLISHER:-}" ]] || {
-      echo 'package-release: releases sign as the release publisher; unset COUCH_PACK_DEV_PUBLISHER' >&2
-      exit 1
-    }
-  fi
-  if [[ -n "${COUCH_PACK_SIGNING_KEY:-}" ]]; then
-    COUCH_PACK_SIGNING_KEY="$(cd "$(dirname "$COUCH_PACK_SIGNING_KEY")" && pwd -P)/$(basename "$COUCH_PACK_SIGNING_KEY")"
-    export COUCH_PACK_SIGNING_KEY
-  fi
-
   # One invocation emits one archive carrying every lane, because .github/workflows/release.yml
   # calls this script once and then publishes dist/* and attests dist/*.zip wholesale -- and because
   # a per-lane archive cannot survive Steam's refresh path at all (see scripts/lib/release-lanes.sh).
@@ -367,18 +344,16 @@ npm --prefix "$repo_root/frontend" audit --omit=dev --audit-level=high
 
 "$repo_root/scripts/build-msdf-generator.sh"
 
-# The "Use new renderer (Beta)" parts: the client's wasm core (the frontend build below emits it into
-# frontend-legacy/app/render-stream/, or warns and ships none), the streaming seat's capture extension and its net module
-# (WebTransport and wss, a Rust cdylib). All are built from the same Scenewire checkout, and the capture comes
-# with the committed engine calibration record. Both Rust builds run cargo --offline from their Cargo.lock, so the
-# crates are fetched first (a no-op where they are cached; a fresh release runner has none).
+# The game's side of the new renderer: the streaming seat's capture extension and its net module (WebTransport and
+# wss, a Rust cdylib), built from the same Scenewire checkout as the hosted page's receiver, with the committed engine
+# calibration record. The Rust builds run cargo --offline from their Cargo.lock, so the crates are fetched first (a
+# no-op where they are cached; a fresh release runner has none).
 for manifest in render-stream/web/gsw-rs/Cargo.toml render-stream/rs-net/Cargo.toml; do
   cargo fetch --locked --manifest-path "$COUCHCOOP_SCENEWIRE_ROOT/$manifest"
 done
 # The hosted page (including its validator) and shared host library build offline, too.
 cargo fetch --locked --manifest-path "$COUCHCOOP_COUCH_CLIENT_ROOT/core/wasm/Cargo.toml"
 cargo fetch --locked --manifest-path "$COUCHCOOP_COUCH_CLIENT_ROOT/host/Cargo.toml"
-"$repo_root/scripts/build-render-stream-client.sh"
 capture_targets=(linux windows)
 # The release workflows build the optional host module into the macOS bundle whenever the Scenewire checkout ships
 # its builder, so from then on a bundle without it is an error rather than a legacy-audio fallback.
@@ -419,7 +394,6 @@ for target in linux windows; do
       }
   fi
 done
-[[ -s "$repo_root/.sts2/render-stream-client-web/build.json" ]] || { echo "render-stream client core was not built" >&2; exit 1; }
 
 # The shared host library (godot-couch-client, host/) for the two systems built here; the macOS one arrives
 # with the capture bundle. After the captures: the Windows build uses the llvm-mingw they installed.
@@ -436,23 +410,6 @@ chmod +x "$work_dir/bin/pnpm"
 PATH="$work_dir/bin:$PATH" "$COUCHCOOP_COUCH_CLIENT_ROOT/scripts/build-hosted-web.sh" "$payload_dir/frontend"
 COUCHCOOP_RELEASE_BUILD=1 COUCHCOOP_FRONTEND_OUT_DIR="$payload_dir/frontend-legacy" \
   npm --prefix "$repo_root/frontend" run build
-
-# The native client pack, served by every host at /client-pack/. A release signs it with the release key
-# as the release publisher; a snapshot without a key signs with a throwaway key as the development
-# publisher, so it never claims the release publisher ID. The workspace has no .git, so the pack is
-# versioned with the mod release version.
-if [[ "$snapshot" != "1" ]]; then
-  [[ -n "${COUCH_PACK_SIGNING_KEY:-}" && -s "$COUCH_PACK_SIGNING_KEY" && -z "${COUCH_PACK_DEV_PUBLISHER:-}" ]] || {
-    echo 'package-release: a release needs COUCH_PACK_SIGNING_KEY and no COUCH_PACK_DEV_PUBLISHER' >&2
-    exit 1
-  }
-elif [[ -z "${COUCH_PACK_SIGNING_KEY:-}" ]]; then
-  (umask 077 && openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$work_dir/couch-pack-snapshot.pem")
-  export COUCH_PACK_SIGNING_KEY="$work_dir/couch-pack-snapshot.pem" COUCH_PACK_DEV_PUBLISHER=1
-fi
-COUCH_PACK_VERSION="$version" "$repo_root/client-pack/build.sh" >&2
-couchcoop_install_client_pack "$repo_root/client-pack/build/client-pack" "$payload_dir"
-client_pack_summary="$(couchcoop_client_pack_summary "$payload_dir/client-pack/manifest")"
 
 # ------------------------------------------------------------------------------------------------
 # The lane loop. Each lane is a clean-room compile against its own pinned STS2 references; only the
@@ -766,7 +723,6 @@ jq -n \
   --arg godotSceneWeb "$godot_scene_web_commit" \
   --arg godotCouchClient "$godot_couch_client_commit" \
   --arg betterTouch "$better_touch_commit" \
-  --argjson clientPack "$client_pack_summary" \
   --argjson sts2References "$sts2_references" \
   --argjson captureRecords "$(jq -s 'map({key: .engineId, value: {gameBuildsSeen, exeSha256, recordSha256}}) | from_entries' "${capture_sources[@]}")" \
   --argjson macosCapture "$macos_info" \
@@ -778,7 +734,7 @@ jq -n \
   --arg godotCouchClientWebLock "$(release_sha256 "$COUCHCOOP_COUCH_CLIENT_ROOT/web/pnpm-lock.yaml")" \
   --arg godotScenewireLock "$(release_sha256 "$COUCHCOOP_SCENEWIRE_ROOT/pnpm-lock.yaml")" \
   --arg godotSceneWebLock "$(release_sha256 "$source_parent/godot-scene-web/pnpm-lock.yaml")" \
-  '{schemaVersion: $schema, sourceCommit: $sourceCommit, tag: ($tag | if length > 0 then . else null end), version: $version, dependencies: {spirectl: $spirectl, godotScenewire: $godotScenewire, godotSceneWeb: $godotSceneWeb, godotCouchClient: $godotCouchClient, betterTouch: $betterTouch, sts2References: $sts2References}, clientPack: $clientPack, toolchain: {dotnet: $dotnet, node: $node, pnpm: $pnpm}, renderCapture: ({windows: {llvmMingw: $llvmMingw, rustc: $rustc, rustTarget: "x86_64-pc-windows-gnullvm", records: $captureRecords} } + (if $macosCapture == null then {} else {macos: $macosCapture} end)), lockfileSha256: {frontendPackageLock: $frontendLock, godotCouchClientWebPnpmLock: $godotCouchClientWebLock, spirectlPresentationPnpmLock: $spirectlLock, godotScenewirePnpmLock: $godotScenewireLock, godotSceneWebPnpmLock: $godotSceneWebLock}}' > "$build_info"
+  '{schemaVersion: $schema, sourceCommit: $sourceCommit, tag: ($tag | if length > 0 then . else null end), version: $version, dependencies: {spirectl: $spirectl, godotScenewire: $godotScenewire, godotSceneWeb: $godotSceneWeb, godotCouchClient: $godotCouchClient, betterTouch: $betterTouch, sts2References: $sts2References}, toolchain: {dotnet: $dotnet, node: $node, pnpm: $pnpm}, renderCapture: ({windows: {llvmMingw: $llvmMingw, rustc: $rustc, rustTarget: "x86_64-pc-windows-gnullvm", records: $captureRecords} } + (if $macosCapture == null then {} else {macos: $macosCapture} end)), lockfileSha256: {frontendPackageLock: $frontendLock, godotCouchClientWebPnpmLock: $godotCouchClientWebLock, spirectlPresentationPnpmLock: $spirectlLock, godotScenewirePnpmLock: $godotScenewireLock, godotSceneWebPnpmLock: $godotSceneWebLock}}' > "$build_info"
 
 # The payload is complete here, build-info.txt included, so the gate sees exactly what ships. The
 # lane expectations are stated, not inferred: every lane built must be present, and a full release

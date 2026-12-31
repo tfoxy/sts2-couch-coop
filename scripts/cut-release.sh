@@ -24,8 +24,6 @@ verifies the release archive locally, pushes, waits for the release workflow, an
 scripts/upload-workshop-release.sh (which asks its own confirmation before publishing to the
 public Steam Workshop listing).
 
-The local build signs the client pack, so COUCH_PACK_SIGNING_KEY must name the release key file.
-
 See docs/commit-and-release.md, "Cutting a release".
 EOF
 }
@@ -60,17 +58,6 @@ dirty="$(git status --porcelain -- . \
   echo "$dirty" >&2
   exit 1
 }
-# The local build-verify in step 10 signs the client pack with the release key; refuse now rather than
-# after the commit and tag exist.
-[[ -n "${COUCH_PACK_SIGNING_KEY:-}" && -s "$COUCH_PACK_SIGNING_KEY" ]] || {
-  echo "COUCH_PACK_SIGNING_KEY must name the client pack release key file to cut a release." >&2
-  exit 1
-}
-[[ -z "${COUCH_PACK_DEV_PUBLISHER:-}" ]] || {
-  echo "A release signs as the release publisher; unset COUCH_PACK_DEV_PUBLISHER to cut a release." >&2
-  exit 1
-}
-
 # ---- 2. verify sibling repos are pushed ----------------------------------------------------
 # Reads each sibling's `main` branch tip directly, not HEAD -- a sibling checkout may currently
 # have a different branch checked out, and it is main that release-dependencies.json pins.

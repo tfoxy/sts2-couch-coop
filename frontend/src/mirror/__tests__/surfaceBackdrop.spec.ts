@@ -178,7 +178,7 @@ describe("MirrorApp — the gradient is dropped exactly while it is covered", ()
 
     // The shell fills the surface's padding box and passes its safe-area variables through to the frame.
     expect(wrapper.find('[data-testid="mirror-surface"] > .mirror-scene-shell > .mirror-frame').exists()).toBe(true);
-    const shell = /\.mirror-scene-shell,\s*\.mirror-stream-shell\s*\{([^}]*)\}/.exec(mirrorAppSource)![1];
+    const shell = /\.mirror-scene-shell\s*\{([^}]*)\}/.exec(mirrorAppSource)![1];
     expect(shell).toMatch(/position:\s*absolute/);
     expect(shell).toMatch(/inset:\s*0\s*;/);
     expect(shell).not.toMatch(/--surface-inset-/);

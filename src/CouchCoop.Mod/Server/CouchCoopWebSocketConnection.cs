@@ -43,13 +43,6 @@ public sealed partial class CouchCoopWebSocketConnection
     // the receive loop, read by
     // the server's aggregate recompute under its own gate.
     private volatile bool _wantsStaticBg;
-    private volatile bool _wantsStreamStaticBg;
-    private volatile bool _wantsStreamStaticParticles;
-    private volatile bool _wantsStreamClientDecor = true;
-    private volatile bool _streamClientFlipbooks;
-    private volatile bool _wantsStreamClientTweens = true;
-    private string? _streamStaticBgReady;
-    private SeatStillAdmission? _streamStaticBgSource;
     // A socket cannot be written concurrently; this gate serializes the scene fan-out (background thread)
     // against the connection's own replies (session / action-result).
     private readonly SemaphoreSlim _sendGate = new(1, 1);
@@ -132,11 +125,15 @@ public sealed partial class CouchCoopWebSocketConnection
     private WebSocket? _socket;
     private readonly HeadlessClientManager? _headlessManager;
     private readonly bool _isHeadlessClient;
-    private string? _requestOrigin;
     private readonly IHotRendererSwapHost? _rendererSwapHost;
     private string? _rendererPageReason;
     private bool _rendererProtocol2;
     private volatile bool _hostRenderStreamRequested;
+    // This socket's page asked for the stream, which the old page no longer gets.
+    private volatile bool _streamRefused;
+    private const string StreamRefusedReason = "no-capture";
+    // Whether sessions tell this page the presentation facts (see WithRendererState).
+    private bool HoldsPresentation => _isHeadlessClient || _streamRefused || RendererUpdateRequired;
     private string? _presentationPageId;
     private long _fullPresentationEpoch = -1;
     private long _fullPresentationRevision = -1;
@@ -155,7 +152,6 @@ public sealed partial class CouchCoopWebSocketConnection
     private (long Epoch, bool Ready, int Width, int Height, long Revision) Presentation
         => PresentationHost?.PresentationStatusWithRevision ?? (0, true, 1920, 1080, _rendererSwapHost?.PresentationRevision ?? 0);
     private long _lastRejectedPresentationRevision = -1;
-    private long _pointerPresentationRevision;
     private string RendererPageId => _presentationPageId ?? _id.ToString("N");
     // A refused renderer fences this page from input, scenes and capture until it changes renderer or reloads.
     private bool RendererUpdateRequired => _rendererPageReason is not null;
@@ -176,11 +172,11 @@ public sealed partial class CouchCoopWebSocketConnection
         }
         if (!hasPresentation) return p.Ready;
         if (!IsSelfRenderStreamPage) return false;
-        // Input names the presentation epoch it was aimed at; input without one is never admitted.
-        if (_closing || !p.Ready || RendererUpdateRequired || epoch is not { } displayed || displayed != p.Epoch) return false;
+        // A page that was sent a renderer state knows the presentation epoch, so its input must name it. Only a page
+        // without one, on the host's screen, names none.
+        if (_closing || !p.Ready || RendererUpdateRequired
+            || (epoch is { } displayed ? displayed != p.Epoch : HoldsPresentation)) return false;
         if (PresentationHost is { } host && !host.IsPresentationPageOwner(RendererPageId, _id.ToString("N"))) return false;
-        if (_rendererSwapHost?.WantsRenderStream(RendererPageId) == true)
-            return _rendererSwapHost.RendererStatus.Snapshot is not null;
         return p.Width == 1920 && p.Height == 1080 && _watchRequested
             && Interlocked.Read(ref _fullPresentationEpoch) == p.Epoch
             && Interlocked.Read(ref _fullPresentationRevision) == p.Revision;
@@ -189,7 +185,6 @@ public sealed partial class CouchCoopWebSocketConnection
     private bool AllowsPresentationWork(long generation, long inputEpoch, long? epoch, long? revision = null)
         => generation == Presentation.Epoch && inputEpoch == Interlocked.Read(ref _seatInputEpoch)
             && AllowsPresentationInput(epoch, revision);
-    private BrowserRendererStateDto _fallbackRendererState = new("mirror");
     private readonly IHostBrowserAccess? _hostAccess;
     private volatile bool _watchRequested;
     private bool _mirrorRestoreBlocked;
@@ -281,7 +276,6 @@ public sealed partial class CouchCoopWebSocketConnection
         _hostAccess = hostAccess;
         _touchViewer = new(() => !_closing && (_watchCounted || _isHeadlessClient && _seatInputRoute) && AccessState.Allowed);
         _rendererSwapHost = rendererSwapHost;
-        _pointerPresentationRevision = Presentation.Revision;
         _onHostWatchChanged = onHostWatchChanged;
         _watchRequested = sceneStreaming;
         _wantsStaticBg = wantsStaticBg;
@@ -317,19 +311,12 @@ public sealed partial class CouchCoopWebSocketConnection
     /// </summary>
     public bool WantsStaticBg => _wantsStaticBg;
 
-    public bool WantsStreamStaticBg => !_closing && _wantsStreamStaticBg;
-    public bool WantsStreamStaticParticles => !_closing && _wantsStreamStaticParticles;
-    public bool WantsStreamClientDecor => !_closing && _wantsStreamClientDecor;
-    public bool SupportsStreamClientFlipbooks => !_closing && _streamClientFlipbooks;
-    public bool WantsStreamClientTweens => !_closing && _wantsStreamClientTweens;
-    public string? StreamStaticBgReady => Volatile.Read(ref _streamStaticBgReady);
-    internal SeatStillAdmission? StreamStaticBgAdmission => Volatile.Read(ref _streamStaticBgSource);
     internal bool IsSessionViewer => _layered;
     public bool IsRenderStreamPage => !_closing && IsSelfRenderStreamPage
         && _rendererSwapHost?.WantsRenderStream(RendererPageId) == true
         && (PresentationHost is not { } host || host.IsPresentationPageOwner(RendererPageId, _id.ToString("N")));
 
-    // Capture supplies stream-page geometry and input targets. Keep watch/access demand, but not the
+    // Capture supplies a stream viewer's geometry and input targets. Keep watch/access demand, but not the
     // node mirror producer; the server's gated-viewer roster subscription keeps sessions current.
     private bool SuppressHostMirrorScene => !_isHeadlessClient && HasSelfRenderStream
         && (_hostRenderStreamRequested || IsRenderStreamPage);
@@ -446,8 +433,6 @@ public sealed partial class CouchCoopWebSocketConnection
         CancellationToken cancellationToken)
     {
         _directIpAddress = DirectIpAddressFromRequest(_isSecure, request.Header("Host"));
-        // The page's Origin, which decides whether this connection is handed the streaming seat's descriptor.
-        _requestOrigin = request.Header("Origin");
         if (!_layered && !string.Equals(request.Path, "/ws", StringComparison.Ordinal))
         {
             await HttpResponseWriter.WriteJsonErrorAsync(
@@ -499,9 +484,6 @@ public sealed partial class CouchCoopWebSocketConnection
         if (_layered) _presentationPageId = SessionRenderer.PagePrefix + _id.ToString("N");
         else SyncPresentationPage();
         _connections[_id] = this;
-        // A publication can reach us as soon as the connection is registered.
-        var previousRevision = Interlocked.Read(ref _pointerPresentationRevision);
-        Interlocked.CompareExchange(ref _pointerPresentationRevision, Presentation.Revision, previousRevision);
         try
         {
             _onConnectionOpened();
@@ -534,8 +516,6 @@ public sealed partial class CouchCoopWebSocketConnection
         finally
         {
             _closing = true;
-            SyncHandTargets();
-            Volatile.Write(ref _streamStaticBgSource, null);
             SetWatchRequested(false);
             if (!_layered) EndLegacyInput();
             _touchViewer.Dispose();
@@ -658,26 +638,14 @@ public sealed partial class CouchCoopWebSocketConnection
 
     private bool RequestPageRenderer(bool stream, double? aspect)
     {
-        if (!stream)
-        {
-            _hostRenderStreamRequested = false;
-            _wantsStreamStaticParticles = false;
-            _wantsStreamClientDecor = true;
-            _streamClientFlipbooks = false;
-            _wantsStreamClientTweens = true;
-            _wantsStreamStaticBg = false;
-            Volatile.Write(ref _streamStaticBgReady, null);
-            Volatile.Write(ref _streamStaticBgSource, null);
-        }
-        var accepted = true;
+        if (!stream) _hostRenderStreamRequested = false;
         // The shared host can swap generations between receipt and execution. Seat presentation updates
         // also retire input on the game thread. Other standalone hosts own their dispatch.
         if (!(_rendererSwapHost is HotReloadableBrowserServerHost
             || (_isHeadlessClient && !_layered && _presentationClaimed && PresentationHost is not null)
             ? GameMainThread.Invoke(UpdateRenderer) : UpdateRenderer())) return false;
-        if (!stream) SyncHandTargets();
         _onStaticBgChanged?.Invoke(_wantsStaticBg);
-        return accepted;
+        return true;
 
         bool UpdateRenderer()
         {
@@ -686,9 +654,6 @@ public sealed partial class CouchCoopWebSocketConnection
             if (PresentationHost is { } presentation)
                 presentation.UpdatePresentationPage(RendererPageId, _id.ToString("N"), _watchRequested, stream, aspect);
             else _rendererSwapHost?.RequestRenderer(RendererPageId, stream, aspect);
-            accepted = !stream || _layered || _rendererSwapHost is not ISessionRenderer
-                || _rendererSwapHost.WantsRenderStream(RendererPageId);
-            if (!accepted) _rendererPageReason = EffectsRefusal;
             RefreshSeatInputRoute();
             return true;
         }
@@ -716,27 +681,27 @@ public sealed partial class CouchCoopWebSocketConnection
             if (_presentationWatching != _watchRequested)
             {
                 _presentationWatching = _watchRequested;
-                PresentationHost?.UpdatePresentationPage(RendererPageId, _id.ToString("N"), _watchRequested, null, null);
+                // Somebody watches and wants no stream, which keeps this screen at 16:9. No choice at all would not.
+                PresentationHost?.UpdatePresentationPage(RendererPageId, _id.ToString("N"), _watchRequested, false, null);
             }
             RefreshSeatInputRoute();
             return true;
         });
     }
 
-    // On the game thread. A seat can draw its stream without a mirror watch. Retire input only
-    // when both routes are gone, including a renderer change on an already unwatched page.
+    // On the game thread. Retire a seat's input when its page stops watching, including a renderer change on an
+    // already unwatched page.
     private void RefreshSeatInputRoute()
     {
         if (!_isHeadlessClient || _layered || !_presentationClaimed || !GenerationAcceptsInput) return;
         var hasRoute = !RendererUpdateRequired
             && (PresentationHost is not { } host || host.IsPresentationPageOwner(RendererPageId, _id.ToString("N")))
-            && (_presentationWatching == true || _rendererSwapHost?.WantsRenderStream(RendererPageId) == true);
+            && _presentationWatching == true;
         var lostRoute = _seatInputRoute && !hasRoute;
         _seatInputRoute = hasRoute;
         _touchViewer.Sync();
         if (!lostRoute) return;
         Interlocked.Increment(ref _seatInputEpoch);
-        _inputExecutor.ResetPointerBinding();
         ReleaseInput();
     }
 
@@ -770,11 +735,7 @@ public sealed partial class CouchCoopWebSocketConnection
             }
             _touchViewer.Sync();
         }
-        if (!requested)
-        {
-            SyncPresentationPage();
-            SyncHandTargets();
-        }
+        if (!requested) SyncPresentationPage();
     }
 
     private void EndLegacyInput()
@@ -819,7 +780,6 @@ public sealed partial class CouchCoopWebSocketConnection
     {
         // The authoritative state has already changed synchronously. Do no scene/game reads in this callback.
         _touchViewer.Sync();
-        if (_handTargets is not null) SyncHandTargets();
         if (_accessReady && _watchRequested && !_closing)
         {
             if (!state.Allowed && _hostAccess is not HostBrowserAccessMonitor)
@@ -830,10 +790,6 @@ public sealed partial class CouchCoopWebSocketConnection
 
     internal void OnRendererChanged()
     {
-        // Publication runs on the game thread, where the input executor owns its placement.
-        var revision = Presentation.Revision;
-        if (Interlocked.Exchange(ref _pointerPresentationRevision, revision) != revision)
-            _inputExecutor.ResetPointerBinding();
         RefreshSeatInputRoute();
         // Only published facts here; session and observer work runs outside the capture callback.
         if (_accessReady && !_closing) _ = Task.Run(() => RefreshHostAccessAsync(rendererChanged: true));
@@ -851,7 +807,6 @@ public sealed partial class CouchCoopWebSocketConnection
             if (_closing) return;
             var state = AccessState;
             SyncPresentationPage();
-            if (_handTargets is not null) SyncHandTargets();
             var watchEpoch = Interlocked.Read(ref _watchEpoch);
             // Even a revoke/reopen that completed before this worker ran invalidates the old retained scene.
             if (MirrorRestorePending || SuppressHostMirrorScene || !state.Allowed || _streamAccessGeneration != state.Generation || _streamWatchEpoch != watchEpoch
@@ -980,11 +935,11 @@ public sealed partial class CouchCoopWebSocketConnection
         }
     }
 
-    // An input or gameplay action with no presentation epoch, on a self-render-stream page whose socket never declared
+    // An input or gameplay action with no presentation epoch, on a seat's page whose socket never declared
     // renderer protocol 2, comes from a tab older than the protocol: it can never be admitted, so the tab is reloaded.
     // A protocol-2 socket's epoch-less or stale request stays a plain refusal.
     private bool IsOldClientEpochlessRequest(long? epoch)
-        => epoch is null && !_rendererProtocol2 && IsSelfRenderStreamPage;
+        => epoch is null && !_rendererProtocol2 && _isHeadlessClient;
 
     // Fence a page that cannot speak renderer protocol 2: no scene, no capture demand, a failed renderer state with
     // the update reason, then the `server-reload` envelope (an old client reloads on it) and a close. Once per socket.

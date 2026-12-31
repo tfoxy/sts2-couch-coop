@@ -13,6 +13,7 @@ internal sealed partial class BrowserServerRouteTests
     {
         _relayAssertions = 0;
         using var origins = new EnvScope("GRC_LIVE_ALLOWED_ORIGINS", "http://127.0.0.1:13337");
+        using var client = new EnvScope("COUCHCOOP_CLIENT_ORIGIN", "https://client.example");
         using var check = new EnvScope(CouchCoopWebOrigin.OriginCheckEnvironmentVariable, null);
         await CouchCoopGameFactsTests.WithSourceAsync(new CouchCoopGameFactsTests.FakeFacts(), async () =>
         {
@@ -54,7 +55,7 @@ internal sealed partial class BrowserServerRouteTests
         static string FilePath(string? target, int index) => $"/render-stream/{target}/resources/sha256/{index:x64}";
         string Get(int index, string extra = "", string? origin = null, string? target = null)
             => $"GET {FilePath(target ?? route, index)} HTTP/1.1\r\nHost: localhost\r\n"
-                + $"Origin: {origin ?? CouchCoopWebOrigin.Resolve()}\r\nAuthorization: Bearer {index}\r\n{extra}\r\n";
+                + $"Origin: {origin ?? CouchCoopWebOrigin.ClientOrigin()}\r\nAuthorization: Bearer {index}\r\n{extra}\r\n";
         Task Send(Stream stream, string text) => stream.WriteAsync(Encoding.ASCII.GetBytes(text), token).AsTask();
 
         async Task Answer(StreamReader input, string body, string connection = "keep-alive", int status = 200,
@@ -66,7 +67,7 @@ internal sealed partial class BrowserServerRouteTests
             while (await input.ReadLineAsync(token) is { Length: > 0 } line) headers.Add(line);
             RelayExpect(headers.Contains("Connection: " + connection), $"expected Connection: {connection}");
             RelayExpect(headers.Where(h => h.StartsWith("Access-Control-Allow-Origin:")).SequenceEqual(
-                ["Access-Control-Allow-Origin: " + (origin ?? CouchCoopWebOrigin.Resolve())])
+                ["Access-Control-Allow-Origin: " + (origin ?? CouchCoopWebOrigin.ClientOrigin())])
                 && headers.Contains("Vary: Origin, Accept-Encoding"), "reflect only this request's origin");
             if (body.Length > 0)
             {
@@ -131,7 +132,7 @@ internal sealed partial class BrowserServerRouteTests
             {
                 for (var index = 1; index <= 20; index++)
                 {
-                    var origin = index % 2 == 0 ? "https://localhost" : CouchCoopWebOrigin.Resolve();
+                    var origin = index % 2 != 0 ? CouchCoopWebOrigin.ClientOrigin() : tls ? "https://localhost" : "http://localhost";
                     await Send(stream, Get(index, origin: origin));
                     await Answer(input, Body(index), origin: origin);
                 }
@@ -157,7 +158,7 @@ internal sealed partial class BrowserServerRouteTests
         {
             var sessions = fixture.SeatSessions = new();
             fixture.Host.Arrivals.Clear();
-            const string origin = "https://localhost";
+            const string origin = "http://localhost";
             await Exchange(async (stream, input) =>
             {
                 await Send(stream, Get(1));

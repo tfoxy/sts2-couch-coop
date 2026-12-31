@@ -101,8 +101,9 @@ internal sealed partial class BrowserServerRouteTests
         using (await ReadSessionAsync(socket)) { }
         await SendWatchAsync(socket, true);
         using (await ReadSessionAsync(socket)) { }
-        await SendRendererAsync(socket, "stream");
-        using (await ReadRendererAsync(socket, "armed")) { }
+        // The grant is applied once the page watches the scene; quit only after that.
+        RelayExpect(await WaitForSceneSubscriptionAsync(fixture.Runtime, true), "the old page watches the scene");
+        await ReadThroughAccessPongAsync(socket);
         var requests = fixture.SelfHost.Requests;
         var disarmed = false;
         var replay = new Queue<Action>();
@@ -120,7 +121,7 @@ internal sealed partial class BrowserServerRouteTests
         {
             "{\"type\":\"session-refresh\"}",
             "{\"type\":\"client-vitals\"}",
-            "{\"type\":\"settings\",\"streamClientTweens\":false,\"refreshRate\":30}",
+            "{\"type\":\"settings\",\"refreshRate\":30}",
             "{\"type\":\"renderer\",\"renderer\":\"mirror\"}",
             "{\"type\":\"ping\",\"mainThread\":true,\"t0\":1}"
         })

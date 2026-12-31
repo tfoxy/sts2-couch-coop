@@ -26,8 +26,7 @@ public sealed partial class CouchCoopBrowserServer
                     ResendSessions();
                 }),
                 log: _log,
-                warmVariant: WarmPublishedStaticBackground,
-                renderStill: RenderSeatStillAsync);
+                warmVariant: WarmPublishedStaticBackground);
             return Interlocked.CompareExchange(ref _staticBgTracker, created, null) ?? created;
         }
     }
@@ -45,29 +44,12 @@ public sealed partial class CouchCoopBrowserServer
     private void RefreshBgSkipLocked()
     {
         var needed = 0;
-        var sceneViewers = 0;
         var gatedStaticBg = 0;
-        var streamStaticBg = 0;
-        var streamPages = new List<(bool WantsStaticBg, string? Ready)>();
-        var particlePages = new List<bool>();
-        var sessionWatching = false;
-        var decorPages = new List<(bool Decor, bool Flipbooks)>();
-        var tweenPages = new List<bool>();
         var connections = _connections.ToArray();
         foreach (var (_, connection) in connections)
         {
             var wantsSceneStream = connection.WantsSceneStream;
             var wantsStaticBg = connection.WantsStaticBg;
-            if (wantsSceneStream) sceneViewers++;
-            if (connection.WantsStreamStaticBg) streamStaticBg++;
-            if (connection.IsRenderStreamPage)
-            {
-                streamPages.Add((connection.WantsStreamStaticBg, connection.StreamStaticBgReady));
-                if (connection.IsSessionViewer) sessionWatching = true;
-                else particlePages.Add(connection.WantsStreamStaticParticles);
-                decorPages.Add((connection.WantsStreamClientDecor, connection.SupportsStreamClientFlipbooks));
-                tweenPages.Add(connection.WantsStreamClientTweens);
-            }
             if (NeedsBgStream(wantsSceneStream, wantsStaticBg))
             {
                 needed++;
@@ -81,34 +63,9 @@ public sealed partial class CouchCoopBrowserServer
 
         _bgStreamNeededCount = needed;
         _gatedStaticBgViewerCount = gatedStaticBg;
-        _streamStaticBgViewerCount = streamStaticBg;
-        _streamStaticBgPageCount = streamPages.Count(page => page.WantsStaticBg);
-        StaticBgTracker.SetCharacterSelectProbeDesired(!_generationStopped && _streamStaticBgPageCount > 0);
         RefreshScreenProbeLocked();
 
-        var published = CouchCoopStaticBackgroundTracker.Published;
-        var descriptorId = CouchCoopStaticBackgroundTracker.StreamHideIdentity(published);
-        // Old-renderer viewers have no character-select still, regardless of their static-background setting.
-        var streamHideNeeded = BackgroundSceneFamilies.TryParseCharacterSelectBackgroundId(published?.ScenePath) is not null
-            ? sceneViewers : needed;
-        var streamHide = ComputeStreamBgHideDesired(!_generationStopped && rendererSwapHost?.RendererStatus.State == "armed", descriptorId, streamHideNeeded, streamPages);
-        // Several pages can share a seat: the first source admitted for the published descriptor wins, in
-        // connection-id order.
-        var stillSource = SeatStillAdmission.Select(connections.OrderBy(pair => pair.Key).Select(pair => pair.Value)
-            .Where(connection => connection.IsRenderStreamPage && connection.WantsStreamStaticBg)
-            .Select(connection => connection.StreamStaticBgAdmission), published?.Id);
-        _staticBgTracker?.SetStreamStillSource(stillSource?.Path, stillSource?.SourceFor);
-        _staticBgTracker?.SetDesiredStreamHide(streamHide ? descriptorId : null);
-        _streamParticleFreezeDesired = ComputeStreamParticleFreezeDesired(
-            !_generationStopped && rendererSwapHost?.RendererStatus.State == "armed", particlePages, sessionWatching);
-        CouchCoopStreamStaticParticles.SetDesired(_streamParticleFreezeDesired);
-        var armed = !_generationStopped && rendererSwapHost?.RendererStatus.State == "armed";
-        var (decor, intents) = ComputeStreamClientDesired(armed, CouchCoopStreamSpineStills.IsHeadedInstance, decorPages);
-        _streamDecorFreezeDesired = decor;
-        _streamIntentsFreezeDesired = intents;
-        _streamClientTweensDesired = ComputeStreamTweenDesired(armed, tweenPages);
-        CouchCoopStreamTweenAnnouncer.SetDesired(_streamClientTweensDesired);
-        CouchCoopStreamDecorFreeze.SetDesired(_streamDecorFreezeDesired, _streamClientTweensDesired, _streamIntentsFreezeDesired);
+        RefreshStreamEffectsLocked(connections.Select(pair => pair.Value));
 
         var desired = ComputeBgSkipDesired(_streamingMirrorConnectionCount, needed);
         if (desired == _bgSkipDesired)
@@ -120,38 +77,8 @@ public sealed partial class CouchCoopBrowserServer
         StaticBgTracker.SetDesiredSkip(desired);
     }
 
-    // Render-stream pages share one capture with live mirror viewers. Hide on unanimous stream demand while
-    // a background root is mounted; image readiness is diagnostic only. Live mirror demand always restores it.
-    internal static bool ComputeStreamBgHideDesired(
-        bool armed, string? descriptorId, int liveBgNeeded, IReadOnlyList<(bool WantsStaticBg, string? Ready)> pages)
-        => armed && !string.IsNullOrEmpty(descriptorId) && liveBgNeeded == 0 && pages.Count > 0
-            && pages.All(page => page.WantsStaticBg);
-
-    private volatile bool _streamDecorFreezeDesired;
-    private volatile bool _streamIntentsFreezeDesired;
-    private volatile bool _streamClientTweensDesired;
-    internal bool StreamDecorFreezeDesiredForTest => _streamDecorFreezeDesired;
-    internal bool StreamIntentsFreezeDesiredForTest => _streamIntentsFreezeDesired;
-    internal bool StreamClientTweensDesiredForTest => _streamClientTweensDesired;
-    internal static (bool Decor, bool Intents) ComputeStreamClientDesired(
-        bool armed, bool isHeadedInstance, IReadOnlyList<(bool Decor, bool Flipbooks)> pages)
-    {
-        var decor = armed && pages.Count > 0 && pages.All(page => page.Decor);
-        return (decor, decor && !isHeadedInstance && pages.All(page => page.Flipbooks));
-    }
-
-    internal static bool ComputeStreamTweenDesired(bool armed, IReadOnlyList<bool> pages)
-        => armed && pages.Any(wants => wants);
-
-    private volatile bool _streamParticleFreezeDesired;
-    internal bool StreamParticleFreezeDesiredForTest => _streamParticleFreezeDesired;
-
-    internal static bool ComputeStreamParticleFreezeDesired(bool armed, IReadOnlyList<bool> pages, bool sessionWatching = false)
-        => armed && !sessionWatching && pages.Count > 0 && pages.All(wantsStaticParticles => wantsStaticParticles);
-
     private bool HasAnyStaticBgViewer
-        => _streamStaticBgViewerCount > 0
-            || HasStaticBgViewer(_streamingMirrorConnectionCount, _bgStreamNeededCount, _gatedStaticBgViewerCount);
+        => HasStaticBgViewer(_streamingMirrorConnectionCount, _bgStreamNeededCount, _gatedStaticBgViewerCount);
 
     // Stage-B walk skip, the per-connection classification: a connection needs the live combat background subtree
     // only while it is streaming and has not declared static-background rendering. Pure so the unanimity rule is
@@ -246,15 +173,12 @@ public sealed partial class CouchCoopBrowserServer
     // viewer displays — would freeze at whatever it was when the last host stream stopped, and the /bg/ route
     // (which renders only the CURRENT publish) would refuse the stale URL.
     //
-    // Hosts probe while any browser wants a still. Stream seats with still demand also publish their mounted descriptor
-    // identity while their mirror producer is off; their images still come only from the host. The existing
-    // event scheduler folds each signal and its bounded follow-up.
+    // Only a host probes on this signal; the existing event scheduler folds each one and its bounded follow-up.
     //
     // Arming also requests one probe immediately: the publish may be stale from before anybody was watching.
     private void RefreshScreenProbeLocked()
     {
-        var wanted = !_generationStopped && envelopeFactory is not null
-            && ((!_isHeadlessClient && HasAnyStaticBgViewer) || _streamStaticBgPageCount > 0);
+        var wanted = !_generationStopped && envelopeFactory is not null && !_isHeadlessClient && HasAnyStaticBgViewer;
         if (wanted == _screenProbeArmed)
         {
             return;
@@ -315,7 +239,6 @@ public sealed partial class CouchCoopBrowserServer
         }
 
         _staticBgTracker?.CancelFollowUps();
-        _staticBgTracker?.SetCharacterSelectProbeDesired(false);
     }
 
     // The shipped subscription: the game's "the screen on top may have changed" event, through spirectl's total
@@ -323,16 +246,6 @@ public sealed partial class CouchCoopBrowserServer
     // resolves a game type by reflection, which a test host must never reach.
     private static IDisposable? SubscribeGameScreenUpdated(Action handler)
         => GameScreenContext.SubscribeUpdated(handler);
-
-    // Self-streaming hosts render through the same provider as the background route.
-    private Task<CouchCoopStaticBackgroundResult> RenderSeatStillAsync(CouchCoopStaticBackgroundState state)
-    {
-        if (envelopeFactory is null || CouchCoopStaticBackgroundTracker.TryResolveVariantTarget(state) is not { } target)
-            return Task.FromResult(CouchCoopStaticBackgroundResult.Failure(
-                new CouchCoopAssetHttpError("unavailable", "No still provider.")));
-        return StaticBackgroundProvider(envelopeFactory).GetImageAsync(target.Family, target.Id,
-            state.Digest, state.Digest is null ? null : state.LayerPaths, eventFrame: state.EventFrame);
-    }
 
     /// <summary>
     /// WARM-AT-PUBLISH (the tracker's <c>warmVariant</c> callback): render the just-published QUALIFIED variant

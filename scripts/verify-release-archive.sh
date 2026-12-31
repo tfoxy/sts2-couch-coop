@@ -34,9 +34,6 @@ One that does not name it carries neither.
 
 --emit-contents writes that recomputed manifest (couchcoop-release-contents/v1) for a reviewer who
 wants one locally.
-
-The native client pack in couchcoop/client-pack/ must verify (scripts/verify-client-pack.py). Set
-COUCHCOOP_EXPECTED_PACK_FINGERPRINT to also require its publisher key fingerprint.
 EOF
 }
 
@@ -124,12 +121,6 @@ is_allowed_payload_file() {
       ;;
     frontend/*) return 0 ;; # Exact set checked by verify_hosted_files.
     frontend-legacy/index.html|frontend-legacy/app-boot) return 0 ;;
-    # The native client pack: the extensionless signed manifest and the PCK named by its SHA-256.
-    client-pack/manifest) return 0 ;;
-    client-pack/*.pck)
-      [[ "$path" =~ ^client-pack/[0-9a-f]{64}\.pck$ ]]
-      return
-      ;;
     licenses/FontAwesome-Free-6.7.2-LICENSE.txt|licenses/FontAwesome-CC-BY-4.0.txt|licenses/QRCoder-1.6.0-MIT.txt|licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt|licenses/LiteDB-5.0.21-MIT.txt|licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt|licenses/Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt|licenses/System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt|licenses/YamlDotNet-18.1.0-MIT.txt|licenses/spirectl-LICENSE|licenses/spirectl-NOTICE|licenses/godot-scene-web-LICENSE|licenses/HarfBuzz-LICENSE|licenses/Emscripten-LICENSE|licenses/OpenSans-LICENSE|licenses/npm-dependencies.tsv) return 0 ;;
     licenses/godot-scenewire-LICENSE|licenses/godot-scenewire-NOTICE|licenses/godot-scene-web-NOTICE|licenses/sts2-better-touch-LICENSE) return 0 ;;
     render-capture/linux/libgrc_fmod.so|render-capture/windows/grc_fmod.dll|render-capture/macos/libgrc_fmod.dylib|licenses/render-capture/grc_fmod-NOTICE.txt) return 0 ;;
@@ -150,9 +141,6 @@ is_allowed_payload_file() {
       ;;
     licenses/render-capture/windows/llvm-mingw-LICENSE.txt|licenses/render-capture/windows/mingw-w64-runtime-COPYING.txt|licenses/render-capture/windows/rust-std-MIT.txt) return 0 ;;
     licenses/render-capture/Godot-gdextension-LICENSE.txt|licenses/render-capture/zlib-LICENSE|licenses/render-capture/zstd-LICENSE|licenses/render-capture/basis_universal-LICENSE|licenses/render-capture/astcenc-LICENSE.txt) return 0 ;;
-    # The new renderer's client core, emitted by the frontend build (renderStreamClientAssets). build.json is
-    # served and shipped as the extensionless `core-build` for the same manifest reason.
-    frontend-legacy/app/render-stream/rs_gsw_wasm_client.js|frontend-legacy/app/render-stream/rs_gsw_wasm_bg.wasm|frontend-legacy/app/render-stream/core-build) return 0 ;;
     licenses/npm/*.LICENSE)
       leaf="${path#licenses/npm/}"
       [[ "$leaf" != */* && -n "$leaf" ]]
@@ -215,10 +203,6 @@ required_files=(
   YamlDotNet.dll
   frontend-legacy/index.html
   frontend-legacy/app-boot
-  client-pack/manifest
-  frontend-legacy/app/render-stream/rs_gsw_wasm_client.js
-  frontend-legacy/app/render-stream/rs_gsw_wasm_bg.wasm
-  frontend-legacy/app/render-stream/core-build
   render-capture/linux/librender_stream_capture.so
   render-capture/linux/render_stream_capture.gdextension
   render-capture/linux/librender_stream_net.so
@@ -429,30 +413,12 @@ verify_license_bundles() {
     jq -e '.dependencies | [.spirectl, .godotScenewire, .godotSceneWeb] | all(type == "string" and test("^[a-f0-9]{40}$"))' \
       "$payload/build-info.txt" >/dev/null || { echo "payload build-info.txt is invalid" >&2; return 1; }
   fi
-  # Every payload ships a client pack, so every build-info names the Couch Client commit that built it. That
+  # Every build-info names the Couch Client commit the hosted page and the host library were built from. That
   # repository uses SHA-256 object ids (64 digits); 40 stays accepted for a SHA-1 mirror.
   jq -e '.dependencies.godotCouchClient | type == "string" and test("^([a-f0-9]{40}|[a-f0-9]{64})$")' \
     "$payload/build-info.txt" >/dev/null || { echo "payload build-info.txt has no valid godotCouchClient commit" >&2; return 1; }
   verify_crate_license_bundle "$payload/licenses/msdf-generator" "MSDF generator"
   verify_crate_license_bundle "$payload/licenses/render-capture/net" "Render-stream net module"
-}
-
-# The signed pack itself, and build-info.txt's record of it.
-verify_client_pack() {
-  local payload="$1" summary
-  if [[ -n "${COUCHCOOP_EXPECTED_PACK_FINGERPRINT:-}" ]]; then
-    summary="$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/verify-client-pack.py" "$payload/client-pack" \
-      --expected-fingerprint "$COUCHCOOP_EXPECTED_PACK_FINGERPRINT")" || return 1
-  else
-    echo 'verify-release-archive: note: COUCHCOOP_EXPECTED_PACK_FINGERPRINT unset; the client pack signature is checked but its publisher key is not pinned' >&2
-    summary="$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/verify-client-pack.py" "$payload/client-pack")" || return 1
-  fi
-  jq -e --argjson pack "$summary" '
-    .clientPack == ($pack | {packVersion, sha256, publisherId, fingerprint}) and .clientPack.packVersion == .version
-  ' "$payload/build-info.txt" >/dev/null || {
-    echo "payload build-info.txt clientPack does not describe the shipped client pack $summary" >&2
-    return 1
-  }
 }
 
 # The included copy of the touch mod, and build-info.txt's record of it. They come together or not at all:
@@ -815,7 +781,6 @@ if [[ -n "$archive" ]]; then
   payload_root="$extract_root/couchcoop"
   verify_touch_mod "$payload_root" "$file_list"
   verify_license_bundles "$payload_root"
-  verify_client_pack "$payload_root"
   verify_loader_has_no_hot_reload_symbols "$payload_root/couchcoop.dll"
   verify_build_info_and_manifest \
     "$payload_root/build-info.txt" "$payload_root/couchcoop.json" "$version" "${payload_lanes[@]}"
@@ -855,7 +820,6 @@ resolve_payload_lanes "$file_list"
 verify_lane_expectations
 verify_touch_mod "$payload" "$file_list"
 verify_license_bundles "$payload"
-verify_client_pack "$payload"
 verify_loader_has_no_hot_reload_symbols "$payload/couchcoop.dll"
 verify_build_info_and_manifest \
   "$payload/build-info.txt" "$payload/couchcoop.json" "$version" "${payload_lanes[@]}"

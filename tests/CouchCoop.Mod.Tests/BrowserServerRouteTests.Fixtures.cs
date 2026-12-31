@@ -482,6 +482,7 @@ internal sealed partial class BrowserServerRouteTests
         {
             _sceneObserver = onDelta;
             Interlocked.Increment(ref _sceneSubscribeCount);
+            if (ReplayFullSceneOnSubscribe && _lastFullScene is { } full) onDelta(full);
             // Deliberately does NOT clear `_sceneObserver` on dispose: a test can then keep driving deltas at the
             // (orphaned) observer to prove the server's fan-out itself drops them for a gated connection, without
             // racing an earlier connection's asynchronous teardown.
@@ -501,7 +502,15 @@ internal sealed partial class BrowserServerRouteTests
         // Drive a live scene delta to the observer — the test's stand-in for the live watcher tick, used
         // to exercise the server's scene-delta broadcast fan-out.
         public void PushSceneDelta(RuntimeSceneDelta delta)
-            => _sceneObserver?.Invoke(delta);
+        {
+            if (delta.Full) _lastFullScene = delta;
+            _sceneObserver?.Invoke(delta);
+        }
+
+        // The real watcher answers every new subscription with a full scene; a test that moves the presentation
+        // while a page watches asks for that here.
+        public bool ReplayFullSceneOnSubscribe { get; set; }
+        private RuntimeSceneDelta? _lastFullScene;
 
         // Multiple independent subscribers, keyed by id, mirroring the real bridge's
         // EmbeddableAnimationHintHub: each SubscribeAnimationHints gets its own subscription and Publish fans

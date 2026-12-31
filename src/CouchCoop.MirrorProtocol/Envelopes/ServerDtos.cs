@@ -232,22 +232,8 @@ public sealed record BrowserSettingsRequestEnvelope(
     bool? TrailDrive = null,
     // Stream spine stills are independent of the node-mirror spine freeze. Null leaves the seat unchanged.
     bool? StreamFreezeSpines = null,
-    // The seat's published background URL (path + query), after its host-sourced still loads. Empty retracts;
-    // null leaves the connection unchanged. Independent of the node-mirror walk-skip vote.
-    string? StreamStaticBgReady = null,
-    // Demand for the host still, before the image has loaded. Independent of readiness and StaticBg.
-    bool? StreamStaticBg = null,
     // Per-page CPU particle freeze vote; null leaves this connection unchanged.
-    bool? StreamStaticParticles = null,
-    // Admitted host-relative still image path. Empty retracts; null leaves this connection unchanged.
-    string? StreamStaticBgSource = null,
-    // Full seat descriptor identity that admitted the source. Empty retracts; null leaves it unchanged.
-    string? StreamStaticBgSourceFor = null,
-    // Per-page client decor / client tween votes; null leaves this connection unchanged.
-    bool? StreamClientDecor = null,
-    bool? StreamClientTweens = null,
-    // Per-page flip-book playback grant. Null leaves the current capability unchanged.
-    bool? StreamClientFlipbooks = null);
+    bool? StreamStaticParticles = null);
 
 public sealed record BrowserServerReloadEnvelope(
     string Type,
@@ -281,9 +267,8 @@ public sealed record BrowserHostAccess(bool Allowed, string Reason, long Generat
 public sealed record BrowserHostAccessEnvelope(string Type, BrowserHostAccess HostAccess);
 
 // The `renderStream` wire shape, @scenewire/render-stream-client's endpoint descriptor:
-// { "url": "ws://127.0.0.1:13366/render-stream", "resourceBase": "http://127.0.0.1:13366", "token": "<64 hex>",
-//   "protocol": 12, "presentation": [1920, 1080],
-//   "webTransport": { "url": "https://127.0.0.1:13366/render-stream", "certificateHashes": ["<64 hex>"] } }
+// { "url": "/render-stream/<route>/ws", "resourceBase": "/render-stream/<route>", "token": "<64 hex>",
+//   "protocol": 24, "presentation": [1920, 1080] }
 // (camelCased by BrowserJson, whose null-omission matters here: the client's validator refuses an explicit null).
 public sealed record BrowserRenderStreamDto(
     string Url,
@@ -291,22 +276,13 @@ public sealed record BrowserRenderStreamDto(
     string? Token,
     int Protocol,
     IReadOnlyList<int>? Presentation = null,
-    BrowserRenderStreamWebTransportDto? WebTransport = null,
     BrowserRenderStreamAudioDto? Audio = null,
     bool? InputEcho = null);
 
 // Audio uses the descriptor's endpoint but its own track credential, never the view token.
 public sealed record BrowserRenderStreamAudioDto(string Token);
 
-// The descriptor's `webTransport` member describes the hub's WebTransport carrier.
-// `certificateHashes` pins its self-signed certificate (SHA-256 of the DER, lowercase hex), as
-// `serverCertificateHashes`; omitted when the browser validates the certificate itself.
-public sealed record BrowserRenderStreamWebTransportDto(
-    string Url,
-    IReadOnlyList<string>? CertificateHashes = null);
-
 // A headless seat's renderer state; a failure may also explain why streaming is unavailable.
 public sealed record BrowserRendererStateDto(string State, string? Reason = null, bool RestoreComplete = true,
     long PresentationEpoch = 0, bool PresentationReady = true,
-    int PresentationWidth = 1920, int PresentationHeight = 1080, long PresentationRevision = 0,
-    string? StreamSessionId = null);
+    int PresentationWidth = 1920, int PresentationHeight = 1080, long PresentationRevision = 0);

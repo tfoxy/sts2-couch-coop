@@ -1,6 +1,6 @@
 import { hostUrl } from "@/join/hostBase";
 
-export type BrowserEnvelopeType = "session" | "action-result" | "input-result" | "error" | "server-reload" | "hand-targets";
+export type BrowserEnvelopeType = "session" | "action-result" | "input-result" | "error" | "server-reload";
 
 export type BrowserConnectionStatus =
   | "connecting"
@@ -182,10 +182,6 @@ export interface BrowserSessionEnvelope extends BrowserEnvelopeBase {
   // its own defaults.
   freezeParticles?: boolean | null;
   freezeSpines?: boolean | null;
-  streamFreezeSpines?: boolean | null;
-  streamDecorFrozen?: boolean | null;
-  streamIntentsFrozen?: boolean | null;
-  streamClientTweens?: boolean | null;
   freezeDecor?: boolean | null;
   // The GAME's own Settings → Text Effects preference on the instance serving this connection, so the mirror's
   // animated rich text (the wavy and bouncing tags) obeys the switch the player at the keyboard set. It has to be
@@ -212,20 +208,8 @@ export interface BrowserSessionEnvelope extends BrowserEnvelopeBase {
   // a client asking a repacked build for a page it no longer has. Absent on an older host and on any host that
   // could not enumerate — the prefetch then walks its own list unchanged, exactly as it always did.
   atlasManifest?: BrowserAtlasManifestDescriptor | null;
-  // "Use new renderer (Beta)": the endpoint for THIS connection's streaming seat.
-  // Present only on the streaming seat's own connection, and only for a page origin the hub allows; absent
-  // ⇒ the new renderer is unavailable here. Mirrors `@scenewire/render-stream-client`'s endpoint descriptor
-  // and is validated by it before use (mirror/renderStreamAvailability.ts). The token is a credential: never log
-  // it, never put it in a URL.
-  renderStream?: BrowserRenderStreamDescriptor | null;
   // The seat's renderer request status. Unknown states and malformed values are treated as absent.
   rendererState?: BrowserRendererState;
-  // The new renderer on the LAN: on the HOST's connection only, while the host has a capture, what its
-  // streaming seat offers this page ({ webTransport, tls, ws }). Absent with no capture. Parsed where it is used
-  // (renderStreamAvailability's parseLanOffer).
-  renderStreamLan?: unknown;
-  // Couch-only host capture refusal code. Absent when configured or on an older host.
-  renderStreamUnavailableReason?: string | null;
   // Current hosts always accept an absolute scroll offset (`set-scroll-offset`).
   scrollAction: true;
 }
@@ -274,32 +258,6 @@ function normalizeRendererState(raw: unknown): BrowserRendererState | undefined 
     ...(typeof value.presentationHeight === "number" ? { presentationHeight: value.presentationHeight } : {}),
     ...(value.reason !== undefined ? { reason: value.reason } : {}),
     ...(value.restoreComplete !== undefined ? { restoreComplete: value.restoreComplete } : {}) };
-}
-
-export const RENDER_STREAM_PROTOCOL = 24;
-
-// The `renderStream` descriptor.
-export interface BrowserRenderStreamDescriptor {
-  /** ws(s) URL of the hub's `/render-stream`, absolute or page-relative. */
-  url: string;
-  /** Prefix of the resource GETs, no trailing slash ("" = the page's origin). */
-  resourceBase: string;
-  /** 64 lowercase hex, sent in the hello and as `Authorization: Bearer`; null when the hub needs none. */
-  token: string | null;
-  /** The seat's `GRC_STREAM_VERSION`. */
-  protocol: typeof RENDER_STREAM_PROTOCOL;
-  presentation?: [number, number];
-  /** Independent audio capability, present only for opted-in streaming seats. */
-  audio?: { token: string };
-  /** The hub's WebTransport carrier. The client's `carrier: "auto"` prefers it on a secure-context page. */
-  webTransport?: BrowserRenderStreamWebTransport;
-}
-
-// The descriptor's `webTransport` (BrowserRenderStreamWebTransportDto server-side): an https URL, plus the SHA-256s
-// (64 lowercase hex) of the self-signed certificate the page pins as `serverCertificateHashes`.
-export interface BrowserRenderStreamWebTransport {
-  url: string;
-  certificateHashes?: string[];
 }
 
 // The `atlasManifest` wire shape (BrowserAtlasManifestDto server-side). `directory` says what the page list
@@ -355,23 +313,12 @@ export const HEADLESS_HOST_DISCONNECTED_REASON = "headless-host-disconnected";
 /** C# twin: `BrowserServerReloadReasons.RunFinished`. Return to the host and wait for the next lobby. */
 export const RUN_FINISHED_REASON = "run-finished";
 
-export interface BrowserHandTarget {
-  instanceId: string;
-  single: boolean;
-}
-
-export interface BrowserHandTargetsEnvelope extends BrowserEnvelopeBase {
-  type: "hand-targets";
-  holders: BrowserHandTarget[];
-}
-
 export type BrowserEnvelope =
   | BrowserSessionEnvelope
   | BrowserActionResultEnvelope
   | BrowserInputResultEnvelope
   | BrowserErrorEnvelope
-  | BrowserServerReloadEnvelope
-  | BrowserHandTargetsEnvelope;
+  | BrowserServerReloadEnvelope;
 
 /**
  * `join-progress` — what the host is DOING about a join that has not answered yet.
@@ -590,26 +537,8 @@ export function parseBrowserEnvelopeValue(raw: unknown): BrowserEnvelope {
     && value.type !== "input-result"
     && value.type !== "error"
     && value.type !== "server-reload"
-    && value.type !== "hand-targets"
   ) {
     throw new Error("Unsupported browser envelope type.");
-  }
-
-  if (value.type === "hand-targets") {
-    if (!Array.isArray(value.holders)) throw new Error("Invalid hand target holders.");
-    const ids = new Set<string>();
-    const holders: BrowserHandTarget[] = [];
-    for (const holder of value.holders) {
-      const { instanceId, single } = (holder ?? {}) as Partial<BrowserHandTarget>;
-      if (typeof instanceId !== "string" || !/^(0|[1-9][0-9]{0,19})$/.test(instanceId)
-        || (instanceId.length === 20 && instanceId > "18446744073709551615")
-        || typeof single !== "boolean" || ids.has(instanceId)) {
-        throw new Error("Invalid hand target holder.");
-      }
-      ids.add(instanceId);
-      holders.push({ instanceId, single });
-    }
-    return { type: "hand-targets", holders };
   }
 
   if (value.type === "server-reload") {
@@ -646,21 +575,12 @@ export function parseBrowserEnvelopeValue(raw: unknown): BrowserEnvelope {
       // Only a real boolean may seed the panel — coercing an absent field to false would invent a windowed state.
       freezeParticles: typeof value.freezeParticles === "boolean" ? value.freezeParticles : null,
       freezeSpines: typeof value.freezeSpines === "boolean" ? value.freezeSpines : null,
-      streamFreezeSpines: typeof value.streamFreezeSpines === "boolean" ? value.streamFreezeSpines : null,
-      streamDecorFrozen: typeof value.streamDecorFrozen === "boolean" ? value.streamDecorFrozen : null,
-      streamIntentsFrozen: typeof value.streamIntentsFrozen === "boolean" ? value.streamIntentsFrozen : null,
-      streamClientTweens: typeof value.streamClientTweens === "boolean" ? value.streamClientTweens : null,
       freezeDecor: typeof value.freezeDecor === "boolean" ? value.freezeDecor : null,
       hostName: requiredString(value.hostName, "hostName"),
       assetCacheToken: typeof value.assetCacheToken === "string" ? value.assetCacheToken : null,
       staticBackground: normalizeStaticBackground(value.staticBackground),
       atlasManifest: normalizeAtlasManifest(value.atlasManifest),
-      // The rest of the descriptor is validated by sessionRenderStreamEndpoint before connecting.
-      renderStream: value.renderStream?.protocol === RENDER_STREAM_PROTOCOL ? value.renderStream : null,
       rendererState: normalizeRendererState(value.rendererState),
-      renderStreamLan: value.renderStreamLan !== null && typeof value.renderStreamLan === "object" ? value.renderStreamLan : null,
-      renderStreamUnavailableReason: typeof value.renderStreamUnavailableReason === "string"
-        ? value.renderStreamUnavailableReason : null,
       scrollAction: requiredTrue(value.scrollAction, "scrollAction")
     };
   }

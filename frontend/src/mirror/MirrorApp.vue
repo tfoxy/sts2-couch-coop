@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { isRemoteHosted } from "@/join/hostBase";
-import { pageLatProbe } from "@/mirror/latProbe";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { translate as t } from "@/i18n";
 
@@ -23,7 +22,6 @@ import MirrorHandRaiseButton from "@/mirror/MirrorHandRaiseButton.vue";
 import MirrorView from "@/mirror/MirrorView.vue";
 import { useMirrorAudio, type AudioRoute } from "@/mirror/mirrorApp/useMirrorAudio";
 import { useMirrorRenderer } from "@/mirror/mirrorApp/useMirrorRenderer";
-import { renderStreamContext } from "@/mirror/renderStreamAvailability";
 import { rendererComparisonViewRevision } from "@/mirror/rendererComparison";
 import StaticBackground from "@/mirror/StaticBackground.vue";
 import { designPx } from "@/mirror/stageFit";
@@ -192,10 +190,7 @@ if (Number.isFinite(reproBufMb) && reproBufMb > 0) {
 // making can never leave the device. Same tri-state reading as the setting's own layering (present and not
 // "off" ⇒ armed), so the two can't disagree about what the URL said.
 const reproArmedByUrl = reproParams !== null && reproParams.has("repro") && reproParams.get("repro") !== "off";
-// The new renderer forces the recorder off (it records the node-geometry wire and input, neither of which exists
-// there), so the badge and the arming below read the EFFECTIVE value, not the saved one.
-const reproRecorderOn = () => mirrorSettings.reproRecorder && mirrorSettings.runtimeRenderer !== "stream";
-const showReproBadge = computed(() => reproRecorderOn() && (REPRO_UI_ENABLED || reproArmedByUrl));
+const showReproBadge = computed(() => mirrorSettings.reproRecorder && (REPRO_UI_ENABLED || reproArmedByUrl));
 
 // This is the URL of the module the browser actually executed, not a Git revision inferred by the person
 // reading the recording. It catches the useful distinction when a device had an old emitted chunk or a dev server
@@ -228,7 +223,7 @@ reproRecorder.setMetaSupplier(() => {
 // frame rather than after the first change. The setting is the ONLY arming path: the URL param and the build
 // flag both act by deciding what that setting is (see mirrorSettings' layering).
 watch(
-  reproRecorderOn,
+  () => mirrorSettings.reproRecorder,
   (on) => (on ? reproRecorder.start() : reproRecorder.stop()),
   { immediate: true }
 );
@@ -497,29 +492,8 @@ const settingsPushed = new WeakSet<MirrorClient>();
 // `session`). Per CONNECTION, because the host socket and a redirected headless socket are different games with
 // different answers — see seedServerSettingsFromSession.
 const hostPerfSeeded = new WeakSet<MirrorClient>();
-const streamStillsSeeded = new WeakSet<MirrorClient>();
-const streamStillsRequests = new WeakMap<MirrorClient, { value: boolean; refreshId?: string }>();
 const sharedSettingsSeeded = new WeakSet<MirrorClient>();
 const sharedSettingsActive = new WeakSet<MirrorClient>();
-let streamStillsSequence = 0;
-
-function adoptStreamStills(c: MirrorClient): void {
-  const session = c.session;
-  if (!session) return;
-  const request = streamStillsRequests.get(c);
-  if (request?.refreshId !== undefined) {
-    // Only the reply ordered after the latest write can settle a pending edit.
-    if (session.requestId !== request.refreshId) return;
-    delete request.refreshId;
-  } else if ((!sharedSettingsActive.has(c) && streamStillsSeeded.has(c)) || session.requestId?.startsWith("stream-stills:")) {
-    // A roster update may have sampled stills before our write and arrived after its reply.
-    return;
-  }
-  if (typeof session.streamFreezeSpines === "boolean") {
-    mirrorSettings.streamFreezeSpines = session.streamFreezeSpines;
-    streamStillsSeeded.add(c);
-  }
-}
 
 // ORDER CONTRACT for the server-side settings, in one place because getting it wrong is invisible until a host
 // silently un-freezes:
@@ -551,19 +525,11 @@ function adoptMirrorFreezes(c: MirrorClient): void {
 
 function seedHostPerf(c: MirrorClient): void {
   adoptTextEffects(c);
-  mirrorSettings.streamDecorFrozen = c.session?.streamDecorFrozen === true;
-  mirrorSettings.streamIntentsFrozen = c.session?.streamIntentsFrozen === true;
   const shared = c.session?.settingsInUse === true;
   if (c.session && (shared || sharedSettingsActive.has(c)) && (joined.value || directView.value)) {
     if (sharedSettingsSeeded.has(c)) return;
     sharedSettingsSeeded.add(c);
-    if (shared && !sharedSettingsActive.has(c)) {
-      sharedSettingsActive.add(c);
-      // The saved stills choice stays in storage, but the running screen has the authority.
-      const preference = mirrorSettings.streamStillsPreference;
-      if (preference !== undefined) streamStillsRequests.set(c, { value: preference });
-    }
-    adoptStreamStills(c);
+    if (shared) sharedSettingsActive.add(c);
     const rate = c.session.refreshRate;
     if (shared || typeof rate === "number") {
       refreshRateSeeded = true;
@@ -587,7 +553,6 @@ function seedHostPerf(c: MirrorClient): void {
     return;
   }
   sharedSettingsActive.delete(c);
-  adoptStreamStills(c);
   // Only a reported state counts as seeded; an unavailable measurement leaves the local defaults in place and stays
   // eligible, so a later reported state still wins.
   if (!hostPerfSeeded.has(c)) adoptMirrorFreezes(c);
@@ -604,10 +569,7 @@ function pushServerSettings(c: MirrorClient, refreshRatePreset = false): boolean
   // A direct-view grant requests watching before it authorizes host mutations. Do not consume the
   // initial push (or its deduplication entry) until the watch acknowledgement permits it.
   if (c === hostClient && (!c.watching || !c.hostAccess.allowed)) return false;
-  const payload = serverSettingsPayload(mirrorSettings, stageBackground.value?.url,
-    streamStaticBgSourceFor.value);
-  // Omit the new vote on the faithful path; retract it explicitly after this socket opted in.
-  if (!payload.streamStaticParticles && streamStaticParticlesDeclared.has(c)) payload.streamStaticParticles = false;
+  const payload = serverSettingsPayload(mirrorSettings);
   const previous = lastSettingsSent.get(c);
   const shared = c.session.settingsInUse === true;
   const outgoing: MirrorSettingsPayload = shared
@@ -615,24 +577,10 @@ function pushServerSettings(c: MirrorClient, refreshRatePreset = false): boolean
       previous[key as keyof MirrorSettingsPayload] !== value)) : {}
     : payload;
   if (shared && refreshRatePreset) outgoing.refreshRate = payload.refreshRate;
-  const stillsPreference = mirrorSettings.streamStillsPreference;
-  const stills = stillsPreference;
-  const requestStills = mirrorSettings.runtimeRenderer === "stream" && stills !== undefined &&
-    streamStillsRequests.get(c)?.value !== stills;
   lastSettingsSent.set(c, payload);
-  if (!requestStills && (shared ? Object.keys(outgoing).length === 0 : JSON.stringify(previous) === JSON.stringify(payload))) return true;
+  if (shared ? Object.keys(outgoing).length === 0 : JSON.stringify(previous) === JSON.stringify(payload)) return true;
   if (!shared || outgoing.staticBg !== undefined) staticBgDeclared.set(c, payload.staticBg ?? false);
-  if (!shared || outgoing.streamStaticBg !== undefined) streamStaticBgDeclared.set(c, payload.streamStaticBg ?? false);
-  if (outgoing.streamStaticParticles) streamStaticParticlesDeclared.add(c);
-  if (requestStills) {
-    const refreshId = `stream-stills:${++streamStillsSequence}`;
-    streamStillsRequests.set(c, { value: stills, refreshId });
-    c.sendSettings({
-      ...outgoing,
-      streamFreezeSpines: stills
-    });
-    c.requestSession(refreshId);
-  } else c.sendSettings(outgoing);
+  c.sendSettings(outgoing);
   return true;
 }
 
@@ -643,17 +591,8 @@ function onRefreshRatePreset(): void {
   }
 }
 
-function onStreamStillsChange(): void {
-  if (!joined.value && !directView.value) return;
-  // An edit may repeat the device default. Keep it eligible for a push even if access is temporarily blocked.
-  streamStillsRequests.delete(activeClient);
-  if (!pushServerSettings(activeClient)) settingsPushed.delete(activeClient);
-}
-
 // The `staticBg` value each connection was last told — its connect URL's, then any `settings` message since.
 const staticBgDeclared = new WeakMap<MirrorClient, boolean>();
-const streamStaticBgDeclared = new WeakMap<MirrorClient, boolean>();
-const streamStaticParticlesDeclared = new WeakSet<MirrorClient>();
 
 // KEEP THE HOST SOCKET'S `staticBg` CURRENT FOR A SEAT VIEWER. The gated host socket is what tells the host this
 // device shows the host's stills (it warms them on publish for such a viewer), and after a redirect the store
@@ -662,23 +601,20 @@ const streamStaticParticlesDeclared = new WeakSet<MirrorClient>();
 //
 // NEVER `pushServerSettings(hostClient)` here. The host's `settings` handler applies the refresh-rate and freeze
 // levers to the process that RECEIVES the message; for the host socket that is the host's own game, which a seat
-// viewer's panel must never throttle or freeze. Absent fields are no-ops there, so these fields touch only
-// this connection's own background flags.
+// viewer's panel must never throttle or freeze. Absent fields are no-ops there, so this field touches only
+// this connection's own background flag.
 function syncHostStaticBg(): void {
   if (!joined.value || hostClient === activeClient || hostClient.status !== "connected") return;
   const staticBg = staticBgWireValue(mirrorSettings);
-  const streamStaticBg = mirrorSettings.runtimeRenderer === "stream" && mirrorSettings.streamStaticBg && mirrorSettings.streamStaticBgMode === "host";
-  const previousStreamStaticBg = streamStaticBgDeclared.get(hostClient) ?? false;
-  if (staticBgDeclared.get(hostClient) === staticBg && previousStreamStaticBg === streamStaticBg) return;
+  if (staticBgDeclared.get(hostClient) === staticBg) return;
   staticBgDeclared.set(hostClient, staticBg);
-  streamStaticBgDeclared.set(hostClient, streamStaticBg);
-  hostClient.sendSettings({ staticBg, ...(streamStaticBg || previousStreamStaticBg ? { streamStaticBg } : {}) });
+  hostClient.sendSettings({ staticBg });
 }
 
 function makeClient(url?: string, watchStream = false): MirrorClient {
   if (!sceneAblation.streamsScene) watchStream = false;
-  // Seat redirects carry an explicit watched URL; a gate (the app-shell ablation, or the new renderer, which shows
-  // no node-geometry scene) must cover the first handshake too, or the seat ships a connect keyframe nobody draws.
+  // Seat redirects carry an explicit watched URL; a gate (the app-shell ablation) must cover the first handshake
+  // too, or the seat ships a connect keyframe nobody draws.
   if (url && !watchStream) {
     const gated = new URL(url);
     gated.searchParams.set("watch", "0");
@@ -1027,8 +963,6 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
 }
 
 activeClient = makeClient();
-const sendLatClockSamples = pageLatProbe && ((n: number) => activeClient.requestClockSamples?.(n) ?? 0);
-if (pageLatProbe) pageLatProbe.sendClockSamples = sendLatClockSamples;
 mirrorState.value = activeClient.state;
 status.value = activeClient.status;
 revision.value = activeClient.state.revision;
@@ -1081,14 +1015,11 @@ const joinMode = computed(() =>
 );
 
 const {
-  RenderStreamStage, renderStreamCore, renderStreamEndpoint, rendererSession, viewRendererState,
-  mirrorView, mirrorSurface, streamRendererOn, seatRendererDemand, holdMirrorForStream, streamCallbacks,
-  streamStageReady, streamStaticBgSourceFor, mountMirrorScene, mirrorSceneReady, showScene, showStream, surfaceCovered,
-  wantsHostStream, hostAccess, hostAccessBlocked, showFixedChrome, showStageChrome, showStreamChrome,
-  onRenderStreamRefresh, setStreamFlipbookClient, onSceneRenderError, clearPendingMirrorRequest, confirmSpritesDeferred
+  mirrorView, mirrorSurface, showScene, mirrorSceneReady, surfaceCovered, wantsHostStream, hostAccess,
+  hostAccessBlocked, showFixedChrome, showStageChrome, onSceneRenderError, viewRendererState
 } = useMirrorRenderer({
   joined, directView, runFinished, status, revision, joinSession, hostSession, joinInfo, mirrorScreen, pendingName, urlSeatIntent,
-  mirrorState, presentationTarget, onFirstSceneFramePresented, pushServerSettings,
+  mirrorState, presentationTarget,
   // Read the current sockets after a redirect or reconnect.
   get activeClient() { return activeClient; },
   get hostClient() { return hostClient; },
@@ -1188,23 +1119,19 @@ function onControlHost(): void {
 const viewControls = computed(() => {
   void revision.value;
   const generation = hostAccess.value?.generation;
-  const displayingStream = streamRendererOn.value;
   const state = mirrorState.value;
   const client = activeClient;
-  const epoch = displayingStream ? viewRendererState.value?.presentationEpoch
-    : client.scenePresentationEpoch ?? undefined;
+  const epoch = client.scenePresentationEpoch ?? undefined;
   const current = () => client === activeClient && state === mirrorState.value
     && client.hostAccess.allowed && generation === client.hostAccess.generation
     && epoch === client.session?.rendererState?.presentationEpoch
     && (epoch === undefined || client.session?.rendererState?.presentationReady === true)
-    && (displayingStream ? renderStreamContext.firstFrame : mirrorSceneReady.value);
+    && mirrorSceneReady.value;
   return {
     sendInput: (message: MirrorInputMessage) => current() && (message.presentationEpoch === undefined
       || message.presentationEpoch === epoch)
       ? client.sendInput({ ...message, ...(epoch !== undefined ? { presentationEpoch: epoch } : {}) })
       : null,
-    onInputResult: client.onInputResult,
-    handTargets: client.handTargets,
     sendAction: (message: MirrorActionMessage) => { if (current() && (message.presentationEpoch === undefined
       || message.presentationEpoch === epoch)) client.sendAction({ ...message, ...(epoch !== undefined ? { presentationEpoch: epoch } : {}) }); },
     sendScroll: (elementId: string, offsetY: number): string | null => current()
@@ -1239,8 +1166,7 @@ watch(
 // Watching the value list fires exactly when one of the fields changes; the client no-ops if the socket isn't
 // open yet (values are held; the on-connect push in makeClient carries them once connected).
 watch(
-  () => [mirrorSettings.runtimeRenderer, mirrorSettings.streamStaticBg, mirrorSettings.streamStaticBgMode, mirrorSettings.streamParticleMode, stageBackground.value?.url,
-    streamStaticBgSourceFor.value,
+  () => [
     ...SERVER_SETTING_KEYS.map((key) => key === "staticBgEnabled"
     ? staticBgWireValue(mirrorSettings) : mirrorSettings[key])],
   () => {
@@ -1251,7 +1177,7 @@ watch(
 );
 // …and a seat viewer's `staticBg` flip reaches the gated HOST socket as well, alone (see syncHostStaticBg).
 watch(
-  () => [staticBgWireValue(mirrorSettings), mirrorSettings.runtimeRenderer, mirrorSettings.streamStaticBg, mirrorSettings.streamStaticBgMode],
+  () => staticBgWireValue(mirrorSettings),
   () => syncHostStaticBg()
 );
 
@@ -1370,7 +1296,6 @@ function openSeatView(target: string | number): void {
   if (audioRoute.value?.kind !== "seat" || audioRoute.value.route !== target) {
     audioRoute.value = { kind: "seat", route: target };
   }
-  activeClient.retireHandTargets();
   activeClient = makeClient(
     buildSeatMirrorWebSocketUrl(
       target,
@@ -1378,8 +1303,8 @@ function openSeatView(target: string | number): void {
       staticBgWireValue(mirrorSettings),
       mirrorSettings.trailDriveCapable
     ),
-    // Ours to watch by definition — unless the new renderer draws, which watches nothing here.
-    !streamRendererOn.value
+    // Ours to watch by definition.
+    true
   );
   bindPresentation(hostClient, activeClient);
   mirrorState.value = activeClient.state;
@@ -1391,7 +1316,7 @@ function openSeatView(target: string | number): void {
 }
 
 const { audioUnavailable, stopAudioEngine, unlockAudioFromGesture, onAudioVisibilityChange } =
-  useMirrorAudio({ joined, directView, audioRoute, rendererSession, hostAccess, reproParams });
+  useMirrorAudio({ joined, directView, audioRoute, hostAccess });
 
 // THE HOLD. This device's seat socket never opened; keep the seat and retry its route instead of restarting the
 // join (see `seatViewTarget` for the 32-launch loop that teardown produced).
@@ -1508,7 +1433,6 @@ function reconnectToHost(): void {
   allClients.forEach((c) => retiredClients.add(c));
   allClients.forEach((c) => c.close());
   allClients.length = 0;
-  clearPendingMirrorRequest();
   // A remembered seat supersedes the `?name=` auto-join (it carries the exact playerId); with no seat to reclaim
   // the `?name=` path re-arms so a URL-driven viewer still lands straight back in. The empty-`?name=` host view
   // re-arms on the same rule: a direct view never records a `rejoinTarget` (there is no seat), so a host viewer
@@ -1612,12 +1536,10 @@ if (typeof window !== "undefined") {
 }
 
 onBeforeUnmount(() => {
-  if (pageLatProbe && pageLatProbe.sendClockSamples === sendLatClockSamples) pageLatProbe.sendClockSamples = undefined;
   stopAudioEngine();
   if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onAudioVisibilityChange);
   // Closing a socket can synchronously notify a disconnect; teardown must not start another connection.
   unmounted = true;
-  setStreamFlipbookClient(null);
   stopClientVitals();
   if (reconnectTimer !== null) {
     clearTimeout(reconnectTimer);
@@ -1650,13 +1572,10 @@ onBeforeUnmount(() => {
     :class="{ 'surface-covered': surfaceCovered }"
     data-testid="mirror-surface"
   >
-    <!-- Keep compatible geometry mounted through streaming; sceneReady holds reconciliation and input. -->
     <div
-      v-if="mountMirrorScene"
+      v-if="showScene"
       class="mirror-scene-shell"
-      :class="{ 'mirror-scene-hidden': !showScene }"
-      :inert="!showScene || !mirrorSceneReady || undefined"
-      :aria-hidden="!showScene || undefined"
+      :inert="!mirrorSceneReady || undefined"
       data-testid="mirror-scene-shell"
     >
       <MirrorView
@@ -1666,8 +1585,6 @@ onBeforeUnmount(() => {
         :revision="revision"
         :access-generation="hostAccess?.generation"
         :scene-ready="mirrorSceneReady"
-        :context-suspended="!showScene && showStream && renderStreamContext.firstFrame"
-        :defer-confirm-sprites="confirmSpritesDeferred"
         :send-input="viewControls.sendInput"
         :send-action="viewControls.sendAction"
         :send-scroll="viewControls.sendScroll"
@@ -1739,50 +1656,12 @@ onBeforeUnmount(() => {
         <MirrorHandRaiseButton />
       </MirrorView>
     </div>
-    <!-- "Use new renderer (Beta)": the game's own draw calls through the render-stream client. The input
-         channel maps pointer coordinates and uses the same seat socket as MirrorView's inputCapture, as do
-         the keyboard and gamepad (keyPadInput.ts, the same pair MirrorView creates). Landscape chrome follows the
-         stream canvas once it replaces the mirror. A stop falls back to MirrorView above for the session. -->
-    <div
-      v-if="showStream && renderStreamEndpoint && renderStreamCore"
-      class="mirror-stream-shell"
-      :class="{ 'mirror-stream-pending': holdMirrorForStream }"
-      :inert="holdMirrorForStream"
-      :aria-hidden="holdMirrorForStream || undefined"
-      data-testid="mirror-stream-shell"
-    >
-      <RenderStreamStage
-        :endpoint="renderStreamEndpoint"
-        :core="renderStreamCore"
-        :send-input="viewControls.sendInput"
-        :on-input-result="viewControls.onInputResult"
-        :hand-targets="viewControls.handTargets"
-        :input-enabled="renderStreamContext.firstFrame && !hostAccessBlocked"
-        :presentation-epoch="viewRendererState?.presentationEpoch"
-        :presentation-revision="viewRendererState?.presentationRevision"
-        :stream-session-id="viewRendererState?.streamSessionId"
-        :presentation-ready="viewRendererState?.presentationReady"
-        :presentation-width="viewRendererState?.presentationWidth"
-        :presentation-height="viewRendererState?.presentationHeight"
-        :negotiated="mirrorSettings.renderStreamUrl === null"
-        :show-chrome="showStreamChrome"
-        :access-generation="hostAccess?.generation"
-        @failed="streamCallbacks.failed"
-        @ended="streamCallbacks.ended"
-        @flipbooks-ready="streamCallbacks.flipbooksReady"
-        @chrome-ready="streamStageReady = true"
-        @frame-reset="streamCallbacks.frameReset"
-        @first-frame="streamCallbacks.firstFrame"
-        @refresh-endpoint="onRenderStreamRefresh"
-        @open-ios-install="iosInstallOpenTick++"
-      />
-    </div>
     <!-- Pre-join screen: mirror player picker (host badged [Host]) + a name field only in MP
          character-select. The stack (not the picker itself) is the centered grid item of `.game-surface`, so
          the browser advisory can sit directly ABOVE the seat list without the two competing for the same
          grid cell — and, being 100% wide, it leaves the panel's own `min(46rem, 76%)` resolving against exactly
          the same containing block as before. -->
-    <div v-if="!showScene && !showStream" class="mirror-join-stack">
+    <div v-if="!showScene" class="mirror-join-stack">
       <p v-if="!isRemoteHosted()" class="legacy-notice">
         {{ t('app.olderPage') }} <a href="/">{{ t('app.openNewPage') }}</a>
       </p>
@@ -1853,7 +1732,7 @@ onBeforeUnmount(() => {
     <!-- Browser-only chrome: settings panel + dual (network / game) latency readout. Fixed in browser space
          (a sibling of the letterboxed stage), visible regardless of join state. -->
     <SettingsPanel :latency="latency" :direct-view="directView" :audio-unavailable="audioUnavailable"
-      @audio-gesture="unlockAudioFromGesture" @stream-stills-change="onStreamStillsChange"
+      @audio-gesture="unlockAudioFromGesture"
       @refresh-rate-preset="onRefreshRatePreset" />
     <!-- Armed by the seat tap, and self-gating on "iOS Safari, not already a home-screen app, not already
          dismissed" — so it renders nothing at all on Android, on desktop, and in the installed app.
@@ -1867,7 +1746,7 @@ onBeforeUnmount(() => {
     />
     <!-- Shown over the LIVE GAME only (a portrait picker reads fine), and never when the landscape lock was
          granted — the browser is holding the phone for us then. -->
-    <PortraitNagOverlay :active="showScene || showStream" :suppressed="isOrientationLocked" />
+    <PortraitNagOverlay :active="showScene" :suppressed="isOrientationLocked" />
   </main>
 </template>
 
@@ -1876,17 +1755,9 @@ onBeforeUnmount(() => {
   position: relative;
 }
 
-/* CouchCoop's handover shells retain each view's layout while it is hidden. */
-.mirror-scene-shell,
-.mirror-stream-shell {
+.mirror-scene-shell {
   position: absolute;
   inset: 0;
-}
-
-.mirror-stream-pending,
-.mirror-scene-hidden {
-  visibility: hidden;
-  pointer-events: none;
 }
 
 /* The pre-join column: the browser advisory stacked directly above the picker panel, the pair centered as ONE grid

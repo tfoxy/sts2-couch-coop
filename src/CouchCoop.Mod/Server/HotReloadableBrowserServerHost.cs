@@ -95,7 +95,6 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
     {
         if (_rendererSwap is not null) return _rendererSwap;
         _rendererSwap = CreateRendererSwap(PublishRenderer);
-        LegacyPage.RegisterPresentation(_rendererSwap, _sessionRenderer);
         _runtime.HeldInputsChanged += UpdateSessionHolds;
         return _rendererSwap;
     }
@@ -152,7 +151,6 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
         get { var p = Volatile.Read(ref _rendererPublication); return (p.Epoch, p.Ready, p.Width, 1080, p.Revision); }
     }
     public long PresentationRevision => Volatile.Read(ref _rendererPublication).Revision;
-    public string? StreamSessionId => Volatile.Read(ref _rendererPublication).Snapshot?.SessionId;
 
     public void ClaimPresentationPage(string pageId, string owner)
     {
@@ -189,8 +187,9 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
             var page = new PresentationPage(owner, watch, stream ?? prior.Stream,
                 stream is null ? prior.Aspect : aspect);
             _presentationPages[pageId] = page;
-            if (!GetRendererSwap().UpdatePage(pageId, page.Stream, page.Watch, page.Aspect, stream is not null))
-                _presentationPages[pageId] = prior;
+            // Only a page that streams, or did, chooses for the screen. Others just watch or stop watching.
+            GetRendererSwap().UpdatePage(pageId, page.Stream, page.Watch, page.Aspect,
+                stream == true || stream is not null && prior.Stream == true);
             return true;
         });
     }

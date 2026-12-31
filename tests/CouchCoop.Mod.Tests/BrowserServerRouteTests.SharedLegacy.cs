@@ -44,13 +44,6 @@ internal sealed partial class BrowserServerRouteTests
                     await MixedLegacyAsync(seat, join.Replace("parametersOnly", "host"), legacyFirst, legacyLeaves,
                         deadline.Token, Check));
             }
-            foreach (var legacyFirst in new[] { true, false })
-            {
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                await WithSessionServerAsync(new SessionHost(), async (_, _, _) =>
-                    await MixedLegacyAsync(seat, ProfileJoinText, legacyFirst, legacyLeaves: false,
-                        deadline.Token, Check, incompatible: true));
-            }
             if (seat)
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -153,7 +146,7 @@ internal sealed partial class BrowserServerRouteTests
     }
 
     private static async Task MixedLegacyAsync(bool seat, string join, bool legacyFirst, bool legacyLeaves,
-        CancellationToken token, Action<bool, string> check, bool incompatible = false)
+        CancellationToken token, Action<bool, string> check)
     {
         var facts = new CouchCoopGameFactsTests.FakeFacts
         {
@@ -204,7 +197,7 @@ internal sealed partial class BrowserServerRouteTests
                         CloudSaveIsolated: true, RelayReady: true)).Accepted, "shared legacy seat reports relay readiness");
             }
 
-            async Task<JsonElement> OpenLegacyAsync()
+            async Task OpenLegacyAsync()
             {
                 var path = "/ws?" + StreamingQuery;
                 if (seat)
@@ -218,41 +211,19 @@ internal sealed partial class BrowserServerRouteTests
                 }
                 legacy = await ConnectSessionAsync(server, token, origin: null, path: path);
                 using (await ReadSessionAsync(legacy.Socket)) { }
-                await SendRendererAsync(legacy.Socket, "stream", "2.1666666666666665");
-                if (incompatible && !legacyFirst)
-                {
-                    using var refused = await ReadRendererAsync(legacy.Socket, "failed");
-                    check(refused.RootElement.GetProperty("rendererState").GetProperty("reason").GetString() == EffectsRefusal,
-                        "legacy shader refusal explains how to join");
-                    check(!refused.RootElement.TryGetProperty("renderStream", out _), "legacy shader mismatch receives no descriptor");
-                    check(!refused.RootElement.TryGetProperty("freezeParticles", out _)
-                        && !refused.RootElement.TryGetProperty("freezeSpines", out _)
-                        && !refused.RootElement.TryGetProperty("freezeDecor", out _),
-                        "a shader refusal omits the other device's effective freezes");
-                    return default;
-                }
-                while (true)
-                {
-                    using var armed = await ReadRendererAsync(legacy.Socket, "armed");
-                    if (armed.RootElement.TryGetProperty("renderStream", out var stream)) return stream.Clone();
-                }
+                await SendRendererAsync(legacy.Socket, "mirror");
+                await SendControlAsync(legacy.Socket, """{"type":"session-refresh","requestId":"own"}""");
+                using var own = await ReadSessionAsync(legacy.Socket, "own");
+                check(!own.RootElement.TryGetProperty("renderStream", out _), "the old renderer gets no stream");
             }
 
-            async Task<JsonElement> OpenLayeredAsync()
+            async Task OpenLayeredAsync()
             {
                 layered = await ConnectSessionAsync(server, token);
                 await SendControlAsync(layered.Socket, join);
                 await StartSeatAsync();
-                if (incompatible && legacyFirst)
-                {
-                    check(await DenialAsync(layered.Socket) == EffectsRefusal, "session shader refusal beside a legacy page");
-                    await layered.Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "received", token);
-                    await layered.Done.WaitAsync(token);
-                    return default;
-                }
-                using var record = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(layered.Socket, "stream"));
+                _ = await ReadNextWsMessageOfTypeAsync(layered.Socket, "stream");
                 _ = await NextSettingsAsync(layered.Socket);
-                return record.RootElement.GetProperty("descriptor").Clone();
             }
 
             async Task LegacyInputAsync(string id)
@@ -268,6 +239,15 @@ internal sealed partial class BrowserServerRouteTests
                     check(runtime.LastActionRequest?.RequestId == id && result.GetProperty("success").GetBoolean(),
                         "legacy ordinary input reaches the shared view");
                 }
+            }
+
+            // The old renderer may act once it holds a full picture of the current screen.
+            async Task OwnRendererInputAsync(string id)
+            {
+                await SendControlAsync(legacy.Socket, """{"type":"scene-ack"}""");
+                runtime.PushSceneDelta(BuildSampleSceneDelta());
+                _ = await ReadNextWsMessageOfTypeAsync(legacy.Socket, "scene-delta");
+                await LegacyInputAsync(id);
             }
 
             var sequence = 1;
@@ -308,10 +288,9 @@ internal sealed partial class BrowserServerRouteTests
 
             try
             {
-                var first = legacyFirst ? await OpenLegacyAsync() : await OpenLayeredAsync();
+                if (legacyFirst) await OpenLegacyAsync(); else await OpenLayeredAsync();
                 GameMainThread.Invoke(() => { renderer.Capture!.EmitClientConnected(1); return true; });
-                var firstPublication = renderer.SessionPublication;
-                if (manager is not null && !incompatible)
+                if (manager is not null)
                 {
                     var holder = legacyFirst ? "browser" : "session";
                     var shared = await PickLegacySeatAsync(server, "Bea", token);
@@ -319,80 +298,40 @@ internal sealed partial class BrowserServerRouteTests
                         $"a browser with a different name shares the {holder} holder's place");
                     check(!manager.SessionSeatFree(1002) && manager.CanReturnToSessionSeat(1002, "Alex")
                         && !manager.CanReturnToSessionSeat(1002, "Bea"), $"the {holder} holder keeps the place");
-                    if (legacyFirst) await LegacyInputAsync("legacy-after-share");
+                    if (legacyFirst) await OwnRendererInputAsync("legacy-after-share");
                     else await LayeredInputAsync();
                     var accepted = await PickLegacySeatAsync(server, "Alex", token);
                     check(accepted.GetProperty("headlessMirrorPath").GetString() == "/ws?seat=" + renderer.RenderStreamSeatRoute,
                         $"a browser using the {holder} holder's name joins the same place");
                 }
-                var second = legacyFirst ? await OpenLayeredAsync() : await OpenLegacyAsync();
-                if (incompatible)
-                {
-                    check(renderer.Pages.Count(p => renderer.WantsRenderStream(p.Page)) == 1
-                        && renderer.SessionPublication == firstPublication && renderer.Capture!.ArmCalls == 1
-                        && renderer.Capture.DisarmCalls == 0, "shader mismatch leaves the first stream and presentation intact");
-                    if (legacyFirst)
-                    {
-                        check(renderer.Claims == 1, "the incompatible session is refused before its page claim");
-                        await LegacyInputAsync("legacy-after-refusal");
-                        await CloseLegacyAsync();
-                    }
-                    else
-                    {
-                        await CloseLegacyAsync();
-                        await LayeredInputAsync();
-                        await CloseLayeredAsync();
-                    }
-                    return;
-                }
-                GameMainThread.Invoke(() => { renderer.Capture!.EmitClientConnected(2); return true; });
-                (int Width, int Height)[] joinSizes = legacyFirst ? [(1920, 1080)] : [];
-                check(first.GetProperty("url").GetString() == second.GetProperty("url").GetString()
-                    && first.GetProperty("token").GetString() == second.GetProperty("token").GetString()
-                    && first.GetProperty("presentation")[0].GetInt32() == (legacyFirst ? 2340 : 1920)
-                    && second.GetProperty("presentation")[0].GetInt32() == 1920
-                    && renderer.SessionPublication is { Ready: true, Width: 1920 }
-                    && renderer.Capture!.ArmCalls == 1 && renderer.Capture.DisarmCalls == 0
-                    && renderer.Capture.PresentationSizes.SequenceEqual(joinSizes),
-                    "legacy and session pages share one capture and presentation");
-                check(renderer.Capture!.Options!.GetValueOrDefault("GRC_CAPTURE_FRAMES") == "1", "first arm includes frame records");
-                check(renderer.Pages.Length == 2 && renderer.Pages.All(p => renderer.WantsRenderStream(p.Page)),
-                    "both pages retain stream demand");
+                if (legacyFirst) await OpenLayeredAsync(); else await OpenLegacyAsync();
+                // One stream viewer and one old renderer: the screen is 16:9, and each departure takes only its
+                // own demand away.
+                check(renderer.SessionPublication is { Ready: true, Width: 1920 }
+                    && renderer.Pages.Count(p => renderer.WantsRenderStream(p.Page)) == 1
+                    && renderer.Capture!.ArmCalls == 1 && renderer.Capture.DisarmCalls == 0,
+                    "the old renderer watches the session's 16:9 screen");
                 if (manager is not null)
                     check(manager.CountLiveSeatProcesses() == 1 && !launches.Reader.TryPeek(out _)
                         && !manager.SessionSeatFree(1002), "mixed viewers share one occupied seat");
-                await LegacyInputAsync("legacy-before");
+                await OwnRendererInputAsync("legacy-own");
                 await LayeredInputAsync();
-                var publication = renderer.SessionPublication;
-                if (legacyLeaves) await CloseLegacyAsync();
+                if (legacyLeaves)
+                {
+                    await CloseLegacyAsync();
+                    await LayeredInputAsync();
+                }
                 else
                 {
                     await CloseLayeredAsync();
-                    check(renderer.Capture.PresentationSizes.SequenceEqual(joinSizes.Append((2340, 1080)))
-                        && !renderer.SessionPublication.Ready, "the last session leaving requests the legacy aspect again");
-                    GameMainThread.Invoke(() => { renderer.Capture.EmitPresentationChanged(2340, "arm"); return true; });
+                    await OwnRendererInputAsync("legacy-own-after");
                 }
-                GameMainThread.Invoke(() => { renderer.Capture!.EmitClientLeft(1); return true; });
-                check(renderer.Pages.Length == 1 && renderer.WantsRenderStream(renderer.Pages[0].Page)
-                    && (legacyLeaves ? renderer.SessionPublication == publication
-                        : renderer.SessionPublication is { Ready: true, Width: 2340 }
-                            && renderer.SessionPublication.Revision > publication.Revision
-                            && renderer.SessionPublication.SessionId == publication.SessionId)
-                    && renderer.Capture.ArmCalls == 1 && renderer.Capture.DisarmCalls == 0,
-                    "either departure preserves the survivor's page and stream");
                 if (manager is not null)
                     check(!manager.DescribeSeats().Single(s => s.NetId == 1002).Detached,
                         "the first departure does not start seat grace");
-                if (legacyLeaves)
-                {
-                    await LayeredInputAsync();
-                    await CloseLayeredAsync();
-                }
-                else
-                {
-                    await LegacyInputAsync("legacy-after");
-                    await CloseLegacyAsync();
-                }
+                check(renderer.Pages.Length == 1, "the survivor keeps its page");
+                if (legacyLeaves) await CloseLayeredAsync();
+                else await CloseLegacyAsync();
                 check(renderer.Pages.Length == 0, "the final departure releases the last page");
                 if (manager is not null)
                     check(manager.DescribeSeats().Single(s => s.NetId == 1002).Detached,

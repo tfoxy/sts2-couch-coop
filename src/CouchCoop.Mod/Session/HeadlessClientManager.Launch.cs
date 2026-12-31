@@ -505,7 +505,7 @@ public sealed partial class HeadlessClientManager
         var textures = new StreamingSeatLaunch.TextureLaunch(Server.CouchCoopCacheRoot.DefaultWritableTextureRoot,
             Environment.GetEnvironmentVariable(StreamingSeatLaunch.TextureDeliveryEnvironmentVariable),
             Environment.ProcessorCount, CountLiveSeatProcesses() + 1);
-        var environment = StreamingSeatLaunch.Environment(config!, hubPort, evidence, origins, lan, hostPort,
+        var environment = StreamingSeatLaunch.Environment(config!, hubPort, evidence, origins, lan,
             Audio.Host.GrcFmodModule.SeatStreamAudio(), textures,
             webTransportOnLan: sessionSeat
                 && SessionWebTransportStore.Current == SessionWebTransportMode.Seat);
@@ -527,31 +527,6 @@ public sealed partial class HeadlessClientManager
             + $"cap={config!.MaxPresentationWidth.ToString(CultureInfo.InvariantCulture)} "
             + $"carriers={(config.NetModule is null ? "ws" : "ws,wt")} "
             + $"origins={string.Join(',', origins)} evidence={evidence}");
-    }
-
-    private sealed record LanOfferCache(long At, StreamingSeatLan.Context Context);
-    private LanOfferCache? _lanOffer;
-
-    /// <summary>
-    /// What a streaming seat launched now would offer the page at <paramref name="pageOrigin"/> WebTransport,
-    /// wss with a host certificate that names that page's host, and plain ws, which the seat always serves to
-    /// LAN pages (beside wss when the host has a certificate); null when no capture is configured. The host's
-    /// certificates are re-read at most once a minute (it can prepare HTTPS while it runs). Plain values, not the DTO:
-    /// the hot-reload assembly compiles its own copy of the browser DTOs.
-    /// </summary>
-    public (bool WebTransport, bool Tls, bool Ws)? RenderStreamLanOffer(string? pageOrigin)
-    {
-        if (_captureLoadProbe.BlockedReason is not null || _streamingConfig is not { } config) return null;
-        var now = Environment.TickCount64;
-        var cached = Volatile.Read(ref _lanOffer);
-        if (cached is null || now - cached.At >= 60_000)
-        {
-            cached = new LanOfferCache(now, StreamingSeatLanContext?.Invoke() ?? StreamingSeatLan.Gather());
-            Volatile.Write(ref _lanOffer, cached);
-        }
-
-        var host = Uri.TryCreate(pageOrigin, UriKind.Absolute, out var page) ? page.Host : null;
-        return (config.NetModule is not null && Volatile.Read(ref _netModuleBlocked) == 0, host is not null && StreamingSeatLan.Covers(cached.Context.Tls, host), true);
     }
 
     /// <summary>The host's LAN context for a streaming launch (tests replace it); null means gather it from this machine.</summary>

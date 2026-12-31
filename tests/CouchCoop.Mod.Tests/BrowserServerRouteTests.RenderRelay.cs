@@ -25,6 +25,10 @@ internal sealed partial class BrowserServerRouteTests
         _relayAssertions++;
     }
 
+    // What a session page served by the host asks over plain HTTP.
+    private const string RelayPageHost = "192.168.1.5:13337";
+    private const string RelayPageOrigin = "http://" + RelayPageHost;
+
     internal static async Task RunRenderRelayRoutesAsync()
     {
         _relayAssertions = 0;
@@ -57,14 +61,14 @@ internal sealed partial class BrowserServerRouteTests
                 var localText = Encoding.ASCII.GetString(local);
                 RelayExpect(localText.StartsWith("HTTP/1.1 200") && local.AsSpan(local.Length - body.Length).SequenceEqual(body)
                     && localText.Contains("Access-Control-Allow-Origin: " + client + "\r\n"), "HTTP client resource through the seat pipe");
-                RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync(resource, origin: client))
+                RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync(resource, origin: client, host: "relay.test:13337"))
                     .StartsWith("HTTP/1.1 403"), "HTTP client relay requires a local literal Host");
                 RelayExpect(Encoding.ASCII.GetString(await fixture.SecureGetAsync(resource, client))
                     .Contains("Access-Control-Allow-Origin: " + client + "\r\n"), "dedicated origin gets resource CORS");
                 RelayExpect(Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/control", "https://foreign.invalid", upgrade: true))
                     .StartsWith("HTTP/1.1 403"), "foreign control upgrade is refused");
-                RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync("/client/session/offer.json", origin: client))
-                    .StartsWith("HTTP/1.1 403"), "HTTP session routes reject a hostname");
+                RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync("/client/session/offer.json", origin: client,
+                    host: "relay.test:13337")).StartsWith("HTTP/1.1 403"), "HTTP session routes reject a hostname");
                 RelayExpect(Encoding.ASCII.GetString(await fixture.SecureGetAsync("/client/session/control", null,
                     upgrade: true, directSeat: true)).StartsWith("HTTP/1.1 403"), "direct native seat control requires the host pipe");
                 RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync(SessionWire.Control, origin: client,
@@ -82,7 +86,7 @@ internal sealed partial class BrowserServerRouteTests
                 var text = Encoding.Latin1.GetString(response);
                 RelayExpect(response.AsSpan(response.Length - body.Length).SequenceEqual(body), "compressed bytes stream unchanged through the pipe");
                 RelayExpect(text.Contains("Content-Encoding: zstd") && text.Contains("ETag: \"abc\"") && text.Contains("Cache-Control: public"), "encoding and cache validators survive");
-                RelayExpect(text.Contains("Access-Control-Allow-Origin: " + CouchCoopWebOrigin.DefaultOrigin + "\r\n")
+                RelayExpect(text.Contains("Access-Control-Allow-Origin: " + RelayPageOrigin + "\r\n")
                     && !text.Contains("Access-Control-Allow-Credentials") && text.Contains("Vary: Accept-Encoding, Origin"), "CORS reflects the original validated public origin once");
                 RelayExpect(fixture.LastRequest!.Path == "/resources/sha256/" + new string('a', 64)
                     && fixture.LastRequest.Header("Origin") == "http://127.0.0.1:13337"
@@ -126,7 +130,17 @@ internal sealed partial class BrowserServerRouteTests
                 RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync(resource)).StartsWith("HTTP/1.1 502"), "arm replacement fences a pending response");
                 fixture.OnRequest = null;
                 RelayExpect(fixture.SeatAlive, "render refusals and upstream failures never retire the managed seat");
-                await fixture.AssertWebSocketAsync(CouchCoopWebOrigin.DefaultOrigin);
+                // Origins that open the older page's /ws do not reach the stream: that page draws its own picture.
+                foreach (var origin in new[] { CouchCoopWebOrigin.DefaultOrigin, "http://192.168.1.5:8080" })
+                {
+                    var heard = fixture.LastRequest;
+                    RelayExpect(CouchCoopWebOrigin.IsAllowedWebSocketOrigin(origin, RelayPageHost)
+                        && Encoding.ASCII.GetString(await fixture.GetAsync(resource, origin: origin)).StartsWith("HTTP/1.1 403")
+                        && Encoding.ASCII.GetString(await fixture.GetAsync($"/render-stream/{route}/ws", origin: origin,
+                            upgrade: true)).StartsWith("HTTP/1.1 403")
+                        && ReferenceEquals(heard, fixture.LastRequest), $"an origin of /ws alone gets no stream: {origin}");
+                }
+                await fixture.AssertWebSocketAsync(fixture.PageOrigin);
                 await fixture.AssertWebSocketAsync(client);
                 using (new EnvScope("COUCHCOOP_LEGACY_PAGE", "0"))
                 {
@@ -142,8 +156,6 @@ internal sealed partial class BrowserServerRouteTests
                 await AssertRendererNegotiationAsync(fixture);
                 await AssertHostSelfRelayAsync(fixture);
                 await AssertHostSelfRelayAccessAsync(fixture);
-                await AssertHostSelfRendererAsync(fixture);
-                await AssertHostRelayOfferAsync(fixture.Host);
                 await AssertUpstreamNoDelayAsync();
                 await AssertSeatRenderAdmissionAsync(fixture);
                 await AssertSeatStreamDirectAsync(fixture);
@@ -181,36 +193,6 @@ internal sealed partial class BrowserServerRouteTests
         }
     }
 
-    private static async Task AssertHostRelayOfferAsync(RelayRendererHost relay)
-    {
-        using var root = new TempStaticRoot();
-        var runtime = new RecordingSpirectlRuntime { Mode = RuntimeStateMode.MultiplayerRun };
-        using var manager = new HeadlessClientManager(_ => null, registerProcessExit: false,
-            streamingConfig: new StreamingSeatLaunch.Config("/capture/renderer.gdextension", "/capture/calibration.json"));
-        manager.StreamingSeatLanContext = () => new StreamingSeatLan.Context([], null, null, null);
-        await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path), new CapturingAssetAdapter(),
-            runtime.NewEnvelopeFactory(), preferredPort: 0, isHeadlessClient: false, headlessManager: manager, rendererSwapHost: relay);
-        await server.StartAsync();
-        foreach (var self in new[] { false, true })
-        foreach (var supported in new[] { true, false })
-        {
-            relay.Self = self;
-            relay.SupportsRelay = supported;
-            using var socket = new ClientWebSocket();
-            socket.Options.SetRequestHeader("Origin", CouchCoopWebOrigin.DefaultOrigin);
-            await socket.ConnectAsync(new UriBuilder(new Uri(server.BaseUri!, "/ws?" + GatedQuery)) { Scheme = "ws" }.Uri, CancellationToken.None);
-            using var session = await ReadSessionAsync(socket);
-            var offer = session.RootElement.GetProperty("renderStreamLan");
-            RelayExpect(supported ? offer.GetProperty("relay").GetBoolean() : !offer.TryGetProperty("relay", out _),
-                "host offer reflects the installed optional relay capability");
-            RelayExpect(!session.RootElement.TryGetProperty("renderStream", out _), "host offers never include seat credentials");
-            RelayExpect(!session.RootElement.TryGetProperty("rendererState", out _), "a picker never receives self-renderer state");
-            await CloseWebSocketSilentlyAsync(socket);
-        }
-        relay.SupportsRelay = true;
-        relay.Self = false;
-    }
-
     private static async Task AssertHostSelfRelayAsync(RenderRelayFixture fixture)
     {
         var resource = $"/render-stream/{fixture.SelfHost.RenderStreamSeatRoute}/resources/sha256/{new string('a', 64)}";
@@ -230,7 +212,7 @@ internal sealed partial class BrowserServerRouteTests
         fixture.SelfHost.Self = true;
         fixture.Response = "websocket";
         using var socket = new ClientWebSocket();
-        socket.Options.SetRequestHeader("Origin", CouchCoopWebOrigin.DefaultOrigin);
+        socket.Options.SetRequestHeader("Origin", fixture.PageOrigin);
         socket.Options.AddSubProtocol("render-stream.24");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{fixture.PublicUri.Port}/render-stream/{fixture.SelfHost.RenderStreamSeatRoute}/ws"), deadline.Token);
@@ -260,7 +242,7 @@ internal sealed partial class BrowserServerRouteTests
             var eof = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             fixture.HubEof = eof;
             using var socket = new ClientWebSocket();
-            socket.Options.SetRequestHeader("Origin", CouchCoopWebOrigin.DefaultOrigin);
+            socket.Options.SetRequestHeader("Origin", fixture.PageOrigin);
             socket.Options.AddSubProtocol("render-stream.24");
             await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{fixture.PublicUri.Port}{route}/ws"), deadline.Token);
             await socket.SendAsync("host"u8.ToArray(), WebSocketMessageType.Binary, true, deadline.Token);
@@ -292,27 +274,13 @@ internal sealed partial class BrowserServerRouteTests
         fixture.Runtime.Mode = RuntimeStateMode.Unsupported;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var controlUrl = new UriBuilder(fixture.PublicUri) { Scheme = "ws", Path = "/ws", Query = StreamingQuery }.Uri;
-        using var stream = new ClientWebSocket();
-        await stream.ConnectAsync(controlUrl, deadline.Token);
-        using (await ReadSessionAsync(stream)) { }
-        access.Flush();
-        await ReadAccessStatusAsync(stream, true);
-        await SendRendererAsync(stream, "stream");
-        string endpoint;
-        while (true)
-        {
-            using var armed = await ReadRendererAsync(stream, "armed");
-            if (!armed.RootElement.TryGetProperty("renderStream", out var descriptor)) continue;
-            endpoint = descriptor.GetProperty("url").GetString()!;
-            RelayExpect(armed.RootElement.GetProperty("screen").GetProperty("mirrorMode").GetString() == "main-menu",
-                "the published relay starts at the main menu");
-            break;
-        }
-        await ReadThroughAccessPongAsync(stream);
-
+        // A session client's choice holds the capture.
+        fixture.SelfHost.RequestRenderer("relay", true, null);
+        var endpoint = $"/render-stream/{fixture.SelfHost.RenderStreamSeatRoute}/ws";
         using var mirror = new ClientWebSocket();
         await mirror.ConnectAsync(controlUrl, deadline.Token);
         using (await ReadSessionAsync(mirror)) { }
+        access.Flush();
         await ReadAccessStatusAsync(mirror, true);
         await ReadThroughAccessPongAsync(mirror);
         RelayExpect(await WaitForSceneSubscriptionAsync(fixture.Runtime, true), "the mirror watcher shares the active grant");
@@ -355,26 +323,24 @@ internal sealed partial class BrowserServerRouteTests
             await Echo(marker);
             void Inspect(JsonElement frame) => RelayExpect(frame.GetProperty("type").GetString() is not ("host-access" or "session" or "scene-delta"),
                 $"{marker} sends no access status, session resend or keyframe");
-            await ReadThroughAccessPongAsync(stream, Inspect);
             await ReadThroughAccessPongAsync(mirror, Inspect);
         }
 
         fixture.Runtime.Mode = RuntimeStateMode.SingleplayerAmbiguous;
         access.Signal(HostBrowserAccessSignal.Refresh, TestHostBrowserAccessEveryScreen.Run);
         fixture.Runtime.PushSceneDelta(BuildSampleSceneDelta("1001", 200, false, ["1001"]));
-        await AssertRunFrames(stream, expectDelta: false);
-        await AssertRunFrames(mirror, expectDelta: true);
+        await AssertRunFrames(mirror);
         await Echo("singleplayer-run");
         RelayExpect(ReferenceEquals(baseline, access.Monitor.State) && relay.State == WebSocketState.Open && !eof.Task.IsCompleted,
             "the grant and upgraded hub survive the complete transition");
         RelayExpect(fixture.Runtime.SceneSubscribeCount == subscriptions && fixture.SelfHost.Requests == requests,
             "the screen change neither restarts the scene observer nor requests a new capture");
 
-        async Task AssertRunFrames(ClientWebSocket socket, bool expectDelta)
+        async Task AssertRunFrames(ClientWebSocket socket)
         {
             var sessionSeen = false;
             var deltaSeen = false;
-            while (!sessionSeen || (expectDelta && !deltaSeen))
+            while (!sessionSeen || !deltaSeen)
             {
                 using var frame = JsonDocument.Parse(await ReadWsMessageAsync(socket, deadline.Token));
                 Inspect(frame.RootElement);
@@ -392,73 +358,16 @@ internal sealed partial class BrowserServerRouteTests
                         RelayExpect(!sessionSeen && frame.GetProperty("screen").GetProperty("mirrorMode").GetString() == "singleplayer-run"
                             && frame.GetProperty("hostAccess").Deserialize<HostBrowserAccessState>(BrowserJson.Options) == baseline,
                             "only the screen update resends a session and access stays identical");
-                        if (!expectDelta)
-                            RelayExpect(frame.GetProperty("renderStream").GetProperty("url").GetString() == endpoint,
-                                "the screen session preserves the relay descriptor");
                         sessionSeen = true;
                         break;
                     case "scene-delta":
-                        RelayExpect(expectDelta && !deltaSeen && !frame.GetProperty("full").GetBoolean()
+                        RelayExpect(!deltaSeen && !frame.GetProperty("full").GetBoolean()
                             && TryReadFirstUpsertOriginX(frame) == 200, "the mirror delivers the run as a delta without a reset keyframe");
                         deltaSeen = true;
                         break;
                 }
             }
         }
-    }
-
-    private static async Task AssertHostSelfRendererAsync(RenderRelayFixture fixture)
-    {
-        foreach (var self in new[] { false, true })
-        {
-            fixture.SelfHost.Self = self;
-            using var socket = new ClientWebSocket();
-            socket.Options.SetRequestHeader("Origin", CouchCoopWebOrigin.DefaultOrigin);
-            await socket.ConnectAsync(new UriBuilder(new Uri(fixture.PublicUri, "/ws?" + GatedQuery)) { Scheme = "ws" }.Uri, CancellationToken.None);
-            using (var picker = await ReadSessionAsync(socket))
-                RelayExpect(!picker.RootElement.TryGetProperty("rendererState", out _) && !picker.RootElement.TryGetProperty("renderStream", out _),
-                    "coordination pages receive neither self state nor credentials");
-            var requests = fixture.SelfHost.Requests;
-            await SendRendererAsync(socket, "stream");
-            await SendControlAsync(socket, "{\"type\":\"session-refresh\"}");
-            using (var picker = await ReadSessionAsync(socket))
-                RelayExpect(fixture.SelfHost.Requests == requests && !picker.RootElement.TryGetProperty("renderStream", out _),
-                    "a picker cannot request the host capture");
-            await SendWatchAsync(socket, true);
-            using (var watching = await ReadSessionAsync(socket))
-            {
-                RelayExpect(watching.RootElement.GetProperty("directView").GetBoolean(), "watch selects the allowed host view");
-                RelayExpect(watching.RootElement.TryGetProperty("rendererState", out _) == self
-                    && !watching.RootElement.TryGetProperty("renderStream", out _), "only a self-streaming host publishes direct-view renderer state before opt-in");
-                RelayExpect(watching.RootElement.TryGetProperty("renderStreamUnavailableReason", out _),
-                    "the host keeps the existing seat-capture availability field");
-            }
-            await SendRendererAsync(socket, "stream");
-            if (self)
-            {
-                using var streaming = await ReadRendererAsync(socket, "armed");
-                var descriptor = streaming.RootElement.GetProperty("renderStream");
-                RelayExpect(descriptor.GetProperty("url").GetString() == $"/render-stream/{fixture.SelfHost.RenderStreamSeatRoute}/ws"
-                    && !descriptor.TryGetProperty("webTransport", out _), "direct-view stream request receives the host's relayed descriptor");
-                RelayExpect(fixture.SelfHost.Requests == requests + 1, "renderer-change subscription runs on the host");
-                fixture.Access.Set(false);
-                await ReadAccessStatusAsync(socket, false);
-                await SendControlAsync(socket, "{\"type\":\"session-refresh\"}");
-                using var denied = await ReadSessionAsync(socket);
-                RelayExpect(!denied.RootElement.TryGetProperty("renderStream", out _) && !denied.RootElement.TryGetProperty("rendererState", out _),
-                    "revoked host access removes self-renderer state and credentials");
-            }
-            else
-            {
-                await SendControlAsync(socket, "{\"type\":\"session-refresh\"}");
-                using var ignored = await ReadSessionAsync(socket);
-                RelayExpect(fixture.SelfHost.Requests == requests && !ignored.RootElement.TryGetProperty("rendererState", out _)
-                    && !ignored.RootElement.TryGetProperty("renderStream", out _), "a host without loaded capture ignores renderer requests and keeps its existing envelope");
-            }
-            await CloseWebSocketSilentlyAsync(socket);
-            fixture.Access.Set(true);
-        }
-        fixture.SelfHost.Self = true;
     }
 
     private static async Task AssertRendererNegotiationAsync(RenderRelayFixture fixture)
@@ -498,16 +407,12 @@ internal sealed partial class BrowserServerRouteTests
             RelayExpect(ReferenceEquals(fixture.Runtime.LastActionRequest, executed), $"an old tab's epoch-less {kind} reaches no executor");
         }
 
-        // A current page: protocol 2 arms the stream, and an epoch-less input is only refused.
+        // A current page: protocol 2 gets no stream and no capture demand, and an epoch-less input is only refused.
         using var socket = await OpenAsync();
-        var requests = fixture.Host.Requests;
         await SendRendererAsync(socket, "stream");
-        using var session = await ReadRendererAsync(socket, "armed");
-        RelayExpect(fixture.Host.Requests > requests, "a protocol-2 request reaches the renderer host");
-        var descriptor = session.RootElement.GetProperty("renderStream");
-        RelayExpect(descriptor.GetProperty("url").GetString() == $"/render-stream/{fixture.Host.RenderStreamSeatRoute}/ws"
-            && descriptor.GetProperty("resourceBase").GetString() == $"/render-stream/{fixture.Host.RenderStreamSeatRoute}"
-            && !descriptor.TryGetProperty("webTransport", out _), "negotiated seat descriptor is relative and WebSocket only");
+        using (var session = await ReadSessionAsync(socket))
+            RelayExpect(!session.RootElement.TryGetProperty("renderStream", out _), "the old page is told no endpoint");
+        RelayExpect(!fixture.Host.Wants, "a refused stream request adds no capture demand");
         await SendControlAsync(socket, "{\"type\":\"input\",\"requestId\":\"current-input\",\"kind\":\"key\",\"key\":\"KeyA\"}");
         using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
         {
@@ -981,13 +886,16 @@ internal sealed partial class BrowserServerRouteTests
             return output.ToArray();
         }
 
+        // A session page the host serves itself: its origin is the address it asks.
+        internal string PageOrigin => $"http://127.0.0.1:{_public.BaseUri!.Port}";
+
         internal async Task<byte[]> GetAsync(string path, string method = "GET", string? origin = null, bool upgrade = false,
-            bool directSeat = false, string host = "relay.test:13337")
+            bool directSeat = false, string host = RelayPageHost)
         {
             using var peer = new TcpClient();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             await peer.ConnectAsync(IPAddress.Loopback, (directSeat ? Server : _public).BaseUri!.Port, deadline.Token);
-            var request = $"{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin ?? CouchCoopWebOrigin.DefaultOrigin}\r\nAuthorization: Bearer test-token\r\n"
+            var request = $"{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin ?? "http://" + host}\r\nAuthorization: Bearer test-token\r\n"
                 + (upgrade ? "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" : "Connection: close\r\n") + "\r\n";
             await peer.GetStream().WriteAsync(Encoding.ASCII.GetBytes(request), deadline.Token);
             using var output = new MemoryStream();

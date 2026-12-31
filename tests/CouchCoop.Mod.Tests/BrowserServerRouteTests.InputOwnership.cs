@@ -64,12 +64,21 @@ internal sealed partial class BrowserServerRouteTests
                     action = new { kind = "button", x = 2, y = 3, button, pressed } });
         }
 
+        // The presentation revision whose full scene this old page holds. A session client's join or leave moves it,
+        // and the host refuses the page's input until it has sent the whole scene again.
+        public long SceneRevision;
+
         public async Task EdgeAsync(bool pressed, SessionPublication view, CancellationToken token, Action<bool, string> check)
         {
+            if (legacy && view.Revision != SceneRevision)
+            {
+                await ReadFullSceneAsync((ClientWebSocket)Socket, token);
+                SceneRevision = view.Revision;
+            }
             await SendAsync(EdgeMessage(pressed, view), token);
             var reply = await ReadAsync(legacy ? "input-result" : "result", token);
-            check(legacy ? reply.GetProperty("success").GetBoolean() : reply.GetProperty("outcome").GetString() == "ok",
-                "shared pointer edge executes");
+            check(legacy ? reply.TryGetProperty("success", out var success) && success.GetBoolean()
+                : reply.GetProperty("outcome").GetString() == "ok", $"shared pointer edge executes ({reply.GetRawText()})");
         }
 
         public async Task LeaveAsync(bool lost, CancellationToken token)
@@ -118,9 +127,9 @@ internal sealed partial class BrowserServerRouteTests
                 });
             }
 
-            // Watch-off on the old page retains a seat's stream, but ends host-view input. Replacing a
-            // page always ends the former socket's input, before the replacement sends any input.
-            foreach (var replace in new[] { false, true })
+            // Watch-off on the old page ends host-view input (a seat's is MirrorSeatWatchOffAsync's case).
+            // Replacing a page always ends the former socket's input, before the replacement sends any input.
+            foreach (var replace in seat ? new[] { true } : new[] { false, true })
             {
                 await OwnershipViewAsync(seat, realSwap: true, token, async (host, runtime, open) =>
                 {
@@ -163,56 +172,42 @@ internal sealed partial class BrowserServerRouteTests
                     }
                     else
                     {
-                        if (seat)
+                        var main = (HopCountingMainThread)GameMainThread.Source;
+                        using var entered = new ManualResetEventSlim();
+                        using var resume = new ManualResetEventSlim();
+                        var blocked = Task.Run(() => main.Invoke(() => { entered.Set(); resume.Wait(token); return true; }));
+                        try
                         {
+                            check(entered.Wait(TimeSpan.FromSeconds(5)), "watch-off test holds the game thread");
+                            var hops = main.Hops;
+                            await old.SendAsync(old.EdgeMessage(true, host.SessionPublication), token);
+                            check(await WaitForAsync(() => main.Hops > hops), "old input queues on the game thread");
+                            hops = main.Hops;
                             await old.SendAsync("""{"type":"watch","on":false}""", token);
-                            await old.ReadAsync("host-access", token);
+                            check(await WaitForAsync(() => main.Hops > hops), "watch-off fences queued input before release");
                         }
-                        else
+                        finally { resume.Set(); await blocked; }
+                        // The result and access update have separate senders.
+                        var refused = false;
+                        var status = false;
+                        while (!refused || !status)
                         {
-                            var main = (HopCountingMainThread)GameMainThread.Source;
-                            using var entered = new ManualResetEventSlim();
-                            using var resume = new ManualResetEventSlim();
-                            var blocked = Task.Run(() => main.Invoke(() => { entered.Set(); resume.Wait(token); return true; }));
-                            try
-                            {
-                                check(entered.Wait(TimeSpan.FromSeconds(5)), "watch-off test holds the game thread");
-                                var hops = main.Hops;
-                                await old.SendAsync(old.EdgeMessage(true, host.SessionPublication), token);
-                                check(await WaitForAsync(() => main.Hops > hops), "old input queues on the game thread");
-                                hops = main.Hops;
-                                await old.SendAsync("""{"type":"watch","on":false}""", token);
-                                check(await WaitForAsync(() => main.Hops > hops), "watch-off fences queued input before release");
-                            }
-                            finally { resume.Set(); await blocked; }
-                            // The result and access update have separate senders.
-                            var refused = false;
-                            var status = false;
-                            while (!refused || !status)
-                            {
-                                using var record = JsonDocument.Parse(await ReadWsMessageAsync((ClientWebSocket)old.Socket, token));
-                                if (record.RootElement.GetProperty("type").GetString() == "input-result")
-                                    refused = record.RootElement.GetProperty("code").GetString() == "host-access-denied";
-                                if (record.RootElement.GetProperty("type").GetString() == "host-access") status = true;
-                            }
-                            check(runtime.LastActionRequest?.RequestId == "1", "watch-off queued input never executes");
+                            using var record = JsonDocument.Parse(await ReadWsMessageAsync((ClientWebSocket)old.Socket, token));
+                            if (record.RootElement.GetProperty("type").GetString() == "input-result")
+                                refused = record.RootElement.GetProperty("code").GetString() == "host-access-denied";
+                            if (record.RootElement.GetProperty("type").GetString() == "host-access") status = true;
                         }
-                        check(runtime.InputCancellations == baseline + (seat ? 0 : 1),
-                            "watch-off ends only the host's old-page input");
-                        if (seat) await old.EdgeAsync(false, host.SessionPublication, token, check);
+                        check(runtime.LastActionRequest?.RequestId == "1", "watch-off queued input never executes");
+                        check(runtime.InputCancellations == baseline + 1, "watch-off ends the host's old-page input");
                         await old.LeaveAsync(false, token);
                     }
                     await other.LeaveAsync(false, token);
-                    check(runtime.InputCancellations == baseline + (replace || !seat ? 1 : 0),
-                        "ending the retired views does not cancel again");
+                    check(runtime.InputCancellations == baseline + 1, "ending the retired views does not cancel again");
                 });
             }
             if (seat)
             {
-                await SeatQueuedEdgeAsync(stream: false, token, check);
-                await SeatQueuedEdgeAsync(stream: true, token, check);
                 await MirrorSeatWatchOffAsync(token, check);
-                await SeatRendererRouteLossAsync(token, check);
             }
         }
         finally
@@ -239,89 +234,6 @@ internal sealed partial class BrowserServerRouteTests
         }
 
         public Task<T> InvokeAsync<T>(Func<Task<T>> action) => main.InvokeAsync(action);
-    }
-
-    private static Task SeatQueuedEdgeAsync(bool stream, CancellationToken token, Action<bool, string> check)
-    {
-        var host = new SessionHost();
-        return WithSessionServerAsync(host, async (server, runtime, _) =>
-        {
-            var link = await ConnectSessionAsync(server, token, origin: null, path: "/ws?" + StreamingQuery);
-            using var viewer = new InputViewer(link.Socket, link.Done, true);
-            using (await ReadSessionAsync(link.Socket)) { }
-            await ReadAccessStatusAsync(link.Socket, true);
-            if (stream)
-            {
-                await SendRendererAsync(link.Socket, "stream");
-                using var armed = await ReadRendererAsync(link.Socket, "armed");
-            }
-            else
-            {
-                check(host.SessionRenderer.Claim("other", true), "another device requires parameters only");
-                await SendControlAsync(link.Socket, """{"type":"session-refresh","requestId":"watching"}""");
-                using (await ReadSessionAsync(link.Socket, "watching")) { }
-                check(runtime.SceneSubscriptionActive, "mirror receives scenes before refusal");
-                runtime.PushSceneDelta(BuildSampleSceneDelta());
-                await ReadNextSceneDeltaMatchingAsync(link.Socket, n => n.GetProperty("full").GetBoolean());
-                await SendControlAsync(link.Socket, """{"type":"session-refresh","requestId":"full"}""");
-                using (await ReadSessionAsync(link.Socket, "full")) { }
-            }
-
-            // Keep the observer alive so it retains changes while this page has no scene route.
-            async Task<InputViewer> WatchMirrorAsync()
-            {
-                var watcher = await ConnectSessionAsync(server, token, origin: null, path: "/ws?" + StreamingQuery);
-                await ReadNextSceneDeltaMatchingAsync(watcher.Socket, n => TryReadFirstUpsertOriginX(n) == 100);
-                return new InputViewer(watcher.Socket, watcher.Done, true);
-            }
-            using var watching = stream ? null : await WatchMirrorAsync();
-            var baseline = runtime.InputCancellations;
-            var view = host.SessionPublication;
-            await viewer.EdgeAsync(true, view, token, check);
-            var prior = GameMainThread.Source;
-            var pause = new PauseSeatInput(prior, token);
-            GameMainThread.Source = pause;
-            try
-            {
-                await viewer.SendAsync(viewer.EdgeMessage(false, view), token);
-                await pause.Queued.Task.WaitAsync(token);
-                if (stream) await SendWatchAsync(link.Socket, false);
-                else
-                {
-                    await SendRendererAsync(link.Socket, "stream");
-                    using var failed = await ReadRendererAsync(link.Socket, "failed");
-                    runtime.PushSceneDelta(BuildSampleSceneDelta("1001", 250, full: false, ["1001"]));
-                    await SendRendererAsync(link.Socket, "mirror");
-                    using var resumed = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(link.Socket, "scene-delta"));
-                    check(resumed.RootElement.GetProperty("full").GetBoolean() && TryReadFirstUpsertOriginX(resumed.RootElement) == 250,
-                        "returning to the mirror restores the changed node in a fresh full scene before input");
-                }
-                await SendControlAsync(link.Socket, """{"type":"session-refresh","requestId":"changed"}""");
-                using (await ReadSessionAsync(link.Socket, "changed")) { }
-                check(host.SessionPublication == view, "the presentation stays current across the route change");
-            }
-            finally
-            {
-                GameMainThread.Source = prior;
-                pause.Resume.TrySetResult();
-            }
-            var result = await viewer.ReadAsync("input-result", token);
-            if (stream)
-                check(result.TryGetProperty("success", out var success) && success.GetBoolean()
-                    && runtime.LastActionRequest?.RequestId == "2"
-                    && runtime.InputCancellations == baseline, "watch-off delivers the queued stream release");
-            else
-            {
-                check(result.TryGetProperty("code", out var code) && code.GetString() == "host-access-denied"
-                    && runtime.LastActionRequest?.RequestId == "1"
-                    && runtime.InputCancellations == baseline + 1, "shader refusal releases the press and retires queued input");
-                host.SessionRenderer.Release("other");
-                await viewer.EdgeAsync(true, view, token, check);
-                await viewer.EdgeAsync(false, view, token, check);
-                await watching!.LeaveAsync(false, token);
-            }
-            await viewer.LeaveAsync(false, token);
-        }, seat: true, realSwap: true);
     }
 
     private static Task MirrorSeatWatchOffAsync(CancellationToken token, Action<bool, string> check)
@@ -361,79 +273,6 @@ internal sealed partial class BrowserServerRouteTests
                 && runtime.LastActionRequest?.RequestId == "1", "retired mirror release never reaches the game");
             await viewer.LeaveAsync(false, token);
             check(runtime.InputCancellations == baseline + 1, "closing the retired mirror does not cancel twice");
-        }, seat: true, realSwap: true);
-    }
-
-    private static Task SeatRendererRouteLossAsync(CancellationToken token, Action<bool, string> check)
-    {
-        var host = new SessionHost();
-        return WithSessionServerAsync(host, async (server, runtime, access) =>
-        {
-            var firstPage = new string('a', 32);
-            var secondPage = new string('b', 32);
-            async Task<InputViewer> Open(string page)
-            {
-                var link = await ConnectSessionAsync(server, token, origin: null,
-                    path: "/ws?" + StreamingQuery + "&rendererPage=" + page);
-                using (await ReadSessionAsync(link.Socket)) { }
-                await SendRendererAsync(link.Socket, "stream", "1.7777777777777777");
-                while (true)
-                {
-                    using var armed = await ReadRendererAsync(link.Socket, "armed");
-                    if (armed.RootElement.TryGetProperty("renderStream", out _)) break;
-                }
-                return new InputViewer(link.Socket, link.Done, true);
-            }
-            using var first = await Open(firstPage);
-            using var second = await Open(secondPage);
-            var socket = (ClientWebSocket)first.Socket;
-            var view = host.SessionPublication;
-            var baseline = runtime.InputCancellations;
-            await first.EdgeAsync(true, view, token, check);
-            await SendWatchAsync(socket, false);
-            await SendControlAsync(socket, """{"type":"session-refresh","requestId":"stream-watch-off"}""");
-            using (await ReadSessionAsync(socket, "stream-watch-off")) { }
-            check(runtime.InputCancellations == baseline && host.WantsRenderStream(firstPage),
-                "seat stream still controls with mirror watch off");
-
-            // Keep the input worker at its first result while the next edge is queued. Renderer requests do
-            // not need the send gate, so both route changes can finish before this queued edge is drained.
-            var owner = host.Pages.Single(p => p.Page == firstPage).Owner;
-            var connections = (ConcurrentDictionary<Guid, CouchCoopWebSocketConnection>)typeof(CouchCoopBrowserServer)
-                .GetField("_connections", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(server)!;
-            var connection = connections[Guid.ParseExact(owner, "N")];
-            var sendGate = (SemaphoreSlim)typeof(CouchCoopWebSocketConnection)
-                .GetField("_sendGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!;
-            var queue = typeof(CouchCoopWebSocketConnection).GetField("_inputQueue", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!;
-            var capacity = (SemaphoreSlim)queue.GetType().GetField("_capacity", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(queue)!;
-            await sendGate.WaitAsync(token);
-            try
-            {
-                await first.SendAsync(first.EdgeMessage(true, view), token);
-                check(await WaitForAsync(() => runtime.LastActionRequest?.RequestId == "2"), "first input holds the result sender");
-                var available = capacity.CurrentCount;
-                await first.SendAsync(first.EdgeMessage(true, view), token);
-                check(await WaitForAsync(() => capacity.CurrentCount < available), "next input waits in the legacy queue");
-                await SendRendererAsync(socket, "mirror");
-                check(await WaitForAsync(() => !host.WantsRenderStream(firstPage)), "first page loses its last input route");
-                GameMainThread.Invoke(() => true);
-                check(host.SessionPublication == view && host.WantsRenderStream(secondPage) && socket.State == WebSocketState.Open,
-                    "second page keeps the same presentation and first socket stays open");
-                check(runtime.InputCancellations == baseline + 1, "renderer switch releases the unwatched seat's held input");
-                await SendRendererAsync(socket, "stream", "1.7777777777777777");
-                check(await WaitForAsync(() => host.WantsRenderStream(firstPage)), "first page regains the stream route");
-                GameMainThread.Invoke(() => true);
-            }
-            finally { sendGate.Release(); }
-            var applied = await first.ReadAsync("input-result", token);
-            var retired = await first.ReadAsync("input-result", token);
-            check(applied.GetProperty("success").GetBoolean() && retired.GetProperty("code").GetString() == "host-access-denied"
-                && runtime.LastActionRequest?.RequestId == "2", "regaining the stream cannot revive queued input");
-            await first.EdgeAsync(true, view, token, check);
-            await first.EdgeAsync(false, view, token, check);
-            await first.LeaveAsync(false, token);
-            await second.LeaveAsync(false, token);
-            check(runtime.InputCancellations == baseline + 1, "retired input is released only once");
         }, seat: true, realSwap: true);
     }
 
@@ -515,9 +354,16 @@ internal sealed partial class BrowserServerRouteTests
         Console.WriteLine("Queued input on session leave: 20 assertions");
     }
 
+    private static async Task ReadFullSceneAsync(ClientWebSocket socket, CancellationToken token)
+    {
+        await ReadNextSceneDeltaMatchingAsync(socket, n => n.GetProperty("full").GetBoolean());
+        // A correlated reply through the same send gate shows the full scene counts as delivered.
+        await SendControlAsync(socket, """{"type":"session-refresh","requestId":"full"}""");
+        using (await ReadSessionAsync(socket, "full")) { }
+    }
+
     private static Task OwnershipViewAsync(bool seat, bool realSwap, CancellationToken token,
-        Func<SessionHost, RecordingSpirectlRuntime, Func<bool, string?, Task<InputViewer>>, Task> body,
-        string legacyAspect = "1.7777777777777777")
+        Func<SessionHost, RecordingSpirectlRuntime, Func<bool, string?, Task<InputViewer>>, Task> body)
     {
         var host = new SessionHost();
         return WithSessionServerAsync(host, async (server, runtime, access) =>
@@ -539,13 +385,11 @@ internal sealed partial class BrowserServerRouteTests
                     var path = "/ws?" + StreamingQuery + (page is null ? "" : "&rendererPage=" + page);
                     var connection = await ConnectSessionAsync(server, token, origin: null, path: path);
                     using (await ReadSessionAsync(connection.Socket)) { }
-                    await SendRendererAsync(connection.Socket, "stream", legacyAspect);
-                    while (true)
-                    {
-                        using var armed = await ReadRendererAsync(connection.Socket, "armed");
-                        if (armed.RootElement.TryGetProperty("renderStream", out _)) break;
-                    }
-                    return new InputViewer(connection.Socket, connection.Done, true);
+                    // The old page draws with its own renderer: its input is admitted once it has the whole scene.
+                    Expect(await WaitForSceneSubscriptionAsync(runtime, true), "the old page watches the scene");
+                    runtime.PushSceneDelta(BuildSampleSceneDelta());
+                    await ReadFullSceneAsync(connection.Socket, token);
+                    return new InputViewer(connection.Socket, connection.Done, true) { SceneRevision = host.SessionPublication.Revision };
                 }
                 var viewer = seat
                     ? new InputViewer(await SeatBrowserPipe.ConnectSessionAsync(endpoint, credential, true, token),
@@ -562,6 +406,7 @@ internal sealed partial class BrowserServerRouteTests
                 }
             }
 
+            runtime.ReplayFullSceneOnSubscribe = true;
             await body(host, runtime, OpenAsync);
         }, seat: seat, realSwap: realSwap);
     }

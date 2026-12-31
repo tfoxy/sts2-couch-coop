@@ -67,24 +67,8 @@ describe("MirrorView confirm art priming", () => {
     expectConfirmFetch();
   });
 
-  it("defers both prime paths for a stream and primes when returning to the mirror", async () => {
-    const sendInput = vi.fn();
-    mountView({ deferConfirmSprites: true, sendInput });
-    expect(fetchScene).not.toHaveBeenCalled();
-    window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyM" }));
-    expect(sendInput).toHaveBeenCalled();
-    mirrorSettings.confirmTap = false;
-    await nextTick();
-    mirrorSettings.confirmTap = true;
-    await nextTick();
-    expect(fetchScene).not.toHaveBeenCalled();
-    await wrapper!.setProps({ deferConfirmSprites: false });
-    expectConfirmFetch();
-  });
-
-  it("does not prime for a receive-only mirror when deferral ends", async () => {
-    mountView({ sendInput: undefined, deferConfirmSprites: true });
-    await wrapper!.setProps({ deferConfirmSprites: false });
+  it("does not prime for a receive-only mirror", async () => {
+    mountView({ sendInput: undefined });
     mirrorSettings.confirmTap = false;
     await nextTick();
     mirrorSettings.confirmTap = true;

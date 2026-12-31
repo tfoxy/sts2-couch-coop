@@ -164,7 +164,7 @@ internal static class HostedServerConstructionTests
     {
         CouchCoopStreamDecorFreeze.SetDesired(enabled, enabled);
         CouchCoopStreamDecorFreeze.SetArmed(enabled);
-        CouchCoopStreamStaticParticles.SetDesired(enabled);
+        CouchCoopStreamStaticParticles.SetStillParticles(enabled);
         CouchCoopStreamStaticParticles.SetArmed(enabled);
         CouchCoopStreamTweenAnnouncer.SetDesired(enabled);
         CouchCoopStreamTweenAnnouncer.SetArmed(enabled);

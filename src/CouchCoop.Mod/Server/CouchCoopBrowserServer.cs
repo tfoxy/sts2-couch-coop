@@ -167,9 +167,6 @@ public sealed partial class CouchCoopBrowserServer(
     // skip unanimity (a gated viewer receives no scene bytes, so it has no vote on what the walk streams).
     // Guarded by _observerGate.
     private int _gatedStaticBgViewerCount;
-    // Stream demand includes the gated host coordination socket; only actual stream pages vote to hide.
-    private int _streamStaticBgViewerCount;
-    private int _streamStaticBgPageCount;
     // The HOST's subscription to the game's "the screen on top may have changed" event, held while anybody shows a
     // still (RefreshScreenProbeLocked). Its handler only asks the tracker for a probe, which is what keeps the
     // host's publish — the one every seat viewer displays — live while no host socket streams. `_screenProbeArmed`
@@ -299,8 +296,6 @@ public sealed partial class CouchCoopBrowserServer(
     }
 
     private IDisposable? _rendererSubscription;
-    private bool _decorSubscribed;
-    private void OnStreamDecorChanged() => _ = Task.Run(ResendSessions);
     private IDisposable? _browserSettingsSubscription;
     private void OnBrowserSettingsChanged() => _ = Task.Run(ResendSessions);
 
@@ -336,11 +331,6 @@ public sealed partial class CouchCoopBrowserServer(
             // the connection snapshot. Reject it before it can remain usable without a scene stream.
             if (_generationStopped) throw new OperationCanceledException("Browser server generation stopped.");
             _rendererSubscription ??= HasSelfRenderStream ? rendererSwapHost?.SubscribeRendererChanged(OnRendererChanged) : null;
-            if (!_decorSubscribed)
-            {
-                CouchCoopStreamDecorFreeze.Changed += OnStreamDecorChanged;
-                _decorSubscribed = true;
-            }
             if (_mirrorConnectionCount == 0 && _headlessManager is not null)
                 _headlessManager.SeatStatusChanged += ResendSessions;
             _browserSettingsSubscription ??= (rendererSwapHost as ISessionFixture)?.ObserveBrowserSettings(OnBrowserSettingsChanged)
