@@ -601,6 +601,7 @@ if (args is ["seat-pipe", ..])
 if (args is ["static-spa", ..])
 {
     await BrowserServerRouteTests.AssertStaticFileContainmentAsync();
+    await BrowserServerRouteTests.RunHostedPageRoutesAsync();
     await BrowserServerRouteTests.AssertRetiredNativeApkRouteAsync();
     Console.WriteLine("static SPA: ok");
     return;
@@ -1725,6 +1726,7 @@ await RunGroupAsync(BrowserServerRouteTests.RunCouchPlayJoinRoutesAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunHostAccessRoutesAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunHostRenderSceneDemandAsync);
 await RunGroupAsync(BrowserServerRouteTests.RunClientPackRoutesAsync);
+await RunGroupAsync(BrowserServerRouteTests.RunHostedPageRoutesAsync);
 await RunGroupAsync(tests.RunAsync, "BrowserServerRouteTests.RunAsync");
 await RunGroupAsync(SeatBrowserPipeTests.RunAsync);
 await RunGroupAsync(SeatNamesDeliveryTests.RunAsync);

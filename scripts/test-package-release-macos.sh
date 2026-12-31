@@ -92,12 +92,13 @@ awk '
 ' "$repo_root/scripts/package-release.sh" > "$scratch/net-licenses.sh"
 python3() { printf '%s\n' "$@" > "$scratch/license-args"; }
 source_parent="$scratch/sources"
-sed -n '/^export COUCHCOOP_SCENE_WEB_ROOT=/p; /^export COUCHCOOP_SCENEWIRE_ROOT=/p; /^export COUCHCOOP_COUCH_CLIENT_ROOT=/p' \
+sed -n '/^export COUCHCOOP_SCENE_WEB_ROOT=/,/^export COUCHCLIENT_SCENEWIRE_ROOT=/p' \
   "$repo_root/scripts/package-release.sh" > "$scratch/renderer-roots.sh"
 source "$scratch/renderer-roots.sh"
 [[ "$COUCHCOOP_SCENE_WEB_ROOT" == "$source_parent/godot-scene-web" ]]
 [[ "$COUCHCOOP_SCENEWIRE_ROOT" == "$source_parent/godot-scenewire" ]]
 [[ "$COUCHCOOP_COUCH_CLIENT_ROOT" == "$source_parent/godot-couch-client" ]]
+[[ "$COUCHCLIENT_SCENEWIRE_ROOT" == "$source_parent/godot-scenewire" ]]
 license_dir="$scratch/licenses"
 macos_capture_dir=
 source "$scratch/net-licenses.sh"
@@ -256,8 +257,8 @@ for name in spirectl godot-scenewire godot-scene-web godot-couch-client; do
   cmp "$source_parent/$name/NOTICE" "$license_dir/$name-NOTICE"
 done
 
-# A godot-couch-client commit from before the host library stops the release before any build.
-sed -n '/^  \[\[ -f "\$source_parent\/godot-couch-client\/host\/scripts\/build.sh" \]\]/,/^  }$/p' \
+# A client commit missing either builder stops the release before any build.
+sed -n '/^  \[\[ -[fx] "\$source_parent\/godot-couch-client\//,/^  }$/p' \
   "$repo_root/scripts/package-release.sh" > "$scratch/host-sources.sh"
 check_host_sources() {
   bash -euo pipefail -c 'source_parent="$1"; sibling_commit_godot_couch_client=fixture; source "$2"' \
@@ -266,7 +267,41 @@ check_host_sources() {
 run_reject no-host-sources 'has no host/, the shared host library' check_host_sources
 mkdir -p "$source_parent/godot-couch-client/host/scripts"
 printf '#!/usr/bin/env bash\n' > "$source_parent/godot-couch-client/host/scripts/build.sh"
+run_reject no-web-sources 'scripts/build-hosted-web.sh' check_host_sources
+mkdir -p "$COUCHCOOP_COUCH_CLIENT_ROOT/scripts" "$COUCHCOOP_COUCH_CLIENT_ROOT/web"
+cat > "$COUCHCOOP_COUCH_CLIENT_ROOT/scripts/build-hosted-web.sh" <<'SHWEB'
+#!/usr/bin/env bash
+set -eu
+[[ "$COUCHCLIENT_SCENEWIRE_ROOT" == "$COUCHCOOP_SCENEWIRE_ROOT" ]]
+mkdir -p "$1"
+pnpm --dir web exec vite > "$1/index.html"
+SHWEB
+chmod +x "$COUCHCOOP_COUCH_CLIENT_ROOT/scripts/build-hosted-web.sh"
 check_host_sources
+
+# Run the page steps against an unpacked client with Corepack alone on PATH.
+sed -n '/^for node_root in /,/^done$/p; /^cargo fetch .*core\/wasm/p; /^# The hosted builder runs pnpm/,/^$/p' \
+  "$repo_root/scripts/package-release.sh" > "$scratch/pages.sh"
+(
+  work_dir="$scratch/web-build"
+  payload_dir="$work_dir/payload"
+  mkdir -p "$source_parent/spirectl/presentation/web"
+  printf '{"packageManager":"pnpm@10.26.0"}\n' > "$COUCHCOOP_COUCH_CLIENT_ROOT/web/package.json"
+  printf '#!/usr/bin/env bash\necho "$PWD $*"\n' > "$scratch/bin/corepack"
+  chmod +x "$scratch/bin/corepack"
+  export PATH="$scratch/bin:$PATH"
+  cargo() { printf '%s\n' "$*" > "$scratch/web-fetch"; }
+  npm() {
+    [[ "$COUCHCOOP_RELEASE_BUILD" == 1 && "$*" == "--prefix $repo_root/frontend run build" ]]
+    mkdir -p "$COUCHCOOP_FRONTEND_OUT_DIR"
+    printf 'legacy\n' > "$COUCHCOOP_FRONTEND_OUT_DIR/index.html"
+  }
+  source "$scratch/pages.sh" > "$scratch/installs"
+  grep -Fxq "$COUCHCOOP_COUCH_CLIENT_ROOT/web pnpm install --frozen-lockfile" "$scratch/installs"
+  grep -Fxq "fetch --locked --manifest-path $COUCHCOOP_COUCH_CLIENT_ROOT/core/wasm/Cargo.toml" "$scratch/web-fetch"
+  grep -Fq 'pnpm@10.26.0 --dir web exec vite' "$payload_dir/frontend/index.html"
+  grep -Fxq legacy "$payload_dir/frontend-legacy/index.html"
+)
 
 # The two libraries built in the release workspace, each into the directory the staging step reads.
 awk '/^# The shared host library \(godot-couch-client, host\/\)/ { selected = 1 }
@@ -423,4 +458,4 @@ mkdir -p "$scratch/linked/sts2-better-touch"
   [[ "$(couchcoop_better_touch_root "$scratch/linked/couch/.worktrees/round")" -ef "$scratch/linked/sts2-better-touch" ]]
   [[ "$(CouchCoopBetterTouchRoot="$scratch/chosen" couchcoop_better_touch_root "$scratch/linked/couch")" == "$scratch/chosen" ]]
 )
-echo 'test-package-release-macos: 42 cases passed'
+echo 'test-package-release-macos: 42 cases plus client source and browser build checks passed'

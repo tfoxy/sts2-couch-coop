@@ -29,7 +29,7 @@ function defaultOutDir(): string {
   const modsDir = yamlValue(localConfig, "modsDir");
   const gamePath = yamlValue(localConfig, "path");
   const localModsDir = modsDir ?? (gamePath ? resolve(gamePath, "mods") : undefined);
-  return localModsDir ? resolve(localModsDir, "couchcoop/frontend") : "dist";
+  return localModsDir ? resolve(localModsDir, "couchcoop/frontend-legacy") : "dist";
 }
 
 function devProxyTarget(environmentKey = "COUCHCOOP_DEV_PROXY_TARGET"): string {
@@ -103,7 +103,7 @@ function msdfGeneratorAssets(): Plugin {
     name: "couch-msdf-generator-assets",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const name = new URL(req.url ?? "/", "http://localhost").pathname.replace(/^\/app\//, "");
+        const name = new URL(req.url ?? "/", "http://localhost").pathname.replace(/^\/legacy\/app\//, "");
         if (!assets.some((asset) => asset === name)) return next();
         const path = resolve(msdfGeneratorDir, name);
         if (!existsSync(path)) { res.statusCode = 404; res.end(name); return; }
@@ -175,7 +175,7 @@ function devBgFromFs(dir: string): Plugin {
 // the host: the hashed entry module, the CSS the entry pulls in, and a build id.
 //
 // The URL is `/app-boot.json`, but the file emitted to disk is `app-boot` (NO extension). The build's
-// outDir is the installed mod's `frontend/` dir, and STS2's ModManager recurses that tree and reads every
+// outDir is the installed mod's `frontend-legacy/` dir, and STS2's ModManager recurses that tree and reads every
 // name ending in `.json` as a candidate mod manifest, logging an `[ERROR]` for each one missing an `id`.
 // A dot-directory is NOT an escape hatch: Godot's hidden-file test is a dot prefix on Unix but
 // FILE_ATTRIBUTE_HIDDEN on Windows, which a zip-extracted or Workshop-synced directory never carries, so
@@ -189,8 +189,7 @@ function devBgFromFs(dir: string): Plugin {
 // that speaks a protocol their host does not — no compatibility banner, no forced update, nothing to
 // explain. The price is one extra round trip on boot, which the permission prompt dwarfs anyway.
 //
-// The build id is the entry's content hash: it changes on exactly the builds that change the app, which
-// is also the signal `public/sw.js` already uses to drop its asset cache.
+// The build id is the entry's content hash.
 function couchCoopBootManifest(): Plugin {
   return {
     name: "couchcoop-boot-manifest",
@@ -213,8 +212,8 @@ function couchCoopBootManifest(): Plugin {
         // Extensionless on purpose — see the header comment. Served under the URL `/app-boot.json`.
         fileName: "app-boot",
         source: `${JSON.stringify({
-          entry: `/${entry.fileName}`,
-          css: css.map((file) => `/${file}`),
+          entry: `/legacy/${entry.fileName}`,
+          css: css.map((file) => `/legacy/${file}`),
           buildId,
           // Bumped only when the bootstrap's own contract changes (field names/semantics), NOT per build.
           bootProtocol: 1
@@ -225,15 +224,9 @@ function couchCoopBootManifest(): Plugin {
 }
 
 export default defineConfig({
-  // RELATIVE, so one build serves both topologies.
-  //
-  // Host-served (the default): `index.html` at the host's root resolves `./app/index-<hash>.js` to
-  // `/app/…` exactly as an absolute base would — unchanged.
-  //
-  // Remote-hosted (the public-origin bootstrap): the entry chunk is injected with an ABSOLUTE host URL,
-  // and every chunk/CSS/asset below it resolves relative to the importing module's own URL — i.e. also on
-  // the host. An absolute `/app/…` base would instead resolve against the PUBLIC origin and 404, which is
-  // the single change that makes the thin bootstrap possible at all.
+  // The document base covers nested /legacy/ URLs. The Website injects the absolute host
+  // entry, so the remaining chunks must stay relative to that entry on either origin.
+  publicDir: false,
   base: "./",
   // The stream receiver dynamically imports its WebTransport carrier inside the worker.
   worker: { format: "es" },
@@ -243,7 +236,7 @@ export default defineConfig({
     // Vite's own manifest stays OFF. `couchCoopBootManifest` below reads the entry chunk straight off
     // `generateBundle`'s bundle object, so nothing needs the file — and `build.manifest: true` would write
     // it to `.vite/manifest.json` INSIDE the payload, where STS2's mod-manifest scan finds it and every
-    // Windows player gets `Mod manifest …/frontend/.vite/manifest.json is missing the 'id' field! … The
+    // Windows player gets `Mod manifest …/frontend-legacy/.vite/manifest.json is missing the 'id' field! … The
     // mod will not be loaded.` in their log on every launch (reported from the field, game v0.107.1). The
     // dot-dir does not hide it there; see the `couchCoopBootManifest` header. If a future build ever does
     // need the manifest, emit it EXTENSIONLESS the way `app-boot` is.
@@ -356,7 +349,7 @@ export default defineConfig({
       // allow-list; retain both identities so hb-gpu's `?url` wasm import is
       // admitted in source-alias tests as well as the dev server. A new worktree links its generated
       // wasm dirs to the main checkout's, so those are admitted under their real path too.
-      allow: [fromHere("./"), ...[fromHere("../.sts2/rust-prototype-web"), msdfGeneratorDir].flatMap((dir) => existsSync(dir) ? [dir, realpathSync(dir)] : [dir]), ...siblingRoots]
+      allow: [fromHere("./"), fromHere("../src/CouchCoop.Mod/Shared"), ...[fromHere("../.sts2/rust-prototype-web"), msdfGeneratorDir].flatMap((dir) => existsSync(dir) ? [dir, realpathSync(dir)] : [dir]), ...siblingRoots]
     },
     host: "127.0.0.1",
     proxy: {

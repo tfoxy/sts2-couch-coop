@@ -7,7 +7,7 @@ The overlay shows connection status and the last input result. Reconnect and han
 raising are outside this spike.
 
 The settings screen in the native shell offers Refresh rate and Widescreen stretch. Their
-definitions are shared with the browser in `frontend/src/mirror/seatSettings.json`. The build
+definitions are shared with the browser in `src/CouchCoop.Mod/Shared/seatSettings.json`. The build
 embeds the native settings array in the pack and signs those definitions and native preset values
 into the manifest. The pack applies the resolved settings at session start, using the same
 defaults for any missing values.
@@ -18,7 +18,7 @@ presentation.
 ## Build and offline tests
 
 Install the non-mono Godot 4.8 editor through mise (`mise install godot@4.8-stable`; the game keeps its own engine), along with Python 3, OpenSSL, Node.js with
-TypeScript module support, and the repository's frontend dependencies. The pack requires
+TypeScript module support. The pack requires
 `render-stream/24` and advertises that version in its manifest. The build uses the PCK reader and
 the signing tool from `../godot-couch-client` (from a linked worktree, the main checkout's sibling).
 Override the checkout if needed.
@@ -44,7 +44,7 @@ The publisher is `couch-coop` ("Couch Co-op") only when `COUCH_PACK_SIGNING_KEY`
 `COUCH_PACK_DEV_PUBLISHER` is not. Otherwise it is `couch-coop-dev` ("Couch Co-op (development)").
 The app pins `couch-coop` to the couch release key, so only release builds use that ID; see
 `docs/commit-and-release.md`, "The native client pack". `COUCH_PACK_VERSION` sets the pack version;
-without it the build uses `<package version>+<short commit>`, with `.dirty` for a modified tree.
+without it the build uses the version in `client-pack/VERSION` plus `+<short commit>`, with `.dirty` for a modified tree.
 
 Install `build/client-pack/manifest.json` as `client-pack/manifest` beside the mod's `frontend/`
 directory, with the named `<sha256>.pck` in the same `client-pack/` directory. The extensionless
@@ -54,19 +54,16 @@ serves the files at `/client-pack/manifest.json` and `/client-pack/<sha256>.pck`
 These URLs are public. The manifest is revalidated on reuse, and the hash-named pack can be cached
 for a year. The native shell verifies the manifest signature and the pack hash.
 
-`test.sh` rebuilds, runs the fake-host tests and the signed pack test in headless Godot, then runs the
-frontend parity test.
+`test.sh` rebuilds, runs the fake-host tests and the signed pack test in headless Godot.
 The fake host checks both WebSocket URLs, join and renderer messages, seat settings (including
 their defaults, non-default values and the access gate), the first-frame receipt,
 readiness/access/epoch gates, input results, direct window mounting without a SubViewport,
 the overlay's content coordinates, opt-in diagnostics, receiver configuration defaults
-and overrides, and credential-free logs. It captures four raw input
-strings at epochs 42 and 43. The parity test drives the actual frontend `createStreamInput` and
-`connectMirrorClient` implementations and compares both parsed fields and the exact JSON strings.
-To rerun parity against the latest capture:
+and overrides, and credential-free logs. It compares four raw input strings at epochs 42 and 43 to
+`tests/input-messages.txt`. The browser checks the same fixture with its own input implementation:
 
 ```sh
-node frontend/node_modules/vitest/vitest.mjs run --config client-pack/tests/vitest.config.mts
+cd frontend && npx vitest run src/mirror/__tests__/input-parity.spec.ts
 ```
 
 The control contract tests use a stub coreApi and a signal-driven receiver view. The signed pack test

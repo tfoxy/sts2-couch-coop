@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CouchCoop.Mod.Contracts;
+using CouchCoop.Mod.Legacy;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Session;
 
@@ -72,9 +73,12 @@ public sealed partial class CouchCoopBrowserServer
         bool secure, bool fromSeatPipe, IPAddress remoteAddress, RenderResourceConnection? resources, CancellationToken token)
     {
         // Validate the browser's public origin before translating it to the private hub's allow-list.
-        if (request.Header("Origin") is { } publicOrigin && CouchCoopWebOrigin.Normalize(publicOrigin) != publicOrigin
-            || !CouchCoopWebOrigin.AllowsSession(request, remoteAddress, secure, fromSeatPipe)
-                && !CouchCoopWebOrigin.IsAllowedWebSocketOrigin(request.Header("Origin"), request.Header("Host")))
+        // Both clients use this relay. While enabled, the older page and Website retain /ws's
+        // origin rules alongside the session client's. Native viewers send no Origin.
+        if (request.Header("Origin") is { } publicOrigin
+            && (CouchCoopWebOrigin.Normalize(publicOrigin) != publicOrigin
+                || !(LegacyPage.Enabled && CouchCoopWebOrigin.IsAllowedWebSocketOrigin(publicOrigin, request.Header("Host")))
+                    && !CouchCoopWebOrigin.AllowsSession(request, remoteAddress, secure, fromSeatPipe)))
         {
             await RenderStreamRelay.ErrorAsync(browser, 403, null, token).ConfigureAwait(false);
             return false;

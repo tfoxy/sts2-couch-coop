@@ -17,7 +17,7 @@ await Promise.all([
 
 const sharedEnv = {
   ...process.env,
-  COUCHCOOP_FRONTEND_OUT_DIR: frontendOutput,
+  COUCHCOOP_FRONTEND_OUT_DIR: join(root, "frontend-legacy"),
   COUCHCOOP_IPHONE_ARTIFACT_DIR: artifactDir,
   // The harness is a dotnet build-sensitive command. This is deliberately a per-run scratch location.
   COUCHCOOP_GAME_MODS_DIR: modsDir,

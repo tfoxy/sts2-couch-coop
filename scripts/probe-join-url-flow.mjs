@@ -11,6 +11,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { legacyPageUrl } from "./lib/legacy-page-url.mjs";
 
 // playwright lives in frontend/node_modules (ESM resolves from THIS file's dir, which has none).
 const { chromium } = createRequire(new URL("../frontend/package.json", import.meta.url))("playwright");
@@ -73,7 +74,7 @@ const sceneUp = async () => page.locator('[data-testid="mirror-frame"]').isVisib
 const pickerGone = sceneUp;
 const pickerUp = async () => page.locator('[data-testid="player-picker"]').isVisible().catch(() => false);
 
-await page.goto(`${base}/`, { waitUntil: "domcontentloaded" });
+await page.goto(legacyPageUrl(base), { waitUntil: "domcontentloaded" });
 if (leg === "solo") {
   // A SINGLEPLAYER run: the app asks for direct view itself and the URL must stay untouched — there is no seat
   // to return to, so a marker would only be a lie the next load acts on.

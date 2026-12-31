@@ -4,7 +4,6 @@ import { godotSceneBaseCss } from "@godot-scene-web/html";
 import App from "./App.vue";
 import { createBrowserI18n, installLocaleSync } from "./i18n";
 import { installBrowserCursor } from "./browserCursor";
-import { installServiceWorker } from "./pwa/registerServiceWorker";
 import { installScreenWakeLockFromGlobals } from "./pwa/wakeLock";
 import { installZoomStableViewport } from "./zoomStableViewport";
 import { installPagePressModality } from "./inputModality";
@@ -36,16 +35,6 @@ installBrowserCursor(document.documentElement, window);
 installZoomStableViewport();
 installLifecycleTelemetry();
 
-// --- secure-context extras ----------------------------------------------------------------------------
-// Both are no-ops on the mod's default plain-HTTP LAN URL, which is not a secure context: there
-// `navigator.serviceWorker` and `navigator.wakeLock` are both undefined and each installer takes its
-// availability branch. They light up on the opt-in HTTPS origin (and on localhost, which counts as
-// secure, so they are testable in dev).
-//
-// Deliberately BEFORE mount and deliberately not awaited: neither may delay first paint, and neither
-// may be able to fail the app. `installServiceWorker` swallows registration errors internally; the
-// `.catch` here is the belt to that braces, for anything thrown synchronously by a hostile environment.
-void installServiceWorker().catch(() => {});
 // Stops the phone dimming/sleeping while a player is watching a co-op turn they aren't driving — there
 // is no touch input during someone else's turn to keep the display timer alive. Held for the whole
 // visible lifetime of the document (see wakeLock.ts for why it is not scoped to the game view).

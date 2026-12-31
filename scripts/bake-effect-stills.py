@@ -233,12 +233,12 @@ def main() -> None:
     if not selected:
         sys.exit(f"bake-effect-stills: no bake matches {args.only}; known: {[b.name for b in BAKES]}")
 
-    print(f"bake-effect-stills: writing to {OUT_DIR.relative_to(REPO_ROOT)}")
     for bake in selected:
         print(f"  {bake.name} — {bake.why}")
         print(f"    key {asset_key(bake)}")
         captured = extract(bake, args)
-        destination = OUT_DIR / f"{bake.name}.png"
+        directory = REPO_ROOT / "src/CouchCoop.Mod/Shared" if bake.name == "card-ripple" else OUT_DIR
+        destination = directory / f"{bake.name}.png"
         width, height, size = to_straight_alpha(captured, destination, bake.downscale)
         x, y, w, h = bake.rect
         print(

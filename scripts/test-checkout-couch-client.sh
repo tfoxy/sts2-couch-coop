@@ -18,7 +18,11 @@ printf 'client\n' > "$source_repo/README"
 without_host="$(commit 'without host')"
 mkdir -p "$source_repo/host/scripts"
 printf '#!/usr/bin/env bash\n' > "$source_repo/host/scripts/build.sh"
-with_host="$(commit 'with host')"
+host_only="$(commit 'with host')"
+mkdir -p "$source_repo/scripts"
+printf '#!/usr/bin/env bash\n' > "$source_repo/scripts/build-hosted-web.sh"
+chmod +x "$source_repo/scripts/build-hosted-web.sh"
+complete="$(commit 'with hosted web client')"
 
 pin() {
   printf '{"dependencies":{"godot-couch-client":{"repository":"%s","commit":"%s"}}}\n' "$source_repo" "$1" \
@@ -41,11 +45,13 @@ expect_failure() {
   checks=$((checks + 1))
 }
 
-pin "$with_host"
-expect_commit 'the pin' "$with_host"
-COUCHCOOP_COUCH_CLIENT_COMMIT='' expect_commit 'an empty replacement keeps the pin' "$with_host"
+pin "$complete"
+expect_commit 'the pin' "$complete"
+COUCHCOOP_COUCH_CLIENT_COMMIT='' expect_commit 'an empty replacement keeps the pin' "$complete"
+pin "$host_only"
+expect_failure 'a pin without the hosted page' 'scripts/build-hosted-web.sh'
 pin "$without_host"
 expect_failure 'a pin without the host library' 'has no host/'
-COUCHCOOP_COUCH_CLIENT_COMMIT="$with_host" expect_commit 'the replacement commit' "$with_host"
+COUCHCOOP_COUCH_CLIENT_COMMIT="$complete" expect_commit 'the replacement commit' "$complete"
 COUCHCOOP_COUCH_CLIENT_COMMIT=main expect_failure 'a branch name' 'not a full commit id'
 echo "couch client checkout: $checks checks passed"

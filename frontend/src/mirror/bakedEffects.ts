@@ -64,7 +64,7 @@
 //
 // Self-contained per the mirror decoupling rule: `@/mirror/*` only.
 
-import cardRippleStill from "@/assets/effects/card-ripple.png";
+import cardRippleStill from "../../../src/CouchCoop.Mod/Shared/card-ripple.png";
 import glowRareStill from "@/assets/effects/glow-rare.png";
 import glowUncommonStill from "@/assets/effects/glow-uncommon.png";
 
@@ -89,7 +89,7 @@ export interface BakedStillBox {
 }
 
 export interface BakedStill {
-  /** The bundled image URL (Vite resolves it to a hashed `/app/…png`). */
+  /** The bundled image URL (Vite resolves it to a hashed `/legacy/app/…png`). */
   url: string;
   /** The committed PNG's pixel dimensions, needed for a draw-list source rectangle before decode completes. */
   sourceWidth: number;

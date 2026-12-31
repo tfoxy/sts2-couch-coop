@@ -264,8 +264,8 @@ function validateCommands(value) {
 function validateSafeResult(value) {
   exactKeys(value, ["navigation", "page"]);
   if (value.navigation !== null) {
-    exactKeys(value.navigation, ["originEqualsHarness", "pathIsRoot", "aboutBlank", "handleCount"]);
-    if (![value.navigation.originEqualsHarness, value.navigation.pathIsRoot, value.navigation.aboutBlank]
+    exactKeys(value.navigation, ["originEqualsHarness", "pathMatchesPage", "aboutBlank", "handleCount"]);
+    if (![value.navigation.originEqualsHarness, value.navigation.pathMatchesPage, value.navigation.aboutBlank]
       .every(item => typeof item === "boolean") || !boundedInt(value.navigation.handleCount, 1024)) {
       throw new Error("invalid Safari navigation facts");
     }

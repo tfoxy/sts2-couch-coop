@@ -56,11 +56,11 @@ internal sealed partial class BrowserServerRouteTests
                     $"{scheme} minor 1 offer describes the minor 1 profile");
                 var expectedOffer = todayOffer
                     .Replace("\"sessionVersion\":1,", "\"sessionVersion\":1,\"minor\":1,")
-                    .Replace("\"layers\":", "\"players\":true,\"aspect\":true,\"hostShaders\":true,\"layers\":")
+                    .Replace("\"layers\":", "\"otherPage\":\"/legacy/\",\"players\":true,\"aspect\":true,\"hostShaders\":true,\"layers\":")
                     .Replace(controls.GetProperty("sha256").GetString()!, seatControls.GetProperty("sha256").GetString())
                     .Replace("\"bytes\":" + controls.GetProperty("bytes").GetInt32() + ",",
                         "\"bytes\":" + bytes.Length + ",");
-                check(minorOffer == expectedOffer, $"{scheme} minor 1 offer adds players, aspect and host shaders");
+                check(minorOffer == expectedOffer, $"{scheme} minor 1 offer adds the older page, players, aspect and host shaders");
 
                 // Today's answer is compared with step 1's pins, so these are its exact bytes too.
                 foreach (var (query, asks) in new[]

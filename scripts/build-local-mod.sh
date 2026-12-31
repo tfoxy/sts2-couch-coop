@@ -22,12 +22,14 @@ usage: scripts/build-local-mod.sh [--output <dir>] [--configuration Debug|Releas
 By default, builds into game.modsDir/couchcoop or game.path/mods/couchcoop, resolved via
 `sts2 --json config resolve` (falling back to reading sts2.local.yaml directly).
 Honours $SPIRECTL_DEPLOY_OUTPUT_DIR (set by `sts2 game deploy --build`) when no --output is given.
+Builds the hosted web client from COUCHCOOP_COUCH_CLIENT_ROOT (default ../godot-couch-client) into frontend/
+and the old browser page into frontend-legacy/. Prepare the client checkout as described in its docs/hosted-web.md.
 Builds the shared host library when its sources in the Couch Client checkout changed, into couch-host/<system>/.
 Builds the new renderer's parts when stale (scripts/build-render-stream.sh); COUCHCOOP_SKIP_RENDER_STREAM=1 skips.
 Builds the native client pack with client-pack/build.sh and stages it in client-pack/ beside frontend/, as a
 release does. It always signs with the private companion's development key as the development publisher, never
 with COUCH_PACK_SIGNING_KEY. Without the companion, the official non-mono Godot 4.8 editor (COUCH_PACK_GODOT or
-mise) or the Couch Client checkout (COUCHCOOP_COUCH_CLIENT_ROOT) it skips the pack with a note;
+mise) or the pack signing tool it skips the pack with a note;
 COUCHCOOP_REQUIRE_CLIENT_PACK=1 makes that an error.
 EOF
 }
@@ -175,12 +177,16 @@ fi
 # Decided before anything is written, so a required pack that cannot be built fails fast.
 client_pack_skip=""
 couch_client_root="$(couchcoop_couch_client_root "$repo_root")"
+if [[ ! -x "$couch_client_root/scripts/build-hosted-web.sh" ]]; then
+  echo "build-local-mod: need a Couch Client checkout with scripts/build-hosted-web.sh at $couch_client_root (set COUCHCOOP_COUCH_CLIENT_ROOT)" >&2
+  exit 1
+fi
 # shellcheck source=lib/client-pack-godot.sh
 source "$repo_root/scripts/lib/client-pack-godot.sh"
 client_pack_godot="$(couch_pack_godot)"
 # client-pack/build.sh refuses any other editor, so the same test here keeps that failure out of a half-written deploy.
 if [[ ! -f "$couch_client_root/tools/sign-pack.py" ]]; then
-  client_pack_skip="no Couch Client checkout at $couch_client_root (set COUCHCOOP_COUCH_CLIENT_ROOT)"
+  client_pack_skip="no pack signing tool at $couch_client_root/tools/sign-pack.py"
 elif ! couch_pack_godot_matches "$client_pack_godot"; then
   client_pack_skip="no Godot $COUCH_PACK_GODOT_VERSION editor (official non-mono; install it with mise or set COUCH_PACK_GODOT)"
 elif [[ ! -d "$repo_root/private" ]]; then
@@ -229,11 +235,31 @@ dotnet build "$repo_root/src/CouchCoop.Mod.HotReload/CouchCoop.Mod.HotReload.csp
 
 mkdir -p "$output_dir"
 
+"$repo_root/scripts/build-msdf-generator.sh"
+# "Use new renderer (Beta)": the client core, the streaming seat's capture and its net module, each rebuilt only
+# when stale, and render-capture/ deployed beside the assemblies (where StreamingSeatLaunch finds it, as in a
+# release). Before the frontend build, which emits the core into frontend-legacy/app/render-stream/. Its summary goes to
+# stderr: this script's own last stdout line is the JSON `sts2 game deploy` reads.
+# COUCHCOOP_SKIP_RENDER_STREAM=1 skips it.
+"$repo_root/scripts/build-render-stream.sh" --payload "$output_dir" >&2
+if [[ "${COUCHCOOP_STREAM_AUDIO:-}" == gsw && "${COUCHCOOP_SKIP_RENDER_STREAM:-}" != 1 ]]; then
+  "$repo_root/scripts/build-render-capture.sh" --fmod-only >&2
+  cp "$repo_root/.sts2/render-capture/linux/libgrc_fmod.so" "$output_dir/render-capture/linux/"
+fi
+# Stage both pages before replacing either. On upgrade frontend/ still holds the old page,
+# which the hosted client builder deliberately refuses to overwrite.
+COUCHCLIENT_SCENEWIRE_ROOT="$(couchcoop_scenewire_root "$repo_root")" \
+  "$couch_client_root/scripts/build-hosted-web.sh" "$staging/frontend" >&2
+COUCHCOOP_FRONTEND_OUT_DIR="$staging/frontend-legacy" npm --prefix "$repo_root/frontend" run build
+[[ -s "$staging/frontend/index.html" && -s "$staging/frontend-legacy/index.html" && -s "$staging/frontend-legacy/app-boot" ]] || {
+  echo 'build-local-mod: incomplete browser page build' >&2
+  exit 1
+}
+
 # Remove stale top-level managed assemblies from a previous deploy before publishing. `dotnet publish`
 # overwrites but never deletes pre-existing files, so a renamed-away assembly (e.g. the old
 # Spirectl.Sts2.dll, now shipped as CouchCoop.Spirectl.dll) would otherwise linger in the mod dir and
-# could be picked up at load time. Subdirectories (frontend/, hot-reload/) are regenerated separately
-# below and are left untouched.
+# could be picked up at load time. Subdirectories are handled separately.
 #
 # couchcoop.json and build-info.txt are swept for a DIFFERENT reason, and it cost a whole beta QA
 # session. The loader project copies the manifest with CopyToOutputDirectory/CopyToPublishDirectory =
@@ -254,7 +280,7 @@ find "$output_dir" -maxdepth 1 -type f \
 # build you just compiled never runs. A dev deploy is always single-lane and flat, so this directory
 # is never ours to keep. The loader also logs the copy it ignored, but by then the wrong build is
 # already loaded.
-rm -rf "$output_dir/lanes"
+rm -rf "$output_dir/lanes" "$output_dir/frontend" "$output_dir/frontend-legacy"
 
 cp -R "$staging/." "$output_dir/"
 
@@ -274,19 +300,6 @@ fi
 # scans every non-dot-dir *.json under the mod as a manifest and logs an [ERROR] for each one missing 'id'.
 rm -f "$output_dir/hot-reload/CouchCoop.Mod.HotReload.deps.json" \
       "$output_dir/hot-reload/CouchCoop.Mod.HotReload.runtimeconfig.json"
-
-"$repo_root/scripts/build-msdf-generator.sh"
-# "Use new renderer (Beta)": the client core, the streaming seat's capture and its net module, each rebuilt only
-# when stale, and render-capture/ deployed beside the assemblies (where StreamingSeatLaunch finds it, as in a
-# release). Before the frontend build, which emits the core into frontend/app/render-stream/. Its summary goes to
-# stderr: this script's own last stdout line is the JSON `sts2 game deploy` reads.
-# COUCHCOOP_SKIP_RENDER_STREAM=1 skips it.
-"$repo_root/scripts/build-render-stream.sh" --payload "$output_dir" >&2
-if [[ "${COUCHCOOP_STREAM_AUDIO:-}" == gsw && "${COUCHCOOP_SKIP_RENDER_STREAM:-}" != 1 ]]; then
-  "$repo_root/scripts/build-render-capture.sh" --fmod-only >&2
-  cp "$repo_root/.sts2/render-capture/linux/libgrc_fmod.so" "$output_dir/render-capture/linux/"
-fi
-COUCHCOOP_FRONTEND_OUT_DIR="$output_dir/frontend" npm --prefix "$repo_root/frontend" run build
 
 # The native client pack, staged exactly as a release stages it, so this host serves it at /client-pack/.
 # It is signed with the development key as the development publisher whatever the caller exported: the app pins

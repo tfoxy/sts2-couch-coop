@@ -40,7 +40,7 @@ test.beforeEach(({ }, testInfo) => {
 test("?name= joins on connect, with no tap", async ({ page }) => {
   await idleSeat("Alice");
 
-  await page.goto("/?name=Alice");
+  await page.goto("/legacy/?name=Alice");
   await expect(page.getByTestId("mirror-surface")).toBeVisible();
 
   // The auto-join fired without the picker being touched: the host knows this device by that name, and nothing
@@ -60,10 +60,10 @@ test("two tabs share one seat and the controller count follows", async ({ browse
 
   await idleSeat("Bob");
 
-  await first.goto("/?name=Bob");
+  await first.goto("/legacy/?name=Bob");
   await expect.poll(() => controllersFor(rosterUrl(), "Bob")).toBe(1);
 
-  await second.goto("/?name=Bob");
+  await second.goto("/legacy/?name=Bob");
   // ONE seat, two controllers — not two seats. Both halves matter: a second row would mean the host had
   // invented a player for the second device instead of seating it beside the first.
   await expect.poll(() => controllersFor(rosterUrl(), "Bob")).toBe(2);
@@ -80,11 +80,11 @@ test("joining an already-controlled seat leaves it with the first browser", asyn
 
   await idleSeat("Alice");
 
-  await first.goto("/?name=Alice");
+  await first.goto("/legacy/?name=Alice");
   await expect.poll(() => controllersFor(rosterUrl(), "Alice")).toBe(1);
 
   // A DIFFERENT device (its own context, so its own storage) asks for the same seat.
-  await second.goto("/?name=Alice");
+  await second.goto("/legacy/?name=Alice");
   await expect.poll(() => controllersFor(rosterUrl(), "Alice")).toBe(2);
 
   // The first browser was not displaced: closing the SECOND returns the seat to exactly one controller
@@ -96,7 +96,7 @@ test("joining an already-controlled seat leaves it with the first browser", asyn
 });
 
 test("joining from the picker writes the seat back into the URL", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/legacy/");
 
   // The host row is the one join this harness completes (`directView` — watch the host's own stream), so it is
   // what proves the write-back path end to end. Its marker is an EMPTY `?name=`: this tab is a watcher on the
@@ -134,7 +134,7 @@ test("a run seat reads as disconnected once its last browser closes", async ({ b
 
   await idleSeat("Bob");
 
-  await joined.goto("/?name=Bob");
+  await joined.goto("/legacy/?name=Bob");
   await expect.poll(() => seatFor(rosterUrl(), "Bob"))
     .toEqual({ connectionCount: 1, disconnected: false });
 
@@ -147,7 +147,7 @@ test("a run seat reads as disconnected once its last browser closes", async ({ b
 });
 
 test("an uncontrolled roster row carries its state without wording it as a fault", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/legacy/");
 
   const host = hostChoice(page);
   await expect(host).toBeVisible();
@@ -161,11 +161,11 @@ test("an uncontrolled roster row carries its state without wording it as a fault
 });
 
 test("a bare QR URL lands unaffiliated and joins through the normal session protocol", async ({ page }) => {
-  await page.goto(`${LOBBY_BASE_URL}/`);
+  await page.goto(`${LOBBY_BASE_URL}/legacy/`);
 
   // Nothing is assumed about who this is: no name, no remembered name, no credential of any kind. The QR code
   // is a pointer to a host, never an identity.
-  await expect(page).toHaveURL(`${LOBBY_BASE_URL}/`);
+  await expect(page).toHaveURL(`${LOBBY_BASE_URL}/legacy/`);
   await expect(page.getByTestId("join-name-input")).toBeFocused();
   await expect(page.getByTestId("join-name-input")).toHaveValue("");
   await expect.poll(() => page.evaluate((key) => sessionStorage.getItem(key), LAST_PLAYER_NAME_STORAGE_KEY))
@@ -200,7 +200,7 @@ function hostChoice(page: Page) {
 }
 
 function rosterUrl(): string {
-  // The run harness — `baseURL`, and therefore what a bare `page.goto("/")` above talks to.
+  // The run harness — `baseURL`, and therefore what a bare `page.goto("/legacy/")` above talks to.
   return directWebSocketUrl(test.info().project.use.baseURL ?? "http://127.0.0.1:23337");
 }
 

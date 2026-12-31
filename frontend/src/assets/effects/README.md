@@ -17,7 +17,7 @@ every `width` tween) leaves that fleet entirely. The dynamic modes are untouched
 
 | File | Effect | Node-local rect | Bake notes |
 | --- | --- | --- | --- |
-| `card-ripple.png` | `res://shaders/card_ripple.gdshader` on `card.tscn → CardContainer/Highlight` | `0, 0, 759, 951` (the node's own box) | `width = 0.075` (what `NCardHighlight.AnimShow` tweens to), `modulate = 1,1,1,0.98` |
+| `src/CouchCoop.Mod/Shared/card-ripple.png` (from repo root) | `res://shaders/card_ripple.gdshader` on `card.tscn → CardContainer/Highlight` | `0, 0, 759, 951` (the node's own box) | `width = 0.075` (what `NCardHighlight.AnimShow` tweens to), `modulate = 1,1,1,0.98` |
 | `glow-uncommon.png` | `res://scenes/vfx/uncommon_glow_vfx.tscn` | `-256, -256, 512, 512` | live emitter, `modulate = 1,1,1,1`, downscaled 2× |
 | `glow-rare.png` | `res://scenes/vfx/rare_glow_vfx.tscn` | `-384, -384, 768, 768` | live emitter, `modulate = 1,1,1,1`, downscaled 2× |
 

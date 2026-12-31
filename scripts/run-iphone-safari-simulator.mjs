@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { classifyIphoneFailure, validateIphoneSurvival } from "./lib/iphone-survival-contract.mjs";
 import { pathToFileURL } from "node:url";
 import { retryableSessionReason, sanitizedWebDriverReason } from "./lib/iphone-webdriver-errors.mjs";
+import { legacyPageUrl } from "./lib/legacy-page-url.mjs";
 
 export function safariProvenance(env = process.env) {
   return {
@@ -15,11 +16,12 @@ export function safariProvenance(env = process.env) {
 }
 
 export function safeNavigationResult(currentUrl, handles, harnessUrl) {
+  const page = new URL(legacyPageUrl(harnessUrl));
   let current;
   try { current = new URL(currentUrl); } catch { /* Missing or malformed URLs yield false facts. */ }
   return {
-    originEqualsHarness: current?.origin === new URL(harnessUrl).origin,
-    pathIsRoot: current?.pathname === "/",
+    originEqualsHarness: current?.origin === page.origin,
+    pathMatchesPage: current?.pathname === page.pathname,
     aboutBlank: current?.href === "about:blank",
     handleCount: Array.isArray(handles) ? handles.length : 0,
   };
@@ -252,7 +254,7 @@ export async function runSafari(args) {
       commands.at(-1).outcome = "error";
       throw new RunnerFailure("simulator-safaridriver-failure", "webdriver-arithmetic-failed");
     }
-    await request("navigate-harness", "POST", `${base}/url`, { url: args.url }, "page-script");
+    await request("navigate-harness", "POST", `${base}/url`, { url: legacyPageUrl(args.url) }, "page-script");
     at("control-loaded");
     const currentUrl = await request("read-current-url", "GET", `${base}/url`);
     lastSafeResult.navigation = safeNavigationResult(currentUrl, null, args.url);

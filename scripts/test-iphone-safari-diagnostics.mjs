@@ -13,13 +13,15 @@ import {
 
 const nonce = "0123456789abcdef0123456789abcdef";
 const privateUrl = `http://127.0.0.1:23339/?token=private-url&nonce=${nonce}`;
+const legacyUrl = privateUrl.replace("/?", "/legacy/?");
 const provenance = { run_id: "43297670080", run_attempt: "2", head_sha: "a".repeat(40) };
 
 test("safe results contain only approved facts, even with private driver values", () => {
-  const navigation = safeNavigationResult(privateUrl, ["private-handle"], privateUrl);
-  assert.deepEqual(navigation, { originEqualsHarness: true, pathIsRoot: true, aboutBlank: false, handleCount: 1 });
+  assert.equal(safeNavigationResult(privateUrl, [], privateUrl).pathMatchesPage, false);
+  const navigation = safeNavigationResult(legacyUrl, ["private-handle"], privateUrl);
+  assert.deepEqual(navigation, { originEqualsHarness: true, pathMatchesPage: true, aboutBlank: false, handleCount: 1 });
   assert.deepEqual(safeNavigationResult("about:blank", [], privateUrl), {
-    originEqualsHarness: false, pathIsRoot: false, aboutBlank: true, handleCount: 0,
+    originEqualsHarness: false, pathMatchesPage: false, aboutBlank: true, handleCount: 0,
   });
   assert.equal(safeNavigationResult("not a URL", null, privateUrl).originEqualsHarness, false);
   const page = safePageResult({ readyState: privateUrl, lifecycleMetaPresent: true,
@@ -58,6 +60,8 @@ async function exerciseRunner(failure, deferFailureLog = false) {
   const oldEnv = { ...process.env };
   const oldNow = performance.now;
   const missingVisit = failure.startsWith("missing");
+  const harnessUrl = failure === "error" ? privateUrl.replace("/?", "/custom/?") : privateUrl;
+  const pageUrl = failure === "error" ? harnessUrl : legacyUrl;
   let clock = 0, navigationReads = 0, pageReads = 0;
   let stdout = "", stderr = "";
   const requests = [];
@@ -75,7 +79,7 @@ async function exerciseRunner(failure, deferFailureLog = false) {
       else if (path.endsWith("/url") && options.method === "GET") {
         navigationReads++;
         if (failure === "missing-refresh-errors" && navigationReads > 1) throw new Error(privateUrl);
-        value = missingVisit && navigationReads === 1 ? "about:blank" : privateUrl;
+        value = missingVisit && navigationReads === 1 ? "about:blank" : pageUrl;
       }
       else if (path.endsWith("/window/handles")) {
         if (failure === "missing-refresh-errors" && navigationReads > 1) throw new Error(privateUrl);
@@ -98,7 +102,7 @@ async function exerciseRunner(failure, deferFailureLog = false) {
       } else if (path.endsWith("/screenshot")) value = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString("base64");
       return new Response(JSON.stringify({ value }));
     };
-    await runSafari({ url: privateUrl, webdriver: "http://driver.invalid", udid: "private-udid", artifactDir: directory, profile: "field-repro", deferFailureLog: String(deferFailureLog) });
+    await runSafari({ url: harnessUrl, webdriver: "http://driver.invalid", udid: "private-udid", artifactDir: directory, profile: "field-repro", deferFailureLog: String(deferFailureLog) });
     const result = JSON.parse(await readFile(join(directory, "iphone-safari-result.json"), "utf8"));
     const timeline = JSON.parse(await readFile(join(directory, "iphone-safari-timeline.json"), "utf8"));
     assert.equal(process.exitCode, 1);
@@ -118,11 +122,11 @@ async function exerciseRunner(failure, deferFailureLog = false) {
     if (failure !== "arithmetic") {
       assert.deepEqual(result.lastSafeResult.page, { readyState: failure === "missing-refresh-errors" ? "loading" : "complete",
         lifecycleMetaPresent: !missingVisit, lifecycleNonceValid: !missingVisit, seatSelectorPresent: !missingVisit });
-      assert.deepEqual(requests.slice(1, 4).map(r => r.body), [{ url: "about:blank" }, { script: "return 2+2", args: [] }, { url: privateUrl }]);
+      assert.deepEqual(requests.slice(1, 4).map(r => r.body), [{ url: "about:blank" }, { script: "return 2+2", args: [] }, { url: pageUrl }]);
       assert.equal(result.commands.find(c => c.command === "read-diagnostic-visit").outcome, missingVisit ? "success" : "error");
       if (missingVisit) {
         assert.deepEqual(result.lastSafeResult.navigation, {
-          originEqualsHarness: failure === "missing", pathIsRoot: failure === "missing",
+          originEqualsHarness: failure === "missing", pathMatchesPage: failure === "missing",
           aboutBlank: failure === "missing-refresh-errors", handleCount: 1,
         });
         const diagnosticIndex = result.commands.findIndex(c => c.command === "read-diagnostic-visit");
@@ -131,7 +135,7 @@ async function exerciseRunner(failure, deferFailureLog = false) {
             [command, failure === "missing-refresh-errors" ? "error" : "success"]));
       }
     } else {
-      assert.equal(requests.some(r => r.body?.url === privateUrl), false);
+      assert.equal(requests.some(r => r.body?.url === pageUrl), false);
     }
     // A later shell verdict retains the command evidence and prints its own persisted reason exactly once.
     stderr = "";

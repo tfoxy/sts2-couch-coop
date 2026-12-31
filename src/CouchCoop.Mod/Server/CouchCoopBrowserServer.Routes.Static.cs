@@ -1,56 +1,63 @@
 using System.Net;
+using System.Text;
 using CouchCoop.Mod.Connections;
 
 namespace CouchCoop.Mod.Server;
 
 public sealed partial class CouchCoopBrowserServer
 {
-    private async Task HandleStaticFileRouteAsync(
-        Stream stream,
-        CouchCoopHttpRequest request,
-        IPAddress remoteAddress,
-        CancellationToken cancellationToken)
+    private async Task HandleStaticFileRouteAsync(Stream stream, CouchCoopHttpRequest request,
+        StaticSpaFileProvider files, string path, IPAddress remoteAddress, CancellationToken cancellationToken)
     {
-        var file = await staticFiles.TryOpenAsync(request.Path, cancellationToken).ConfigureAwait(false);
+        var hosted = files == staticFiles;
+        var file = await files.TryOpenAsync(path, cancellationToken, hosted).ConfigureAwait(false);
         if (file is null)
         {
             _arrivals.Record(remoteAddress, request.Path, ConnectionArrivalOutcome.NotFound,
                 userAgent: request.Header("User-Agent"));
-            await HttpResponseWriter.WriteJsonErrorAsync(stream, HttpStatusCode.NotFound, "not-found", "Route was not found.", cancellationToken).ConfigureAwait(false);
+            await HttpResponseWriter.WriteJsonErrorAsync(stream, HttpStatusCode.NotFound,
+                "not-found", "Route was not found.", cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        // THE SPA DOCUMENT — the one response that gets a visit id, and therefore the one that may never be
-        // cached. Every other static file (the hashed bundle, the wasm, the icons) is byte-identical for every
-        // device and keeps exactly the caching it had.
+        var headers = hosted ? await HostedStaticHeadersAsync(path, cancellationToken).ConfigureAwait(false)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var bytes = file.Bytes;
         if (VisitIdTag.IsHtml(file.ContentType))
         {
-            var visitId = _arrivals.BeginVisit(remoteAddress, request.Header("User-Agent"), request.Path);
-            var tagged = VisitIdTag.Inject(file.Bytes, visitId);
-            if (_lifecycleDiagnostics is not null)
+            headers["Cache-Control"] = VisitIdTag.RequiredCacheControl;
+            // The offline document must remain byte-identical for the service worker.
+            if (request.Path != "/offline.html")
             {
-                tagged = VisitIdTag.InjectMeta(tagged, _lifecycleDiagnostics.BeginVisitMeta());
+                bytes = VisitIdTag.Inject(bytes, _arrivals.BeginVisit(remoteAddress, request.Header("User-Agent"), request.Path));
+                if (_lifecycleDiagnostics is not null)
+                    bytes = VisitIdTag.InjectMeta(bytes, _lifecycleDiagnostics.BeginVisitMeta());
+                if (SyntheticSeatPort is { } syntheticPort)
+                    bytes = VisitIdTag.InjectMeta(bytes, $"<meta name=\"couchcoop-synthetic-seat\" content=\"{syntheticPort}\" />");
             }
-            if (SyntheticSeatPort is { } syntheticPort)
-            {
-                tagged = VisitIdTag.InjectMeta(tagged, $"<meta name=\"couchcoop-synthetic-seat\" content=\"{syntheticPort}\" />");
-            }
-            await HttpResponseWriter.WriteBytesAsync(
-                stream,
-                200,
-                "OK",
-                tagged,
-                file.ContentType,
-                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    // Without this the HTTP cache hands several devices the same id, and every arrival after
-                    // the first is attributed to whichever device happened to fetch the document first.
-                    ["Cache-Control"] = VisitIdTag.RequiredCacheControl
-                },
-                cancellationToken).ConfigureAwait(false);
-            return;
         }
+        await HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", bytes, file.ContentType, headers, cancellationToken)
+            .ConfigureAwait(false);
+    }
 
-        await HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", file.Bytes, file.ContentType, cancellationToken: cancellationToken).ConfigureAwait(false);
+    private async Task<Dictionary<string, string>> HostedStaticHeadersAsync(string path, CancellationToken token)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (await staticFiles.TryReadExactAsync("/headers.txt", token).ConfigureAwait(false) is { } policy)
+        {
+            foreach (var line in Encoding.UTF8.GetString(policy.Bytes).Split('\n'))
+            {
+                var colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                var name = line[..colon];
+                var value = line[(colon + 1)..].Trim();
+                if (name is "Content-Security-Policy" or "Referrer-Policy" or "Permissions-Policy" or "X-Content-Type-Options"
+                    && value.All(c => c is >= ' ' and <= '~'))
+                    headers[name] = value;
+            }
+        }
+        headers["Cache-Control"] = StaticSpaFileProvider.IsVersionedPath(path)
+            ? "public, max-age=31536000, immutable" : "no-cache";
+        return headers;
     }
 }

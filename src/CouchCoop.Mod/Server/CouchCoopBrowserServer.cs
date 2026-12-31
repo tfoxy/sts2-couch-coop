@@ -12,6 +12,7 @@ using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Session;
+using CouchCoop.Mod.Legacy;
 using CouchCoop.MirrorProtocol.Assets;
 using CouchCoop.MirrorProtocol.SceneModel;
 using Spirectl.Sts2.Core.SceneInspection;
@@ -47,6 +48,7 @@ public sealed partial class CouchCoopBrowserServer(
 {
     /// <summary>Harness-only synthetic seat port injected into the control document; null in product hosting.</summary>
     public int? SyntheticSeatPort { get; set; }
+    private readonly LegacyPage _legacy = LegacyPage.Register(staticFiles);
     private readonly IPAddress _bindAddress = bindAddress ?? IPAddress.Loopback;
     private readonly ClientPackRoute _clientPack = new(
         clientPackRoot ?? Path.Combine(staticFiles.RootDirectory, "..", ClientPackRoute.DirectoryName),
@@ -558,11 +560,10 @@ public sealed partial class CouchCoopBrowserServer(
                             continue;
                         return;
                     }
-                    if (_headlessManager is not null && request?.Path == "/ws"
-                        && request.QueryValues.TryGetValue("seat", out var seatRoute))
+                    if (request is not null && TryHandleLegacyRoute(requestStream, request, requestRead!.RawHeader,
+                        isSecure, fromSeatPipe, remoteAddress, cancellationToken) is { } legacyRoute)
                     {
-                        await RelaySeatWebSocketAsync(requestStream, request, requestRead!.RawHeader,
-                            seatRoute, isSecure, remoteAddress, cancellationToken).ConfigureAwait(false);
+                        await legacyRoute.ConfigureAwait(false);
                         return;
                     }
                     await HandleRequestAsync(requestStream, request, isSecure, remoteAddress, cancellationToken,
@@ -838,11 +839,6 @@ public sealed partial class CouchCoopBrowserServer(
                 cancellationToken);
         }
 
-        if (string.Equals(request.Path, StaticSpaFileProvider.BootManifestPath, StringComparison.Ordinal))
-        {
-            return HandleBootManifestRequestAsync(stream, request, cancellationToken);
-        }
-
         if (ClientPackRoute.Matches(request.Path))
         {
             (rendererSwapHost as ISessionFixture)?.PackRequested();
@@ -958,7 +954,7 @@ public sealed partial class CouchCoopBrowserServer(
             return HandleModelAssetRouteAsync(stream, request, cancellationToken);
         }
 
-        return HandleStaticFileRouteAsync(stream, request, remoteAddress, cancellationToken);
+        return HandleStaticFileRouteAsync(stream, request, staticFiles, request.Path, remoteAddress, cancellationToken);
     }
 
     private async Task HandleLifecycleDiagnosticsAsync(Stream stream, CouchCoopHttpRequest request, CancellationToken cancellationToken, bool tunnelBody)
@@ -1134,127 +1130,11 @@ public sealed partial class CouchCoopBrowserServer(
     /// <b>It FAILS OPEN.</b> An icon is chrome, and a manifest icon that 404s is worse than a placeholder:
     /// the phone renders the home-screen entry with no art and caches that outcome. A headless seat answers
     /// <c>asset-extraction-unavailable</c> by design (see <see cref="CachedSpirectlAssetHttpAdapter"/>), and
-    /// a host mid-load answers a transient error, so ANY adapter error falls back to the PNG shipped in
-    /// <c>frontend/public/icons/</c> — which is exactly why those files are still checked in. Only a failure
-    /// of BOTH is a 404. <c>X-Icon-Source</c> says which one answered.
+    /// a host mid-load answers a transient error, so any adapter error falls back to the PNG shipped
+    /// with the hosted client. <c>X-Icon-Source</c> says which one answered.
     /// </para>
-    /// <para>
-    /// <b>The ETag carries the asset-cache token.</b> The URL is fixed (the manifest and
-    /// <c>index.html</c> name these paths literally) and <c>frontend/public/sw.js</c> cache-firsts
-    /// <c>/icons/</c>, so a stale icon would otherwise be pinned in every installed PWA. The service
-    /// worker's own build-stamp wipe is the layer that actually re-fetches for an installed app; this
-    /// validator is what lets a plain HTTP cache — and any future revalidating consumer — notice that the
-    /// bytes behind an unchanged URL moved when the extraction schema bumped.
-    /// </para>
+    /// <para>The icon URL is fixed. Its ETag includes the asset-cache token for revalidation.</para>
     /// </remarks>
-    /// <summary>
-    /// <c>/app-boot.json</c> — the build's boot manifest, plus this request's ORIGIN VERDICT.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A route rather than a plain static file for one reason: it is the only chance to tell a browser
-    /// that its origin will be refused, EARLY and over a channel that works.
-    /// </para>
-    /// <para>
-    /// <b>The failure this prevents.</b> HTTP here answers a wildcard CORS grant, so a browser on any
-    /// origin can fetch the manifest and load the app perfectly — and then have its <c>/ws</c> upgrade
-    /// refused with a 403 by <see cref="CouchCoopWebOrigin.IsAllowedWebSocketOrigin"/>. A browser cannot
-    /// read the status code of a failed WebSocket handshake (the spec deliberately hides it), so the
-    /// client sees an indistinguishable connection error and retries forever: the player gets a permanent
-    /// "Waiting for the game…" with nothing to act on. That is exactly the outcome the join path already
-    /// learned not to produce. Answering the verdict HERE turns it into one accurate sentence, before a
-    /// megabyte of bundle has even been fetched.
-    /// </para>
-    /// <para>
-    /// This is a realistic misconfiguration, not a hypothetical: an operator who deploys the client to
-    /// their own domain, or rehearses behind a tunnel, without also setting
-    /// <c>COUCHCOOP_WEB_ORIGIN</c> hits it immediately.
-    /// </para>
-    /// <para>
-    /// Re-emitted field by field rather than string-patched, so a malformed manifest on disk fails here
-    /// as a 404 instead of shipping a half-valid document to the bootstrap's parser.
-    /// </para>
-    /// </remarks>
-    private async Task HandleBootManifestRequestAsync(
-        Stream stream,
-        CouchCoopHttpRequest request,
-        CancellationToken cancellationToken)
-    {
-        var file = await staticFiles
-            .TryReadExactAsync(StaticSpaFileProvider.BootManifestDiskName, cancellationToken)
-            .ConfigureAwait(false);
-        if (file is null)
-        {
-            await HttpResponseWriter.WriteJsonErrorAsync(
-                stream,
-                HttpStatusCode.NotFound,
-                "boot-manifest-missing",
-                "This host has no app boot manifest; use the plain LAN address instead.",
-                cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        var webOrigin = CouchCoopWebOrigin.Resolve();
-        var origin = request.Header("Origin");
-        var originAllowed = CouchCoopWebOrigin.IsAllowedWebSocketOrigin(origin, request.Header("Host"), webOrigin);
-
-        using var buffer = new MemoryStream();
-        try
-        {
-            using var document = System.Text.Json.JsonDocument.Parse(file.Bytes);
-            using var writer = new System.Text.Json.Utf8JsonWriter(buffer);
-            writer.WriteStartObject();
-            foreach (var property in document.RootElement.EnumerateObject())
-            {
-                if (property.NameEquals("tunnel")) continue;
-                property.WriteTo(writer);
-            }
-
-            if (LanRtc.LanRtcAvailability.IsAvailable(request.Header("Host")))
-                writer.WriteString("tunnel", LanRtc.LanRtcAvailability.Protocol);
-
-            // Whether THIS caller's origin may open the game socket, and which origin this host expects —
-            // the second so the message can name the address to go to rather than just refusing.
-            writer.WriteBoolean("originAllowed", originAllowed);
-            writer.WriteString("webOrigin", webOrigin);
-            writer.WriteEndObject();
-            writer.Flush();
-        }
-        catch (Exception exception) when (exception is System.Text.Json.JsonException or InvalidOperationException)
-        {
-            await HttpResponseWriter.WriteJsonErrorAsync(
-                stream,
-                HttpStatusCode.NotFound,
-                "boot-manifest-malformed",
-                "This host's app boot manifest could not be read; use the plain LAN address instead.",
-                cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        if (!originAllowed)
-        {
-            _networkDiagnostics.Write("boot-origin-not-allowed",
-                "browser-server diagnostic code=boot-origin-not-allowed "
-                + $"origin={origin} expected={webOrigin} "
-                + $"detail=set COUCHCOOP_WEB_ORIGIN to this origin, or {CouchCoopWebOrigin.OriginCheckEnvironmentVariable}=0");
-        }
-
-        await HttpResponseWriter.WriteBytesAsync(
-            stream,
-            (int)HttpStatusCode.OK,
-            "OK",
-            buffer.ToArray(),
-            "application/json; charset=utf-8",
-            // The verdict depends on the request's Origin, so this response is not shareable between
-            // origins — and the manifest changes with every build besides.
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["Cache-Control"] = "no-store",
-                ["Vary"] = "Origin",
-            },
-            cancellationToken).ConfigureAwait(false);
-    }
-
     private async Task HandleAppIconRequestAsync(
         Stream stream,
         CouchCoopHttpRequest request,
@@ -1301,12 +1181,9 @@ public sealed partial class CouchCoopBrowserServer(
         }
 
         var etag = $"\"{SpirectlAssetBinaryCache.SchemaVersion}-{icon.SizePx.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{source}-{bytes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)}\"";
-        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["Cache-Control"] = "public, max-age=31536000, immutable",
-            ["ETag"] = etag,
-            ["X-Icon-Source"] = source,
-        };
+        var headers = await HostedStaticHeadersAsync(request.Path, cancellationToken).ConfigureAwait(false);
+        headers["ETag"] = etag;
+        headers["X-Icon-Source"] = source;
 
         var conditional = request.Header("If-None-Match");
         if (conditional is not null && IfNoneMatchMatches(conditional, etag))

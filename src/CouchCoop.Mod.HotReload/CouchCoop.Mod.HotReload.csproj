@@ -43,6 +43,8 @@
          types and its own enums (the WireSceneDelta note below is the standing counter-example). -->
     <Compile Include="../CouchCoop.Mod/Protocol/*.cs" Link="Protocol/%(Filename)%(Extension)" />
     <Compile Include="../CouchCoop.Mod/Server/*.cs" Link="Server/%(Filename)%(Extension)" />
+    <Compile Include="../CouchCoop.Mod/Legacy/CouchCoop*.cs" Link="Legacy/%(Filename)%(Extension)" />
+    <Compile Include="../CouchCoop.Mod/Legacy/LegacyPage.cs" Link="Legacy/LegacyPage.cs" />
     <!-- Perf instruments (S9/S10). The linked Protocol/Server sources call into them with LOCALLY compiled DTO
          types (WireSceneDelta), so the recorders must be compiled here too — referencing the mod assembly's
          copies would fail on type identity (CS1503) despite the CS0436 suppression above. -->

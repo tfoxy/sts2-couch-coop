@@ -15,7 +15,7 @@ public sealed record SessionPublication(string State, bool Ready, int Width, int
     public override string ToString() => $"SessionPublication {State} {Revision}";
 }
 
-public sealed class SessionRenderer
+public sealed partial class SessionRenderer
 {
     public const string PagePrefix = "session:";
     public const string ProfilePagePrefix = PagePrefix + "profile:";
@@ -59,19 +59,4 @@ public sealed class SessionRenderer
         // Capture checks ownership under its gate. Never enter it holding the renderer lock.
         SessionHandCapture.OwnerReleased(this, at);
     }
-
-    // Legacy pages use the game's shaders. Their page id survives a socket replacement, and the
-    // presentation host already fences releases by that page's current socket owner.
-    internal bool ClaimLegacy(string page)
-    {
-        lock (_owners)
-        {
-            if (_owners.Count != 0 && _parametersOnly) return false;
-            _parametersOnly = false;
-            _owners.Add("legacy:" + page);
-            return true;
-        }
-    }
-
-    internal void ReleaseLegacy(string page) => Release("legacy:" + page);
 }

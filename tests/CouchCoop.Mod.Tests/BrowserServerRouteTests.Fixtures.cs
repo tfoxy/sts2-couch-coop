@@ -124,8 +124,10 @@ internal sealed partial class BrowserServerRouteTests
     {
         public TempStaticRoot()
         {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "couchcoop-static-" + Guid.NewGuid().ToString("N"));
+            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "couchcoop-static-" + Guid.NewGuid().ToString("N"), "frontend");
             Directory.CreateDirectory(Path);
+            Directory.CreateDirectory(LegacyPath);
+            File.WriteAllText(System.IO.Path.Combine(LegacyPath, "index.html"), "<!doctype html><div>legacy-index</div>");
             File.WriteAllText(System.IO.Path.Combine(Path, "index.html"), "<!doctype html><div>spa-index</div>");
             File.WriteAllText(System.IO.Path.Combine(Path, "app.js"), "console.log('app');");
             File.WriteAllText(System.IO.Path.Combine(Path, "manifest.webmanifest"), "{\"name\":\"couchcoop-manifest\"}");
@@ -134,8 +136,8 @@ internal sealed partial class BrowserServerRouteTests
             // (a `*.json` here would be scanned as a mod manifest by STS2 and logged as an error). The
             // `/app-boot.json` route reads it via StaticSpaFileProvider.BootManifestDiskName and re-emits it.
             File.WriteAllText(
-                System.IO.Path.Combine(Path, "app-boot"),
-                "{\"entry\":\"/app/index-testhash1.js\",\"css\":[\"/app/index-testhash1.css\"],\"buildId\":\"testhash1\",\"bootProtocol\":1}\n");
+                System.IO.Path.Combine(LegacyPath, "app-boot"),
+                "{\"entry\":\"/legacy/app/index-testhash1.js\",\"css\":[\"/legacy/app/index-testhash1.css\"],\"buildId\":\"testhash1\",\"bootProtocol\":1}\n");
 
             // The shipped icon PNGs are the FAIL-OPEN fallback for the game-rendered ones, so a static root
             // without them cannot exercise that branch. Content is a marker, not a PNG — the route forwards
@@ -149,8 +151,9 @@ internal sealed partial class BrowserServerRouteTests
         }
 
         public string Path { get; }
+        public string LegacyPath => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "frontend-legacy");
 
-        public void Dispose() => Directory.Delete(Path, recursive: true);
+        public void Dispose() => Directory.Delete(System.IO.Path.GetDirectoryName(Path)!, recursive: true);
     }
 
     private sealed class TempResourceCacheRoot : IDisposable

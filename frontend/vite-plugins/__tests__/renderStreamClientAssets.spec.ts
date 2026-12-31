@@ -83,13 +83,13 @@ describe("renderStreamCoreStatus", () => {
     let body: unknown = null;
     const res = { statusCode: 200, setHeader: (k: string, v: string) => { headers[k] = v; }, end: (b: unknown) => { body = b; } };
     let passed = false;
-    middleware!({ url: "/app/render-stream/core-build" }, res, () => { passed = true; });
+    middleware!({ url: "/legacy/app/render-stream/core-build" }, res, () => { passed = true; });
     expect(passed).toBe(false);
     expect(headers["Content-Type"]).toBe("application/json");
     expect(JSON.parse(String(body))).toEqual({ rs_core_tree: "abc" });
     for (const [name, mime] of [["rs_gsw_wasm_bg.wasm", "application/wasm"], ["rs_gsw_wasm_client.js", "text/javascript"]]) {
       delete headers["Cache-Control"];
-      middleware!({ url: `/app/render-stream/${name}` }, res, () => { passed = true; });
+      middleware!({ url: `/legacy/app/render-stream/${name}` }, res, () => { passed = true; });
       expect(passed).toBe(false);
       expect(headers["Content-Type"]).toBe(mime);
       expect(headers["Cache-Control"]).toBe("no-store");
@@ -97,15 +97,15 @@ describe("renderStreamCoreStatus", () => {
     }
     for (const name of transcoderFiles) {
       passed = false;
-      middleware!({ url: `/app/render-stream/${name}` }, res, () => { passed = true; });
+      middleware!({ url: `/legacy/app/render-stream/${name}` }, res, () => { passed = true; });
       expect(passed).toBe(true);
     }
     passed = false;
     rmSync(join(dir, "rs_gsw_wasm_client.js"));
-    middleware!({ url: "/app/render-stream/rs_gsw_wasm_client.js" }, res, () => { passed = true; });
+    middleware!({ url: "/legacy/app/render-stream/rs_gsw_wasm_client.js" }, res, () => { passed = true; });
     expect(passed).toBe(false);
     expect(res.statusCode).toBe(404);
-    middleware!({ url: "/app/render-stream/build.json" }, res, () => { passed = true; });
+    middleware!({ url: "/legacy/app/render-stream/build.json" }, res, () => { passed = true; });
     expect(passed).toBe(true);
   });
 });

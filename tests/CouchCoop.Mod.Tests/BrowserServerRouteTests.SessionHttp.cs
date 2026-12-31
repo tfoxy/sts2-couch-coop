@@ -65,9 +65,9 @@ internal sealed partial class BrowserServerRouteTests
             check((await Request(predictor, secure: true)).StartsWith(SessionProfile.Predictor is null
                 ? "HTTP/1.1 404" : "HTTP/1.1 200"), "HTTPS predictor follows the build");
             check((await Request(method: "OPTIONS")).StartsWith("HTTP/1.1 204"), "dedicated HTTP preflight");
-            foreach (var authority in new[] { "10.0.0.1:1", "172.16.0.1", "172.31.255.254:65535", "169.254.3.4", "127.0.0.1" })
+            foreach (var authority in new[] { "10.0.0.1:1", "172.16.0.1", "172.31.255.254:65535", "169.254.3.4", "127.0.0.1", "game.local" })
                 check((await Request(authority: authority, peer: "172.20.1.1")).StartsWith("HTTP/1.1 200"), authority);
-            foreach (var authority in new[] { null, "game.local", "localhost", "192.168.1.5.example", "10.evil.example:13337",
+            foreach (var authority in new[] { null, "game.local.example", "localhost", "192.168.1.5.example", "10.evil.example:13337",
                 "203.0.113.9", "100.64.0.1", "172.15.255.255", "172.32.0.1", "127.0.0.2", "192.168.01.5", "192.168.1",
                 "3232235781", "0xc0.0xa8.1.5", "[::1]", "[::ffff:192.168.1.5]", "10.0.0.1:0", "10.0.0.1:65536",
                 "10.0.0.1:", "10.0.0.1:+80", "10.0.0.1/path", "user@10.0.0.1", "10.0.0.1?x" })

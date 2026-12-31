@@ -3,7 +3,7 @@
 //
 // The three files (`rs_gsw_wasm_client.js`, `rs_gsw_wasm_bg.wasm`, `build.json`) are built by
 // scripts/build-render-stream-client.sh into ignored `.sts2/render-stream-client-web/` and served side by side by
-// the `renderStreamClientAssets()` Vite plugin (vite-plugins/renderStreamClientAssets.ts): under `/app/render-stream/`
+// the `renderStreamClientAssets()` Vite plugin (vite-plugins/renderStreamClientAssets.ts): under `/legacy/app/render-stream/`
 // in dev, and as emitted assets beside the app's chunks in a build. They are never imported through an alias or
 // bundled — the client imports the glue by URL so each mount gets its own instance (and gives its heap back).
 //
@@ -28,10 +28,10 @@ export function renderStreamCoreConfig(): RenderStreamCoreConfig {
   if (coreStatus.problem !== null || !coreStatus.expectedTree) {
     return { core: null, problem: coreStatus.problem ?? "unverified" };
   }
-  // Dev serves the files at the root's /app/render-stream/; a build emits them beside the app's own chunks (every
+  // Dev serves the files at the root's /legacy/app/render-stream/; a build emits them beside the app's own chunks (every
   // chunk lives in `app/`), so they resolve against this module's URL — on the host for the remote-hosted boot too.
   const base = import.meta.env.DEV
-    ? new URL("/app/render-stream/", window.location.href)
+    ? new URL("/legacy/app/render-stream/", window.location.href)
     : new URL(/* @vite-ignore */ "./render-stream/", import.meta.url);
   return {
     core: {

@@ -4,6 +4,8 @@
   "hostAccess.couchPlayOff": "호스트가 싱글플레이용 Couch play를 켜지 않았습니다. 호스트에게 게임 화면에서 Couch QR Code를 열어 달라고 요청하세요.",
   "hostAccess.wait": "호스트가 공유한 화면으로 돌아오면 자동으로 다시 접속됩니다.",
   "app.mirror": "미러",
+  "app.olderPage": "이전 버전의 페이지입니다.",
+  "app.openNewPage": "새 페이지 열기",
   "common.working": "처리 중",
   "common.host": "호스트",
   "common.join": "참여",

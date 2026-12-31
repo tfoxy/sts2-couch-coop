@@ -329,8 +329,8 @@ export const createRustDrawListExecutor: MirrorDrawExecutorFactory = async ({ ca
   let msdfFrameScheduled = false;
   const msdfRuntime = mirrorSettings.textMethod === "msdf" ? (() => {
     const wasmModuleUrl = import.meta.env.DEV
-      ? new URL("/app/msdf_generator.js", window.location.href).href
-      : new URL("./msdf_generator.js", import.meta.url).href;
+      ? new URL("/legacy/app/msdf_generator.js", window.location.href).href
+      : new URL(/* @vite-ignore */ "./msdf_generator.js", import.meta.url).href;
     return createMsdfRuntime(() => { scheduleMsdfFrame(); onInvalidate(); }, wasmModuleUrl,
       { generator: new MsdfGenerator({ wasmModuleUrl,
         createWorker: () => new Worker(new URL("./textMethods/msdfGeneratorWorker.ts", import.meta.url), { type: "module" }) }) });

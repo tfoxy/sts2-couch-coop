@@ -60,7 +60,26 @@ elif [[ "$1" == msbuild ]]; then
   printf '%s\n' "${STS2_ASSEMBLIES_DIR:-}" "${CouchCoopLocalConfigPath:-}" > "$BUILD_GUARD_LOG/probe-env"
 fi
 STUB
-printf '#!/usr/bin/env bash\nexit 0\n' > "$stubbin/npm"
+mkdir -p "$tmp/godot-couch-client/scripts"
+cat > "$tmp/godot-couch-client/scripts/build-hosted-web.sh" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ ! -e "$1" ]]
+printf '%s\n' "$COUCHCLIENT_SCENEWIRE_ROOT" > "$BUILD_GUARD_LOG/web-source"
+mkdir -p "$1"
+printf 'hosted\n' > "$1/index.html"
+[[ ${FAIL_PAGE:-} != hosted ]]
+STUB
+chmod +x "$tmp/godot-couch-client/scripts/build-hosted-web.sh"
+cat > "$stubbin/npm" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ "$3 $4" == "run build" ]]
+mkdir -p "$COUCHCOOP_FRONTEND_OUT_DIR"
+printf 'legacy\n' > "$COUCHCOOP_FRONTEND_OUT_DIR/index.html"
+printf 'entry\n' > "$COUCHCOOP_FRONTEND_OUT_DIR/app-boot"
+[[ ${FAIL_PAGE:-} != legacy ]]
+STUB
 chmod +x "$stubbin/sts2" "$stubbin/dotnet" "$stubbin/npm"
 
 resolve_config() { # assemblies, config dir, game path
@@ -232,13 +251,38 @@ ok 'missing assembliesDir never publishes' test ! -e "$log/publish"
 
 printf 'game:\n  path: "%s"\n  assembliesDir: "%s/assemblies"\n' "$stable" "$stable" > "$fixture/sts2.local.yaml"
 
+echo '== the hosted and legacy pages replace separate trees together =='
+resolve_config "$beta/assemblies" "$fixture" "$beta"
+run COUCHCOOP_COUCH_CLIENT_ROOT="$tmp/missing" bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+eq 'missing checkout fails' 1 "$?"
+ok 'missing checkout names the override' grep -Fq COUCHCOOP_COUCH_CLIENT_ROOT "$tmp/stderr"
+ok 'missing checkout fails before publish' test ! -e "$log/publish"
+mkdir -p "$output/frontend" "$output/frontend-legacy"
+printf 'old\n' > "$output/frontend/app-boot"
+printf 'stale\n' > "$output/frontend-legacy/sw.js"
+for page in hosted legacy; do
+  run FAIL_PAGE="$page" bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+  eq "failed $page build stops the deploy" 1 "$?"
+  ok "$page failure leaves the earlier root in place" grep -qx old "$output/frontend/app-boot"
+  ok "$page failure leaves the earlier legacy tree in place" grep -qx stale "$output/frontend-legacy/sw.js"
+done
+run COUCHCOOP_SCENEWIRE_ROOT="$tmp/selected wire" COUCHCLIENT_SCENEWIRE_ROOT="$tmp/wrong" \
+  bash "$fixture/scripts/build-local-mod.sh" --output "$output"
+eq 'both pages build' 0 "$?"
+ok 'hosted builder uses the selected Scenewire' grep -Fxq "$tmp/selected wire" "$log/web-source"
+ok 'root is the hosted page' grep -qx hosted "$output/frontend/index.html"
+ok 'legacy has its own index' grep -qx legacy "$output/frontend-legacy/index.html"
+ok 'boot manifest follows the legacy page' test -s "$output/frontend-legacy/app-boot"
+ok 'no legacy file remains under root' test ! -e "$output/frontend/app-boot"
+ok 'no stale worker remains under legacy' test ! -e "$output/frontend-legacy/sw.js"
+
 echo '== the client pack is skipped with a note when its tools are absent =='
 resolve_config "$beta/assemblies" "$fixture" "$beta"
 mkdir -p "$output/client-pack"
 touch "$output/client-pack/stale.pck"
 run COUCH_PACK_GODOT="$tmp/absent-godot" bash "$fixture/scripts/build-local-mod.sh" --output "$output"
-eq 'build without the Couch Client checkout succeeds' 0 "$?"
-ok 'missing checkout is reported' grep -qF 'skipping the client pack: no Couch Client checkout' "$tmp/stderr"
+eq 'build without the pack signing tool succeeds' 0 "$?"
+ok 'missing tool is reported' grep -qF 'skipping the client pack: no pack signing tool' "$tmp/stderr"
 ok 'a stale pack is not left behind' test ! -e "$output/client-pack"
 resolve_config "$beta/assemblies" "$fixture" "$beta"
 run COUCH_PACK_GODOT="$tmp/absent-godot" COUCHCOOP_REQUIRE_CLIENT_PACK=1 \
@@ -248,6 +292,7 @@ ok 'required pack names the reason' grep -qF 'COUCHCOOP_REQUIRE_CLIENT_PACK=1 bu
 ok 'a required pack fails before publishing' test ! -e "$log/publish"
 client="$tmp/couch client"
 mkdir -p "$client/tools"
+cp -R "$tmp/godot-couch-client/scripts" "$client/"
 touch "$client/tools/sign-pack.py"
 run COUCHCOOP_COUCH_CLIENT_ROOT="$client" COUCH_PACK_GODOT="$tmp/absent-godot" COUCHCOOP_REQUIRE_CLIENT_PACK=1 \
   bash "$fixture/scripts/build-local-mod.sh" --output "$output"

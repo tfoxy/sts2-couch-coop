@@ -66,7 +66,7 @@ test("favicon and cursor resources come from the hosted game resource route", as
 });
 
 test("pressed cursor is worn inline by the element under the pointer, never the document", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/legacy/");
 
   const html = page.locator("html");
 

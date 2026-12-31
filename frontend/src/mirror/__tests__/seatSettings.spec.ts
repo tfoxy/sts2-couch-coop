@@ -25,7 +25,7 @@ import {
   type MirrorSettingsStorage
 } from "@/mirror/mirrorSettings";
 import SettingsPanel from "@/mirror/SettingsPanel.vue";
-import manifest from "@/mirror/seatSettings.json";
+import manifest from "../../../../src/CouchCoop.Mod/Shared/seatSettings.json";
 import { SEAT_SETTING_FIELDS } from "@/mirror/seatSettings";
 import { resolveRenderQuality } from "@/render/quality";
 
@@ -56,7 +56,7 @@ from settings_schema import valid_settings, valid_presets
 manifest = json.loads(Path(sys.argv[2]).read_text())
 assert valid_settings(manifest["settings"], 3), "invalid format 3 settings"
 assert valid_presets(manifest["presets"], manifest["settings"]), "invalid format 3 presets"
-`, clientRoot, resolve(root, "frontend/src/mirror/seatSettings.json")]);
+`, clientRoot, resolve(root, "src/CouchCoop.Mod/Shared/seatSettings.json")]);
     expect(definitions.filter(item => item.platforms.includes("native")).map(item => item.key))
       .toEqual(["refresh_rate", "stretch"]);
   });

@@ -8,10 +8,11 @@ file.
 | Component | Version / revision | License |
 | --- | --- | --- |
 | spirectl | revision pinned in `release-dependencies.json` | Apache-2.0 (including NOTICE) |
-| godot-scenewire | revision pinned in `release-dependencies.json` | MIT (including NOTICE) |
+| godot-scenewire | revision pinned in `release-dependencies.json` | Apache-2.0 (including NOTICE) |
+| Couch Client hosted web client and Scenewire receiver (`frontend/`) | godot-couch-client and godot-scenewire revisions pinned in `release-dependencies.json` | Apache-2.0 (including both notices), with bundled dependencies under their own terms in `frontend/licenses.txt` |
 | godot-scene-web | revision pinned in `release-dependencies.json` | MIT (including NOTICE) |
 | Better Touch (`CouchCoop.BetterTouch.dll`) | sts2-better-touch revision pinned in `release-dependencies.json` | Apache-2.0 |
-| Scenewire optional host audio module (`libgrc_fmod`) | revision pinned in `release-dependencies.json` | MIT; host-game FMOD use notice |
+| Scenewire optional host audio module (`libgrc_fmod`) | revision pinned in `release-dependencies.json` | Apache-2.0; host-game FMOD use notice |
 | godot-couch-client, the shared host library (`couch-host/<system>/`) | revision pinned in `release-dependencies.json` | Apache-2.0 (including NOTICE) |
 | Shared host library Rust dependencies (cfg-if, getrandom, itoa, libc, memchr, qrcodegen, serde_core, serde_json, zmij; windows-link and windows-sys on Windows) and Rust standard library (statically linked) | versions pinned in godot-couch-client `host/Cargo.lock` | per-component terms and full texts in `licenses/couch-host/<system>/THIRD_PARTY_LICENSES.txt` |
 | Windows shared host library mingw-w64 and LLVM runtimes (statically linked) | llvm-mingw `20250709` | full texts in `licenses/couch-host/windows/THIRD_PARTY_LICENSES.txt` |
@@ -56,6 +57,12 @@ in `licenses/godot-scenewire-NOTICE`, and its licence paragraph is copied from t
 README into `licenses/render-capture/grc_fmod-NOTICE.txt`. CouchCoop ships no FMOD library, header,
 import library or bank. The module uses only the host game's already-loaded FMOD libraries inside
 that game's process.
+
+The hosted web client and the Scenewire receiver are copyright 2026 Tomás Fox.
+The build includes their licence texts and notices in `frontend/licenses.txt`, together
+with those of the Rust, WebAssembly and JavaScript components they distribute. The
+host serves that file at `/licenses.txt`. The npm lockfile below `frontend/` in this
+repository covers the older page, installed in `frontend-legacy/`.
 
 The shared host library is godot-couch-client code (`host/`), loaded by the host's process. Its
 licence and notice are `licenses/godot-couch-client-LICENSE` and `licenses/godot-couch-client-NOTICE`.

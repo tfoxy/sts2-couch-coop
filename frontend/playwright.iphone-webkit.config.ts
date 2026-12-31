@@ -74,7 +74,7 @@ export default defineConfig({
   webServer: plan.kind === "hermetic"
     ? [{
         command: "node ./iphone-webkit/start-hermetic.mjs",
-        url: `${IPHONE_HARNESS_ORIGIN}/`,
+        url: `${IPHONE_HARNESS_ORIGIN}/legacy/`,
         reuseExistingServer: false,
         stdout: "pipe",
         stderr: "pipe",

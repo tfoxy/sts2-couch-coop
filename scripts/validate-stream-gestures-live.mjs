@@ -10,6 +10,7 @@ import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
+import { legacyPageUrl } from "./lib/legacy-page-url.mjs";
 import { acquireLease, releaseLease } from "./live-qa-lock.mjs";
 
 const STAGE = '[data-testid="render-stream-stage"]';
@@ -51,7 +52,7 @@ targets at 914x411 CSS pixels. Use a browser seat URL or supply --join-name to j
 lobby form or the name URL parameter. Chromium defaults to the frontend's Playwright browser.
 The descriptor selects one of ${CHECKS.join(", ")}. Example for confirm-tap:
   {
-    "seatUrl": "http://127.0.0.1:8080/?seat=2",
+    "seatUrl": "http://127.0.0.1:8080/legacy/?seat=2",
     "receiverWorker": 1,
     "check": "confirm-tap",
     "point": [710, 220],
@@ -74,7 +75,7 @@ The verdict records the texture settle time and the elapsed wait for each outcom
 function makeConfig(input, base) {
   assert(!(input.origin && input.seatUrl), "Specify either origin or seat URL");
   assert(input.origin || input.seatUrl, "Supply a browser URL with --origin, --seat-url or the descriptor");
-  const url = new URL(input.seatUrl ?? input.origin);
+  const url = new URL(legacyPageUrl(input.seatUrl ?? input.origin));
   assert(["http:", "https:"].includes(url.protocol), "Use a browser HTTP(S) URL");
   const receiverWorker = String(input.receiverWorker ?? "1");
   assert(["0", "1"].includes(receiverWorker), "receiverWorker must be 0 or 1");
@@ -488,6 +489,13 @@ async function selfTest() {
   };
   const config = (check) => makeConfig({ ...fixture, check }, "/fixture");
   const main = makeConfig({ ...fixture, capture: true, receiverWorker: 0 }, "/fixture");
+  const origin = "http://localhost:8080";
+  const captureUrl = (address) => makeConfig({ ...address, out: fixture.out, capture: true }, "/fixture").url;
+  assert.equal(captureUrl({ origin }).pathname, "/legacy/");
+  const seat = captureUrl({ seatUrl: origin + "/?seat=2" });
+  assert.equal(seat.pathname, "/legacy/");
+  assert.equal(seat.searchParams.get("seat"), "2");
+  assert.equal(captureUrl({ seatUrl: origin + "/custom/" }).pathname, "/custom/");
   assert.equal(main.thread, "main");
   assert.equal(main.url.searchParams.get("receiverWorker"), "0");
   assert.equal(main.url.searchParams.get("seat"), "2");

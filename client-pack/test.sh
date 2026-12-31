@@ -26,4 +26,3 @@ else
   echo "SKIP: native shell leg needs $APP/build/shell from $APP/scripts/build-android-shell.sh"
 fi
 python3 "$HERE/tests/fake_host.py" "$EDITOR" "$HERE/build/project" "$HERE/build" "${shell_args[@]}"
-node "$HERE/../frontend/node_modules/vitest/vitest.mjs" run --config "$HERE/tests/vitest.config.mts"

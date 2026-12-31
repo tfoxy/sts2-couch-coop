@@ -1,10 +1,6 @@
 /*
  * CouchCoop service worker for the PUBLIC origin (the "web link" mode).
  *
- * Sibling of frontend/public/sw.js, which serves the host-served origins. They are deliberately separate
- * files rather than one shared worker, because the constraint below makes their fetch policies genuinely
- * different — merging them would mean one file whose every branch asks "which origin am I on".
- *
  * ---------------------------------------------------------------------------------------------------
  * THE CONSTRAINT (measured — docs/local-network-access.md)
  * ---------------------------------------------------------------------------------------------------
@@ -26,9 +22,7 @@
  *
  * So the rule below is absolute: DECIDE SYNCHRONOUSLY, FROM AN INDEX. Only call respondWith for a URL we
  * already know we hold, or for a same-origin tunnel prefix owned by a window; return without it for
- * other requests, which hands them back to the
- * browser's own stack untouched. That is the "bypass" default the sibling worker also relies on, and here
- * it is load-bearing rather than merely tidy.
+ * other requests, which hands them back to the browser's own stack untouched.
  *
  * ---------------------------------------------------------------------------------------------------
  * WHAT IS AND IS NOT CACHED TODAY
@@ -44,7 +38,7 @@
  * exactly as the plain-LAN mode always has: the host already serves `/res/` as
  * `public, max-age=31536000, immutable`.
  *
- * ESCAPE HATCHES, same as the sibling worker: `?sw=off` on any URL (the registrar in @/boot/main skips
+ * ESCAPE HATCHES: `?sw=off` on any URL (the registrar in @/boot/main skips
  * registration), a `couchcoop-sw-reset` message, or bumping CACHE_VERSION.
  */
 

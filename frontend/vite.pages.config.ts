@@ -9,7 +9,6 @@
 // uses (`@/join/hostStore`) instead of a second copy that can drift.
 
 import { resolve } from "node:path";
-import { cp, readdir } from "node:fs/promises";
 import { fileURLToPath, URL } from "node:url";
 
 import { defineConfig } from "vite";
@@ -19,24 +18,6 @@ import { rendererSourceRoots } from "../scripts/lib/renderer-source-roots.mjs";
 const fromHere = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const { scenewireRoot } = rendererSourceRoots(fromHere(".."));
 const scenewire = (p: string) => resolve(scenewireRoot, `packages/${p}`);
-
-// Pages and the host-served SPA deliberately have different workers, but they share
-// the install icons and localized manifests. Keep that set in `public/`, then emit
-// it into the Pages artifact here so it cannot drift as a tracked second copy.
-const sharedPwaAssets = {
-  name: "couchcoop-pages-shared-pwa-assets",
-  async writeBundle() {
-    const publicRoot = fromHere("./public");
-    const outputRoot = fromHere("./pages-dist");
-    await cp(fromHere("./public/icons"), `${outputRoot}/icons`, { recursive: true });
-    const entries = await readdir(publicRoot);
-    await Promise.all(
-      entries
-        .filter((entry) => /^manifest(?:\..+)?\.webmanifest$/.test(entry))
-        .map((entry) => cp(`${publicRoot}/${entry}`, `${outputRoot}/${entry}`)),
-    );
-  },
-};
 
 export default defineConfig({
   root: fromHere("./pages"),
@@ -65,6 +46,5 @@ export default defineConfig({
       "@": fromHere("./src"),
       "@scenewire/direct-peer": scenewire("direct-peer/src/index.ts")
     }
-  },
-  plugins: [sharedPwaAssets]
+  }
 });

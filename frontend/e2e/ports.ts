@@ -2,6 +2,8 @@
 // server on 13337 and `npm run dev` serves 5173) so the suite can run alongside both.
 export const RUN_HARNESS_PORT = 23337;
 export const LOBBY_HARNESS_PORT = 23338;
+export const WEBSITE_PORT = 23339;
+export const WEBSITE_ORIGIN = `http://127.0.0.1:${WEBSITE_PORT}`;
 export const DEV_ORIGIN_PORT = 25173;
 
 export const RUN_HARNESS_ORIGIN = `http://127.0.0.1:${RUN_HARNESS_PORT}`;

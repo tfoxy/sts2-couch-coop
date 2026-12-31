@@ -26,7 +26,7 @@ const result = {
   ...JSON.parse(readFileSync(resultPath, "utf8")), provenance,
   commands: [{ command: "check-arithmetic", elapsedMs: 4, outcome: "success" }],
   lastSafeResult: {
-    navigation: { originEqualsHarness: true, pathIsRoot: true, aboutBlank: false, handleCount: 1 },
+    navigation: { originEqualsHarness: true, pathMatchesPage: true, aboutBlank: false, handleCount: 1 },
     page: { readyState: "complete", lifecycleMetaPresent: true, lifecycleNonceValid: true, seatSelectorPresent: true },
   },
 };

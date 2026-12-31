@@ -25,7 +25,7 @@ TOKEN = "abcdef0123456789" * 4
 # The real host emits Convert.ToHexString (upper case); the pack must accept it.
 SEAT = "0123456789ABCDEF" * 2
 SELECTORS = dict(staticBg=["0"], cardFlight=["1"], handTween=["1"], trailDrive=["0"])
-SEAT_SCHEMA = json.loads((Path(__file__).resolve().parents[2] / "frontend/src/mirror/seatSettings.json").read_text())
+SEAT_SCHEMA = json.loads((Path(__file__).resolve().parents[2] / "src/CouchCoop.Mod/Shared/seatSettings.json").read_text())
 SEAT_SETTINGS = [item for item in SEAT_SCHEMA["settings"] if "native" in item["platforms"]]
 SEAT_DEFAULTS = {item["key"]: item["default"] for item in SEAT_SETTINGS}
 
@@ -266,7 +266,8 @@ class ControlContract(unittest.TestCase):
                 self.assertEqual([m["type"] for m in messages],
                                  ["join", "renderer", "client-frame-presented", "settings"] + ["input"] * 4)
                 if "--input-echo" not in args:
-                    (Path(OUTPUT) / "inputs.json").write_text(json.dumps(raw_inputs, indent=2) + "\n")
+                    expected = Path(__file__).with_name("input-messages.txt").read_text().splitlines()
+                    self.assertEqual(raw_inputs, expected)
             elif scenario == "unsupported-protocol":
                 self.assertIn("[pack] Unsupported stream protocol (expected render-stream/24)", text)
                 self.assertEqual([m["type"] for m in messages], ["join", "renderer"], text)
@@ -380,12 +381,9 @@ class ControlContract(unittest.TestCase):
 
     def test_signed_manifest_metadata(self):
         root = Path(__file__).resolve().parents[2]
-        package_json = root / "package.json"
-        if not package_json.is_file():
-            package_json = root / "frontend/package.json"
-        version = json.loads(package_json.read_text())["version"]
         pack_version = os.environ.get("COUCH_PACK_VERSION")
         if not pack_version:
+            version = (root / "client-pack/VERSION").read_text().strip()
             commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=root, text=True).strip()
             dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=root)
             pack_version = f"{version}+{commit}" + (".dirty" if dirty else "")

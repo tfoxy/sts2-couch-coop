@@ -147,7 +147,8 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
   shift
   local lanes=("$@")
   [[ ${#lanes[@]} -gt 0 ]] || lanes=("${known_lanes[@]}")
-  mkdir -p "$root/frontend" "$root/licenses/npm"
+  mkdir -p "$root/frontend-legacy" "$root/licenses/npm"
+  bash "$repo_root/scripts/lib/hosted-web-fixture.sh" "$root/frontend"
   # The shared tree: byte-identical across lanes, so it ships once, at the payload root.
   for file in \
     LICENSE NOTICE THIRD_PARTY_NOTICES.md \
@@ -170,22 +171,22 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
   jq -n --arg min "$(release_payload_min_game_version "${lanes[@]}")" \
     '{version: "1.2.3", min_game_version: $min}' > "$root/couchcoop.json"
   write_build_info "$root" 1.2.3 "${lanes[@]}"
-  printf '<!doctype html>\n' > "$root/frontend/index.html"
-  printf 'app/index-fixture.js\n' > "$root/frontend/app-boot"
+  printf '<!doctype html>\n' > "$root/frontend-legacy/index.html"
+  printf '/legacy/app/index-fixture.js\n' > "$root/frontend-legacy/app-boot"
   # Vite's bundle directory, with one file of every kind it actually emits (`npx vite build` into a
   # scratch dir prints the real list). This fixture used to stop at `app-boot`, so the whole
-  # `frontend/app/*` allowlist arm was never exercised by a valid payload — and the round that started
+  # `frontend-legacy/app/*` allowlist arm was never exercised by a valid payload — and the round that started
   # bundling the baked effect stills only found out at `package-release.sh --snapshot`, where the first
   # `.png` was rejected. A kind missing from here is a kind nothing tests.
-  mkdir -p "$root/frontend/app"
+  mkdir -p "$root/frontend-legacy/app"
   for file in index-fixture.js atlasBakeWorker-fixture.js index-fixture.css hb-gpu-fixture.wasm \
     card-ripple-fixture.png glow-rare-fixture.png glow-uncommon-fixture.png; do
-    printf 'fixture\n' > "$root/frontend/app/$file"
+    printf 'fixture\n' > "$root/frontend-legacy/app/$file"
   done
   # The new renderer: the client core the frontend build emits and the streaming seat's capture.
-  mkdir -p "$root/frontend/app/render-stream" "$root/render-capture" "$root/licenses/render-capture"
+  mkdir -p "$root/frontend-legacy/app/render-stream" "$root/render-capture" "$root/licenses/render-capture"
   for file in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm core-build; do
-    printf 'fixture\n' > "$root/frontend/app/render-stream/$file"
+    printf 'fixture\n' > "$root/frontend-legacy/app/render-stream/$file"
   done
   mkdir -p "$root/render-capture/linux" "$root/render-capture/windows" "$root/licenses/render-capture/windows"
   for file in librender_stream_capture.so librender_stream_net.so libgrc_fmod.so; do
@@ -469,7 +470,8 @@ done
 # ...and depth is no escape either, because the scan RECURSES. `frontend/.vite/manifest.json` is the
 # one that actually shipped in 0.2.3 -- Vite wrote it, the allowlist waved it through on the belief
 # that a dot-dir is hidden, and every Windows player's log carried a failed manifest load for it.
-for stray in frontend/.vite/manifest.json frontend/extra.json frontend/app/chunk.json; do
+for stray in frontend/.vite/manifest.json frontend/extra.json frontend-legacy/app/chunk.json \
+  "frontend/receiver/$(printf '%064d' 1)/build.json"; do
   label="nested-stray-$(printf '%s' "$stray" | tr './' '--')"
   case_dir="$(clone_payload "$label")"
   mkdir -p "$(dirname "$case_dir/$stray")"
@@ -478,6 +480,33 @@ for stray in frontend/.vite/manifest.json frontend/extra.json frontend/app/chunk
     "$verifier" --payload "$case_dir" --version 1.2.3 "${all_lane_args[@]}"
 done
 
+# Keep the two pages separate and the receiver complete, including the transcoder.
+web_cases=0
+for missing in frontend/index.html frontend/sw.js frontend/headers.txt frontend/licenses.txt \
+  frontend/assets/hosted-fixture.js "frontend/receiver/$(printf '%064d' 1)/basis-worker.js" \
+  frontend-legacy/index.html frontend-legacy/app-boot; do
+  label="missing-${missing//\//-}"
+  bad="$(clone_payload "$label")"
+  rm "$bad/$missing"
+  expect_reject "$label" "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+  web_cases=$((web_cases+1))
+done
+for stray in frontend/app-boot frontend/app/legacy.js frontend-legacy/sw.js frontend-legacy/manifest.webmanifest \
+    frontend/assets/scan-worker-extra.js frontend/assets/hosted-extra.js frontend/assets/nested/client-extra.js \
+    frontend/receiver/latest/build.txt "frontend/receiver/$(printf '%064d' 2)/build.txt"; do
+  label="extra-${stray//\//-}"
+  bad="$(clone_payload "$label")"
+  mkdir -p "$(dirname "$bad/$stray")"
+  printf 'extra\n' > "$bad/$stray"
+  expect_reject "$label" "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+  web_cases=$((web_cases+1))
+done
+bad="$(clone_payload empty-web-licenses)"
+: > "$bad/frontend/licenses.txt"
+expect_reject_saying empty-web-licenses 'missing: frontend/licenses.txt' \
+  "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
+web_cases=$((web_cases+1))
+
 # The bundle directory stays a FLAT list of the kinds Vite emits. `.png` belongs, but only for the
 # effect stills NAMED in the allowlist: shipping official game art is a one-off exception, so a
 # fourth image must fail here rather than inherit the first three's permission. An arbitrary
@@ -485,9 +514,9 @@ done
 # purpose, so a nested tree cannot ride in behind an allowed extension.
 # The capture's directory accepts only named binaries/descriptors and reviewed lane records; a stray
 # `.json` calibration would also be read as a manifest and is refused.
-for stray in frontend/app/notes.txt frontend/app/nested/card-ripple-fixture.png \
-  frontend/app/kitten-fixture.png frontend/app/card-ripple.png \
-  frontend/app/render-stream/extra.js render-capture/notes.txt; do
+for stray in frontend-legacy/app/notes.txt frontend-legacy/app/nested/card-ripple-fixture.png \
+  frontend-legacy/app/kitten-fixture.png frontend-legacy/app/card-ripple.png \
+  frontend-legacy/app/render-stream/extra.js render-capture/notes.txt; do
   label="app-dir-$(printf '%s' "$stray" | tr './' '--')"
   case_dir="$(clone_payload "$label")"
   mkdir -p "$(dirname "$case_dir/$stray")"
@@ -810,11 +839,11 @@ for path in render-capture/librender_stream_capture.so render-capture/linux/cali
   printf 'fixture\n' > "$bad/$path"
   expect_reject "forbidden-${path//\//-}" "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
 done
-# Scenewire's client build also writes a Basis transcoder; the app never loads it, so a release must not carry it.
+# Only the hosted receiver loads the Basis transcoder. Never ship a second copy with the legacy page.
 for file in basis_transcoder.wasm basis-worker.js; do
   bad="$(clone_payload "basis-$file")"
-  printf 'fixture\n' > "$bad/frontend/app/render-stream/$file"
-  expect_reject_saying "basis-$file" "release path is not allowlisted: frontend/app/render-stream/$file" \
+  printf 'fixture\n' > "$bad/frontend-legacy/app/render-stream/$file"
+  expect_reject_saying "basis-$file" "release path is not allowlisted: frontend-legacy/app/render-stream/$file" \
     "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
 done
 bad="$(clone_payload missing-linux-records)"
@@ -909,7 +938,7 @@ for component in libfmod.so.14 fmod.h Master.bank LIBFMODSTUDIO.DYLIB FMOD.DLL \
   fmodstudio_license.txt fmod.hpp FMOD.CS fmod_studio_api.cs FMOD_vc.lib fmod_dsp.cs fmod_errors.cs \
   fsbank.dll Music.fsb; do
   bad="$(clone_payload "fmod-denied-$component")"
-  printf 'forbidden\n' > "$bad/frontend/app/$component"
+  printf 'forbidden\n' > "$bad/frontend-legacy/app/$component"
   denied_archive="$fixture_root/fmod-denied-$component.zip"
   (cd "$(dirname "$bad")" && zip -q -r "$denied_archive" couchcoop)
   expect_reject_saying "fmod-denied-$component" 'release contains a forbidden FMOD component:' \
@@ -917,7 +946,7 @@ for component in libfmod.so.14 fmod.h Master.bank LIBFMODSTUDIO.DYLIB FMOD.DLL \
 done
 bad="$(clone_payload fmod-allowlist-priority)"
 # This filename matches the frontend allowlist; the explicit deny must still win.
-printf 'forbidden\n' > "$bad/frontend/app/libfmod-helper.js"
+printf 'forbidden\n' > "$bad/frontend-legacy/app/libfmod-helper.js"
 expect_reject_saying fmod-allowlist-priority 'release contains a forbidden FMOD component:' \
   "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}"
 bad="$(clone_payload fmod-unexpected-module)"
@@ -1153,4 +1182,4 @@ good="$(clone_payload pack-sha1-couch-client)"
 jq '.dependencies.godotCouchClient = "0000000000000000000000000000000000000004"' "$valid/build-info.txt" > "$good/build-info.txt"
 "$verifier" --payload "$good" --version 1.2.3 "${all_lane_args[@]}" --complete >/dev/null 2>&1 \
   || fail "a 40-digit godotCouchClient commit was refused"
-echo "test-verify-release-archive: ok ($native_dev_checks native development-path rejection cases, 21 FMOD cases, $host_cases host library cases, $pack_cases client pack rejection cases passed)"
+echo "test-verify-release-archive: ok ($web_cases browser page cases, $native_dev_checks native development-path rejection cases, 21 FMOD cases, $host_cases host library cases, $pack_cases client pack rejection cases passed)"

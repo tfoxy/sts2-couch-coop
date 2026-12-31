@@ -4,6 +4,8 @@
   "hostAccess.couchPlayOff": "Хост не включил Couch play для одиночной игры. Попросите его открыть Couch QR Code на экране игры.",
   "hostAccess.wait": "Доступ возобновится автоматически, когда хост вернётся к экрану, которым поделился.",
   "app.mirror": "Зеркало",
+  "app.olderPage": "Это старая версия страницы.",
+  "app.openNewPage": "Открыть новую страницу",
   "common.working": "Выполняется",
   "common.host": "Хост",
   "common.join": "Присоединиться",

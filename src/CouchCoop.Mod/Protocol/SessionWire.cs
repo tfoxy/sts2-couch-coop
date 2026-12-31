@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Audio.Seat;
 using CouchCoop.Mod.Session;
+using CouchCoop.Mod.Legacy;
 
 namespace CouchCoop.Mod.Protocol;
 
@@ -44,6 +45,7 @@ internal static class SessionWire
             "top-left" or "top-right" or "bottom-left" or "bottom-center" or "bottom-right" => anchor,
             _ => "top-center",
         },
+        otherPage = minor1 ? LegacyPage.OtherPage : null,
         players = minor1 ? true : (bool?)null,
         aspect = minor1 ? true : (bool?)null,
         // The seat's game shaders, sent as code for the viewer to run. Offered over HTTP too, as on the game's own page.

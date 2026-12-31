@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
 
+import { RUN_HARNESS_ORIGIN, WEBSITE_ORIGIN } from "./ports";
+
+const website = `${WEBSITE_ORIGIN}/?iosInstall=force&h=${new URL(RUN_HARNESS_ORIGIN).host}`;
+
 // `?iosInstall=force` (see @/join/joinModel's `isIosInstallForced`) pretends to be an iPhone-26 Safari tab
 // with no element Fullscreen API, and arms the guided install overlay on load — there is no iPhone in this
 // project's browser fleet, so this lever is the only way to drive the whole flow (steps → delayed escape →
@@ -7,13 +11,13 @@ import { expect, test } from "@playwright/test";
 // gates are faked.
 test.describe.configure({ mode: "serial" });
 
-test.beforeEach(({}, testInfo) => {
+test.beforeEach(async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "smoke", "iOS install flow only needs one browser project");
+  await page.goto(website);
+  await page.locator("#connect").click();
 });
 
 test("forced load shows the steps card with the escape link absent until the delay elapses", async ({ page }) => {
-  await page.goto("/?iosInstall=force");
-
   const overlay = page.getByTestId("ios-install-overlay");
   await expect(overlay).toBeVisible();
   await expect(page.getByText("Add CouchCoop to your Home Screen")).toBeVisible();
@@ -24,8 +28,6 @@ test("forced load shows the steps card with the escape link absent until the del
 });
 
 test("the escape link leads to confirm, not straight out, and back-to-steps returns", async ({ page }) => {
-  await page.goto("/?iosInstall=force");
-
   await expect(page.getByTestId("ios-install-stay")).toBeVisible({ timeout: 5_000 });
   await page.getByTestId("ios-install-stay").click();
 
@@ -41,8 +43,6 @@ test("the escape link leads to confirm, not straight out, and back-to-steps retu
 test("dismissing (without ticking the checkbox) closes it and the re-open pill brings it straight back", async ({
   page
 }) => {
-  await page.goto("/?iosInstall=force");
-
   await expect(page.getByTestId("ios-install-stay")).toBeVisible({ timeout: 5_000 });
   await page.getByTestId("ios-install-stay").click();
   await page.getByTestId("ios-install-confirm-stay").click();

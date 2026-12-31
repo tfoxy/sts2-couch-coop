@@ -49,8 +49,23 @@ public static class CouchCoopWebOrigin
         => origin is null || string.Equals(origin, ClientOrigin(), StringComparison.Ordinal);
 
     internal static bool AllowsSession(CouchCoopHttpRequest request, IPAddress peer, bool secure, bool fromSeatPipe)
-        => AllowsClient(request.Header("Origin"))
-            && (secure || fromSeatPipe || LocalSessionHttp.Allows(peer, request.Header("Host")));
+    {
+        var host = request.Header("Host");
+        if (!secure && !fromSeatPipe && !LocalSessionHttp.Allows(peer, host)) return false;
+        var origin = request.Header("Origin");
+        return AllowsClient(origin) || MatchesSessionOrigin(origin, host, secure);
+    }
+
+    private static bool MatchesSessionOrigin(string? origin, string? authority, bool secure)
+    {
+        if (origin is null || string.IsNullOrEmpty(authority)
+            || authority.Any(c => char.IsWhiteSpace(c) || c is '/' or '\\' or '@' or '?' or '#' or '%'))
+            return false;
+        var scheme = secure ? "https" : "http";
+        return Uri.TryCreate($"{scheme}://{authority}", UriKind.Absolute, out var requestUri)
+            && requestUri.Host.Length > 0 && requestUri.Port > 0
+            && string.Equals(origin, requestUri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Where the published bootstrap lives.</summary>
     public const string DefaultOrigin = "https://sts2-couch.pages.dev";

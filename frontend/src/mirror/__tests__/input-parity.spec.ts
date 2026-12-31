@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { connectMirrorClient, type MirrorInputMessage } from "../../frontend/src/mirror/mirrorClient";
-import { createStreamInput } from "../../frontend/src/mirror/streamInput";
+import { connectMirrorClient, type MirrorInputMessage } from "@/mirror/mirrorClient";
+import { createStreamInput } from "@/mirror/streamInput";
 
 class Socket extends EventTarget {
   static OPEN = 1;
@@ -28,10 +28,8 @@ class Socket extends EventTarget {
 afterEach(() => vi.unstubAllGlobals());
 
 it("matches the frontend stream press/release bytes at both live epochs", () => {
-  // These are the actual wire strings collected by fake_host.py from the headless Godot run.
-  const capture = process.env.COUCH_PACK_INPUTS;
-  if (!capture) throw new Error("Run client-pack/test.sh to capture the pack's input messages first");
-  const pack: string[] = JSON.parse(readFileSync(capture, "utf8"));
+  // The native pack's fake host checks the same four messages byte for byte.
+  const pack = readFileSync("../client-pack/tests/input-messages.txt", "utf8").trimEnd().split(/\r?\n/);
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
   const client = connectMirrorClient({ url: "ws://offline.test/ws", watch: false,
@@ -49,7 +47,8 @@ it("matches the frontend stream press/release bytes at both live epochs", () => 
     getClient: () => ({ clientToGame: () => ({ point: { x: 812, y: 640 }, item: 99, drawn: { x: 100, y: 200 } }) }),
     send: (message: MirrorInputMessage) => {
       // The app attaches the renderer's live epoch before forwarding stream input.
-      if (message.kind === "click") client.sendInput({ ...message,
+      if (message.kind !== "click") return null;
+      return client.sendInput({ ...message,
         presentationEpoch: client.session?.rendererState?.presentationEpoch });
     }
   });

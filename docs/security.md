@@ -186,6 +186,18 @@ addresses of this PC after `#a=`, so that the app can still join from a code mad
 scans or photographs the code learns them. The text shown and the copied link do not carry them, and a game that runs
 without the shared host library adds none.
 
+## Session origins
+
+The page at `/` uses the host's own session endpoints. For a browser request with an Origin
+header, the host accepts its own scheme, host and port or the exact
+[dedicated client origin](configuration.md#dedicated-https-client). The Website bootstrap
+uses the older page's separate `/ws` rules. Native clients may omit Origin.
+
+Over HTTP, session requests also require a local peer and a local Host header. The host
+accepts [local IPv4 addresses](configuration.md#dedicated-https-client) and names ending
+in `.local` with one or more preceding labels. Each label uses ASCII letters, digits and
+interior hyphens. A public name pointing at a private address still fails this check.
+
 ## New renderer over the LAN
 
 Normal new-renderer traffic enters through CouchCoop's existing browser endpoint. The host resolves an opaque
@@ -255,7 +267,7 @@ A session client that asks can receive the audio of its own player's game instan
   just as it does not end that client's watching.
 - **To whom.** Only a client whose join asked for sound is told the track's credential, over its control connection.
   The credential is separate from the stream's: it gives access to that instance's sound, not to its picture or its
-  input. The host's view has none, and browser pages are given none unless the host sets
+  input. The host's view has none, and the older page gets none unless the host sets
   `COUCHCOOP_STREAM_AUDIO=gsw`.
 - **Confidentiality.** As for the stream: an `http://` host sends it unencrypted.
 - **Switching it off.** Set `COUCHCOOP_AUDIO=off` before launching the host.

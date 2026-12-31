@@ -11,7 +11,7 @@
 // The Scenewire build also writes a Basis texture transcoder there. The page never loads it, so it is neither
 // served nor emitted.
 //
-// Dev serves the three files under `/app/render-stream/`; a build emits them as `app/render-stream/<name>` — except that
+// Dev serves the three files under `/legacy/app/render-stream/`; a build emits them as `app/render-stream/<name>` — except that
 // `build.json` is served and emitted as the EXTENSIONLESS `core-build` (RENDER_STREAM_CORE_SERVED). A built frontend
 // lives inside the mod's folder, and the game reads every `*.json` under `mods/` as a mod manifest: a `build.json`
 // there logs "Mod manifest … is missing the 'id' field!" on every launch (the same reason `app-boot` has no
@@ -106,7 +106,7 @@ export function renderStreamClientAssets(options: RenderStreamClientAssetsOption
       server = dev;
       dev.middlewares.use((req, res, next) => {
         const path = new URL(req.url ?? "/", "http://localhost").pathname;
-        const match = /^\/app\/render-stream\/([^/]+)$/.exec(path);
+        const match = /^\/legacy\/app\/render-stream\/([^/]+)$/.exec(path);
         const served = match?.[1];
         const name = served !== undefined && Object.hasOwn(RENDER_STREAM_CORE_SERVED, served)
           ? RENDER_STREAM_CORE_SERVED[served] : undefined;

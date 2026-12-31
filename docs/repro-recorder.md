@@ -123,7 +123,7 @@ node scripts/replay-repro.mjs .sts2/repro/foo.ndjson --url http://127.0.0.1:5211
      --around-markers 1000,1000,100 --speed 0.5
 ```
 
-**Never `npm run build`** to serve a replay — its `outDir` is the installed mod's `frontend/` directory, so building
+**Never `npm run build`** to serve a replay — its `outDir` is the installed mod's `frontend-legacy/` directory, so building
 overwrites the live install. `npx vite` (dev mode) is enough.
 
 The replay replaces `window.WebSocket` before any page script, feeds the recorded inbound frames at their recorded

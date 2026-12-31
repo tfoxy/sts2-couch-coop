@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isRemoteHosted } from "@/join/hostBase";
 import { pageLatProbe } from "@/mirror/latProbe";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { translate as t } from "@/i18n";
@@ -1724,7 +1725,7 @@ onBeforeUnmount(() => {
           <!-- Mutually exclusive by construction (one needs element fullscreen, the other its absence) — never
                both at once, so sharing this slot never doubles up. -->
           <FullscreenButton />
-          <IosInstallButton @open="iosInstallOpenTick++" />
+          <IosInstallButton v-if="isRemoteHosted()" @open="iosInstallOpenTick++" />
         </div>
         <!-- CONFIRM TAP: the client-side confirm button for choices a tap cannot take back (see confirmTap.ts). In
              the design-space stage like the chrome above, because it has to land on the game's own authored slot and
@@ -1782,6 +1783,9 @@ onBeforeUnmount(() => {
          grid cell — and, being 100% wide, it leaves the panel's own `min(46rem, 76%)` resolving against exactly
          the same containing block as before. -->
     <div v-if="!showScene && !showStream" class="mirror-join-stack">
+      <p v-if="!isRemoteHosted()" class="legacy-notice">
+        {{ t('app.olderPage') }} <a href="/">{{ t('app.openNewPage') }}</a>
+      </p>
       <!-- Sized by the wrapper, not by a class on the component: a child's root carries both scope ids at equal
            specificity, so styling it from here would be a stylesheet-order coin toss. The wrapper contributes
            exactly zero height on every browser we have no report against (no gap on the stack, no margin here —
@@ -1838,7 +1842,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="showFixedChrome" class="mirror-chrome-fullscreen">
       <FullscreenButton compact />
-      <IosInstallButton compact @open="iosInstallOpenTick++" />
+      <IosInstallButton v-if="isRemoteHosted()" compact @open="iosInstallOpenTick++" />
     </div>
     <LatencyOverlay v-if="mirrorSettings.latencyOverlay" :latency="latency" />
     <!-- REPRO RECORDER's REC pill: fixed browser-space chrome at the top LEFT, a sibling of the letterboxed
@@ -1856,6 +1860,7 @@ onBeforeUnmount(() => {
          `openRequest` is the re-open pill's manual channel (@/components/IosInstallButton.vue), which lives in
          the fullscreen slot above. -->
     <IosInstallOverlay
+      v-if="isRemoteHosted()"
       :armed="iosInstallArmed"
       :open-request="iosInstallOpenTick"
       @close="iosInstallArmed = false"
@@ -1893,6 +1898,17 @@ onBeforeUnmount(() => {
   align-items: center;
   width: 100%;
   min-width: 0;
+}
+
+.legacy-notice {
+  margin: 0 1rem 0.6rem;
+  text-align: center;
+  color: #e1e8ed;
+}
+
+.legacy-notice a {
+  color: #9cddff;
+  text-decoration: underline;
 }
 
 /* Match the panel's own width (styles.css `.assignment-panel`, including its 720px breakpoint) so the advisory

@@ -4,6 +4,8 @@
   "hostAccess.couchPlayOff": "Ev sahibi tek oyunculu oyun için Couch play'i açmadı. Oyun ekranında Couch QR Code'u açmasını isteyin.",
   "hostAccess.wait": "Ev sahibi paylaştığı bir ekrana döndüğünde erişim otomatik olarak devam eder.",
   "app.mirror": "Ayna",
+  "app.olderPage": "Bu eski sayfadır.",
+  "app.openNewPage": "Yeni sayfayı aç",
   "common.working": "İşleniyor",
   "common.host": "Oda sahibi",
   "common.join": "Katıl",

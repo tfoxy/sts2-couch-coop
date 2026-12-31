@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Clone godot-couch-client into DIR for a workflow job: the mod compiles the shared host library's C#
-# declarations from it, and the library itself is built from its host/.
+# declarations from it and builds its host library and hosted web client.
 #   usage: scripts/checkout-couch-client.sh DIR
 # The commit is release-dependencies.json's pin, or COUCHCOOP_COUCH_CLIENT_COMMIT when a dispatched check
 # replaces it for one run.
@@ -26,6 +26,10 @@ git -C "$1" checkout --quiet --detach "$commit"
 }
 [[ -f "$1/host/scripts/build.sh" ]] || {
   echo "checkout-couch-client: godot-couch-client at $commit has no host/, the shared host library" >&2
+  exit 1
+}
+[[ -x "$1/scripts/build-hosted-web.sh" ]] || {
+  echo "checkout-couch-client: godot-couch-client at $commit has no executable scripts/build-hosted-web.sh" >&2
   exit 1
 }
 echo "godot-couch-client at $commit"

@@ -1,0 +1,4 @@
+{"type":"input","requestId":"input:1","kind":"click","button":"left","pressed":true,"coordX":812,"coordY":640,"presentationEpoch":42}
+{"type":"input","requestId":"input:2","kind":"click","button":"left","pressed":false,"coordX":812,"coordY":640,"presentationEpoch":42}
+{"type":"input","requestId":"input:3","kind":"click","button":"left","pressed":true,"coordX":812,"coordY":640,"presentationEpoch":43}
+{"type":"input","requestId":"input:4","kind":"click","button":"left","pressed":false,"coordX":812,"coordY":640,"presentationEpoch":43}

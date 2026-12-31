@@ -97,7 +97,8 @@ internal static class MacOsReleaseArchiveTests
             var relative = Path.GetRelativePath(payload, file).Replace(Path.DirectorySeparatorChar, '/');
             var isLane = LaneAssemblies.Any(name => relative == $"lanes/0.111.0/{name}" || relative == $"lanes/0.113.0/{name}");
             var isKnownShared = allowed.Contains(relative) || IsCaptureRecordOrTable(relative) || IsClientPackFile(relative);
-            var isAllowedFrontend = relative.StartsWith("frontend/", StringComparison.Ordinal);
+            var isAllowedFrontend = relative.StartsWith("frontend/", StringComparison.Ordinal)
+                || relative.StartsWith("frontend-legacy/", StringComparison.Ordinal);
             var isAllowedLicense = relative.StartsWith("licenses/", StringComparison.Ordinal);
             Assert(isLane || isKnownShared || isAllowedFrontend || isAllowedLicense, $"unexpected release file {relative}");
             Assert(!relative.EndsWith("CouchCoop.Mod.dll", StringComparison.Ordinal) || isLane, "no flat implementation dll");
@@ -137,6 +138,11 @@ internal static class MacOsReleaseArchiveTests
         var payload = Path.Combine(source, "couchcoop");
         Directory.CreateDirectory(payload);
         File.WriteAllText(Path.Combine(payload, "couchcoop.json"), "{}");
+        foreach (var page in new[] { "frontend", "frontend-legacy" })
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(payload, page));
+            File.WriteAllText(Path.Combine(directory.FullName, "index.html"), "page fixture");
+        }
         // Real managed metadata keeps the dependency-closure gate active in this synthetic archive.
         var assembly = typeof(MacOsReleaseArchiveTests).Assembly.Location;
         foreach (var name in SharedAssemblies) File.Copy(assembly, Path.Combine(payload, name));

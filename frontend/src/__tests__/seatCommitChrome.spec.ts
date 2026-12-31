@@ -167,6 +167,7 @@ describe("MirrorApp — the seat tap is the chromeless trigger", () => {
     delete (document.documentElement as unknown as Record<string, unknown>).requestFullscreen;
     window.history.replaceState(null, "", "/");
     globalThis.localStorage?.clear();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -186,7 +187,19 @@ describe("MirrorApp — the seat tap is the chromeless trigger", () => {
     expect(joins[0]).toMatchObject({ name: "Alice", playerId: "p:1003" });
   });
 
+  it("links to the current page without offering installation on the host", async () => {
+    setUserAgent(IPHONE_UA);
+    setFullscreenEnabled(false);
+    await mountWithRoster();
+    expect(app!.get(".legacy-notice a").attributes("href")).toBe("/");
+    expect(app!.find('[data-testid="ios-install-button"]').exists()).toBe(false);
+    await seatRows().find((row) => row.text().includes("Alice"))!.trigger("click");
+    await settle();
+    expect(app!.find('[data-testid="ios-install-overlay"]').exists()).toBe(false);
+  });
+
   it("arms the iPhone install overlay on the tap — and nothing before it", async () => {
+    vi.stubGlobal("__couchCoopHostBase", "http://192.168.1.5:13337");
     setUserAgent(IPHONE_UA);
     await mountWithRoster();
     expect(app!.find('[data-testid="ios-install-overlay"]').exists()).toBe(false);
@@ -205,6 +218,7 @@ describe("MirrorApp — the seat tap is the chromeless trigger", () => {
   });
 
   it("respects a previous dismissal on this device", async () => {
+    vi.stubGlobal("__couchCoopHostBase", "http://192.168.1.5:13337");
     setUserAgent(IPHONE_UA);
     globalThis.localStorage?.setItem(IOS_INSTALL_DISMISSED_STORAGE_KEY, "1");
     await mountWithRoster();
@@ -216,6 +230,7 @@ describe("MirrorApp — the seat tap is the chromeless trigger", () => {
   // An AUTO-join has no user gesture behind it, so fullscreen would only be refused — and an overlay would
   // appear over a screen the player never chose. `?name=` must therefore bypass the seat-commit handler.
   it("does not fire the chromeless path for a ?name= auto-join", async () => {
+    vi.stubGlobal("__couchCoopHostBase", "http://192.168.1.5:13337");
     setUserAgent(IPHONE_UA);
     window.history.replaceState(null, "", "/?name=Alice");
     app = mount(MirrorApp);
@@ -231,6 +246,7 @@ describe("MirrorApp — the seat tap is the chromeless trigger", () => {
   // The re-open pill (@/components/IosInstallButton.vue) shares FullscreenButton's slot and is mutually
   // exclusive with it by construction — one needs element fullscreen, the other its absence.
   it("shows the re-open pill instead of the fullscreen button on iPhone, and reopens the overlay past a permanent dismissal", async () => {
+    vi.stubGlobal("__couchCoopHostBase", "http://192.168.1.5:13337");
     setUserAgent(IPHONE_UA);
     setFullscreenEnabled(false); // iPhone Safari has no element Fullscreen API
     globalThis.localStorage?.setItem(IOS_INSTALL_DISMISSED_STORAGE_KEY, "1");

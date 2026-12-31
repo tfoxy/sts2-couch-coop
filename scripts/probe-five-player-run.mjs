@@ -92,6 +92,7 @@ import { pathToFileURL } from "node:url";
 
 import { acquireLease, assertLease, releaseLease } from "./live-qa-lock.mjs";
 import { PRIMARY_REPO_ROOT, REPO_ROOT as REPO_ROOT_PATH } from "./lib/repo-layout.mjs";
+import { legacyPageUrl } from "./lib/legacy-page-url.mjs";
 import {
   FIXTURE_HOST_LOBBY, SCREEN_START_RUN_LOBBY,
   ProbeError, assert, sleep,
@@ -1414,7 +1415,7 @@ async function joinOneSeat(targets, name, evidence) {
   };
 
   try {
-    await page.goto(`${targets.baseUrl}/`, { waitUntil: "domcontentloaded" });
+    await page.goto(legacyPageUrl(targets.baseUrl), { waitUntil: "domcontentloaded" });
     await page.locator('[data-testid="player-picker"]').waitFor({ state: "visible", timeout: 30_000 });
     await page.fill('[data-testid="join-name-input"]', name);
     await page.click('[data-testid="join-submit"]');

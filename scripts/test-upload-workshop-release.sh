@@ -53,8 +53,9 @@ mapfile -t lane_assemblies < <(release_lane_assembly_names)
 fixture="$test_root/fixture"
 assets="$fixture/assets"
 payload="$fixture/payload/couchcoop"
-mkdir -p "$assets" "$fixture/all-revisions" "$payload/frontend/icons" "$payload/frontend/.vite" \
-  "$payload/frontend/app" "$payload/licenses/npm"
+mkdir -p "$assets" "$fixture/all-revisions" \
+  "$payload/frontend-legacy/app" "$payload/licenses/npm"
+bash "$repo_root/scripts/lib/hosted-web-fixture.sh" "$payload/frontend"
 
 # The payload's INTERNAL shape is scripts/verify-release-archive.sh's contract, not this script's:
 # the uploader reads only the couchcoop/ root and build-info.txt's version, and copies the rest
@@ -68,13 +69,13 @@ mkdir -p "$assets" "$fixture/all-revisions" "$payload/frontend/icons" "$payload/
 for file in \
   LICENSE NOTICE THIRD_PARTY_NOTICES.md couchcoop.json build-info.txt couchcoop.dll \
   CouchCoop.Mod.Contracts.dll CouchCoop.MirrorProtocol.dll QRCoder.dll DeviceDetector.NET.dll LiteDB.dll Microsoft.Extensions.DependencyInjection.Abstractions.dll Microsoft.Extensions.Logging.Abstractions.dll System.Diagnostics.DiagnosticSource.dll YamlDotNet.dll \
-  frontend/index.html frontend/app-boot frontend/manifest.webmanifest frontend/icons/icon.svg \
+  frontend-legacy/index.html frontend-legacy/app-boot \
   licenses/FontAwesome-Free-6.7.2-LICENSE.txt licenses/FontAwesome-CC-BY-4.0.txt \
   licenses/QRCoder-1.6.0-MIT.txt licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt licenses/LiteDB-5.0.21-MIT.txt licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt licenses/Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt licenses/System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt licenses/YamlDotNet-18.1.0-MIT.txt licenses/spirectl-LICENSE licenses/spirectl-NOTICE licenses/godot-scene-web-LICENSE licenses/godot-scene-web-NOTICE \
   licenses/HarfBuzz-LICENSE licenses/Emscripten-LICENSE licenses/OpenSans-LICENSE licenses/npm-dependencies.tsv \
   licenses/npm/example.LICENSE licenses/msdf-generator/THIRD_PARTY_NOTICES.md \
   licenses/msdf-generator/manifest.tsv licenses/msdf-generator/example.LICENSE \
-  frontend/app/example.js; do
+  frontend-legacy/app/example.js; do
   mkdir -p "$(dirname "$payload/$file")"
   printf 'fixture %s\n' "$file" > "$payload/$file"
 done
@@ -82,10 +83,10 @@ printf 'crate\tversion\tchosen_spdx\tlicense_filename\nexample\t1.0.0\tMIT\texam
   > "$payload/licenses/msdf-generator/manifest.tsv"
 
 # Keep this synthetic payload valid under the release gate's renderer requirements.
-mkdir -p "$payload/frontend/app/render-stream" "$payload/render-capture/linux" \
+mkdir -p "$payload/frontend-legacy/app/render-stream" "$payload/render-capture/linux" \
   "$payload/render-capture/windows" "$payload/licenses/render-capture/windows" "$payload/licenses/render-capture/net"
 for file in rs_gsw_wasm_client.js rs_gsw_wasm_bg.wasm core-build; do
-  printf 'fixture\n' > "$payload/frontend/app/render-stream/$file"
+  printf 'fixture\n' > "$payload/frontend-legacy/app/render-stream/$file"
 done
 for file in librender_stream_capture.so librender_stream_net.so libgrc_fmod.so; do
   printf '\177ELFfixture\n' > "$payload/render-capture/linux/$file"

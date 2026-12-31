@@ -4,6 +4,8 @@
   "hostAccess.couchPlayOff": "Host nie włączył Couch play w trybie jednoosobowym. Poproś go o otwarcie Couch QR Code na ekranie gry.",
   "hostAccess.wait": "Dostęp zostanie automatycznie wznowiony, gdy host wróci do udostępnionego ekranu.",
   "app.mirror": "Lustro",
+  "app.olderPage": "To jest starsza wersja strony.",
+  "app.openNewPage": "Otwórz nową stronę",
   "common.working": "Proszę czekać",
   "common.host": "Host",
   "common.join": "Dołącz",

@@ -248,6 +248,11 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
     exit 1
   }
 
+  [[ -x "$source_parent/godot-couch-client/scripts/build-hosted-web.sh" ]] || {
+    echo "package-release: godot-couch-client at $sibling_commit_godot_couch_client has no executable scripts/build-hosted-web.sh" >&2
+    exit 1
+  }
+
   COUCHCOOP_RELEASE_STAGED=1 \
   COUCHCOOP_RELEASE_SNAPSHOT="$snapshot" \
   COUCHCOOP_RELEASE_SPIRECTL_COMMIT="$sibling_commit_spirectl" \
@@ -283,6 +288,7 @@ source_parent="$(cd "$repo_root/.." && pwd)"
 export COUCHCOOP_SCENE_WEB_ROOT="$source_parent/godot-scene-web"
 export COUCHCOOP_SCENEWIRE_ROOT="$source_parent/godot-scenewire"
 export COUCHCOOP_COUCH_CLIENT_ROOT="$source_parent/godot-couch-client"
+export COUCHCLIENT_SCENEWIRE_ROOT="$COUCHCOOP_SCENEWIRE_ROOT"
 "$repo_root/scripts/check-render-capture-records.sh"
 lane_assemblies=()
 while IFS= read -r assembly; do lane_assemblies+=("$assembly"); done < <(release_lane_assembly_names)
@@ -342,7 +348,8 @@ audited_lanes=("${lanes[@]}")
 # ------------------------------------------------------------------------------------------------
 # Corepack selects a package-manager version before pnpm receives --dir. Run it
 # from each dependency so Corepack finds its packageManager pin.
-for node_root in "$COUCHCOOP_SCENE_WEB_ROOT" "$COUCHCOOP_SCENEWIRE_ROOT" "$source_parent/spirectl/presentation/web"; do
+for node_root in "$COUCHCOOP_SCENE_WEB_ROOT" "$COUCHCOOP_SCENEWIRE_ROOT" \
+    "$source_parent/spirectl/presentation/web" "$COUCHCOOP_COUCH_CLIENT_ROOT/web"; do
   (cd "$node_root" && corepack pnpm install --frozen-lockfile)
 done
 npm --prefix "$repo_root/frontend" ci
@@ -356,14 +363,15 @@ npm --prefix "$repo_root/frontend" audit --omit=dev --audit-level=high
 "$repo_root/scripts/build-msdf-generator.sh"
 
 # The "Use new renderer (Beta)" parts: the client's wasm core (the frontend build below emits it into
-# frontend/app/render-stream/, or warns and ships none), the streaming seat's capture extension and its net module
+# frontend-legacy/app/render-stream/, or warns and ships none), the streaming seat's capture extension and its net module
 # (WebTransport and wss, a Rust cdylib). All are built from the same Scenewire checkout, and the capture comes
 # with the committed engine calibration record. Both Rust builds run cargo --offline from their Cargo.lock, so the
 # crates are fetched first (a no-op where they are cached; a fresh release runner has none).
 for manifest in render-stream/web/gsw-rs/Cargo.toml render-stream/rs-net/Cargo.toml; do
   cargo fetch --locked --manifest-path "$COUCHCOOP_SCENEWIRE_ROOT/$manifest"
 done
-# The shared host library builds offline from its own lockfile too.
+# The hosted page (including its validator) and shared host library build offline, too.
+cargo fetch --locked --manifest-path "$COUCHCOOP_COUCH_CLIENT_ROOT/core/wasm/Cargo.toml"
 cargo fetch --locked --manifest-path "$COUCHCOOP_COUCH_CLIENT_ROOT/host/Cargo.toml"
 "$repo_root/scripts/build-render-stream-client.sh"
 capture_targets=(linux windows)
@@ -414,7 +422,14 @@ for target in linux windows; do
   "$repo_root/scripts/build-couch-host.sh" --target "$target" --out "$repo_root/.sts2/couch-host/$target"
 done
 
-COUCHCOOP_RELEASE_BUILD=1 COUCHCOOP_FRONTEND_OUT_DIR="$payload_dir/frontend" \
+# The hosted builder runs pnpm from the client root, above web/package.json.
+# Supply that package's pinned CLI even on runners with only Corepack on PATH.
+mkdir -p "$work_dir/bin"
+web_manager="$(jq -er '.packageManager' "$COUCHCOOP_COUCH_CLIENT_ROOT/web/package.json")"
+printf '#!/usr/bin/env bash\nexec corepack %q "$@"\n' "$web_manager" > "$work_dir/bin/pnpm"
+chmod +x "$work_dir/bin/pnpm"
+PATH="$work_dir/bin:$PATH" "$COUCHCOOP_COUCH_CLIENT_ROOT/scripts/build-hosted-web.sh" "$payload_dir/frontend"
+COUCHCOOP_RELEASE_BUILD=1 COUCHCOOP_FRONTEND_OUT_DIR="$payload_dir/frontend-legacy" \
   npm --prefix "$repo_root/frontend" run build
 
 # The native client pack, served by every host at /client-pack/. A release signs it with the release key
@@ -750,9 +765,10 @@ jq -n \
   --arg dotnet "$(dotnet --version)" --arg node "$(node --version)" --arg pnpm "$(corepack pnpm --version)" \
   --arg frontendLock "$(release_sha256 "$repo_root/frontend/package-lock.json")" \
   --arg spirectlLock "$(release_sha256 "$source_parent/spirectl/presentation/web/pnpm-lock.yaml")" \
+  --arg godotCouchClientWebLock "$(release_sha256 "$COUCHCOOP_COUCH_CLIENT_ROOT/web/pnpm-lock.yaml")" \
   --arg godotScenewireLock "$(release_sha256 "$COUCHCOOP_SCENEWIRE_ROOT/pnpm-lock.yaml")" \
   --arg godotSceneWebLock "$(release_sha256 "$source_parent/godot-scene-web/pnpm-lock.yaml")" \
-  '{schemaVersion: $schema, sourceCommit: $sourceCommit, tag: ($tag | if length > 0 then . else null end), version: $version, dependencies: {spirectl: $spirectl, godotScenewire: $godotScenewire, godotSceneWeb: $godotSceneWeb, godotCouchClient: $godotCouchClient, betterTouch: $betterTouch, sts2References: $sts2References}, clientPack: $clientPack, toolchain: {dotnet: $dotnet, node: $node, pnpm: $pnpm}, renderCapture: ({windows: {llvmMingw: $llvmMingw, rustc: $rustc, rustTarget: "x86_64-pc-windows-gnullvm", records: $captureRecords} } + (if $macosCapture == null then {} else {macos: $macosCapture} end)), lockfileSha256: {frontendPackageLock: $frontendLock, spirectlPresentationPnpmLock: $spirectlLock, godotScenewirePnpmLock: $godotScenewireLock, godotSceneWebPnpmLock: $godotSceneWebLock}}' > "$build_info"
+  '{schemaVersion: $schema, sourceCommit: $sourceCommit, tag: ($tag | if length > 0 then . else null end), version: $version, dependencies: {spirectl: $spirectl, godotScenewire: $godotScenewire, godotSceneWeb: $godotSceneWeb, godotCouchClient: $godotCouchClient, betterTouch: $betterTouch, sts2References: $sts2References}, clientPack: $clientPack, toolchain: {dotnet: $dotnet, node: $node, pnpm: $pnpm}, renderCapture: ({windows: {llvmMingw: $llvmMingw, rustc: $rustc, rustTarget: "x86_64-pc-windows-gnullvm", records: $captureRecords} } + (if $macosCapture == null then {} else {macos: $macosCapture} end)), lockfileSha256: {frontendPackageLock: $frontendLock, godotCouchClientWebPnpmLock: $godotCouchClientWebLock, spirectlPresentationPnpmLock: $spirectlLock, godotScenewirePnpmLock: $godotScenewireLock, godotSceneWebPnpmLock: $godotSceneWebLock}}' > "$build_info"
 
 # The payload is complete here, build-info.txt included, so the gate sees exactly what ships. The
 # lane expectations are stated, not inferred: every lane built must be present, and a full release

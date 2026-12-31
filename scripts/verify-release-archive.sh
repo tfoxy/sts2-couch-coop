@@ -66,6 +66,41 @@ verify_no_fmod_component() {
 lane_assemblies=()
 while IFS= read -r assembly; do lane_assemblies+=("$assembly"); done < <(release_lane_assembly_names)
 
+# Check the hosted client's whole inventory together. There must be one build of
+# each asset and all five receiver files must belong to the same version.
+verify_hosted_files() {
+  python3 -I - "$1" <<'PY'
+import re, sys
+
+with open(sys.argv[1], encoding="utf-8") as paths:
+    files = {path.rstrip("\n") for path in paths if path.startswith("frontend/")}
+expected = {"frontend/" + name for name in (
+    "index.html", "offline.html", "sw.js", "manifest.webmanifest", "headers.txt", "licenses.txt",
+    "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png",
+)}
+for asset in ("hosted.js", "hosted.css", "couch_client_core_wasm_bg.wasm", "guest_validator.js",
+              "guest_validator_bg.wasm", "predictor-worker.js", "client.js", "webtransport.js"):
+    stem, ext = asset.split(".")
+    pattern = rf"frontend/assets/{stem}-[A-Za-z0-9_-]+\.{ext}"
+    matches = [path for path in files if re.fullmatch(pattern, path)]
+    if len(matches) != 1:
+        sys.exit(f"release needs exactly one hosted asset for {asset}")
+    expected.add(matches[0])
+receivers = {path.rsplit("/", 1)[0] for path in files
+             if re.fullmatch(r"frontend/receiver/[0-9a-f]{64}/build\.txt", path)}
+if len(receivers) != 1:
+    sys.exit("release needs exactly one hosted receiver")
+receiver = receivers.pop()
+expected.update(f"{receiver}/{name}" for name in (
+    "build.txt", "rs_gsw_wasm_client.js", "rs_gsw_wasm_bg.wasm", "basis-worker.js", "basis_transcoder.wasm",
+))
+if files - expected:
+    sys.exit(f"release path is not allowlisted: {min(files - expected)}")
+if expected - files:
+    sys.exit(f"release payload is missing: {min(expected - files)}")
+PY
+}
+
 is_allowed_payload_file() {
   local path="$1" leaf directory remainder assembly
   case "$path" in
@@ -85,15 +120,14 @@ is_allowed_payload_file() {
       done
       return 1
       ;;
-    frontend/index.html|frontend/offline.html|frontend/sw.js|frontend/app-boot) return 0 ;;
+    frontend/*) return 0 ;; # Exact set checked by verify_hosted_files.
+    frontend-legacy/index.html|frontend-legacy/app-boot) return 0 ;;
     # The native client pack: the extensionless signed manifest and the PCK named by its SHA-256.
     client-pack/manifest) return 0 ;;
     client-pack/*.pck)
       [[ "$path" =~ ^client-pack/[0-9a-f]{64}\.pck$ ]]
       return
       ;;
-    frontend/manifest.webmanifest|frontend/manifest.*.webmanifest) return 0 ;;
-    frontend/icons/icon.svg|frontend/icons/icon-*.png) return 0 ;;
     licenses/FontAwesome-Free-6.7.2-LICENSE.txt|licenses/FontAwesome-CC-BY-4.0.txt|licenses/QRCoder-1.6.0-MIT.txt|licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt|licenses/LiteDB-5.0.21-MIT.txt|licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt|licenses/Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt|licenses/System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt|licenses/YamlDotNet-18.1.0-MIT.txt|licenses/spirectl-LICENSE|licenses/spirectl-NOTICE|licenses/godot-scene-web-LICENSE|licenses/HarfBuzz-LICENSE|licenses/Emscripten-LICENSE|licenses/OpenSans-LICENSE|licenses/npm-dependencies.tsv) return 0 ;;
     licenses/godot-scenewire-LICENSE|licenses/godot-scenewire-NOTICE|licenses/godot-scene-web-NOTICE|licenses/sts2-better-touch-LICENSE) return 0 ;;
     render-capture/linux/libgrc_fmod.so|render-capture/windows/grc_fmod.dll|render-capture/macos/libgrc_fmod.dylib|licenses/render-capture/grc_fmod-NOTICE.txt) return 0 ;;
@@ -116,7 +150,7 @@ is_allowed_payload_file() {
     licenses/render-capture/Godot-gdextension-LICENSE.txt|licenses/render-capture/zlib-LICENSE|licenses/render-capture/zstd-LICENSE|licenses/render-capture/basis_universal-LICENSE|licenses/render-capture/astcenc-LICENSE.txt) return 0 ;;
     # The new renderer's client core, emitted by the frontend build (renderStreamClientAssets). build.json is
     # served and shipped as the extensionless `core-build` for the same manifest reason.
-    frontend/app/render-stream/rs_gsw_wasm_client.js|frontend/app/render-stream/rs_gsw_wasm_bg.wasm|frontend/app/render-stream/core-build) return 0 ;;
+    frontend-legacy/app/render-stream/rs_gsw_wasm_client.js|frontend-legacy/app/render-stream/rs_gsw_wasm_bg.wasm|frontend-legacy/app/render-stream/core-build) return 0 ;;
     licenses/npm/*.LICENSE)
       leaf="${path#licenses/npm/}"
       [[ "$leaf" != */* && -n "$leaf" ]]
@@ -134,12 +168,12 @@ is_allowed_payload_file() {
       return
       ;;
     # Vite's bundle directory (`assetsDir: "app"`), one level deep, content-hashed names.
-    frontend/app/*.js|frontend/app/*.css|frontend/app/*.wasm)
-      leaf="${path#frontend/app/}"
+    frontend-legacy/app/*.js|frontend-legacy/app/*.css|frontend-legacy/app/*.wasm)
+      leaf="${path#frontend-legacy/app/}"
       [[ "$leaf" != */* && -n "$leaf" ]]
       return
       ;;
-    frontend/app/*.png)
+    frontend-legacy/app/*.png)
       # The app BUNDLES images: the baked effect stills (frontend/src/assets/effects, see
       # bakedEffects.ts) are imported from TypeScript, so Vite emits them beside the js/css rather
       # than under frontend/icons/, where the unhashed PWA icons ship.
@@ -151,7 +185,7 @@ is_allowed_payload_file() {
       # first three taught it to accept `.png`. Vite content-hashes the name, so only the stem can be
       # pinned: a re-bake changes `-<hash>` and must not need an edit here. Adding an image is a
       # one-line change to this list, made on purpose.
-      leaf="${path#frontend/app/}"
+      leaf="${path#frontend-legacy/app/}"
       [[ "$leaf" =~ ^(card-ripple|glow-rare|glow-uncommon)-[A-Za-z0-9_-]+\.png$ ]]
       return
       ;;
@@ -177,12 +211,12 @@ required_files=(
   Microsoft.Extensions.Logging.Abstractions.dll
   System.Diagnostics.DiagnosticSource.dll
   YamlDotNet.dll
-  frontend/index.html
-  frontend/app-boot
+  frontend-legacy/index.html
+  frontend-legacy/app-boot
   client-pack/manifest
-  frontend/app/render-stream/rs_gsw_wasm_client.js
-  frontend/app/render-stream/rs_gsw_wasm_bg.wasm
-  frontend/app/render-stream/core-build
+  frontend-legacy/app/render-stream/rs_gsw_wasm_client.js
+  frontend-legacy/app/render-stream/rs_gsw_wasm_bg.wasm
+  frontend-legacy/app/render-stream/core-build
   render-capture/linux/librender_stream_capture.so
   render-capture/linux/render_stream_capture.gdextension
   render-capture/linux/librender_stream_net.so
@@ -376,6 +410,7 @@ verify_host_libraries() {
 
 verify_license_bundles() {
   local payload="$1" license
+  [[ -s "$payload/frontend/licenses.txt" ]] || { echo "release payload is missing: frontend/licenses.txt" >&2; return 1; }
   local scenewire_files=(licenses/godot-scenewire-LICENSE licenses/godot-scenewire-NOTICE)
   verify_capture_binaries "$payload"
   verify_host_libraries "$payload"
@@ -518,6 +553,7 @@ verify_file_list() {
         ;;
     esac
   done < "$list_file"
+  verify_hosted_files "$list_file" || return 1
   if grep -q '^render-capture/macos/' "$list_file"; then
     for required in librender_stream_capture.dylib librender_stream_net.dylib render_stream_capture.gdextension; do
       grep -Fxq "render-capture/macos/$required" "$list_file" || {

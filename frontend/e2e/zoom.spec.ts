@@ -51,7 +51,7 @@ const zoomStableWidth = (page: Page) =>
     document.documentElement.style.getPropertyValue("--zoom-stable-width"));
 
 test("desktop zoom enlarges the game and pans instead of refitting", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/legacy/");
   await expect(page.getByTestId("mirror-surface")).toBeVisible();
 
   const baseline = await surfaceBox(page);
@@ -76,7 +76,7 @@ test("desktop zoom enlarges the game and pans instead of refitting", async ({ pa
 });
 
 test("50% zoom shrinks and centers the game without scroll", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/legacy/");
   await expect(page.getByTestId("mirror-surface")).toBeVisible();
 
   await setZoom(page, 0.5);
@@ -96,7 +96,7 @@ test("50% zoom shrinks and centers the game without scroll", async ({ page }) =>
 });
 
 test("returning to 100% restores the exact legacy fill layout", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/legacy/");
   await expect(page.getByTestId("mirror-surface")).toBeVisible();
 
   await setZoom(page, 2);
@@ -114,7 +114,7 @@ test("returning to 100% restores the exact legacy fill layout", async ({ page })
 });
 
 test("mobile pinch (visual-viewport zoom) leaves the layout untouched", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/legacy/");
   await expect(page.getByTestId("mirror-surface")).toBeVisible();
 
   const cdp = await page.context().newCDPSession(page);

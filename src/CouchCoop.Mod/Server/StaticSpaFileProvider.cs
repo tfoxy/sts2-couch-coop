@@ -40,12 +40,18 @@ public sealed class StaticSpaFileProvider(string staticRoot)
         }
     }
 
-    public async Task<StaticSpaFile?> TryOpenAsync(string path, CancellationToken cancellationToken = default)
+    public Task<StaticSpaFile?> TryOpenAsync(string path, CancellationToken cancellationToken = default)
+        => TryOpenAsync(path, cancellationToken, hosted: true);
+
+    internal async Task<StaticSpaFile?> TryOpenAsync(string path, CancellationToken cancellationToken, bool hosted)
     {
-        if (IsReserved(path))
+        if (hosted && IsReserved(path))
         {
             return null;
         }
+
+        if (path.Contains('\\') || path.Contains('\0') || path.Split('/').Any(part => part is "." or ".."))
+            return null;
 
         var relativePath = path == "/" ? "index.html" : path.TrimStart('/');
         var candidate = Path.GetFullPath(Path.Combine(_staticRoot, relativePath.Replace('/', Path.DirectorySeparatorChar)));
@@ -56,10 +62,9 @@ public sealed class StaticSpaFileProvider(string staticRoot)
 
         if (!File.Exists(candidate))
         {
-            // Everything under /icons/ is cache-FIRST in the service worker (frontend/public/sw.js), so an
-            // index.html served at 200 under an icon URL is not a harmless miss — it is HTML pinned in every
-            // installed PWA's cache as that app's art. A miss here 404s instead, which the SW leaves alone.
-            if (IsNoFallbackPath(path))
+            // Only extensionless page paths get the SPA shell. Hosted asset directories
+            // can also contain extensionless files and must report a miss.
+            if (IsNoFallbackPath(path, hosted))
             {
                 return null;
             }
@@ -83,7 +88,7 @@ public sealed class StaticSpaFileProvider(string staticRoot)
     /// </summary>
     /// <remarks>
     /// Exists for the app-icon routes, which are reserved (so the SPA fallback cannot shadow the
-    /// game-rendered art on a miss) but still need to serve the shipped PNG in <c>frontend/public/icons/</c>
+    /// game-rendered art on a miss) but still need to serve the shipped PNG in <c>frontend/icons/</c>
     /// when the asset seam cannot render — a headless seat answers <c>asset-extraction-unavailable</c>, and
     /// a manifest icon that 404s is worse than a placeholder. Serving <c>index.html</c> under a
     /// <c>.png</c> URL would be worse still: the browser would cache HTML as the home-screen icon.
@@ -115,24 +120,16 @@ public sealed class StaticSpaFileProvider(string staticRoot)
     /// these are ordinary static files whose only special property is that HTML is a dangerous thing to
     /// return under them.
     /// </remarks>
-    internal static bool IsNoFallbackPath(string path)
-        => path.StartsWith(CouchCoopAppIcons.RoutePrefix, StringComparison.Ordinal)
-           // An asset-shaped miss is never a client-side route. Returning index.html at a missing image/font/blob
-           // URL poisons browser caches with HTML and hides the real missing-resource failure.
-           || Path.HasExtension(path)
-           || path.Contains(':')
-           // The boot manifest the public-origin bootstrap reads to learn which app bundle THIS host
-           // wants (vite.config.ts `couchCoopBootManifest`). A 200 of index.html here would hand the
-           // bootstrap HTML to JSON.parse — an unreadable crash instead of the honest signal a 404
-           // gives, which is "this host predates the web-link option; use the LAN address".
-           || string.Equals(path, BootManifestPath, StringComparison.Ordinal);
+    internal static bool IsNoFallbackPath(string path, bool hosted = true)
+        => Path.HasExtension(path) || path.Contains(':')
+            || hosted && (path.StartsWith(CouchCoopAppIcons.RoutePrefix, StringComparison.Ordinal) || IsVersionedPath(path));
 
     /// <summary>The URL the public-origin bootstrap fetches for the boot manifest.</summary>
     public const string BootManifestPath = "/app-boot.json";
 
     /// <summary>
     /// The boot manifest's filename ON DISK, relative to the static root. Deliberately NOT a <c>*.json</c>:
-    /// the build's outDir is the installed mod's <c>frontend/</c> dir and STS2's <c>ModManager</c> treats
+    /// the build's outDir is the installed mod's <c>frontend-legacy/</c> dir and STS2's <c>ModManager</c> treats
     /// every non-dot-dir <c>*.json</c> under a mod as a candidate manifest, logging an <c>[ERROR]</c> for
     /// each one that lacks an <c>id</c>. The <see cref="BootManifestPath"/> route re-emits this file, so the
     /// URL is unaffected. Kept in step with <c>vite.config.ts</c> <c>couchCoopBootManifest</c>.
@@ -151,9 +148,15 @@ public sealed class StaticSpaFileProvider(string staticRoot)
            || path.StartsWith("/models/", StringComparison.Ordinal)
            || path.StartsWith("/res/", StringComparison.Ordinal);
 
+    internal static bool IsVersionedPath(string path)
+        => path is "/assets" or "/receiver" || path.StartsWith("/assets/", StringComparison.Ordinal)
+            || path.StartsWith("/receiver/", StringComparison.Ordinal);
+
     private static string ContentTypeFor(string path)
         => Path.GetExtension(path).ToLowerInvariant() switch
         {
+            ".txt" when Path.GetFileName(path) == "build.txt" => "application/json",
+            ".txt" => "text/plain; charset=utf-8",
             ".html" => "text/html; charset=utf-8",
             ".js" => "text/javascript; charset=utf-8",
             ".wasm" => "application/wasm",

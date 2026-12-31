@@ -31,6 +31,7 @@ internal sealed partial class BrowserServerRouteTests
         internal string Hash = "";
         // The standalone fixture arms for whichever client joins, as a seat's capture does.
         internal bool ModeFollowsViewer;
+        internal string? HostedRoot;
         internal int Receipts, Releases, PackRequests;
         private int _offers, _profiles, _predictors, _controls, _relays;
         public void RequestArrived(string path)
@@ -295,6 +296,8 @@ internal sealed partial class BrowserServerRouteTests
                     if (Capture.CurrentState == "arming")
                     {
                         var size = Capture.Options!["GRC_ROOT_SIZE"].Split(':')[1];
+                        // The hosted fixture uses the real swap, so the capture ID first exists here.
+                        if (HostedRoot is not null) SessionHandCapture.Arm("arm", fixedTime: 0);
                         Capture.EmitArmed(new($"127.0.0.1:{Port}", Token, Hash, size, 24, "arm",
                             Capture.Options.GetValueOrDefault("GRC_SHADER_POLICY")));
                     }
@@ -309,6 +312,9 @@ internal sealed partial class BrowserServerRouteTests
                 _pages[pageId] = (owner, watch && (stream ?? page.Requested));
                 if (ModeFollowsViewer) Mode = CouchCoop.Mod.Session.SessionRenderer.RequiresParametersOnly(pageId) ? "parametersOnly" : null;
             }
+            if (HostedRoot is not null && watch && stream == false && !SessionRenderer.IsSessionPage(pageId)
+                && Pages.Any(p => p.Requested && SessionRenderer.IsSessionPage(p.Page)))
+                Console.WriteLine("session shared mirror");
             if (stream == true && CouchCoop.Mod.Session.SessionRenderer.IsSessionPage(pageId)) ShapeRequested?.Invoke(aspect);
         }
         public void ReleasePresentationPage(string pageId, string owner)
@@ -357,7 +363,7 @@ internal sealed partial class BrowserServerRouteTests
                 var envelope = runtime.NewEnvelopeFactory();
                 if (host.TraceDevices) TraceSessionInput(runtime, envelope.RuntimeHost);
                 await using var real = realSwap ? host.UseRealSwap(envelope.RuntimeHost, root.Path) : null;
-                await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
+                await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(host.HostedRoot ?? root.Path),
                     new CapturingAssetAdapter(), envelope, preferredPort: 0, headlessManager: manager, headlessManagerFactory: () => null,
                     isHeadlessClient: seat, rendererSwapHost: host, hostBrowserAccess: access,
                     bindAddress: bindAddress, clientPackRoot: Path.Combine(root.Path, "absent"));
@@ -371,6 +377,7 @@ internal sealed partial class BrowserServerRouteTests
     // session-host <certificate.pem> <key.pem> <hub-port> <hub-token-file> <width> <height> [late]
     // Optional suffix after [late]: shared, or seat <name> <seat-port> <seat-token-file> <audio-token-file>.
     // Both identify devices in the execution and picture log. The latter runs the seat behind the public host.
+    // hosted <frontend-directory> serves both built pages on the same listener as the session.
     // The runner owns the HTTPS certificate, the parameters-only hub and the allowed client origin.
     // COUCHCOOP_SESSION_WEBTRANSPORT works as on a host, over the fixture's own port; SESSION_HOST_WT_HASH is the
     // hub's certificate hash, and SESSION_HOST_WT_UDP=closed offers it with no UDP socket bound.
@@ -405,11 +412,16 @@ internal sealed partial class BrowserServerRouteTests
             return;
         }
         host.TraceDevices = options is ["shared"];
-        await WithSessionServerAsync(host, Run, address);
+        if (options is ["hosted", var frontend])
+        {
+            RenderStreamSelf.MarkLoaded();
+            host.HostedRoot = frontend;
+        }
+        await WithSessionServerAsync(host, Run, address, realSwap: host.HostedRoot is not null);
 
         async Task Run(CouchCoopBrowserServer server, RecordingSpirectlRuntime runtime, TestHostBrowserAccess access)
         {
-            SessionHandCapture.Arm(screen.SessionPublication.SessionId, fixedTime: 0);
+            if (host.HostedRoot is null) SessionHandCapture.Arm(screen.SessionPublication.SessionId, fixedTime: 0);
             using var capture = new CallbackCancellation(() => SessionHandCapture.Arm(null));
             using var certificate = X509Certificate2.CreateFromPemFile(args[1], args[2]);
             Expect(server.TryStartSecureListener(certificate), "session fixture HTTPS listener");
@@ -439,6 +451,16 @@ internal sealed partial class BrowserServerRouteTests
                 }
                 switch (command)
                 {
+                    case "mirror" when host.HostedRoot is not null:
+                        Expect(runtime.SceneSubscriptionActive, "shared mirror is watching the host scene");
+                        var scene = BuildSampleSceneDelta();
+                        var marker = scene.Upserts.Single() with
+                        {
+                            Name = "Marker", NodeType = "ColorRect", NinePatch = false,
+                            FillColor = new(1, 0, 1, 1, "#ff00ffff"),
+                        };
+                        runtime.PushSceneDelta(scene with { Upserts = [marker] });
+                        break;
                     case "sound" when sound is not null:
                         Console.WriteLine($"session sound opens={sound.Opened.Length} closes={sound.Closes}");
                         continue;
@@ -461,11 +483,12 @@ internal sealed partial class BrowserServerRouteTests
 
     private static async Task<(ClientWebSocket Socket, Task Done)> ConnectSessionAsync(CouchCoopBrowserServer server,
         CancellationToken token, bool secure = true, string? origin = "https://client.example", IPAddress? from = null,
-        string path = SessionWire.Control)
+        string path = SessionWire.Control, string? authority = null)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var socket = new ClientWebSocket();
+        if (authority is not null) socket.Options.SetRequestHeader("Host", authority);
         if (origin is not null) socket.Options.SetRequestHeader("Origin", origin);
         var connecting = socket.ConnectAsync(new Uri($"ws://{listener.LocalEndpoint}{path}"), token);
         var peer = await listener.AcceptTcpClientAsync(token);
@@ -749,6 +772,17 @@ internal sealed partial class BrowserServerRouteTests
             await PartAsync("relayed pad names", token => WithSessionServerAsync(new SessionHost(),
                 (_, _, _) => RelayedPadNamesAsync(token, Check)));
             await PartAsync("refusals", token => SessionRefusalsAsync(token, Check));
+            await PartAsync("tunnel join", token => WithSessionServerAsync(new SessionHost(), async (server, _, _) =>
+            {
+                var link = await ConnectSessionAsync(server, token, secure: true, origin: "https://tunnel.example",
+                    from: IPAddress.Parse("203.0.113.8"), authority: "tunnel.example:443");
+                using var socket = link.Socket;
+                await SendControlAsync(socket, SessionJoinText);
+                var descriptor = await StreamDescriptorAsync(socket);
+                Check(descriptor.GetProperty("url").GetString()!.StartsWith("/render-stream/", StringComparison.Ordinal),
+                    "a page from the secure tunnel joins and receives its stream");
+                await LeaveListeningAsync(socket, link.Done, token);
+            }));
             var host = new SessionHost { DelayAttempt = true };
             await PartAsync("control", token => WithSessionServerAsync(host, async (server, runtime, access) =>
             {
@@ -879,6 +913,12 @@ internal sealed partial class BrowserServerRouteTests
             // These three need the main thread and the game facts of a server, and none of its viewers.
             Task Served(Func<Task> body) => WithSessionServerAsync(new SessionHost(), (_, _, _) => body());
             await PartAsync("seat pipe", token => Served(() => Task.WhenAll(SeatPipeAsync(token), SeatPipeAsync(token))));
+            using (new EnvScope("COUCHCOOP_LEGACY_PAGE", "0"))
+            {
+                await PartAsync("seat pipe without legacy page", token => Served(() => SeatPipeAsync(token)));
+                await PartAsync("host relay without legacy page", token => Served(() => SessionSeatsAsync(token,
+                    profile: true, secure: false, minor1: true)));
+            }
             await PartAsync("seats", token => Served(() => SessionSeatsAsync(token)));
             await PartAsync("relayed picture shape", token => Served(() => RelayedSessionAspectAsync(token, Check)));
             await PartAsync("relayed still particles", token => Served(() => RelayedParticleSettingsAsync(token, Check)));

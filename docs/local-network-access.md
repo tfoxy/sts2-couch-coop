@@ -87,7 +87,7 @@ secure origin instead.
 
 ## How the Website mode is built on these rules
 
-The direct fallback loads the client as follows. With a tunnel, the bootstrap bridges these requests through a
+The Website loads the older page. Its direct fallback works as follows. With a tunnel, the bootstrap bridges these requests through a
 service worker and sends WebSocket traffic through the data channel.
 
 ```
@@ -98,24 +98,28 @@ service worker and sends WebSocket traffic through the data channel.
     /icons/*, /sw.js, /_headers
 
          |  fetch  http://<ip>:<port>/app-boot.json     (this is what triggers the LNA prompt)
-         |  <link> http://<ip>:<port>/app/index-<hash>.css
-         |  <script type=module> http://<ip>:<port>/app/index-<hash>.js
+         |  <link> http://<ip>:<port>/legacy/app/index-<hash>.css
+         |  <script type=module> http://<ip>:<port>/legacy/app/index-<hash>.js
          v
   The mod's browser server  (http://192.168.x.x:13337, transport unchanged)
-    /app/*  the SPA bundle      /res/ /bg/ /spines/ /models/   assets
+    /legacy/app/*  the SPA bundle      /res/ /bg/ /spines/ /models/   assets
     /ws  ->  ws://192.168.x.x:13337/ws
 ```
 
 **The public origin ships no application code.** It asks the host what to load and loads exactly that, so a player
 several mod releases behind runs the client that shipped with their mod: there is no version skew to detect. The
 boot manifest is served at `/app-boot.json` by the mod's browser server, which re-emits the frontend build's
-`app-boot` artifact — a file with **no extension**, so STS2's mod-manifest scan of `mods/couchcoop/frontend/` skips
+`app-boot` artifact — a file with **no extension**, so STS2's mod-manifest scan of `mods/couchcoop/frontend-legacy/` skips
 it (emitted by `vite.config.ts` `couchCoopBootManifest`, located by `StaticSpaFileProvider.BootManifestDiskName`).
+
+Boot protocol 1 still accepts both the older `/app/…` URLs and the current `/legacy/app/…`
+URLs. The host supplies the paths in `entry` and `css`, so either side can update first.
+The Website keeps its own manifest, icons and service worker on its public origin.
 
 What it depends on:
 
 - **`base: "./"`** in `vite.config.ts`. The entry is injected with an absolute host URL and every chunk, stylesheet
-  and asset below it resolves relative to the importing module, i.e. also on the host. An absolute `/app/…` base
+  and asset below it resolves relative to the importing module, i.e. also on the host. An absolute `/legacy/app/…` base
   would resolve against the public origin and 404.
 - **`@/join/hostBase`**, the one place that answers "where is the host". `hostWsUrl` derives the socket scheme from
   the HOST, never the page: the page is https while the host is plain http, so a page-derived `wss:` reaches nothing.

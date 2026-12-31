@@ -38,21 +38,11 @@ else
   if [[ -n "$TREE_STATUS" ]]; then
     PACK_VERSION+=".dirty"
   fi
-  PACK_VERSION="$(python3 - "$REPO_ROOT" "$PACK_VERSION" <<'PY'
-import json, sys
-from pathlib import Path
-
-root = Path(sys.argv[1])
-package_json = root / "package.json"
-if not package_json.is_file():
-    package_json = root / "frontend/package.json"
-print(f'{json.loads(package_json.read_text())["version"]}+{sys.argv[2]}')
-PY
-)"
+  PACK_VERSION="$(<"$HERE/VERSION")+$PACK_VERSION"
 fi
 mkdir -p "$HERE/build"
 # Sign the same native settings snapshot that the pack reads for its fallback values.
-FIELDS="$(python3 - "$HERE" "$REPO_ROOT/frontend/src/mirror/seatSettings.json" "$PACK_VERSION" "$PUBLISHER" <<'PY'
+FIELDS="$(python3 - "$HERE" "$REPO_ROOT/src/CouchCoop.Mod/Shared/seatSettings.json" "$PACK_VERSION" "$PUBLISHER" <<'PY'
 import json, shutil, sys
 from pathlib import Path
 here = Path(sys.argv[1])

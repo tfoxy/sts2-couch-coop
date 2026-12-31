@@ -76,7 +76,7 @@ export { isIosPlatform };
  * Already running as an installed app?
  *
  * Checks `fullscreen` and `minimal-ui` as well as `standalone`, which matters here specifically: the
- * manifest declares `"display": "fullscreen"` (public/manifest.webmanifest), so an installed Android
+ * manifest declares `"display": "fullscreen"` (pages/public/manifest.webmanifest), so an installed Android
  * PWA of THIS app reports `display-mode: fullscreen` and a standalone-only check would keep offering
  * "Install" to someone who already installed it.
  */

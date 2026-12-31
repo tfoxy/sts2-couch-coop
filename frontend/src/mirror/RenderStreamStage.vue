@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isRemoteHosted } from "@/join/hostBase";
 // "Use new renderer (Beta)" — the stage that shows the game through Scenewire's render-stream client: the
 // game's own draw calls, replayed on one canvas. Couch chrome only; the protocol loop, the wasm and its teardown
 // all belong to `@scenewire/render-stream-client`.
@@ -957,7 +958,7 @@ defineExpose({
         @click.stop
       >
         <FullscreenButton />
-        <IosInstallButton @open="emit('open-ios-install')" />
+        <IosInstallButton v-if="isRemoteHosted()" @open="emit('open-ios-install')" />
       </div>
     </template>
     <p v-if="overlayText" class="render-stream-status" role="status" data-testid="render-stream-status">{{ overlayText }}</p>

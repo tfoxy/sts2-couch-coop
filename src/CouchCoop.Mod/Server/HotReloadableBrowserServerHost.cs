@@ -5,6 +5,7 @@ using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Session;
+using CouchCoop.Mod.Legacy;
 
 namespace CouchCoop.Mod.Server;
 
@@ -94,7 +95,7 @@ public sealed class HotReloadableBrowserServerHost : IHotServerHost, IHotBrowser
     {
         if (_rendererSwap is not null) return _rendererSwap;
         _rendererSwap = CreateRendererSwap(PublishRenderer);
-        _rendererSwap.RendererOwners = _sessionRenderer;
+        LegacyPage.RegisterPresentation(_rendererSwap, _sessionRenderer);
         _runtime.HeldInputsChanged += UpdateSessionHolds;
         return _rendererSwap;
     }

@@ -4,6 +4,8 @@
   "hostAccess.couchPlayOff": "L’hôte n’a pas activé Couch play pour le mode solo. Demandez-lui d’ouvrir Couch QR Code sur l’écran du jeu.",
   "hostAccess.wait": "L’accès reprendra automatiquement lorsque l’hôte reviendra sur un écran qu’il a partagé.",
   "app.mirror": "Miroir",
+  "app.olderPage": "Vous êtes sur l’ancienne page.",
+  "app.openNewPage": "Ouvrir la nouvelle page",
   "common.working": "En cours",
   "common.host": "Hôte",
   "common.join": "Rejoindre",

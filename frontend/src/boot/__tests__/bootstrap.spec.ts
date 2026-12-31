@@ -312,14 +312,16 @@ describe("stripHostParam", () => {
 });
 
 describe("injectApp", () => {
-  it("points the host base, the stylesheet and the entry module at the HOST origin", async () => {
+  it.each(["/app/", "/legacy/app/"])("loads the host's %s layout with boot protocol 1", async (prefix) => {
     const doc = document.implementation.createHTMLDocument("t");
-    const promise = injectApp("http://192.168.1.5:13337", MANIFEST, doc);
+    const manifest = parseBootManifest({ ...MANIFEST, originAllowed: true,
+      entry: prefix + "index-abc123.js", css: [prefix + "index-def456.css"] });
+    const promise = injectApp("http://192.168.1.5:13337", manifest!, doc);
 
     const link = doc.head.querySelector("link[rel=stylesheet]") as HTMLLinkElement;
     const script = doc.head.querySelector("script") as HTMLScriptElement;
-    expect(link.getAttribute("href")).toBe("http://192.168.1.5:13337/app/index-def456.css");
-    expect(script.getAttribute("src")).toBe("http://192.168.1.5:13337/app/index-abc123.js");
+    expect(link.getAttribute("href")).toBe("http://192.168.1.5:13337" + prefix + "index-def456.css");
+    expect(script.getAttribute("src")).toBe("http://192.168.1.5:13337" + prefix + "index-abc123.js");
     expect(script.type).toBe("module");
     // Must be set BEFORE the entry executes — the app reads it at module scope.
     expect((globalThis as { __couchCoopHostBase?: string }).__couchCoopHostBase)

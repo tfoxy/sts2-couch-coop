@@ -4,33 +4,22 @@ namespace CouchCoop.Mod.Server;
 /// The home-screen / favicon art the SPA asks for, and where each size comes from.
 /// </summary>
 /// <remarks>
-/// <para>
-/// These used to be three hand-drawn placeholder PNGs checked into <c>frontend/public/icons/</c>. They are
-/// now RENDERED from the game's own 1024px app icon, so an installed PWA on a phone shows the same art as
-/// the game does in a taskbar. The static files stay exactly where they are — they are the fail-open
-/// fallback (see <c>CouchCoopBrowserServer.HandleAppIconRequestAsync</c>), not the product.
-/// </para>
-/// <para>
-/// Pure lookup on purpose: which paths exist, what each one asks the asset seam for, and at what size are
-/// the whole decision, and they have to agree with three separate consumers that this class cannot see —
-/// <c>frontend/public/manifest.webmanifest</c> (192/512), <c>frontend/index.html</c>'s
-/// <c>apple-touch-icon</c> (180) and <c>StaticSpaFileProvider.IsReserved</c>. A test asserts the manifest's
-/// declared sizes against this table so a rename cannot drift them apart silently.
-/// </para>
+/// The hosted client's manifest and touch icon use these paths. If the game icon cannot be rendered,
+/// the host serves the matching file from the client's icons directory.
 /// </remarks>
 public static class CouchCoopAppIcons
 {
     /// <summary>The game's own app icon, the source every size is resampled from.</summary>
     public const string SourceResourcePath = "res://images/icon_1024.png";
 
-    /// <summary>Route prefix. Mirrored by the service worker's cache-first allowlist (frontend/public/sw.js).</summary>
+    /// <summary>Hosted app icon route prefix.</summary>
     public const string RoutePrefix = "/icons/";
 
     private static readonly CouchCoopAppIcon[] Icons =
     [
-        // 180: iOS apple-touch-icon (frontend/index.html). iOS ignores the manifest for this.
+        // 180: iOS apple-touch-icon. iOS ignores the manifest for this.
         new("/icons/icon-180.png", 180),
-        // 192/512: the two manifest entries (frontend/public/manifest.webmanifest).
+        // 192/512: the two manifest entries.
         new("/icons/icon-192.png", 192),
         new("/icons/icon-512.png", 512),
     ];

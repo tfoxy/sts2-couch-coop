@@ -26,6 +26,7 @@ import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, append
 import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { legacyPageUrl } from "./lib/legacy-page-url.mjs";
 
 import {
   BRINGUP_SCHEMA, RESULT_SCHEMA, SIGNALS_SCHEMA,
@@ -46,6 +47,13 @@ const test = (name, body) => cases.push({ name, body });
 // =================================================================================================
 // argument parsing
 // =================================================================================================
+
+test("legacy page navigation defaults only the root path and keeps the host and query", () => {
+  const base = "http://127.0.0.1:13400";
+  assert.equal(legacyPageUrl(base), base + "/legacy/");
+  assert.equal(legacyPageUrl(base + "/?name=Ann#join"), base + "/legacy/?name=Ann#join");
+  assert.equal(legacyPageUrl(base + "/custom?seat=2"), base + "/custom?seat=2");
+});
 
 test("parseProbeArgs defaults to the five-player repro", () => {
   const args = parseProbeArgs([]);

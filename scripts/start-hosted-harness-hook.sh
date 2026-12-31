@@ -9,7 +9,8 @@ cache_root="$artifact_dir/resource-cache"
 rm -rf "$cache_root"
 mkdir -p "$cache_root"
 
-COUCHCOOP_FRONTEND_OUT_DIR=dist npm --prefix "$repo_root/frontend" run build >/tmp/couchcoop-runtime-harness-npm.log 2>&1
+mkdir -p "$repo_root/frontend/dist/frontend"
+COUCHCOOP_FRONTEND_OUT_DIR=dist/frontend-legacy npm --prefix "$repo_root/frontend" run build >"$artifact_dir/npm.log" 2>&1
 
 log_path="$artifact_dir/server.log"
 pid_path="$artifact_dir/server.pid"
@@ -30,12 +31,16 @@ if [[ -f "$pid_path" ]]; then
   fi
 fi
 
+# The startup deadline below covers the listener, so finish compilation first.
+harness="$repo_root/tests/CouchCoop.HostedServerHarness/CouchCoop.HostedServerHarness.csproj"
+export DOTNET_ROLL_FORWARD=Major
+dotnet build "$harness" >"$artifact_dir/build.log" 2>&1
+
 (
   cd "$repo_root"
-  export DOTNET_ROLL_FORWARD=Major
   export COUCHCOOP_CACHE_ROOT="$cache_root"
-  dotnet run --project tests/CouchCoop.HostedServerHarness/CouchCoop.HostedServerHarness.csproj -- \
-    --static-root frontend/dist \
+  dotnet run --no-build --project "$harness" -- \
+    --static-root frontend/dist/frontend \
     --port 13337 \
     --mode "$mode"
 ) >"$log_path" 2>&1 &
@@ -70,6 +75,7 @@ if [[ -z "$base_url" ]]; then
   exit 1
 fi
 
+base_url="${base_url%/}/legacy/"
 printf '{"baseUrl":"%s","pid":%s,"mode":"%s"}\n' "$base_url" "$server_pid" "$mode" >"$base_url_path"
 printf '{"output":{"baseUrl":"%s","pid":%s,"mode":"%s"},"artifacts":[{"path":"%s","kind":"json"},{"path":"%s","kind":"log"}]}\n' \
   "$base_url" \

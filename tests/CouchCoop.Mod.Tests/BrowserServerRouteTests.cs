@@ -78,8 +78,7 @@ internal sealed partial class BrowserServerRouteTests
         Expect(fallback.StatusLine.Contains("200 OK", StringComparison.Ordinal), "SPA route falls back");
         Expect(fallback.Body.Contains("spa-index", StringComparison.Ordinal), "SPA fallback body is index");
 
-        // The home-screen PWA manifest is a real static file (frontend/public/manifest.webmanifest) that must
-        // be served with the manifest content type so iOS/Android honor it as a web app manifest.
+        // The hosted client's install manifest needs the manifest content type.
         var manifest = await GetAsync(baseUri, "/manifest.webmanifest");
         Expect(manifest.StatusLine.Contains("200 OK", StringComparison.Ordinal), "manifest route serves the static file (not the SPA fallback)");
         Expect(manifest.Headers.TryGetValue("Content-Type", out var manifestContentType) && manifestContentType == "application/manifest+json; charset=utf-8", "webmanifest content type is application/manifest+json");
@@ -90,7 +89,7 @@ internal sealed partial class BrowserServerRouteTests
         var bootManifest = await GetAsync(baseUri, "/app-boot.json");
         Expect(bootManifest.StatusLine.Contains("200 OK", StringComparison.Ordinal), "boot manifest route serves the extensionless app-boot file");
         Expect(bootManifest.Headers.TryGetValue("Content-Type", out var bootContentType) && bootContentType == "application/json; charset=utf-8", "boot manifest is served as application/json");
-        Expect(bootManifest.Body.Contains("/app/index-testhash1.js", StringComparison.Ordinal), "boot manifest body carries the on-disk entry field");
+        Expect(bootManifest.Body.Contains("/legacy/app/index-testhash1.js", StringComparison.Ordinal), "boot manifest body carries the on-disk entry field");
         Expect(bootManifest.Body.Contains("originAllowed", StringComparison.Ordinal), "boot manifest route adds the origin verdict");
 
         var reservedWs = await GetAsync(baseUri, "/ws");
@@ -122,11 +121,9 @@ internal sealed partial class BrowserServerRouteTests
         Expect(assets.LastFormat == CouchCoopResourceFormat.Png, "icon route asks for a raster");
         Expect(assets.LastRenderSize == new CouchCoopAssetRenderSize(192, 192), "icon route asks for the route's own size");
         Expect(icon192.Headers.TryGetValue("X-Icon-Source", out var icon192Source) && icon192Source == "game", "icon route reports which branch answered");
-        Expect(icon192.Headers.TryGetValue("Cache-Control", out var icon192Cache) && icon192Cache == "public, max-age=31536000, immutable", "icon route is immutable-cached");
+        Expect(icon192.Headers.TryGetValue("Cache-Control", out var icon192Cache) && icon192Cache == "no-cache", "hosted icons are revalidated");
 
-        // /icons/ is cache-FIRST in the service worker, so an icon that changed with the game or the mod would
-        // otherwise pin itself in every installed PWA forever. The ETag carries the asset-cache schema version
-        // for exactly that reason; prove it round-trips to a 304 so the revalidation path is real.
+        // The hosted page revalidates its icons. Its ETag carries the asset-cache schema version.
         Expect(icon192.Headers.TryGetValue("ETag", out var icon192ETag) && icon192ETag.Contains(SpirectlAssetBinaryCache.SchemaVersion, StringComparison.Ordinal), "icon ETag carries the asset-cache schema version");
         var icon192Revalidated = await GetAsync(baseUri, "/icons/icon-192.png", ("If-None-Match", icon192ETag!));
         Expect(icon192Revalidated.StatusLine.Contains("304", StringComparison.Ordinal), "an unchanged icon revalidates to 304");

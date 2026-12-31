@@ -290,13 +290,15 @@ internal static class LanRtcHostTests
         {
             using var listener = new TcpListener(Address, 0);
             listener.Start(); Port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            File.WriteAllText(Path.Combine(Root, "index.html"), "rtc host");
+            Directory.CreateDirectory(Path.Combine(Root, "frontend"));
+            Directory.CreateDirectory(Path.Combine(Root, "frontend-legacy"));
+            File.WriteAllText(Path.Combine(Root, "frontend", "index.html"), "rtc host");
             // A stale disk field must never advertise a module that isn't attached.
-            File.WriteAllText(Path.Combine(Root, StaticSpaFileProvider.BootManifestDiskName.TrimStart('/')), "{\"tunnel\":\"stale\",\"build\":\"test\"}");
+            File.WriteAllText(Path.Combine(Root, "frontend-legacy", StaticSpaFileProvider.BootManifestDiskName.TrimStart('/')), "{\"tunnel\":\"stale\",\"build\":\"test\"}");
             var source = new BrowserServerRouteTests.RecordingSpirectlRuntime();
             Runtime = new(new CouchCoopRuntimeDependencies(source, source, source, source, source, source, source, source, source), _ => { });
         }
-        public CouchCoopHostUiServices Services() => new(Runtime, Root, Address, Port, Logs.Add, deferDiscoveryServices: true)
+        public CouchCoopHostUiServices Services() => new(Runtime, Path.Combine(Root, "frontend"), Address, Port, Logs.Add, deferDiscoveryServices: true)
             { LanRtcIdentityStorageRoot = IdentityRoot, LanRtcEnabled = true };
         public string WebQr() => QrHostOptions.DescribeWebFor(new("lan", QrAdapterKind.Wifi, Address), Port,
             CouchCoopWebOrigin.Resolve())!.AbsoluteUri!;

@@ -250,6 +250,15 @@ pass. Authenticity comes from GitHub's per-asset digests and the workflow's `act
 signature, and one small checksum file next to them costs nothing while working offline and without
 `gh`. It is not redundant with the in-payload metadata, and it is not a candidate for simplification.
 
+### Hosted browser pages
+
+Every archive contains `couchcoop/frontend/` from the pinned godot-couch-client web build
+and `couchcoop/frontend-legacy/` from this repository. The hosted client includes the
+receiver from the staged Scenewire revision and its licence bundle at `frontend/licenses.txt`.
+Keep the directories separate. The receiver metadata is `build.txt` and the Website boot
+manifest is `frontend-legacy/app-boot` so neither page adds a `.json` file to the mod scan.
+Run `scripts/test-verify-release-archive.sh` for the archive layout checks.
+
 ### The shared host library
 
 Every payload carries the host library of `godot-couch-client` (`host/`, at the same pinned commit)

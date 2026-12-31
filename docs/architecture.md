@@ -10,7 +10,8 @@ This document describes the public architecture at a high level. It intentionall
 | --- | --- | --- |
 | Host mod | C# / .NET | Presents the QR-code join flow, hosts the local browser service, and manages browser seats |
 | Headless game client | C# / Godot runtime | Joins the multiplayer session for one browser player and provides that player's game view |
-| Browser client | Vue / TypeScript | Reconstructs the scene, adapts it for small touch screens, and captures player input |
+| Hosted client | [Couch Client](https://github.com/tfoxy/godot-couch-client) and [Scenewire](https://github.com/tfoxy/godot-scenewire) | Selects a player, draws the stream and sends input through the session connection |
+| Legacy browser client | Vue / TypeScript | Reconstructs the scene, adapts it for small touch screens, and captures player input |
 | Mirror protocol | C# and TypeScript consumers | Carries scene snapshots, incremental updates, assets, animations, and input |
 | Presentation libraries | [`spirectl`](https://github.com/tfoxy/spirectl) and [`godot-scene-web`](https://github.com/tfoxy/godot-scene-web) | Provide reusable game inspection and Godot-to-web presentation support |
 
@@ -37,13 +38,17 @@ The browser receives a larger initial snapshot and the assets needed by the curr
 
 ### Session routes and player selection
 
-Native and [dedicated web clients](configuration.md#dedicated-https-client) use the game host's
+The [hosted page](configuration.md#hosted-browser-pages), native apps and
+[dedicated web clients](configuration.md#dedicated-https-client) use the game host's
 `/client/session/` routes. The same access checks apply to the offer, player list, icons and control
 connection. The host sends `Cache-Control: no-store` on the HTTP documents.
 
 1. Request `GET /client/session/offer.json?minor=1`. A reply with `minor: 1` and `players: true` offers
    player selection. If using the profile, request `/client/session/profile.json?minor=1` to match
    the offer. Clients that omit the minor keep the original offer, profile and control records.
+   When the older page is enabled, the minor 1 offer includes `otherPage: "/legacy/"`
+   at the top level, even when it also includes a `refusal`.
+   Resolve it against the game host. The older page uses `/ws` and the original resource routes.
 2. With player selection enabled, request `GET /client/session/players.json`. The host publishes a
    complete snapshot when the roster, access or connections change. Reading it starts no seat and
    reserves no place. Compare `revision` to detect a change. Refresh at most once a second while
@@ -205,7 +210,7 @@ The commands a contributor needs are in [configuration.md](configuration.md), `s
 | Path | Contents |
 | --- | --- |
 | `src/` | Host mod, server, session management, and shared mirror protocol |
-| `frontend/` | Vue/TypeScript browser client and frontend tests |
+| `frontend/` | Legacy Vue client, Website bootstrap and frontend tests |
 | `tests/` | C# protocol, mod, and hosted-server test runners |
 | `scripts/` | Packaging, release, validation, replay, and QA tools |
 | `docs/` | Configuration, security, architecture, and maintainer documentation |

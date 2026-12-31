@@ -4,6 +4,8 @@
   "hostAccess.couchPlayOff": "O anfitrião ainda não ativou Couch play para um jogador. Peça a ele para abrir Couch QR Code na tela do jogo.",
   "hostAccess.wait": "O acesso será retomado automaticamente quando o anfitrião voltar a uma tela que compartilhou.",
   "app.mirror": "Espelho",
+  "app.olderPage": "Esta é a página antiga.",
+  "app.openNewPage": "Abrir a nova página",
   "common.working": "Processando",
   "common.host": "Anfitrião",
   "common.join": "Entrar",

@@ -27,6 +27,14 @@ internal sealed partial class BrowserServerRouteTests
 
     internal static async Task RunRenderStreamDescriptorRoutesAsync()
     {
+        // The public /ws is disabled, but a host can still relay /ws over the private seat pipe.
+        using (new EnvScope("COUCHCOOP_LEGACY_PAGE", "0"))
+        await using (var seat = await RelayedSeat.StartAsync())
+        {
+            using var session = await seat.SessionAsync(AllowedPageOrigin);
+            ExpectRenderer(session.RootElement, "mirror");
+        }
+
         await using (var seat = await RelayedSeat.StartAsync())
         {
             using var socket = await seat.ConnectAsync(AllowedPageOrigin);
@@ -78,7 +86,7 @@ internal sealed partial class BrowserServerRouteTests
         var output = await stdout + await stderr;
         Expect(process.ExitCode == 0, $"the streaming seat child passed (exit {process.ExitCode}): {output}");
         Expect(!output.Contains(RenderStreamSeatToken, StringComparison.Ordinal), "the child printed no token");
-        Console.WriteLine("render-stream descriptor routes: 6 passed.");
+        Console.WriteLine("render-stream descriptor routes: 7 passed.");
     }
 
     // This seat's capture states an audio credential. A page is given it only under the host's opt-in; without it

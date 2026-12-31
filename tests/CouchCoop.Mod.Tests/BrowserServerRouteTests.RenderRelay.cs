@@ -128,6 +128,13 @@ internal sealed partial class BrowserServerRouteTests
                 RelayExpect(fixture.SeatAlive, "render refusals and upstream failures never retire the managed seat");
                 await fixture.AssertWebSocketAsync(CouchCoopWebOrigin.DefaultOrigin);
                 await fixture.AssertWebSocketAsync(client);
+                using (new EnvScope("COUCHCOOP_LEGACY_PAGE", "0"))
+                {
+                    await fixture.AssertWebSocketAsync($"http://127.0.0.1:{fixture.PublicUri.Port}");
+                    fixture.Response = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+                    RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync(resource, origin: "http://game.local:13337",
+                        host: "game.local:13337")).StartsWith("HTTP/1.1 200"), "hosted stream resources reach the private seat");
+                }
                 await AssertRenderRelayDeadlineAndEofAsync();
                 await AssertRelayFramingAsync();
                 await AssertRelayWaitsForUpstreamReadAsync();

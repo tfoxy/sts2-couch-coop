@@ -1,4 +1,4 @@
-import manifest from "./seatSettings.json";
+import manifest from "../../../src/CouchCoop.Mod/Shared/seatSettings.json";
 import type { MessageKey } from "@/i18n";
 import type { MirrorSettings } from "@/mirror/mirrorSettings";
 

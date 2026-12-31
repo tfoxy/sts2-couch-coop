@@ -56,6 +56,7 @@ internal sealed partial class BrowserServerRouteTests
                 Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"), false)), "unchanged plain offer");
             var actual = JsonSerializer.Deserialize<JsonElement>(
                 await SessionArtifactAsync(server, offer + "?minor=1", false, token));
+            check(actual.GetProperty("otherPage").GetString() == "/legacy/", "older page offered alongside a refusal or a usable view");
             if (code is null)
             {
                 check(actual.GetProperty("autoSeat").GetBoolean() && !actual.TryGetProperty("refusal", out _),

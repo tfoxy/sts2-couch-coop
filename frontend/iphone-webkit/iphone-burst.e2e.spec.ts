@@ -28,7 +28,7 @@ test.afterEach(async ({ page }, testInfo) => {
 test("iPhone WebKit survives the selected hosted burst after its final delta", async ({ page }, testInfo) => {
   const observation = observeSurvival(page);
   try {
-  await page.goto("/");
+  await page.goto("/legacy/");
   assertNotCrashed(observation);
 
   // A real run starts nothing and never clicks game controls. If a picker is present, a semantic host/seat

@@ -56,7 +56,8 @@ internal sealed class RenderStreamSwap : IDisposable
     private int _graceGeneration;
     private int _armGeneration;
     private bool _disposed;
-    internal SessionRenderer? RendererOwners { get; set; }
+    internal Func<string, bool?, bool?, bool>? AdmitPageDemand { get; set; }
+    internal Action<string>? ReleasePageDemand { get; set; }
 
     internal string[] WantingPages => _pages.Where(p => p.Value.Stream == true && p.Value.Connected).Select(p => p.Key).ToArray();
 
@@ -105,11 +106,7 @@ internal sealed class RenderStreamSwap : IDisposable
         if (_disposed) return false;
         _pages.TryGetValue(pageId, out var prior);
         var stream = wantsStream ?? prior?.Stream;
-        if (!SessionRenderer.IsSessionPage(pageId) && RendererOwners is { } owners)
-        {
-            if (stream == true && !owners.ClaimLegacy(pageId)) return false;
-            if (stream != true && prior?.Stream == true) owners.ReleaseLegacy(pageId);
-        }
+        if (AdmitPageDemand?.Invoke(pageId, stream, prior?.Stream) == false) return false;
         var order = stream == true && prior?.Stream != true ? ++_requestOrder : prior?.Order ?? 0;
         var page = new Page(stream, watching, wantsStream is null ? prior?.Aspect : aspect, order);
         _pages[pageId] = page;
@@ -131,7 +128,7 @@ internal sealed class RenderStreamSwap : IDisposable
         if (_disposed) return;
         if (_pages.TryGetValue(pageId, out var page))
         {
-            if (!SessionRenderer.IsSessionPage(pageId)) RendererOwners?.ReleaseLegacy(pageId);
+            ReleasePageDemand?.Invoke(pageId);
             _pages[pageId] = page with { Connected = false, Watch = false, ReleasedOrder = ++_releaseOrder };
             _attached.Remove(pageId);
             _shape.DropViewer(pageId);
@@ -594,8 +591,8 @@ internal sealed class RenderStreamSwap : IDisposable
         _disposed = true;
         _shapeTimer?.Dispose();
         _endingTimer?.Dispose();
-        if (RendererOwners is { } owners)
-            foreach (var page in _pages.Keys.Where(page => !SessionRenderer.IsSessionPage(page))) owners.ReleaseLegacy(page);
+        if (ReleasePageDemand is { } release)
+            foreach (var page in _pages.Keys) release(page);
         _setStreamSpinesArmed(false);
         CancelGrace();
         _signals?.Dispose();
