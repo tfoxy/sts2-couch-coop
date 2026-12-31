@@ -852,9 +852,12 @@ in a fragment, which the browser leaves out of its request to the client site.
   `https://client.example/#host=https://192-168-1-5.local-ip.co:13337` after certificate setup.
   HTTPS and HTTP share the listener port. A failed HTTPS connection never switches to HTTP.
 
-Local HTTP requires a private or loopback peer. Use a dotted IPv4 address in `10.0.0.0/8`,
-`172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` or exactly `127.0.0.1`. The page served by
-the game can also use an HTTP name such as `pc.local`. Other host names require HTTPS.
+Over local HTTP, use a dotted IPv4 address in `10.0.0.0/8`, `172.16.0.0/12`,
+`192.168.0.0/16`, `169.254.0.0/16` or exactly `127.0.0.1`. The page served by the game can
+also use an HTTP name such as `pc.local`. The host accepts some other addresses of the PC and
+its own name too. A device whose own address is neither private nor loopback is accepted only
+at a public or VPN address of the PC: see [Session origins](security.md#session-origins).
+Other host names require HTTPS.
 **HTTP is unencrypted.** Others on the network can read or
 change player data and input. Use it only on a trusted network. Live view and extra controls
 work over HTTP. Prediction runs code supplied by the host and requires HTTPS.

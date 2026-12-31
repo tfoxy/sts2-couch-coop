@@ -193,10 +193,25 @@ header, the host accepts its own scheme, host and port or the exact
 [dedicated client origin](configuration.md#dedicated-https-client). The Website bootstrap
 uses the older page's separate `/ws` rules. Native clients may omit Origin.
 
-Over HTTP, session requests also require a local peer and a local Host header. The host
-accepts [local IPv4 addresses](configuration.md#dedicated-https-client) and names ending
-in `.local` with one or more preceding labels. Each label uses ASCII letters, digits and
-interior hyphens. A public name pointing at a private address still fails this check.
+Over HTTP, session requests also check the peer's address and the Host header. A peer with a
+private or loopback address may name:
+
+- a [local IPv4 address](configuration.md#dedicated-https-client), or a name ending in `.local`
+  with one or more preceding labels (ASCII letters, digits and interior hyphens);
+- the PC's IPv4 address that the connection arrived at, such as a VPN's `100.64.x.x`;
+- the PC's own name, whole and in any letter case;
+- `localhost`, when the connection arrived at a loopback address.
+
+Any other peer, a VPN's included, is accepted only when the connection arrived at an IPv4
+address of the PC that is neither private nor loopback, and Host is that address or the PC's
+own name. A request that a router forwards to a private address is therefore refused. IPv6
+literals are refused, and so is a public name, even one that points at the PC. The host reads
+no adapter list and looks up no name. A connection that did not arrive over TCP, such as a
+data channel's, accepts only a private or loopback peer naming a local address or `.local`
+name.
+
+A PC whose network adapter has a public IPv4 address is therefore reachable at it **without
+encryption**, as with the older page. Use HTTPS or a firewall rule where that matters.
 
 ## New renderer over the LAN
 

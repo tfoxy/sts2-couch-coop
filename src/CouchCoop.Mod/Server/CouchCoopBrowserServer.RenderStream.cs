@@ -70,7 +70,8 @@ public sealed partial class CouchCoopBrowserServer
     }
 
     private async Task<bool> HandleRenderStreamAsync(Stream browser, CouchCoopHttpRequest request, ReadOnlyMemory<byte> rawHeader,
-        bool secure, bool fromSeatPipe, IPAddress remoteAddress, RenderResourceConnection? resources, CancellationToken token)
+        bool secure, bool fromSeatPipe, IPAddress remoteAddress, IPAddress? localAddress,
+        RenderResourceConnection? resources, CancellationToken token)
     {
         // Validate the browser's public origin before translating it to the private hub's allow-list.
         // Both clients use this relay. While enabled, the older page and Website retain /ws's
@@ -78,7 +79,7 @@ public sealed partial class CouchCoopBrowserServer
         if (request.Header("Origin") is { } publicOrigin
             && (CouchCoopWebOrigin.Normalize(publicOrigin) != publicOrigin
                 || !(LegacyPage.Enabled && CouchCoopWebOrigin.IsAllowedWebSocketOrigin(publicOrigin, request.Header("Host")))
-                    && !CouchCoopWebOrigin.AllowsSession(request, remoteAddress, secure, fromSeatPipe)))
+                    && !CouchCoopWebOrigin.AllowsSession(request, remoteAddress, localAddress, secure, fromSeatPipe)))
         {
             await RenderStreamRelay.ErrorAsync(browser, 403, null, token).ConfigureAwait(false);
             return false;

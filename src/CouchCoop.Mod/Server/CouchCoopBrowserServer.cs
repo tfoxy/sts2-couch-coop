@@ -457,7 +457,8 @@ public sealed partial class CouchCoopBrowserServer(
         // must not fail the connection.
         try { client.NoDelay = true; } catch (SocketException) { } catch (ObjectDisposedException) { }
         using var stream = client.GetStream();
-        await ServeCoreAsync(stream, isSecure: false, lease, (client.Client.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.None, cancellationToken).ConfigureAwait(false);
+        await ServeCoreAsync(stream, isSecure: false, lease, (client.Client.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.None,
+            cancellationToken, localAddress: (client.Client.LocalEndPoint as IPEndPoint)?.Address).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -490,12 +491,14 @@ public sealed partial class CouchCoopBrowserServer(
         => ServeAsync(stream, isSecure, remoteAddress, cancellationToken,
             bodyEndsAtEof: stream is LanRtc.ILanRtcRequestStream);
 
+    // localAddress is the address an accepted TCP connection arrived at; a pipe or a data channel has none.
     internal async Task ServeAsync(Stream stream, bool isSecure, IPAddress remoteAddress,
-        CancellationToken cancellationToken, bool bodyEndsAtEof)
+        CancellationToken cancellationToken, bool bodyEndsAtEof, IPAddress? localAddress = null)
     {
         using var lease = _admission.TryAcquireHttp(remoteAddress);
         if (lease is null) return;
-        await ServeCoreAsync(stream, isSecure, lease, remoteAddress, cancellationToken, bodyEndsAtEof).ConfigureAwait(false);
+        await ServeCoreAsync(stream, isSecure, lease, remoteAddress, cancellationToken, bodyEndsAtEof, localAddress)
+            .ConfigureAwait(false);
     }
 
     private async Task ServeCoreAsync(
@@ -504,7 +507,8 @@ public sealed partial class CouchCoopBrowserServer(
         NetworkAdmissionLimiter.Lease httpLease,
         IPAddress remoteAddress,
         CancellationToken cancellationToken,
-        bool bodyEndsAtEof = false)
+        bool bodyEndsAtEof = false,
+        IPAddress? localAddress = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         CouchCoopHttpRequest? request = null;
@@ -556,7 +560,7 @@ public sealed partial class CouchCoopBrowserServer(
                     if (renderRequest && request is not null)
                     {
                         if (await HandleRenderStreamAsync(requestStream, request, requestRead!.RawHeader,
-                                isSecure, fromSeatPipe, remoteAddress, resources, cancellationToken).ConfigureAwait(false))
+                                isSecure, fromSeatPipe, remoteAddress, localAddress, resources, cancellationToken).ConfigureAwait(false))
                             continue;
                         return;
                     }
@@ -567,7 +571,7 @@ public sealed partial class CouchCoopBrowserServer(
                         return;
                     }
                     await HandleRequestAsync(requestStream, request, isSecure, remoteAddress, cancellationToken,
-                        bodyEndsAtEof, fromSeatPipe).ConfigureAwait(false);
+                        bodyEndsAtEof, fromSeatPipe, localAddress).ConfigureAwait(false);
                 }
                 return;
             }
@@ -722,7 +726,7 @@ public sealed partial class CouchCoopBrowserServer(
         bool isSecure,
         IPAddress remoteAddress,
         CancellationToken cancellationToken,
-        bool tunnelBody, bool fromSeatPipe)
+        bool tunnelBody, bool fromSeatPipe, IPAddress? localAddress)
     {
         if (request is null)
         {
@@ -736,7 +740,7 @@ public sealed partial class CouchCoopBrowserServer(
             // A previously launched seat may still listen for legacy viewers. Only the
             // authenticated pipe from the allocating host can start its session control.
             var allowed = (!_isHeadlessClient || fromSeatPipe)
-                && CouchCoopWebOrigin.AllowsSession(request, remoteAddress, isSecure, fromSeatPipe);
+                && CouchCoopWebOrigin.AllowsSession(request, remoteAddress, localAddress, isSecure, fromSeatPipe);
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["Access-Control-Allow-Origin"] = allowed ? origin ?? "" : "",

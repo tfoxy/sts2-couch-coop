@@ -48,10 +48,11 @@ public static class CouchCoopWebOrigin
     public static bool AllowsClient(string? origin)
         => origin is null || string.Equals(origin, ClientOrigin(), StringComparison.Ordinal);
 
-    internal static bool AllowsSession(CouchCoopHttpRequest request, IPAddress peer, bool secure, bool fromSeatPipe)
+    internal static bool AllowsSession(CouchCoopHttpRequest request, IPAddress peer, IPAddress? local, bool secure,
+        bool fromSeatPipe)
     {
         var host = request.Header("Host");
-        if (!secure && !fromSeatPipe && !LocalSessionHttp.Allows(peer, host)) return false;
+        if (!secure && !fromSeatPipe && !LocalSessionHttp.Allows(peer, host, local)) return false;
         var origin = request.Header("Origin");
         return AllowsClient(origin) || MatchesSessionOrigin(origin, host, secure);
     }

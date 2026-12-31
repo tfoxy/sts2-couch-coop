@@ -488,7 +488,7 @@ internal sealed partial class BrowserServerRouteTests
 
     private static async Task<(ClientWebSocket Socket, Task Done)> ConnectSessionAsync(CouchCoopBrowserServer server,
         CancellationToken token, bool secure = true, string? origin = "https://client.example", IPAddress? from = null,
-        string path = SessionWire.Control, string? authority = null)
+        string path = SessionWire.Control, string? authority = null, IPAddress? at = null)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -499,7 +499,7 @@ internal sealed partial class BrowserServerRouteTests
         var peer = await listener.AcceptTcpClientAsync(token);
         async Task Serve()
         {
-            using (peer) await server.ServeAsync(peer.GetStream(), secure, from ?? IPAddress.Loopback, token);
+            using (peer) await server.ServeAsync(peer.GetStream(), secure, from ?? IPAddress.Loopback, token, bodyEndsAtEof: false, at);
         }
         var serving = Serve();
         await connecting;
@@ -779,6 +779,10 @@ internal sealed partial class BrowserServerRouteTests
             await PartAsync("unknown access during join", token => UnknownAccessDuringJoinAsync(token, Check));
             await PartAsync("refusals", token => SessionRefusalsAsync(token, Check));
             await PartAsync("languages", token => SessionLanguagesAsync(token, Check));
+            SessionAddressRules(Check);
+            await PartAsync("device addresses", token => SessionAddressRoutesAsync(token, Check));
+            await PartAsync("device address relay", token => SessionAddressRelayAsync(token, Check));
+            await PartAsync("device address socket", token => SessionAddressSocketAsync(token, Check));
             await PartAsync("tunnel join", token => WithSessionServerAsync(new SessionHost(), async (server, _, _) =>
             {
                 var link = await ConnectSessionAsync(server, token, secure: true, origin: "https://tunnel.example",
