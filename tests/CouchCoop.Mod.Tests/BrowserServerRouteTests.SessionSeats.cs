@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using CouchCoop.Mod.Connections;
 using CouchCoop.Mod.Contracts;
+using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
 using CouchCoop.Mod.Tests;
@@ -54,7 +55,8 @@ internal sealed partial class BrowserServerRouteTests
         bool sharedReturns = false, Action<bool, string>? sharedPictures = null,
         Func<ClientWebSocket, JsonElement, SessionHost,
             Func<string, Task<(ClientWebSocket Socket, Task Done, JsonElement First)>>, Task>? sharedSettings = null,
-        double? joinAspect = null, Action<bool, string>? presentationReturn = null)
+        double? joinAspect = null, Action<bool, string>? presentationReturn = null,
+        bool promoteClaim = false, bool reserveMovedSeat = false)
     {
         var join = profile ? ProfileJoinText : SessionJoinText;
         // The seat parses the relayed join itself, so its stream shows that it accepted `minor`.
@@ -219,16 +221,29 @@ internal sealed partial class BrowserServerRouteTests
                 Expect(!launched.Reader.TryPeek(out _), "presentation rejoin keeps the original game");
                 return;
             }
+            var originalId = promoteClaim
+                ? (await UninterruptedResultAsync(viewerA, "seat", token)).GetProperty("playerId").GetString()
+                : null;
             var toldA = await PresentAsync(viewerA, launchA.Id, first);
             if (joined is not null) return;
 
             const string leave = """{"type":"leave","viewGeneration":1}""";
-            async Task<(ClientWebSocket Socket, Task Done, JsonElement First)> OpenSharedWithSettingsAsync(string request, SessionHost renderer)
+            async Task<(ClientWebSocket Socket, Task Done, JsonElement First)> OpenSharedWithSettingsAsync(string request,
+                SessionHost renderer, string? expectedPlayerId = null)
             {
                 var link = await ConnectSessionAsync(server, token, secure);
                 try
                 {
                     await SendControlAsync(link.Socket, request);
+                    if (expectedPlayerId is not null)
+                    {
+                        var answer = UninterruptedResultAsync(link.Socket, "seat", token);
+                        var launch = launched.Reader.WaitToReadAsync(token).AsTask();
+                        Expect(await Task.WhenAny(answer, launch) == answer && !launched.Reader.TryPeek(out _),
+                            "a return to the surviving player does not launch another game");
+                        Expect((await answer).GetProperty("playerId").GetString() == expectedPlayerId,
+                            "the surviving player's id is unchanged");
+                    }
                     var stream = await UninterruptedResultAsync(link.Socket, "stream", token);
                     Expect(stream.GetProperty("descriptor").GetProperty("resourceBase").GetString()
                         == "/render-stream/" + renderer.RenderStreamSeatRoute, "shared join reuses the requested seat stream");
@@ -304,6 +319,36 @@ internal sealed partial class BrowserServerRouteTests
             {
                 Expect(manager.NetIdForClaimedName("Alex") == 1002,
                     "the original seat remains the name's claim after the move");
+                if (promoteClaim)
+                {
+                    await LeaveSharedAsync(a);
+                    if (reserveMovedSeat)
+                    {
+                        manager.ReservePresentationReturn(launchB.Id, second.RenderStreamSeatRoute);
+                        await LeaveSharedAsync(b);
+                        Expect(!manager.SessionSeatFree(1003)
+                            && manager.DescribeSeats().Single(seat => seat.NetId == 1003).Devices == 0,
+                            "the moved seat has only a presentation return reservation");
+                    }
+                    var takeover = await OpenSharedAsync(join.Replace("Alex", "Bea")[..^1] + ",\"seatId\":\"seat-2\"}", first);
+                    using var takeoverSocket = takeover.Socket;
+                    Expect(manager.NetIdForClaimedName("Bea") == 1002 && manager.NetIdForClaimedName("Alex") == 1003,
+                        "Bea takes the retained game and Alex's remaining seat takes the name claim");
+                    facts.RosterRead = () => PlayerNameRosterTests.Lobby(
+                        new("p:1002", "Bea", null, true), new("p:1003", "Alex", null, true));
+                    CouchCoopRosterSignals.NoteNameChanged();
+                    var plain = await OpenSharedWithSettingsAsync(join, second, movedId!);
+                    using var returningSocket = plain.Socket;
+                    var stale = await OpenSharedWithSettingsAsync(join[..^1] + ",\"playerId\":\"" + originalId + "\"}", second, movedId!);
+                    using var staleSocket = stale.Socket;
+                    Expect(manager.DescribeSeats().Single(seat => seat.NetId == 1003).Devices == (reserveMovedSeat ? 2 : 3),
+                        "the name-only and stale-id returns both share Alex's surviving game");
+                    await LeaveSharedAsync((plain.Socket, plain.Done));
+                    await LeaveSharedAsync((stale.Socket, stale.Done));
+                    await LeaveSharedAsync(takeover);
+                    if (!reserveMovedSeat) await LeaveSharedAsync(b);
+                    return;
+                }
                 if (minor1 && profile)
                 {
                     await SendControlAsync(viewerA, SettingsRequest(ParticlesOff));

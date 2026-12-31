@@ -19,6 +19,14 @@ internal static class HeadlessClientManagerTests
         await SameNameReuseIsTrimAndCaseInsensitive();
         await SharedSessionSeatsPreserveNameAndReturn(originalFirst: true);
         await SharedSessionSeatsPreserveNameAndReturn(originalFirst: false);
+        await RemovedClaimFindsRemainingDevice(maxSeats: 3);
+        await RemovedClaimFindsRemainingDevice(maxSeats: 2);
+        await RemovedClaimFindsLowestRemainingSeat();
+        await RemovedClaimWithoutRemainingDevice(moved: false);
+        await RemovedClaimWithoutRemainingDevice(moved: true);
+        await ClaimSurvivesGraceUntilReclaimed();
+        await ReapedClaimFindsRemainingDevice();
+        await FailedStartClaimFindsRemainingDevice();
         await SharedSessionSeatMoveTransfersNameWhenAlone();
         await SeatInGraceKeepsNameWhenAnotherSeatIsPicked();
         await LegacySeatMoveTransfersName(firstInGrace: false, firstIsSession: false);
@@ -938,6 +946,148 @@ internal static class HeadlessClientManagerTests
         Leave(returningMoved);
         Assert(Seat(1002).Detached && Seat(1003).Detached,
             "both returned devices start grace only when their seat empties");
+    }
+
+    private sealed class SplitNameSeats : IDisposable
+    {
+        public readonly ReconnectClock Time = new();
+        public readonly List<FakeProcess> Children = [];
+        public readonly HeadlessClientManager Manager;
+        public readonly Guid Original = Guid.NewGuid();
+        public readonly Guid Moved = Guid.NewGuid();
+
+        public SplitNameSeats(int maxSeats = 3, Func<int, CancellationToken, Task<bool>>? readiness = null)
+        {
+            Manager = new HeadlessClientManager(slot =>
+            {
+                var child = new FakeProcess(slot, false);
+                Children.Add(child);
+                return child;
+            }, readiness ?? ((_, _) => Task.FromResult(true)), sharedRelay: true, registerProcessExit: false,
+                maxSeatsProbe: () => maxSeats, browserReconnectTime: Time);
+        }
+
+        public Task<int?> Join(Guid id, string name = "Alex", ulong? seat = null)
+        {
+            Manager.BeginSessionClaim(id);
+            return Manager.EnsureHeadlessAsync(id, name, default, targetNetId: seat);
+        }
+
+        public async Task Move(ulong seat = 1003)
+        {
+            Assert(await Join(Moved) == HeadlessClientManager.SlotToPort(2), "Alex shares the original seat");
+            Assert(await Join(Moved, "alex", seat) == HeadlessClientManager.SlotToPort((int)(seat - 1000)),
+                "Alex moves one device to another place");
+            Assert(Manager.NetIdForClaimedName("Alex") == 1002, "the original claim remains while it is held");
+        }
+
+        public void Leave(Guid id)
+        {
+            Manager.EndSessionClaim(id);
+            BrowserDisconnectSeat.Apply(Manager, id, () => false, _ => { }, _ => { });
+        }
+
+        public async Task TakeOver()
+        {
+            Assert(await Join(Guid.NewGuid(), "Bea", 1002) == HeadlessClientManager.SlotToPort(2)
+                && Manager.NetIdForClaimedName("Bea") == 1002, "Bea takes the original seat");
+        }
+
+        public async Task AssertReturn(long changes)
+        {
+            Assert(Manager.NetIdForClaimedName("Alex") == 1003, "the connected survivor takes the claim");
+            var launched = Children.Count;
+            Assert(await Join(Guid.NewGuid(), " ALEX ") == HeadlessClientManager.SlotToPort(3)
+                && Children.Count == launched, "a name-only return shares the survivor without a launch");
+            Assert(Manager.SessionOwnerChanges(1003) == changes, "the survivor keeps its player id");
+        }
+
+        public void Dispose() => Manager.Dispose();
+    }
+
+    private static async Task RemovedClaimFindsRemainingDevice(int maxSeats)
+    {
+        using var h = new SplitNameSeats(maxSeats);
+        await h.Join(h.Original);
+        await h.Move();
+        var changes = h.Manager.SessionOwnerChanges(1003);
+        h.Leave(h.Original);
+        await h.TakeOver();
+        await h.AssertReturn(changes);
+        Assert(h.Children.Count == 2 && h.Children.All(child => !child.Exited), "both original games stay live");
+    }
+
+    private static async Task RemovedClaimFindsLowestRemainingSeat()
+    {
+        using var h = new SplitNameSeats();
+        await h.Join(h.Original);
+        await h.Move(1004);
+        var other = Guid.NewGuid();
+        Assert(await h.Join(other) == HeadlessClientManager.SlotToPort(2)
+            && await h.Join(other, "Alex", 1003) == HeadlessClientManager.SlotToPort(3), "another device moves to the lower slot");
+        var changes = h.Manager.SessionOwnerChanges(1003);
+        var higherChanges = h.Manager.SessionOwnerChanges(1004);
+        h.Leave(h.Original);
+        await h.TakeOver();
+        await h.AssertReturn(changes);
+        Assert(h.Manager.SessionOwnerChanges(1004) == higherChanges && h.Manager.CanReturnToSessionSeat(1004, "Alex"),
+            "the other survivor keeps its name and id too");
+    }
+
+    private static async Task RemovedClaimWithoutRemainingDevice(bool moved)
+    {
+        using var h = new SplitNameSeats();
+        await h.Join(h.Original);
+        if (moved)
+        {
+            await h.Move();
+            h.Leave(h.Moved);
+            Assert(h.Manager.SessionSeatFree(1003), "the moved seat is only retained for grace");
+        }
+        h.Leave(h.Original);
+        await h.TakeOver();
+        Assert(!h.Manager.HasNameClaim("Alex"), "an absent device cannot inherit the claim");
+        Assert(await h.Join(Guid.NewGuid()) == HeadlessClientManager.SlotToPort(moved ? 4 : 3),
+            "Alex gets a new free place when no device remains");
+    }
+
+    private static async Task ClaimSurvivesGraceUntilReclaimed()
+    {
+        using var h = new SplitNameSeats(maxSeats: 2);
+        await h.Join(h.Original);
+        await h.Move();
+        var changes = h.Manager.SessionOwnerChanges(1003);
+        h.Leave(h.Original);
+        h.Time.Advance(HeadlessClientManager.BrowserReconnectGrace);
+        Assert(h.Children[0].Exited && h.Manager.NetIdForClaimedName("Alex") == 1002,
+            "ordinary grace expiry keeps Alex's original claim even with a connected survivor");
+        Assert(await h.Join(Guid.NewGuid(), "Bea") == HeadlessClientManager.SlotToPort(2),
+            "a full lobby reclaims the dead seat for Bea");
+        await h.AssertReturn(changes);
+    }
+
+    private static async Task ReapedClaimFindsRemainingDevice()
+    {
+        using var h = new SplitNameSeats();
+        await h.Join(h.Original);
+        await h.Move();
+        var changes = h.Manager.SessionOwnerChanges(1003);
+        Assert(h.Manager.ReapSeat(1002) && h.Children[0].Exited, "the original stuck seat is reaped");
+        await h.AssertReturn(changes);
+    }
+
+    private static async Task FailedStartClaimFindsRemainingDevice()
+    {
+        var readiness = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var h = new SplitNameSeats(readiness: (port, _) => port == HeadlessClientManager.SlotToPort(2)
+            ? readiness.Task : Task.FromResult(true));
+        var starting = h.Join(h.Original);
+        await h.Move();
+        var changes = h.Manager.SessionOwnerChanges(1003);
+        h.Children[0].ForceExit();
+        readiness.SetResult(false);
+        Assert(await starting is null, "the original seat fails during startup");
+        await h.AssertReturn(changes);
     }
 
     private static async Task SharedSessionSeatMoveTransfersNameWhenAlone()

@@ -65,6 +65,8 @@ internal sealed partial class BrowserServerRouteTests
             await SessionPlayerReturnsAsync(token, Check, byId: true);
             await SessionPlayerReturnsAsync(token, Check, byId: false);
             await SessionSeatsAsync(token, profile: true, minor1: true, sharedReturns: true);
+            await SessionSeatsAsync(token, profile: true, minor1: true, sharedReturns: true, promoteClaim: true);
+            await SessionSeatsAsync(token, profile: true, minor1: true, sharedReturns: true, promoteClaim: true, reserveMovedSeat: true);
             await PresentationReservationAsync(token, Check);
         }
         finally

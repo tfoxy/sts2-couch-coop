@@ -188,5 +188,17 @@ public sealed partial class HeadlessClientManager
         if (name is not null) _nameToSlot.Remove(name);
         if (_unclaimedSeatNames.Remove(slot) || name is not null)
             _ownerChanges[slot] = _ownerChanges.GetValueOrDefault(slot) + 1;
+
+        if (name is null) return;
+        // A device can have moved to another seat under the same name while this claim stood.
+        // Keep the surviving seat's identity when it inherits the claim, including a presentation return.
+        var survivor = _unclaimedSeatNames
+            .Where(pair => string.Equals(pair.Value, name, StringComparison.OrdinalIgnoreCase)
+                && HasConnectedDeviceLocked(pair.Key))
+            .OrderBy(pair => pair.Key)
+            .FirstOrDefault();
+        if (survivor.Key < MinSlot) return;
+        _unclaimedSeatNames.Remove(survivor.Key);
+        _nameToSlot[survivor.Value] = survivor.Key;
     }
 }

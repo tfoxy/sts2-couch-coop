@@ -13,6 +13,7 @@ using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
 using CouchCoop.Mod.Session;
+using Spirectl.Sts2.Core.Actions;
 using static TestAssert.InvalidOperation;
 
 internal sealed partial class BrowserServerRouteTests
@@ -552,6 +553,51 @@ internal sealed partial class BrowserServerRouteTests
         }
     }
 
+    private static async Task RelayedPadNamesAsync(CancellationToken token, Action<bool, string> check)
+    {
+        await SessionSeatsAsync(token, joined: async (socket, _, _, seat) =>
+        {
+            _ = await NextSettingsAsync(socket);
+            var sink = seat.Sink!;
+            sink.OnAction = () => sink.ActionSucceeds = sink.LastActionRequest?.ControllerInput != "rightStickPress";
+            var cancellations = sink.InputCancellations;
+            async Task Pad(int id, string name, bool pressed, string outcome)
+            {
+                await SendControlAsync(socket, JsonSerializer.Serialize(new
+                {
+                    type = "input", viewGeneration = 1, requestId = id, sequence = id, displayedRevision = 5,
+                    action = new { kind = "pad", input = name, pressed },
+                }));
+                var result = await UninterruptedResultAsync(socket, "result", token);
+                check(result.GetProperty("requestId").GetInt32() == id
+                    && result.GetProperty("outcome").GetString() == outcome, $"{name} answers {outcome}");
+                check(sink.LastActionRequest is { Kind: SemanticActionKind.ControllerInput } action
+                    && action.RequestId == id.ToString() && action.ControllerInput == name && action.KeyPressed == pressed,
+                    "the relayed pad name and edge reach the seat's executor unchanged");
+            }
+
+            await Pad(1, "rightStickUp", true, "ok");
+            using var logged = new StringWriter();
+            var previous = Console.Error;
+            try
+            {
+                Console.SetError(logged);
+                for (var id = 2; id <= 4; id++) await Pad(id, "rightStickPress", true, "refused");
+            }
+            finally { Console.SetError(previous); }
+            var failures = logged.ToString().Split('\n').Where(line => line.Contains("input failed:", StringComparison.Ordinal)).ToArray();
+            // The process-wide limiter may already have logged a failure in a preceding suite.
+            check(failures.Length <= 1 && failures.All(line => line.Contains("semantic upstream failure", StringComparison.Ordinal)),
+                "repeated executor refusals share the existing failure log rate limit");
+            Console.WriteLine($"Relayed pad refusals: {failures.Length} failure logs for 3 refused inputs");
+            await Pad(5, "rightStickUp", false, "ok");
+            check(seat.Pages.Length == 1 && seat.Releases == 0 && sink.InputCancellations == cancellations,
+                "a refusal leaves the view and its input ownership intact");
+            await SendControlAsync(socket, """{"type":"leave","viewGeneration":1}""");
+            await seat.Released.Task.WaitAsync(token);
+        });
+    }
+
     internal static async Task RunSessionRoutesAsync(string? vectors)
     {
         int checks = 0;
@@ -700,6 +746,8 @@ internal sealed partial class BrowserServerRouteTests
         Environment.SetEnvironmentVariable(StreamingSeatDescriptor.DirectEnvironmentVariable, "1");
         try
         {
+            await PartAsync("relayed pad names", token => WithSessionServerAsync(new SessionHost(),
+                (_, _, _) => RelayedPadNamesAsync(token, Check)));
             await PartAsync("refusals", token => SessionRefusalsAsync(token, Check));
             var host = new SessionHost { DelayAttempt = true };
             await PartAsync("control", token => WithSessionServerAsync(host, async (server, runtime, access) =>
