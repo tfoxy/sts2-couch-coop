@@ -243,8 +243,8 @@ connection; see [local-network-access.md](local-network-access.md).
 
 ## WebTransport for session clients
 
-This is on by default (`shared`). The host's player can choose the extra ports (`seat`) or turn it off in the QR
-dialog, and an environment variable can fix the choice
+This is on by default (`shared`). An environment variable can choose the extra ports (`seat`) or turn it off, and so
+can the earlier host dialog
 ([configuration.md](configuration.md#webtransport-for-session-clients)). It adds a UDP path from a session client to
 the game instance of that client's own player.
 

@@ -2,7 +2,7 @@
 //
 // Live probe for the pause menu's "Couch Co-Op QR Code" row -- the mid-run twin of the lobby QR button.
 //
-// The row opens one of two dialogs, by COUCHCOOP_HOST_DIALOG: the original, or the shared one ("new").
+// The row opens one of two dialogs, by COUCHCOOP_HOST_DIALOG: the shared one, or the original ("old").
 // Start the host and the probe with the same value.
 //
 // WHY IT EXISTS. The lobby button is gone the moment a run embarks, so a device that joined and then lost

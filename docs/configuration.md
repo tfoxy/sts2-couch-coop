@@ -759,7 +759,8 @@ time only.
 By default, the host offers session clients WebTransport over UDP for their player's stream.
 It always uses BBR congestion control. The page the host serves does not use WebTransport.
 
-The host's player chooses in the QR dialog, in the **Native app connection** row under the right-hand card:
+The host dialog always uses the default. The earlier one ([Host dialog](#host-dialog)) has a choice, in the
+**Native app connection** row under the right-hand card:
 
 | Choice | Saved as | What a client that asks is given | UDP ports the firewall must let in |
 | --- | --- | --- | --- |
@@ -816,13 +817,13 @@ See [security.md](security.md#sound-for-session-clients) for what crosses the ne
 
 ## Host dialog
 
-The lobby's QR button, its hotkey and the pause menu's row open the host dialog. `COUCHCOOP_HOST_DIALOG=new` in the
-game's environment makes them open the one shared with the Couch Client, from `couch-host/couch_host_ui.pck` in the mod
-folder. Unset, or with any other value, they open the mod's own dialog. The value is read once, when the game starts,
+The lobby's QR button, its hotkey and the pause menu's row open the host dialog. It is the one shared with the Couch
+Client, from `couch-host/couch_host_ui.pck` in the mod folder. `COUCHCOOP_HOST_DIALOG=old` in the game's environment
+makes them open the mod's earlier dialog; any other value counts as unset. The value is read once, when the game starts,
 and only one of the two dialogs is used in a game process.
 
 - A pack that is missing or cannot be loaded is logged once (`Shared host dialog unavailable, using original dialog: …`),
-  and the mod's own dialog is used until the game exits.
+  and the earlier dialog is used until the game exits.
 - While the shared dialog is in use, the saved **Native app connection** choice is not read and counts as
   **WebTransport** on the shared port ([WebTransport for session clients](#webtransport-for-session-clients)).
   `COUCHCOOP_SESSION_WEBTRANSPORT` still applies, and the saved file is not changed.

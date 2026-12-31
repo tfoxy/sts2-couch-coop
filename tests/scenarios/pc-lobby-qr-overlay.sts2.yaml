@@ -5,7 +5,7 @@ description: >-
   switch re-renders the QR), that the open dialog blocks lobby input without removing semantic
   actions, both close paths, and that nothing of the open dialog reaches a mirror client.
 
-# The button opens the original dialog, or the shared one with COUCHCOOP_HOST_DIALOG=new in the
+# The button opens the shared dialog, or the original one with COUCHCOOP_HOST_DIALOG=old in the
 # environment of this command: the restarted host and the probe both read it.
 #
 # Run with a fresh preference file so the restarted host and probe inherit the same override.

@@ -2,7 +2,7 @@
 //
 // Live probe: the QR host panel must not REPLACE or BLOCK the lobby's semantic actions.
 //
-// The button opens one of two dialogs, by COUCHCOOP_HOST_DIALOG: the original, or the shared one ("new").
+// The button opens one of two dialogs, by COUCHCOOP_HOST_DIALOG: the shared one, or the original ("old").
 // Start the host and the probe with the same value.
 //
 // Structure is three legs -- available -> blocked -> available:

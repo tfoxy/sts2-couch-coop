@@ -6,7 +6,7 @@ description: >-
   a game-owned sibling's), that it opens and closes the host dialog, that a singleplayer run shows the
   row too and opens the dialog's solo form, and that no injected node reaches a mirror client.
 
-# The row opens the original dialog, or the shared one with COUCHCOOP_HOST_DIALOG=new in the
+# The row opens the shared dialog, or the original one with COUCHCOOP_HOST_DIALOG=old in the
 # environment of this command: the restarted host and the probe both read it.
 steps:
   # Builds via game.deployBuildCommand into <repo>/dist/couchcoop, deploys that into the game's mods

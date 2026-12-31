@@ -3,8 +3,8 @@
 // Live probe for the lobby QR host panel: the game-styled "Couch Co-Op QR Code" button and
 // the host-select dialog it opens, which together REPLACED the always-on QR overlay.
 //
-// The button opens one of two dialogs, by COUCHCOOP_HOST_DIALOG: the original, or the shared one
-// ("new"). Start the host and the probe with the same value.
+// The button opens one of two dialogs, by COUCHCOOP_HOST_DIALOG: the shared one, or the original
+// ("old"). Start the host and the probe with the same value.
 //
 // What it proves, in order:
 //   1. it is safe to drive the live game at all (advisory live-session lock)
@@ -868,7 +868,7 @@ async function main() {
 
 Set the same absolute ${QR_PREFS_ENV} scratch path when starting the local Linux host and the probe.
 The scenario deploys and restarts the host with the override from its environment.
-COUCHCOOP_HOST_DIALOG=new probes the shared dialog; it goes to the host and the probe the same way.
+COUCHCOOP_HOST_DIALOG=old probes the original dialog; it goes to the host and the probe the same way.
 
   mkdir -p .sts2/artifacts/pc-lobby-qr-overlay
   qr_dir=$(mktemp -d "$PWD/.sts2/artifacts/pc-lobby-qr-overlay/prefs.XXXXXXXX")

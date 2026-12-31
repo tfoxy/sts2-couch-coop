@@ -20,15 +20,12 @@ public partial class FixtureRoot
             Environment.SetEnvironmentVariable(CouchCoopStorage.SessionWebTransportPathEnvironmentVariable, saved);
             Environment.SetEnvironmentVariable(SessionWebTransport.EnvironmentVariable, null);
             var log = new List<string>();
-            foreach (var setting in new[] { null, "old" })
-            {
-                Environment.SetEnvironmentVariable(choice, setting);
-                var legacy = new HostDialogPack(log.Add);
-                legacy.Initialize(path);
-                Environment.SetEnvironmentVariable(choice, "new");
-                legacy.Initialize(path);
-                Check(!legacy.Enabled && log.Count == 0, "original dialog decision must be final");
-            }
+            Environment.SetEnvironmentVariable(choice, "old");
+            var legacy = new HostDialogPack(log.Add);
+            legacy.Initialize(path);
+            Environment.SetEnvironmentVariable(choice, null);
+            legacy.Initialize(path);
+            Check(!legacy.Enabled && log.Count == 0, "original dialog decision must be final");
 
             var damaged = Path.Combine(scratch, "broken.pck");
             File.WriteAllBytes(damaged, new byte[128]);

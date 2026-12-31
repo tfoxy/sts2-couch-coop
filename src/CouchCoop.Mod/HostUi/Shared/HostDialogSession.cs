@@ -31,7 +31,7 @@ internal sealed class HostDialogSession(bool solo, QrSelectionModel selection, A
     private volatile bool _disposed;
     private readonly HostDialogTips _tips = new();
     private Callable _report;
-    private readonly Callable _playSound = Callable.From<string>(HostDialogButton.PlaySound);
+    private readonly Callable _playSound = Callable.From<string>(HostDialogSounds.Play);
     private readonly Callable _makeButton = Callable.From<string, string, Dictionary>(HostDialogButton.Make);
 
     public bool Solo { get; set; } = solo;

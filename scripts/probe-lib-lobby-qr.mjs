@@ -89,9 +89,9 @@ export const BUTTON_RECT = { x: 226, y: 732, width: 352, height: 136 };
 
 /**
  * Which dialog the button opens. The mod reads `COUCHCOOP_HOST_DIALOG` once at start and treats exactly
- * "new" as the shared dialog, so a probe must run with the value its host was started with.
+ * "old" as the original dialog, so a probe must run with the value its host was started with.
  */
-export const HOST_DIALOG = process.env.COUCHCOOP_HOST_DIALOG === "new" ? "new" : "old";
+export const HOST_DIALOG = process.env.COUCHCOOP_HOST_DIALOG === "old" ? "old" : "new";
 
 /**
  * The parts a probe touches, as paths below the open dialog. The shared dialog's names belong to the
@@ -339,8 +339,8 @@ export function dialogCandidates(tree, mountPath, kind = HOST_DIALOG) {
 export function assertNoFallback(tree, mountPath, kind = HOST_DIALOG) {
   if (kind !== "new" || dialogCandidates(tree, mountPath, "old").length === 0) return;
   throw new ProbeError(
-    `COUCHCOOP_HOST_DIALOG=new, but the host put the original dialog under ${mountPath}: it was started ` +
-    "without the switch, or it fell back because the shared dialog could not be loaded (its log then says " +
+    `Looked for the shared dialog, but the host put the original one under ${mountPath}: it was started ` +
+    "with COUCHCOOP_HOST_DIALOG=old, or it fell back because the shared dialog could not be loaded (its log then says " +
     "\"Shared host dialog unavailable\")."
   );
 }

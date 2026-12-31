@@ -16,7 +16,7 @@ internal sealed class HostDialogPack(Action<string> log)
     {
         if (_initialized) return;
         _initialized = true;
-        if (System.Environment.GetEnvironmentVariable("COUCHCOOP_HOST_DIALOG") != "new") return;
+        if (System.Environment.GetEnvironmentVariable("COUCHCOOP_HOST_DIALOG") == "old") return;
         try
         {
             if (!File.Exists(path) || !ProjectSettings.LoadResourcePack(path))

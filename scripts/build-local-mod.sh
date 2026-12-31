@@ -217,7 +217,7 @@ else
     "$repo_root/scripts/build-couch-host.sh" --target "$couch_host_target" --out "$couch_host_build" >&2
 fi
 
-# The shared host dialog (COUCHCOOP_HOST_DIALOG=new): one resource pack for every system.
+# The shared host dialog (unless COUCHCOOP_HOST_DIALOG=old): one resource pack for every system.
 couch_dialog_pack=""
 if [[ -f "$couch_client_root/host/scripts/build-ui.py" ]] && command -v python3 >/dev/null; then
   couch_dialog_pack="$repo_root/.sts2/couch-host/couch_host_ui.pck"

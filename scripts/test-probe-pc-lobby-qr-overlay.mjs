@@ -151,7 +151,7 @@ test("finds the shared dialog by its parts, whatever the engine called it", () =
 test("says that the host fell back when a shared-dialog probe finds the original one", () => {
   const original = { nodes: dialog(NAMES.dialog, NAMES.scrim) };
   assert.throws(() => assertNoFallback(original, mount, "new"),
-    /COUCHCOOP_HOST_DIALOG=new, but the host put the original dialog.*Shared host dialog unavailable/);
+    /Looked for the shared dialog, but the host put the original one.*Shared host dialog unavailable/);
   assert.doesNotThrow(() => assertNoFallback(original, mount, "old"));
   assert.doesNotThrow(() => assertNoFallback({ nodes: dialog("HostDialog", "Cover", "Join", "Panel") }, mount, "new"));
   assert.doesNotThrow(() => assertNoFallback({ nodes: [] }, mount, "new"));
@@ -164,13 +164,13 @@ test("names every part a probe touches for both dialogs", () => {
   }
 });
 
-test("only the exact value new selects the shared dialog, as in the mod", async t => {
+test("only the exact value old selects the original dialog, as in the mod", async t => {
   const before = process.env.COUCHCOOP_HOST_DIALOG;
   t.after(() => {
     if (before === undefined) delete process.env.COUCHCOOP_HOST_DIALOG;
     else process.env.COUCHCOOP_HOST_DIALOG = before;
   });
-  for (const [index, [value, expected]] of [[undefined, "old"], ["old", "old"], ["New", "old"], ["new", "new"]].entries()) {
+  for (const [index, [value, expected]] of [[undefined, "new"], ["old", "old"], ["Old", "new"], ["new", "new"]].entries()) {
     if (value === undefined) delete process.env.COUCHCOOP_HOST_DIALOG;
     else process.env.COUCHCOOP_HOST_DIALOG = value;
     const { HOST_DIALOG } = await import(`./probe-lib-lobby-qr.mjs?switch=${index}`);
