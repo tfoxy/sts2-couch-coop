@@ -1,4 +1,5 @@
 using CouchCoop.Mod.Session;
+using Godot;
 using static TestAssert.InvalidOperation;
 
 internal static class SessionHandCaptureTests
@@ -12,6 +13,7 @@ internal static class SessionHandCaptureTests
     {
         Action[] tests =
         [
+            PosesUsePictureCoordinates,
             EachViewerGetsItsOwnPicture,
             AViewerCanRebindWhileAnotherContinues,
             AStreamHasOneNamedOwner,
@@ -36,6 +38,58 @@ internal static class SessionHandCaptureTests
             finally { SessionHandCapture.Arm(null); }
         }
         Console.WriteLine($"SessionHandCaptureTests: {tests.Length} passed.");
+    }
+
+    private static void PosesUsePictureCoordinates()
+    {
+        static bool Near(Vector2 a, Vector2 b) => a.DistanceTo(b) < 0.01f;
+        static bool SamePose(Transform2D a, Transform2D b) =>
+            Near(a.Origin, b.Origin) && Near(a.X, b.X) && Near(a.Y, b.Y);
+
+        var failures = new List<string>();
+        var cases = 0;
+        foreach (var (pictureWidth, x) in new[] { (1920, 426), (2340, 519), (2520, 559) })
+        foreach (var (windowWidth, windowHeight) in new[] { (1920, 1080), (1280, 720), (2560, 1440), (pictureWidth, 1080) }.Distinct())
+        {
+            // Keep the aspect in the window, including the rounded content height and margin.
+            var contentHeight = windowWidth * 1080 / pictureWidth;
+            var window = new Transform2D(new(windowWidth / (float)pictureWidth, 0),
+                new(0, contentHeight / 1080f), new(0, (windowHeight - contentHeight) / 2));
+            foreach (var canvas in new[]
+            {
+                Transform2D.Identity,
+                new Transform2D(new(2, 0), new(0, 0.5f), new(19, 98)),
+            })
+            {
+                var viewport = window * canvas;
+                var center = new Vector2(x, 1098);
+                var drawn = new Transform2D(new(0.75f, 0.1f), new(-0.1f, 0.75f), center);
+                var global = canvas.AffineInverse() * drawn;
+                var pose = SessionHandCapture.PicturePose(canvas, global);
+                var hitGlobal = global * new Transform2D(0, new(-15, -20));
+                var hitPose = SessionHandCapture.PicturePose(canvas, hitGlobal);
+                var bounds = (pose.AffineInverse() * hitPose) * new Rect2(Vector2.Zero, new(30, 40));
+                var reticle = new Transform2D(0, new Vector2(123, 456));
+                var evidence = SessionHandCapture.PicturePose(canvas, reticle);
+
+                var label = $"{pictureWidth}x1080 in {windowWidth}x{windowHeight}, canvas={canvas.Origin}";
+                if (!SamePose(pose, drawn) || !Near(pose * bounds.GetCenter(), center)
+                    || !Near(bounds.Position, new(-15, -20)) || !Near(bounds.Size, new(30, 40))
+                    || !SamePose(evidence, canvas * reticle))
+                    failures.Add($"{label}: sent {pose.Origin}, drawn {center}");
+
+                // Pin the old window-space centres from the real host. The receiver
+                // compares against the drawn centre even when the window is stretched.
+                var old = (viewport * global).Origin;
+                if (windowWidth == 1920 && windowHeight == 1080 && pictureWidth == 2340)
+                    Expect(Math.Round(old.X) == 426 && Math.Round(old.Y) == 998, "2340 window-space regression vector");
+                if (windowWidth == 1920 && windowHeight == 1080 && pictureWidth == 2520)
+                    Expect(Math.Round(old.X) == 426 && Math.Round(old.Y) == 965, "2520 window-space regression vector");
+                cases++;
+            }
+        }
+        Expect(failures.Count == 0, string.Join("\n", failures));
+        Console.WriteLine($"Hand picture poses: {cases} window and canvas cases passed.");
     }
 
     private static readonly HandVisual Card = new(123, new object(), 21, 0, 0, true, 2,

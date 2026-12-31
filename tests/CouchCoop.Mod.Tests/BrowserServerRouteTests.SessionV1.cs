@@ -237,8 +237,13 @@ internal sealed partial class BrowserServerRouteTests
         internal Action<double?>? ShapeRequested;
         private readonly HeadlessClientManagerTests.ReconnectClock _clock = new();
         internal Task AdvanceShapeAsync(int ms) => OnGameThread(() => _clock.Advance(TimeSpan.FromMilliseconds(ms)));
+        internal Action<bool>? AttachTried;
         public bool TryAttachSessionView(string pageId, long revision)
-            => RealHost?.TryAttachSessionView(pageId, revision) ?? revision == Revision;
+        {
+            var attached = RealHost?.TryAttachSessionView(pageId, revision) ?? revision == Revision;
+            AttachTried?.Invoke(attached);
+            return attached;
+        }
         internal HotReloadableBrowserServerHost UseRealSwap(CouchCoopRuntimeHost runtime, string root)
         {
             RealHost = new(runtime, root);
@@ -771,6 +776,7 @@ internal sealed partial class BrowserServerRouteTests
         {
             await PartAsync("relayed pad names", token => WithSessionServerAsync(new SessionHost(),
                 (_, _, _) => RelayedPadNamesAsync(token, Check)));
+            await PartAsync("unknown access during join", token => UnknownAccessDuringJoinAsync(token, Check));
             await PartAsync("refusals", token => SessionRefusalsAsync(token, Check));
             await PartAsync("tunnel join", token => WithSessionServerAsync(new SessionHost(), async (server, _, _) =>
             {

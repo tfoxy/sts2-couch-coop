@@ -12,7 +12,14 @@ internal sealed class TestHostBrowserAccess(bool allowed = true) : IHostBrowserA
     public int StopCount { get; private set; }
     public bool ListenerPresentAtStart { get; private set; }
     public int ListenerCount => Changed?.GetInvocationList().Length ?? 0;
-    public void Start() { Started = true; StartCount++; ListenerPresentAtStart = ListenerCount > 0; }
+    public Action? OnStart { get; set; }
+    public void Start()
+    {
+        Started = true;
+        StartCount++;
+        ListenerPresentAtStart = ListenerCount > 0;
+        OnStart?.Invoke();
+    }
     public void Stop() { if (Started) StopCount++; Started = false; }
     public void Dispose() => Stop();
     public bool IsAllowed(long generation) => State is { Allowed: true } state && state.Generation == generation;

@@ -484,6 +484,14 @@ public static class SessionHandCapture
     internal static ulong HeldPlay(ulong play, ulong owner, ulong holder, bool underHand, bool awaiting, bool enabled)
         => owner == holder && underHand && awaiting && enabled ? play : 0;
 
+    // Hand and reticle poses use the streamed presentation's pixels: canvas * global.
+    // The physical window's stretch and letterbox margin are both outside that picture.
+    internal static Transform2D PicturePose(Transform2D canvas, Transform2D global)
+        => canvas * global;
+
+    private static Transform2D PicturePose(CanvasItem item)
+        => PicturePose(item.GetCanvasTransform(), item.GetGlobalTransform());
+
     private static IReadOnlyList<HandVisual> ReadHand(bool prediction, bool continuity)
     {
         if (NPlayerHand.Instance is not { } hand || !GodotObject.IsInstanceValid(hand)
@@ -503,12 +511,10 @@ public static class SessionHandCapture
         {
             if (!hand.IsAncestorOf(holder) || holder.IsQueuedForDeletion() || !holder.IsVisibleInTree() || holder.CardModel is not { } card
                 || holder.GetNodeOrNull<NClickableControl>("Hitbox") is not { } hit || !hit.IsVisibleInTree()) continue;
-            // The receiver includes the viewport's stretch and global canvas transform.
-            // GetGlobalTransformWithCanvas alone omits both on a scaled presentation.
-            var pose = holder.GetViewportTransform() * holder.GetGlobalTransform();
+            var pose = PicturePose(holder);
             if (!pose.IsFinite() || !float.IsFinite(pose.Determinant()) || pose.Determinant() == 0
                 || !pose.AffineInverse().IsFinite()) continue;
-            var local = pose.AffineInverse() * (hit.GetViewportTransform() * hit.GetGlobalTransform());
+            var local = pose.AffineInverse() * PicturePose(hit);
             var box = local * new Rect2(Vector2.Zero, hit.Size);
             if (!box.Position.IsFinite() || !box.Size.IsFinite() || !box.HasArea()) continue;
             var parent = holder.GetParent();
@@ -531,7 +537,7 @@ public static class SessionHandCapture
             foreach (var target in tree.GetNodesInGroup(RenderStreamItemTagger.CreatureReticleGroup).OfType<CanvasItem>())
             {
                 if (!target.IsInsideTree() || target.IsQueuedForDeletion() || target.GetParent() is not { } parent) continue;
-                var pose = target.GetViewportTransform() * target.GetGlobalTransform();
+                var pose = PicturePose(target);
                 if (!pose.IsFinite() || pose.Determinant() == 0 || !pose.AffineInverse().IsFinite()) continue;
                 result.Add(new(target.GetInstanceId(), target, parent.GetInstanceId(), target.ZIndex,
                     target.GetIndex(), target.IsVisibleInTree(), 32, [0, 0, 1, 1],

@@ -32,6 +32,77 @@ internal sealed partial class BrowserServerRouteTests
         }
     }
 
+    private static async Task UnknownAccessDuringJoinAsync(CancellationToken token, Action<bool, string> check)
+    {
+        foreach (var revoke in new[] { false, true })
+        {
+            var host = new SessionHost();
+            // Starting the picture also wakes the control loop, as a real renderer does.
+            host.ShapeRequested = _ => host.Replace();
+            await WithSessionServerAsync(host, async (server, _, access) =>
+            {
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                access.Set(false, HostBrowserAccessReasons.Unavailable);
+                access.OnStart = () =>
+                {
+                    host.Replace();
+                    access.Set(false, HostBrowserAccessReasons.Unavailable);
+                    started.TrySetResult();
+                };
+                var link = await ConnectSessionAsync(server, token);
+                using var socket = link.Socket;
+                var grants = new List<bool>();
+                async Task<JsonElement> Reply()
+                {
+                    var reply = JsonSerializer.Deserialize<JsonElement>(await ReadWsMessageAsync(socket, token));
+                    if (reply.GetProperty("type").GetString() == "access") grants.Add(reply.GetProperty("allowed").GetBoolean());
+                    return reply;
+                }
+                async Task<JsonElement> Picture()
+                {
+                    while (true)
+                    {
+                        var reply = await Reply();
+                        var type = reply.GetProperty("type").GetString();
+                        if (type == "stream") return reply;
+                        Expect(type != "denied", "the joining viewer hears no refusal");
+                    }
+                }
+                await SendControlAsync(socket, SessionJoinText);
+                await started.Task.WaitAsync(token);
+                var picture = Picture();
+                // Let the queued renderer signal reach the joining connection before access is known.
+                check(await Task.WhenAny(picture, Task.Delay(150, token)) != picture,
+                    "a renderer change cannot finish the wait for initial access");
+                access.Set(true);
+                var stream = await picture;
+                var revision = stream.GetProperty("presentationRevision").GetInt64();
+                check(revision == host.SessionPublication.Revision,
+                    "the joining viewer gets the replacement picture when access becomes known");
+                check(grants.SequenceEqual([true]), "the joining viewer receives one initial grant");
+                check((await Reply()).GetProperty("type").GetString() == "settings", "settings follow the stream");
+                await SendControlAsync(socket, JsonSerializer.Serialize(new { type = "input", viewGeneration = 1,
+                    requestId = 1, sequence = 1, displayedRevision = revision, action = new { kind = "key", key = "Space", pressed = true } }));
+                var result = await Reply();
+                check(result.GetProperty("type").GetString() == "result" && result.GetProperty("outcome").GetString() == "ok"
+                    && grants.SequenceEqual([true]), "queued pre-grant access states do not revoke the new view");
+                if (revoke)
+                {
+                    access.Set(false);
+                    check((await Reply()).GetProperty("type").GetString() == "access" && grants.SequenceEqual([true, false]),
+                        "a real revocation after the grant is delivered");
+                    access.Set(true);
+                    check((await Reply()).GetProperty("type").GetString() == "access" && grants.SequenceEqual([true, false, true]),
+                        "a later grant is delivered");
+                }
+                await SendControlAsync(socket, """{"type":"leave","viewGeneration":1}""");
+                while (await SessionWire.ReadAsync(socket, token) is { } remaining)
+                    check(remaining.GetProperty("type").GetString() != "access", "no further access records before leaving");
+                await link.Done.WaitAsync(token);
+            });
+        }
+    }
+
     private static async Task SessionRefusalsAsync(CancellationToken token, Action<bool, string> check)
     {
         static JsonElement Vectors(string file) => JsonSerializer.Deserialize<JsonElement>(

@@ -134,6 +134,11 @@ internal sealed partial class BrowserServerRouteTests
                         check(host.Capture.PresentationSizes.SequenceEqual([(2160, 1080)]), "close releases the requested width");
                 }, realSwap: true);
             }
+            await NewcomerShapeRoutesAsync(token, check);
+            await PendingShapeJoinAsync(cancel: false, widen: false, returning: false, token, check);
+            await PendingShapeJoinAsync(cancel: true, widen: false, returning: false, token, check);
+            await PendingShapeJoinAsync(cancel: false, widen: true, returning: false, token, check);
+            await PendingShapeJoinAsync(cancel: false, widen: false, returning: true, token, check);
             await ReplacementAsync(token, check);
             foreach (var release in new[] { true, false })
                 await DragResizeAsync(release, token, check);
@@ -173,6 +178,10 @@ internal sealed partial class BrowserServerRouteTests
                     await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "received", token);
                 });
             await SessionSeatsAsync(token, minor1: true, joinAspect: 3, presentationReturn: check);
+            foreach (var aspect in new[] { "2", null })
+                await SessionSeatsAsync(token, minor1: true, joinAspect: 3,
+                    shapeNewcomer: (server, seat, first, bothEnds) =>
+                        NewcomerPictureAsync(server, seat, first, bothEnds, aspect, true, false, false, token, check));
         }
         finally
         {

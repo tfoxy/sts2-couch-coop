@@ -77,10 +77,20 @@ public sealed partial class CouchCoopWebSocketConnection
             {
                 using var startup = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 startup.CancelAfter(TimeSpan.FromSeconds(5));
-                var initial = changes.Reader.ReadAsync(startup.Token).AsTask();
-                if (await Task.WhenAny(initial, next).ConfigureAwait(false) == next) return;
-                try { await initial.ConfigureAwait(false); }
-                catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
+                // Renderer changes share this signal with access changes. Only a known
+                // access state (or the existing startup deadline) can finish this wait.
+                while (AccessState is { Allowed: false, Reason: HostBrowserAccessReasons.Unavailable })
+                {
+                    var initial = changes.Reader.ReadAsync(startup.Token).AsTask();
+                    if (await Task.WhenAny(next, initial).ConfigureAwait(false) == next)
+                    {
+                        startup.Cancel();
+                        return;
+                    }
+                    try { await initial.ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (!stop.IsCancellationRequested) { break; }
+                }
+                if (next.IsCompleted) return;
             }
             if (AccessState is { Allowed: false } denied)
             {
@@ -146,7 +156,8 @@ public sealed partial class CouchCoopWebSocketConnection
                         type = "seat", viewGeneration = generation, seatId = relay.RenderStreamSeatRoute, playerId = _sessionPlayerId,
                     }, stop.Token).ConfigureAwait(false);
                     if (!_isHeadlessClient && fixture?.DelayAttempt != true) await AttemptAsync().ConfigureAwait(false);
-                    if (!AccessState.Allowed || !Owned() || host.SessionPublication != view) return;
+                    var initialGrant = AccessState;
+                    if (!initialGrant.Allowed || !Owned() || host.SessionPublication != view) return;
                     await SendSessionAsync(new { type = "access", viewGeneration = generation, allowed = true }, stop.Token)
                         .ConfigureAwait(false);
                     // Only a fixture stands in for the manager on a view the host serves itself.
@@ -181,7 +192,7 @@ public sealed partial class CouchCoopWebSocketConnection
                                 ? feed!.Plain(generation, running, _profile) : null;
                         }, Current, stop.Token).ConfigureAwait(false);
                     await ControlViewAsync(view, descriptor.InputEcho == true, next, changes.Reader, access.Reader,
-                        touch, feed, pictures, Current, stop.Token).ConfigureAwait(false);
+                        initialGrant.Generation, touch, feed, pictures, Current, stop.Token).ConfigureAwait(false);
                     return;
                 }
                 var change = changes.Reader.ReadAsync(timeout.Token).AsTask();
@@ -316,8 +327,8 @@ public sealed partial class CouchCoopWebSocketConnection
     }
 
     private async Task ControlViewAsync(SessionPublication view, bool echo, Task<JsonElement?> next,
-        ChannelReader<bool> changes, ChannelReader<HostBrowserAccessState> access, TouchSession? touch,
-        SessionSettingsFeed? feed, ProfilePictures? pictures, Func<bool> current, CancellationToken token)
+        ChannelReader<bool> changes, ChannelReader<HostBrowserAccessState> access, long initialGrantGeneration,
+        TouchSession? touch, SessionSettingsFeed? feed, ProfilePictures? pictures, Func<bool> current, CancellationToken token)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         var queue = Channel.CreateBounded<SessionWork>(64);
@@ -362,6 +373,8 @@ public sealed partial class CouchCoopWebSocketConnection
                     await changed.ConfigureAwait(false);
                     while (access.TryRead(out var state))
                     {
+                        // The initial grant already represents these startup states. Keep later revocations.
+                        if (state.Generation <= initialGrantGeneration) continue;
                         // A receiver can open a replacement stream as soon as access returns.
                         // Capture its first picture even if the publisher has not woken yet.
                         pictures?.Refresh(state);

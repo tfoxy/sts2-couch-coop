@@ -56,7 +56,8 @@ internal sealed partial class BrowserServerRouteTests
         Func<ClientWebSocket, JsonElement, SessionHost,
             Func<string, Task<(ClientWebSocket Socket, Task Done, JsonElement First)>>, Task>? sharedSettings = null,
         double? joinAspect = null, Action<bool, string>? presentationReturn = null,
-        bool promoteClaim = false, bool reserveMovedSeat = false)
+        bool promoteClaim = false, bool reserveMovedSeat = false,
+        Func<CouchCoopBrowserServer, SessionHost, (ClientWebSocket Socket, Task Done), Func<Task, Task>, Task>? shapeNewcomer = null)
     {
         var join = profile ? ProfileJoinText : SessionJoinText;
         // The seat parses the relayed join itself, so its stream shows that it accepted `minor`.
@@ -90,7 +91,7 @@ internal sealed partial class BrowserServerRouteTests
                 isHeadlessClient: false, headlessManager: manager, hostBrowserAccess: access, rendererSwapHost: host);
             await server.StartAsync();
 
-            var seatEnds = sharedPictures is not null || sharedReturns && minor1 || presentationReturn is not null
+            var seatEnds = sharedPictures is not null || sharedReturns && minor1 || presentationReturn is not null || shapeNewcomer is not null
                 ? Channel.CreateUnbounded<Task>() : null;
             async Task<(SeatBrowserPipe Pipe, Guid Id)> StartPipeAsync(SessionHost renderer, CouchCoopBrowserServer seat)
                 => await StartSessionPipeAsync(manager, await launched.Reader.ReadAsync(token), renderer, seat,
@@ -215,8 +216,17 @@ internal sealed partial class BrowserServerRouteTests
                 return;
             }
             a = (a.Socket, BothEnds(a.Done));
+            if (shapeNewcomer is not null)
+            {
+                await shapeNewcomer(server, first, a, BothEnds);
+                Expect(!launched.Reader.TryPeek(out _), "the newcomer shares the existing game");
+                return;
+            }
             if (presentationReturn is not null)
             {
+                // The allocating host's screen access is independent of the seat's view.
+                access.Set(false, HostBrowserAccessReasons.Unavailable);
+                host.Replace();
                 await RelayReturnAsync(server, manager, first, a, BothEnds, token, presentationReturn);
                 Expect(!launched.Reader.TryPeek(out _), "presentation rejoin keeps the original game");
                 return;

@@ -141,9 +141,13 @@ internal sealed class RenderStreamSwap : IDisposable
         if (_ending.Remove(pageId) && _ending.Count == 0) FinishEnding();
     }
 
+    // Keep the current picture ready for attached viewers during the quiet/hold interval.
+    // A fresh session waits on the renderer signal until a pending narrowing settles or is cancelled.
+    private bool Narrowing => _shape.TargetWidth < _shape.Width;
+
     internal bool TryAttachSessionView(string pageId, long revision)
     {
-        if (_disposed || !PresentationReady || _phase != Phase.Armed || revision != PresentationRevision
+        if (_disposed || Narrowing || !PresentationReady || _phase != Phase.Armed || revision != PresentationRevision
             || !_pages.TryGetValue(pageId, out var page) || !page.Connected || page.Stream != true) return false;
         return _attached.Add(pageId);
     }
@@ -152,9 +156,10 @@ internal sealed class RenderStreamSwap : IDisposable
     {
         if (_disposed || _attached.Count == 0) return;
         var previous = _shape.Width;
+        var wasNarrowing = Narrowing;
         _shape.UpdateHolds(_attached, held);
         ScheduleShape();
-        if (previous != _shape.Width) Recompute();
+        if (previous != _shape.Width || wasNarrowing != Narrowing) Recompute();
     }
 
     private void ScheduleShape()

@@ -30,6 +30,14 @@ internal static class RenderStreamSwapTests
             WideningCancelledBeforeClose,
             NarrowingCancelledBeforeCloseTimeout,
             CloseTimeoutRetiresHold,
+            () => NewcomerWaitsForNarrowing(2),
+            () => NewcomerWaitsForNarrowing(null),
+            NewcomerWaitsForHeldPointer,
+            NarrowingTargetChangesBeforeAdmission,
+            CancelledNarrowingAdmitsNewcomer,
+            DepartingNewcomerDoesNotHoldClose,
+            LoneReturnKeepsNarrowingDeadline,
+            NewcomerAttachesDuringWidening,
             ResizeDuringArmingWaitsForCapture,
             ResizeRefusalRearms,
             FailedResizeApplyRearms,
@@ -844,6 +852,126 @@ internal static class RenderStreamSwapTests
         swap.Request(ViewerB, true, 1.5);
         f.Advance(400);
         Assert(!swap.PresentationReady, "the cancelled pointer cannot delay the next narrowing");
+    }
+
+    private static void NewcomerWaitsForNarrowing(double? aspect)
+    {
+        using var f = new ShapedScreen();
+        var swap = f.Swap;
+        var revision = swap.PresentationRevision;
+        var width = aspect.HasValue ? 2160 : 1920;
+        swap.Request(ViewerB, true, aspect);
+        Assert(!swap.TryAttachSessionView(ViewerB, revision), "new viewer waits for its narrower picture");
+        f.Advance(399);
+        Assert(swap.PresentationReady && swap.PresentationRevision == revision, "old viewer keeps its picture");
+        f.Advance(1);
+        Assert(!swap.PresentationReady && f.Capture.PresentationSizes.Count == 0, "old viewer gets the close interval");
+        swap.Release(ViewerA);
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(width, 1080)]), "only the old viewer holds the close");
+        f.Capture.EmitPresentationChanged(width);
+        Assert(swap.TryAttachSessionView(ViewerB, revision + 1), "new viewer attaches to the narrower picture");
+    }
+
+    private static void NewcomerWaitsForHeldPointer()
+    {
+        using var f = new ShapedScreen();
+        var swap = f.Swap;
+        var revision = swap.PresentationRevision;
+        swap.UpdateHolds(_ => true);
+        swap.Request(ViewerB, true, 2);
+        f.Advance(400);
+        Assert(swap.PresentationReady && !swap.TryAttachSessionView(ViewerB, revision),
+            "a held pointer keeps the old picture ready but excludes the newcomer");
+        f.Advance(2999);
+        Assert(swap.PresentationReady && !swap.TryAttachSessionView(ViewerB, revision), "hold limit still applies");
+        f.Advance(1);
+        swap.Release(ViewerA);
+        f.Capture.EmitPresentationChanged(2160);
+        Assert(swap.TryAttachSessionView(ViewerB, revision + 1), "new viewer attaches after the hold limit");
+    }
+
+    private static void NarrowingTargetChangesBeforeAdmission()
+    {
+        using var f = new ShapedScreen();
+        var swap = f.Swap;
+        var revision = swap.PresentationRevision;
+        swap.Request(ViewerA, true, 2.2);
+        swap.Request(ViewerB, true, 3);
+        Assert(!swap.TryAttachSessionView(ViewerB, revision), "a newcomer waits for another viewer's narrowing");
+        f.Advance(300);
+        swap.Request(ViewerA, true, 2);
+        f.Advance(300);
+        swap.Request(ViewerA, true, 1.5);
+        f.Advance(399);
+        Assert(swap.PresentationReady && !swap.TryAttachSessionView(ViewerB, revision), "the latest target settles anew");
+        f.Advance(1);
+        swap.Release(ViewerA);
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(1920, 1080)]), "one change to the final target");
+        f.Capture.EmitPresentationChanged(1920);
+        Assert(swap.TryAttachSessionView(ViewerB, revision + 1), "new viewer gets the final target");
+    }
+
+    private static void CancelledNarrowingAdmitsNewcomer()
+    {
+        using var f = new ShapedScreen();
+        var swap = f.Swap;
+        var revision = swap.PresentationRevision;
+        swap.Request(ViewerA, true, 2);
+        swap.Request(ViewerB, true, 3);
+        Assert(!swap.TryAttachSessionView(ViewerB, revision), "the pending narrowing blocks admission");
+        f.Advance(200);
+        swap.Request(ViewerA, true, 3);
+        Assert(swap.TryAttachSessionView(ViewerB, revision), "cancellation admits the newcomer at the existing width");
+        f.Advance(500);
+        Assert(swap.PresentationReady && swap.PresentationRevision == revision && f.Capture.PresentationSizes.Count == 0,
+            "cancellation leaves the old viewer untouched");
+    }
+
+    private static void DepartingNewcomerDoesNotHoldClose()
+    {
+        using var f = new ShapedScreen();
+        var swap = f.Swap;
+        swap.Request(ViewerB, true, 2);
+        Assert(!swap.TryAttachSessionView(ViewerB, swap.PresentationRevision), "newcomer has no attached picture yet");
+        swap.Release(ViewerB);
+        f.Advance(400);
+        Assert(!swap.PresentationReady, "the dropped wish retains its existing grace");
+        swap.Release(ViewerA);
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(2160, 1080)]), "the departed newcomer cannot hold up the resize");
+        f.Capture.EmitPresentationChanged(2160);
+        Assert(!swap.TryAttachSessionView(ViewerB, swap.PresentationRevision), "a departed page cannot attach later");
+    }
+
+    private static void LoneReturnKeepsNarrowingDeadline()
+    {
+        using var f = new ShapedScreen();
+        var swap = f.Swap;
+        var revision = swap.PresentationRevision;
+        swap.Request(ViewerA, true, 2);
+        f.Advance(100);
+        swap.Release(ViewerA);
+        f.Advance(100);
+        swap.Request(ViewerB, true, 2);
+        Assert(!swap.TryAttachSessionView(ViewerB, revision), "returning viewer waits for the retained deadline");
+        f.Advance(199);
+        Assert(swap.PresentationReady, "the previous deadline has not elapsed");
+        f.Advance(1);
+        Assert(f.Capture.PresentationSizes.SequenceEqual([(2160, 1080)]), "the original deadline resizes without an old attachment");
+        f.Capture.EmitPresentationChanged(2160);
+        Assert(swap.TryAttachSessionView(ViewerB, revision + 1), "the returning viewer gets the new picture");
+    }
+
+    private static void NewcomerAttachesDuringWidening()
+    {
+        using var f = new ShapedScreen(2);
+        var swap = f.Swap;
+        var revision = swap.PresentationRevision;
+        swap.Request(ViewerA, true, 3);
+        swap.Request(ViewerB, true, 3);
+        Assert(swap.TryAttachSessionView(ViewerB, revision) && swap.PresentationWidth == 2160,
+            "a widening delay does not block a newcomer");
+        f.Advance(1999);
+        Assert(swap.PresentationReady && swap.PresentationRevision == revision, "widening keeps its deadline");
     }
 
     private static void ResizeDuringArmingWaitsForCapture()

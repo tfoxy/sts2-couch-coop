@@ -142,6 +142,161 @@ internal sealed partial class BrowserServerRouteTests
         }, realSwap: true);
     }
 
+    private static async Task NewcomerPictureAsync(CouchCoopBrowserServer server, SessionHost host,
+        (ClientWebSocket Socket, Task Done) first, Func<Task, Task> bothEnds, string? aspect,
+        bool relay, bool held, bool leaves, CancellationToken token, Action<bool, string> check)
+    {
+        var player = (await UninterruptedResultAsync(first.Socket, "seat", token)).GetProperty("playerId").GetString();
+        _ = await NextSettingsAsync(first.Socket);
+        var initial = host.SessionPublication;
+        using var viewer = new InputViewer(first.Socket, first.Done, false);
+        if (held) await viewer.EdgeAsync(true, initial, token, check);
+        var tried = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.AttachTried = attached => tried.TrySetResult(attached);
+        var link = await ConnectSessionAsync(server, token);
+        using var socket = link.Socket;
+        var join = aspect is null ? SessionJoinText[..^1] + ",\"minor\":1}" : AspectJoin(aspect);
+        if (relay) join = join[..^1] + ",\"playerId\":" + JsonSerializer.Serialize(player) + "}";
+        await SendControlAsync(socket, join);
+        check(!await tried.Task.WaitAsync(token), "the newcomer cannot attach to the old width");
+        await host.AdvanceShapeAsync(399);
+        check(host.SessionPublication == initial, "the original viewer keeps its picture during the quiet interval");
+        if (leaves)
+        {
+            await SendControlAsync(socket, """{"type":"leave","viewGeneration":1}""");
+            while (await SessionWire.ReadAsync(socket, token) is { } record)
+                check(record.GetProperty("type").GetString() == "progress", "a departing waiting viewer never gets a picture");
+            await bothEnds(link.Done).WaitAsync(token);
+        }
+        await host.AdvanceShapeAsync(1);
+        if (held)
+        {
+            await host.AdvanceShapeAsync(2999);
+            check(host.SessionPublication == initial, "the newcomer waits for the held pointer");
+            await viewer.SendAsync(viewer.EdgeMessage(false, initial), token);
+        }
+        await CheckEndingAsync(first.Socket, token, check);
+        await first.Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "received", token);
+        check(await SessionWire.ReadAsync(first.Socket, token) is null, "the old viewer gets exactly one ending");
+        await first.Done.WaitAsync(token);
+        var width = aspect is null ? 1920 : 2160;
+        check(host.Capture!.PresentationSizes.SequenceEqual([(width, 1080)]), "only the old viewer holds the resize");
+        await OnGameThread(() => host.Capture.EmitPresentationChanged(width, "newcomer"));
+        if (leaves) return;
+
+        var stream = await UninterruptedResultAsync(socket, "stream", token);
+        check(stream.GetProperty("descriptor").GetProperty("presentation")[0].GetInt32() == width
+            && stream.GetProperty("presentationRevision").GetInt64() == initial.Revision + 1,
+            "the newcomer's first stream has the new width and revision");
+        await SendControlAsync(socket, """{"type":"leave","viewGeneration":1}""");
+        while (await SessionWire.ReadAsync(socket, token) is { } record)
+            check(record.GetProperty("type").GetString() is not ("stream" or "ending" or "denied"),
+                "the newcomer sees only one stream and no ending");
+        await bothEnds(link.Done).WaitAsync(token);
+    }
+
+    private static async Task NewcomerShapeRoutesAsync(CancellationToken token, Action<bool, string> check)
+    {
+        foreach (var (aspect, held, leaves) in new (string?, bool, bool)[]
+        {
+            ("2", false, false), (null, false, false), ("2", true, false), ("2", false, true),
+        })
+        {
+            var host = new SessionHost();
+            await WithSessionServerAsync(host, async (server, _, _) =>
+            {
+                var first = await ConnectSessionAsync(server, token);
+                using var socket = first.Socket;
+                await SendControlAsync(socket, AspectJoin("3"));
+                await NewcomerPictureAsync(server, host, first, task => task, aspect, false, held, leaves, token, check);
+            }, realSwap: true);
+        }
+    }
+
+    private static async Task PendingShapeJoinAsync(bool cancel, bool widen, bool returning,
+        CancellationToken token, Action<bool, string> check)
+    {
+        var requests = Channel.CreateUnbounded<double?>();
+        var host = new SessionHost { ShapeRequested = value => requests.Writer.TryWrite(value) };
+        await WithSessionServerAsync(host, async (server, _, _) =>
+        {
+            var first = await ConnectSessionAsync(server, token);
+            using var socket = first.Socket;
+            await SendControlAsync(socket, AspectJoin(widen ? "2" : "3"));
+            _ = await NextSettingsAsync(socket);
+            _ = await requests.Reader.ReadAsync(token);
+            var initial = host.SessionPublication;
+            await SendControlAsync(socket, AspectRequest(widen ? "3" : "2.2"));
+            _ = await requests.Reader.ReadAsync(token);
+            await host.AdvanceShapeAsync(100);
+            if (returning)
+            {
+                await SendControlAsync(socket, """{"type":"leave","viewGeneration":1}""");
+                while (await SessionWire.ReadAsync(socket, token) is not null) { }
+                await first.Done.WaitAsync(token);
+                await host.AdvanceShapeAsync(100);
+            }
+            var tried = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.AttachTried = attached => tried.TrySetResult(attached);
+            var link = await ConnectSessionAsync(server, token);
+            using var newcomer = link.Socket;
+            await SendControlAsync(newcomer, AspectJoin(returning ? "2.2" : "3"));
+            _ = await requests.Reader.ReadAsync(token);
+            check(await tried.Task.WaitAsync(token) == widen,
+                widen ? "a widening delay allows the old picture" : "a pending narrowing blocks the newcomer");
+            int width;
+            if (returning)
+            {
+                await host.AdvanceShapeAsync(199);
+                check(host.SessionPublication == initial, "return retains the existing quiet deadline");
+                await host.AdvanceShapeAsync(1);
+                width = StreamingSeatLaunch.PresentationWidth(2.2, StreamingSeatLaunch.DefaultMaxPresentationWidth);
+                check(host.Capture!.PresentationSizes.SequenceEqual([(width, 1080)]), "return resizes at the original deadline");
+                await OnGameThread(() => host.Capture.EmitPresentationChanged(width, "returned"));
+            }
+            else if (widen || cancel)
+            {
+                if (cancel)
+                {
+                    await SendControlAsync(socket, AspectRequest("3"));
+                    _ = await requests.Reader.ReadAsync(token);
+                }
+                width = initial.Width;
+            }
+            else
+            {
+                foreach (var aspect in new[] { "2", "1.5" })
+                {
+                    await SendControlAsync(socket, AspectRequest(aspect));
+                    _ = await requests.Reader.ReadAsync(token);
+                    await host.AdvanceShapeAsync(399);
+                    check(host.SessionPublication == initial, "a changed target settles anew");
+                }
+                await host.AdvanceShapeAsync(1);
+                await CheckEndingAsync(socket, token, check);
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "received", token);
+                await first.Done.WaitAsync(token);
+                width = 1920;
+                check(host.Capture!.PresentationSizes.SequenceEqual([(width, 1080)]), "one resize to the final target");
+                await OnGameThread(() => host.Capture.EmitPresentationChanged(width, "final"));
+            }
+            var stream = await UninterruptedResultAsync(newcomer, "stream", token);
+            check(stream.GetProperty("descriptor").GetProperty("presentation")[0].GetInt32() == width,
+                "the newcomer attaches to the expected picture");
+            await SendControlAsync(newcomer, """{"type":"leave","viewGeneration":1}""");
+            while (await SessionWire.ReadAsync(newcomer, token) is { } record)
+                check(record.GetProperty("type").GetString() is not ("stream" or "ending" or "denied"),
+                    "one stream for the waiting attempt");
+            await link.Done.WaitAsync(token);
+            if (cancel || widen)
+            {
+                check(host.SessionPublication == initial, "the original picture remains ready");
+                await SendControlAsync(socket, """{"type":"leave","viewGeneration":1}""");
+                await first.Done.WaitAsync(token);
+            }
+        }, realSwap: true);
+    }
+
     private static async Task RelayReturnAsync(CouchCoopBrowserServer server, HeadlessClientManager manager, SessionHost seat,
         (ClientWebSocket Socket, Task Done) first, Func<Task, Task> bothEnds, CancellationToken token, Action<bool, string> check)
     {
