@@ -201,7 +201,8 @@ internal sealed partial class CouchCoopConnectionPanel : Panel
     public void AppendFocusChain(List<Control> chain) => chain.AddRange(_focus.Where(control => control.Visible));
     public static (int Count, HashSet<string> Keys) Attention()
     {
-        var rows = ConnectionRegistry.Shared.Snapshot().Rows.Where(row => row.Issue is not null && !row.Dismissed).ToArray();
+        var rows = ConnectionRegistry.Shared.Snapshot().Rows.Where(row => row.Issue is not null && !row.Dismissed
+            && !(Shared.HostDialogMount.SharedEnabled && Shared.HostDialogState.IsQuiet(row))).ToArray();
         return (rows.Length, rows.Select(row => (row.Attempt?.IssueId ?? row.Id).ToString("N")).ToHashSet(StringComparer.Ordinal));
     }
 

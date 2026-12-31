@@ -80,6 +80,8 @@ internal sealed class HostDialogState
                 ["recommended"] = row == recommended,
                 ["warning"] = row is { Kind: QrHostOptionKind.Mdns, MdnsTrusted: false }
                     ? L("couchcoop_qr_mdns_untrusted_suffix").Trim() : "",
+                ["tip"] = row is { Kind: QrHostOptionKind.Interface, Adapter.Kind: QrAdapterKind.Other }
+                    ? QrHoverTipCopy.AdapterOtherDescription : "",
             })),
         };
     }
@@ -194,19 +196,32 @@ internal sealed class HostDialogState
                     ["icon"] = Kind(group.FirstOrDefault(row => row.DeviceKind != ConnectionDeviceKind.Unknown)?.DeviceKind ?? ConnectionDeviceKind.Unknown),
                     ["line"] = Stage(main.Stage),
                     ["warn"] = warn,
-                    ["devices"] = ArrayOf(group.Select(row => new JsonObject
-                    {
-                        ["id"] = DeviceId(row), ["label"] = Label(row), ["kind"] = Kind(row.DeviceKind),
-                        ["line"] = Stage(row.Stage), ["step"] = row.StepCount, ["steps"] = row.StepTotal,
-                        ["since_s"] = Math.Max(0, row.StageElapsedMs) / 1000.0,
-                    })),
+                    ["devices"] = ArrayOf(group.Select(Device)),
                 };
             })),
-            ["problems"] = ArrayOf(rows.Where(row => !IsSolved(row.Issue!)).Select(Problem)),
+            ["problems"] = ArrayOf(rows.Where(row => !IsSolved(row.Issue!) && !IsQuiet(row)).Select(Problem)),
             ["solved"] = ArrayOf(rows.Where(row => IsSolved(row.Issue!)).Select(Problem)),
             ["dropped"] = snapshot.OverflowCount,
+            ["unreached"] = rows.Any(IsQuiet),
         };
     }
+
+    private static JsonObject Device(ConnectionStatusRow row)
+    {
+        var device = new JsonObject
+        {
+            ["id"] = DeviceId(row), ["label"] = Label(row), ["kind"] = Kind(row.DeviceKind),
+            ["line"] = Stage(row.Stage), ["step"] = row.StepCount, ["steps"] = row.StepTotal,
+        };
+        // Seconds only while the PC works. How long a player takes to connect or to type a name is no news.
+        if (Timed(row.Stage)) device["since_s"] = Math.Max(0, row.StageElapsedMs) / 1000.0;
+        return device;
+    }
+
+    /// <summary>"No phone has connected yet" is no problem by itself: the dialog shows it as a quiet line. With an
+    /// answer from the firewall it is one.</summary>
+    internal static bool IsQuiet(ConnectionStatusRow row) =>
+        row.Issue is { Code: HostReachabilityWatch.IssueCode } issue && FirewallAction.For(issue.Firewall) is null;
 
     private static JsonObject Problem(ConnectionStatusRow row)
     {
@@ -319,8 +334,9 @@ internal sealed class HostDialogState
     private static JsonArray Notices(HostDialogSnapshot snapshot)
     {
         if (CouchPlayPanelModel.ShowsEnable(snapshot.Solo, snapshot.CouchPlay)) return new();
+        // The empty Players page already shows how to join, so the original dialog's hint for it is left out.
         var note = QrNoticeLine.Choose(snapshot.TransportNote, snapshot.Solo ? null : snapshot.SeatPorts,
-            snapshot.Connections.Rows.Count > 0)?.Resolve();
+            anyDevice: true)?.Resolve();
         if (string.IsNullOrWhiteSpace(note)) return new();
         bool transport = !string.IsNullOrWhiteSpace(snapshot.TransportNote?.Resolve());
         return new(new JsonObject

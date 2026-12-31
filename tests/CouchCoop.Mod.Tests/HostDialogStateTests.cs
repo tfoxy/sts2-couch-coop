@@ -44,12 +44,12 @@ internal static class HostDialogStateTests
 
     internal static QrSelectionModel Selection(QrSelectionMemory? memory = null, bool listening = true,
         DirectIpHttpsState? direct = null, CouchCoopText? secure = null, int securePort = 0, bool secureEnabled = true,
-        string? fixedAddress = null)
+        string? fixedAddress = null, LanAddressCandidate? other = null)
     {
         var model = new QrSelectionModel();
         model.Refresh(QrHostOptions.Build("host", fixedAddress,
             [Adapter("Ethernet", "192.168.1.20", NetworkInterfaceType.Ethernet),
-             Adapter("Wi-Fi", "192.168.1.22", NetworkInterfaceType.Wireless80211)],
+             Adapter("Wi-Fi", "192.168.1.22", NetworkInterfaceType.Wireless80211), .. other is null ? [] : new[] { other }],
             listening ? 14452 : 0, "https://example.org", "my.local-ip.co", securePort, secure,
             mdnsNameResolves: false, directIpHttps: direct, secureOriginEnabled: secureEnabled,
             lanRtcAvailable: true, lanRtcFingerprint: "abc", joinLink: (host, port) => $"http://{host}:{port}/#a=192.168.1.22"), memory);
@@ -76,6 +76,9 @@ internal static class HostDialogStateTests
         Check(rows.Select(row => Text(row!["kind"])).SequenceEqual(new[] { "fixed", "ethernet", "wifi", "name" }), "fixed, ranked adapters, name order");
         Check(Text(network["chosen"]) == "override" && Flag(rows[1]!["recommended"]) && rows.Count(row => Flag(row!["recommended"])) == 1, "fixed preference and one recommendation");
         Check(Text(rows[3]!["warning"]).Contains("didn't answer") && Text(rows[3]!["line"]) == "host.local", "mDNS warning does not remove address");
+        Check(rows.Take(3).All(row => Text(row!["tip"]) == ""), "the dialog has its own tips for cable and Wi-Fi");
+        var vpn = Section(Snapshot(Selection(other: Adapter("tailscale0", "100.86.76.72", NetworkInterfaceType.Tunnel))), "networks");
+        Check(Array(vpn["entries"]).Any(row => Text(row!["line"]) == "100.86.76.72" && Text(row["tip"]) == QrHoverTipCopy.AdapterOtherDescription), "a VPN advises another network");
         Check(input.Selection.ChooseNetwork("ipv4|192.168.1.20"), "choose real adapter");
         var ways = Section(input, "ways");
         Check(Array(ways["entries"]).Select(row => Text(row!["id"])).SequenceEqual(QrSelectionModel.Methods), "method order");
@@ -172,6 +175,13 @@ internal static class HostDialogStateTests
         var device = Array(people[1]!["devices"])[0]!;
         Check(Count(device["step"]) == 3 && Count(device["steps"]) == 6 && device["since_s"]!.GetValue<double>() == 10.5, "fractional stage age and full seat step count");
         Check(Count(Array(people[2]!["devices"])[0]!["steps"]) == 4, "short-path step total");
+        Check(Array(people[2]!["devices"])[0]!["since_s"] is null && Array(people[3]!["devices"])[0]!["since_s"] is null, "no seconds while a player connects or types a name");
+        ConnectionStatusRow Reachability(HostFirewallReading? firewall) => Row(70, null, ConnectionDeviceKind.Unknown, live: false, device: "Host service",
+            issue: Issue(ConnectionIssueOutcome.Degraded, firewall) with { Code = HostReachabilityWatch.IssueCode });
+        var quiet = Section(input with { Connections = new(27, [Reachability(null)]) }, "players");
+        Check(Array(quiet["problems"]).Count == 0 && Flag(quiet["unreached"]) && !Flag(players["unreached"]), "nobody has connected yet is a quiet line");
+        var blocked = Section(input with { Connections = new(28, [Reachability(new("blocked"))]) }, "players");
+        Check(Array(blocked["problems"]).Count == 1 && !Flag(blocked["unreached"]), "a firewall that blocks stays a problem");
         var problems = Array(players["problems"]); var solved = Array(players["solved"]);
         Check(problems.Select(row => Text(row!["tone"])).SequenceEqual(new[] { "warn", "error", "warn" }) && solved.Select(row => Text(row!["tone"])).SequenceEqual(new[] { "ok", "ended" }), "all five outcomes map and solved split correctly");
         Check(Text(problems[0]!["id"]) == Id(60).ToString("D") && Text(problems[0]!["line"]).Contains("30s") && !Text(problems[0]!["text"]).Contains("raw"), "issue identity, saved timer and localized text");
@@ -251,6 +261,7 @@ internal static class HostDialogStateTests
         Check(Array(Section(input with { TransportAlert = false }, "notices")[0]!["actions"]).Count == 0, "continuing the alert leaves the transport note");
         Check(Text(Section(input with { TransportNote = null }, "notices")[0]!["text"]).Contains("14453"), "seat ports note when transport healthy");
         Check(Array(Section(input with { Solo = true }, "notices")).Count == 0, "solo off suppresses notes");
+        Check(Array(Section(input with { TransportNote = null, SeatPorts = null }, "notices")).Count == 0, "the join steps need no second hint");
         var tags = new[] { "en", "zh-Hans", "de", "es-419", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "es-ES", "th", "tr" };
         Check(CouchCoopLocalization.SupportedLanguages.Select(HostDialogState.LanguageTag).SequenceEqual(tags) && HostDialogState.LanguageTag("zht") == "en", "all languages map to shared locale tags");
         foreach (var lang in CouchCoopLocalization.SupportedLanguages)

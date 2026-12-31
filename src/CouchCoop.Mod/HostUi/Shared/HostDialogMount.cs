@@ -19,6 +19,7 @@ internal sealed class HostDialogMount
     private bool _closing;
     private bool _solo;
 
+    internal static bool SharedEnabled => Pack.Enabled;
     internal static void Initialize() => Pack.Initialize(HostLibrary.DialogPath(HostLibrary.DefaultAssemblyDirectory()));
 
     internal HostDialogMount(Control parent, bool lobby)

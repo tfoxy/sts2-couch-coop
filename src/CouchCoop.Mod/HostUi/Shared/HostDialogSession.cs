@@ -31,6 +31,7 @@ internal sealed class HostDialogSession(bool solo, QrSelectionModel selection, A
     private volatile bool _disposed;
     private readonly HostDialogTips _tips = new();
     private Callable _report;
+    private readonly Callable _playSound = Callable.From<string>(HostDialogButton.PlaySound);
     private readonly Callable _makeButton = Callable.From<string, string, Dictionary>(HostDialogButton.Make);
 
     public bool Solo { get; set; } = solo;
@@ -72,10 +73,17 @@ internal sealed class HostDialogSession(bool solo, QrSelectionModel selection, A
     public Dictionary Options() => new()
     {
         ["game"] = "Slay the Spire 2", ["report"] = _report, ["show_tip"] = _tips.ShowTip,
-        ["make_button"] = _makeButton,
+        ["make_button"] = _makeButton, ["play_sound"] = _playSound, ["help"] = Help(),
         ["look"] = HostDialogLook.Create(CouchCoopGameUiTheme.ResolveBodyFont(),
             CouchCoopGameUiTheme.ResolveBoldFont(CouchCoopGameUiTheme.KreonBoldGlyphSpaceOne)),
     };
+
+    // One more step of "Phone can't connect?": where each system keeps its permission.
+    private static Godot.Collections.Array Help() => [new Dictionary
+    {
+        ["title"] = CouchCoopLocalization.Resolve("couchcoop_connection_error_reachability_summary"),
+        ["text"] = CouchCoopLocalization.Resolve("couchcoop_connection_error_reachability_action"),
+    }];
 
     public void Command(string name, IReadOnlyDictionary<string, string> args)
     {

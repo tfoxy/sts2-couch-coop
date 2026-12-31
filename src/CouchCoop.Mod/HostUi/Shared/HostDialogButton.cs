@@ -1,4 +1,6 @@
+using CouchCoop.Mod.Session;
 using Godot;
+using MegaCrit.Sts2.Core.Commands;
 using Dictionary = Godot.Collections.Dictionary;
 
 namespace CouchCoop.Mod.HostUi.Shared;
@@ -45,6 +47,19 @@ internal sealed partial class HostDialogButton : CouchCoopTextureButton
         {
             ["control"] = button, ["on_pressed"] = button._onPressed, ["set_state"] = button._setState,
         };
+    }
+
+    /// <summary>The sounds that the game's own buttons make, for the parts the dialog draws itself.</summary>
+    internal static void PlaySound(string kind)
+    {
+        try
+        {
+            SfxCmd.Play(kind == "press" ? "event:/sfx/ui/clicks/ui_click" : "event:/sfx/ui/clicks/ui_hover");
+        }
+        catch (Exception exception)
+        {
+            CouchCoopLog.Stderr($"host-dialog sound skipped detail={exception.GetType().Name}: {exception.Message}");
+        }
     }
 
     private void SetState(Dictionary state)
