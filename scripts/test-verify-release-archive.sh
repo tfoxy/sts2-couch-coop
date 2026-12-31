@@ -483,7 +483,7 @@ done
 
 # Keep the two pages separate and the receiver complete, including the transcoder.
 web_cases=0
-for missing in frontend/index.html frontend/sw.js frontend/headers.txt frontend/licenses.txt \
+for missing in frontend/index.html frontend/offline-de.html frontend/assets/texts-zh-Hans-fixture.js frontend/sw.js frontend/headers.txt frontend/licenses.txt \
   frontend/assets/hosted-fixture.js "frontend/receiver/$(printf '%064d' 1)/basis-worker.js" \
   frontend-legacy/index.html frontend-legacy/app-boot; do
   label="missing-${missing//\//-}"
@@ -493,7 +493,7 @@ for missing in frontend/index.html frontend/sw.js frontend/headers.txt frontend/
   web_cases=$((web_cases+1))
 done
 for stray in frontend/app-boot frontend/app/legacy.js frontend-legacy/sw.js frontend-legacy/manifest.webmanifest \
-    frontend/assets/scan-worker-extra.js frontend/assets/hosted-extra.js frontend/assets/nested/client-extra.js \
+    frontend/offline-xx.html frontend/assets/texts-xx-extra.js frontend/assets/scan-worker-extra.js frontend/assets/hosted-extra.js frontend/assets/nested/client-extra.js \
     frontend/receiver/latest/build.txt "frontend/receiver/$(printf '%064d' 2)/build.txt"; do
   label="extra-${stray//\//-}"
   bad="$(clone_payload "$label")"

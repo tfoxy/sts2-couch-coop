@@ -78,7 +78,9 @@ expected = {"frontend/" + name for name in (
     "index.html", "offline.html", "sw.js", "manifest.webmanifest", "headers.txt", "licenses.txt",
     "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png",
 )}
-for asset in ("hosted.js", "hosted.css", "couch_client_core_wasm_bg.wasm", "guest_validator.js",
+languages = ("de", "es-419", "es-ES", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "th", "tr", "zh-Hans")
+expected.update(f"frontend/offline-{language}.html" for language in languages)
+for asset in (*(f"texts-{language}.js" for language in languages), "hosted.js", "hosted.css", "couch_client_core_wasm_bg.wasm", "guest_validator.js",
               "guest_validator_bg.wasm", "predictor-worker.js", "client.js", "webtransport.js"):
     stem, ext = asset.split(".")
     pattern = rf"frontend/assets/{stem}-[A-Za-z0-9_-]+\.{ext}"

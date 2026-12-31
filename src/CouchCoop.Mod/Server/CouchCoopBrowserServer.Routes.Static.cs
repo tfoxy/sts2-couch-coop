@@ -26,8 +26,8 @@ public sealed partial class CouchCoopBrowserServer
         if (VisitIdTag.IsHtml(file.ContentType))
         {
             headers["Cache-Control"] = VisitIdTag.RequiredCacheControl;
-            // The offline document must remain byte-identical for the service worker.
-            if (request.Path != "/offline.html")
+            // The service worker fetches the offline documents: they stay byte-identical and are no visit.
+            if (!(hosted && IsOfflinePage(request.Path)))
             {
                 bytes = VisitIdTag.Inject(bytes, _arrivals.BeginVisit(remoteAddress, request.Header("User-Agent"), request.Path));
                 if (_lifecycleDiagnostics is not null)
@@ -39,6 +39,11 @@ public sealed partial class CouchCoopBrowserServer
         await HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", bytes, file.ContentType, headers, cancellationToken)
             .ConfigureAwait(false);
     }
+
+    /// <summary>The client's offline page, <c>/offline.html</c> in English and <c>/offline-LANGUAGE.html</c> in others.</summary>
+    private static bool IsOfflinePage(string path)
+        => path == "/offline.html"
+            || path.StartsWith("/offline-", StringComparison.Ordinal) && path.EndsWith(".html", StringComparison.Ordinal);
 
     private async Task<Dictionary<string, string>> HostedStaticHeadersAsync(string path, CancellationToken token)
     {

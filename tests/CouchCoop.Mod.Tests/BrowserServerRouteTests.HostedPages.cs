@@ -25,6 +25,8 @@ internal sealed partial class BrowserServerRouteTests
         var legacy = root.LegacyPath;
         File.WriteAllText(Path.Combine(hosted, "index.html"), "<html><head></head><body>new-client</body></html>");
         File.WriteAllText(Path.Combine(hosted, "offline.html"), "<html><head></head><body>offline-client</body></html>");
+        foreach (var language in new[] { "de", "zh-Hans" })
+            File.WriteAllText(Path.Combine(hosted, $"offline-{language}.html"), $"<html><head></head><body>offline-{language}</body></html>");
         File.WriteAllText(Path.Combine(hosted, "sw.js"), "new worker");
         File.WriteAllText(Path.Combine(hosted, "headers.txt"), "Content-Security-Policy: default-src 'self'\n"
             + "Referrer-Policy: no-referrer\nPermissions-Policy: camera=()\nX-Content-Type-Options: nosniff\nCache-Control: no-cache\n");
@@ -63,9 +65,12 @@ internal sealed partial class BrowserServerRouteTests
                 && response.Headers["X-Content-Type-Options"] == "nosniff"
                 && response.Headers["Referrer-Policy"] == "no-referrer", "hosted document policy: " + path);
         }
-        var offline = await Get("/offline.html");
-        Check(offline.Body == File.ReadAllText(Path.Combine(hosted, "offline.html"))
-            && offline.Headers["Cache-Control"] == "no-store", "offline page remains static");
+        foreach (var page in new[] { "offline.html", "offline-de.html", "offline-zh-Hans.html" })
+        {
+            var offline = await Get("/" + page);
+            Check(offline.Body == File.ReadAllText(Path.Combine(hosted, page))
+                && offline.Headers["Cache-Control"] == "no-store", page + " remains static");
+        }
         foreach (var (path, type, cache) in new[]
         {
             ("/sw.js", "text/javascript; charset=utf-8", "no-cache"),
