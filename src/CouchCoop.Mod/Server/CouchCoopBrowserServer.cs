@@ -698,6 +698,9 @@ public sealed partial class CouchCoopBrowserServer(
             && request.QueryValues.TryGetValue("minor", out var minor)
             && minor.All(char.IsAsciiDigit) && minor.Any(digit => digit != '0');
 
+    private static SessionLanguage RequestLanguage(CouchCoopHttpRequest request)
+        => SessionLanguage.Select(request.QueryValues.GetValueOrDefault("lang"));
+
     // With a minor, the offer and the profile it describes hold the touch mod's settings, so neither is answered
     // before it is settled which those are. A profile that could still change is never served.
     private static async Task WriteSessionDocumentAsync(Stream stream, bool minor1, Func<byte[]> document,
@@ -746,15 +749,15 @@ public sealed partial class CouchCoopBrowserServer(
             if (request.Method == "OPTIONS")
                 return HttpResponseWriter.WriteBytesAsync(stream, 204, "No Content", [], "text/plain", headers, cancellationToken);
             if (request.Method == "GET" && request.Path == "/client/session/offer.json")
-                return WriteSessionOfferAsync(stream, AsksMinor1(request), isSecure, headers, cancellationToken);
+                return WriteSessionOfferAsync(stream, AsksMinor1(request), isSecure, RequestLanguage(request), headers, cancellationToken);
             if (request.Method == "GET" && request.Path == SessionPlayers.Path)
-                return WritePlayersAsync(stream, null, headers, cancellationToken);
+                return WritePlayersAsync(stream, null, RequestLanguage(request), headers, cancellationToken);
             if (request.Method == "GET" && request.RawPath.StartsWith(SessionPlayers.IconPrefix, StringComparison.Ordinal))
-                return WritePlayersAsync(stream, request.RawPath, headers, cancellationToken);
+                return WritePlayersAsync(stream, request.RawPath, SessionLanguage.English, headers, cancellationToken);
             if (SessionProfile.Enabled && request.Method == "GET" && request.Path == "/client/session/profile.json")
             {
                 var minor1 = AsksMinor1(request);
-                return WriteSessionDocumentAsync(stream, minor1, () => SessionProfile.Served(minor1).Bytes,
+                return WriteSessionDocumentAsync(stream, minor1, () => SessionProfile.Served(minor1, RequestLanguage(request)).Bytes,
                     headers, cancellationToken);
             }
             if (isSecure && request.Method == "GET" && request.Path == "/client/session/predictor.wasm"

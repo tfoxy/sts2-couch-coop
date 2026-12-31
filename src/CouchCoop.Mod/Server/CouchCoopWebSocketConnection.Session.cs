@@ -54,6 +54,7 @@ public sealed partial class CouchCoopWebSocketConnection
     private sealed record SessionJoin(string Attempt, bool Direct, string? Path, string? Rejection);
     private bool _layered;
     private bool _minor1;
+    private SessionLanguage _sessionLanguage = SessionLanguage.English;
     private bool _asksWebTransport;
     private bool _asksAudio;
     private double? _sessionAspect;
@@ -117,11 +118,12 @@ public sealed partial class CouchCoopWebSocketConnection
         }
     }
 
-    private Task DenyAsync(string text, string? code = null)
+    private Task DenyAsync(string key, string? code = null)
     {
         _denied = true;
-        if (_minor1 && RefusalText(code) is { } reason) text = reason;
-        else code = null;
+        var reason = _minor1 ? RefusalText(code, _sessionLanguage) : null;
+        if (reason is null) code = null;
+        var text = reason ?? _sessionLanguage.Text(key);
         return SendSessionAsync(new { type = "denied", viewGeneration = _generation, text, code }, _sessionToken);
     }
 
@@ -170,10 +172,14 @@ public sealed partial class CouchCoopWebSocketConnection
         {
             if (await ReadAsync(socket, stop.Token).ConfigureAwait(false) is not { } join) return;
             _generation = Counter(join, "viewGeneration");
+            if (join.TryGetProperty("minor", out var minor) && minor.ValueKind == JsonValueKind.Number
+                && minor.TryGetInt32(out var requestedMinor) && requestedMinor == 1
+                && join.TryGetProperty("lang", out var lang) && lang.ValueKind == JsonValueKind.String)
+                _sessionLanguage = SessionLanguage.Select(lang.GetString());
             if (!_isSecure && join.GetProperty("layer").GetString() == "A")
             {
                 _ = ReadControlAsync();
-                await DenyAsync("Prediction requires HTTPS.").ConfigureAwait(false);
+                await DenyAsync("refusal_https").ConfigureAwait(false);
                 return;
             }
             var name = Join(join);
@@ -188,7 +194,7 @@ public sealed partial class CouchCoopWebSocketConnection
             _hostShaders = join.GetProperty("shaderMode").GetString() == HostShaders;
             _presentationPageId = (_profile ? SessionRenderer.ProfilePagePrefix : SessionRenderer.PagePrefix) + _id.ToString("N")
                 + (_hostShaders ? SessionRenderer.HostShadersSuffix : "");
-            await SendSessionAsync(new { type = "progress", viewGeneration = _generation, text = "Joining" }, stop.Token)
+            await SendSessionAsync(new { type = "progress", viewGeneration = _generation, text = _sessionLanguage.Text("progress_start") }, stop.Token)
                 .ConfigureAwait(false);
             // Keep reading through cold launch. A leave or a broken link must cancel the actual allocation
             // and drain its callbacks before AcceptCore releases the slot.
@@ -204,7 +210,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 }
                 if (!await deciding.ConfigureAwait(false))
                 {
-                    await DenyAsync("The game is still starting. Wait a moment and try again.").ConfigureAwait(false);
+                    await DenyAsync("refusal_starting").ConfigureAwait(false);
                     return;
                 }
             }
@@ -224,7 +230,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 await joining.ConfigureAwait(false);
                 if (_sessionJoin is not { Rejection: null, Attempt.Length: > 0 } route)
                 {
-                    await DenyAsync("The host could not give you a place in the game. Try again. If it keeps happening, restart the game on the host.",
+                    await DenyAsync("refusal_place",
                         _sessionJoin?.Rejection).ConfigureAwait(false);
                     return;
                 }
@@ -239,7 +245,7 @@ public sealed partial class CouchCoopWebSocketConnection
         catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         {
             if (_generation != 0 && !stop.IsCancellationRequested && socket.State == WebSocketState.Open)
-                await DenyAsync("Invalid session request or unavailable view.").ConfigureAwait(false);
+                await DenyAsync("refusal_invalid").ConfigureAwait(false);
         }
         finally
         {
@@ -264,7 +270,7 @@ public sealed partial class CouchCoopWebSocketConnection
         if (_headlessManager is not { } manager || path?.StartsWith(prefix, StringComparison.Ordinal) != true
             || !manager.TryResolveSeatRelay(path[prefix.Length..], out var pipe, out var credential))
         {
-            await DenyAsync(PictureRefusal).ConfigureAwait(false);
+            await DenyAsync("refusal_picture").ConfigureAwait(false);
             return;
         }
         var route = path[prefix.Length..];
@@ -276,13 +282,20 @@ public sealed partial class CouchCoopWebSocketConnection
         try { seat = await SeatBrowserPipe.ConnectSessionAsync(pipe, credential, _isSecure, deadline.Token).ConfigureAwait(false); }
         catch (Exception e) when (!stop.IsCancellationRequested && e is IOException or TimeoutException or OperationCanceledException)
         {
-            await DenyAsync(PictureRefusal).ConfigureAwait(false);
+            await DenyAsync("refusal_picture").ConfigureAwait(false);
             return;
         }
         using (seat)
         {
             if (!Current()) return;
-            await Forward(join).ConfigureAwait(false);
+            // The relay uses the same selected language, without forwarding an unrecognized tag.
+            if (join.TryGetProperty("lang", out _))
+            {
+                var seatJoin = JsonObject.Create(join)!;
+                seatJoin["lang"] = _sessionLanguage.Tag;
+                await Send(JsonSerializer.SerializeToUtf8Bytes(seatJoin)).ConfigureAwait(false);
+            }
+            else await Forward(join).ConfigureAwait(false);
             var reply = ReadAsync(seat, stop.Token, _profile);
             bool streaming = false, allowed = false, track = false;
             // The host's demand for the seat's sound. It ends with this relay, whatever ends it; access does not.

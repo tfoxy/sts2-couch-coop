@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CouchCoop.Mod.Session;
 
 namespace CouchCoop.Mod.Protocol;
@@ -18,66 +19,84 @@ internal static partial class SessionProfile
         ["back"] = "faceEast",
     };
 
-    internal static readonly byte[] Bytes = Document("host",
-        "Limit the number of game updates per second for every player.",
-        "Reduce work on the host by pausing character animations.", []);
+    internal static byte[] Bytes => Served(false).Bytes;
 
     /// <summary>A profile as served: an offer's size and digest describe exactly these bytes.</summary>
     internal sealed record Artifact(byte[] Bytes, string Sha256);
 
-    private static readonly Artifact Today = Measure(Bytes);
-    private static readonly Artifact SeatScope = Measure(SeatScopeDocument([]));
-    // One for each decision's definitions, built on first use.
-    private static readonly ConditionalWeakTable<IReadOnlyList<JsonElement>, Artifact> WithMod = new();
+    private static readonly Lazy<IReadOnlyDictionary<SessionLanguage, Artifact>> HostScope = new(() =>
+        BuildProfiles(language => Document(language, "host", [])));
+    private static readonly Lazy<IReadOnlyDictionary<SessionLanguage, Artifact>> SeatScope = new(() =>
+        BuildProfiles(language => SeatScopeDocument(language, [])));
+    // One set of language forms for each decision's definitions, built on first use.
+    private static readonly ConditionalWeakTable<IReadOnlyList<JsonElement>, Lazy<IReadOnlyDictionary<SessionLanguage, Artifact>>> WithMod = new();
 
     /// <summary>
     /// The profile for a viewer with or without minor 1. With it, the touch mod's settings follow those of
     /// this mod, so the caller waits for <see cref="SessionTouch.WaitForDecisionAsync"/> first.
     /// </summary>
-    internal static Artifact Served(bool minor1)
+    internal static Artifact Served(bool minor1, SessionLanguage? language = null)
     {
-        if (!minor1) return Today;
+        language ??= SessionLanguage.English;
+        if (!minor1) return HostScope.Value[language];
         var touch = SessionTouch.Settings;
-        return touch.Count == 0 ? SeatScope
-            : WithMod.GetValue(touch, static more => Measure(SeatScopeDocument(more)));
+        return touch.Count == 0 ? SeatScope.Value[language]
+            : WithMod.GetValue(touch, static more => new Lazy<IReadOnlyDictionary<SessionLanguage, Artifact>>(
+                () => BuildProfiles(locale => SeatScopeDocument(locale, more)))).Value[language];
     }
 
-    private static Artifact Measure(byte[] bytes) => new(bytes, Digest(bytes));
+    private static IReadOnlyDictionary<SessionLanguage, Artifact> BuildProfiles(Func<SessionLanguage, byte[]> document)
+        => SessionLanguage.All.ToDictionary(language => language, language =>
+        {
+            var bytes = document(language);
+            return new Artifact(bytes, Digest(bytes));
+        });
 
     // Minor 1 says what a seat's process does with these settings: they change that seat alone. It adds still particles,
     // the seat's sound, and after it the touch mod's settings.
-    private static byte[] SeatScopeDocument(IReadOnlyList<JsonElement> more) => Document("seat",
-        "Limit the number of game updates per second for this seat.",
-        "Reduce work on the host by pausing character animations for this seat.",
-        [new { key = "still_particles", type = "bool", label = "Still particles", @default = true,
+    private static byte[] SeatScopeDocument(SessionLanguage language, IReadOnlyList<JsonElement> more) => Document(language, "seat",
+        [new { key = "still_particles", type = "bool", label = language.Text("still_particles_label"), @default = true,
             scope = "seat", applies = "live", group = "performance", impact = new[] { "fps", "battery" },
-            help = "Reduce work on the host by holding CPU particles for this seat." },
-            .. SessionSound.Definitions, .. more.Select(setting => (object)setting)]);
+            help = language.Text("still_particles_help") },
+            .. SessionSound.Definitions(language), .. more.Select(setting => LocalizeTouch(setting, language))]);
 
-    private static byte[] Document(string scope, string rateHelp, string freezeHelp, IEnumerable<object> more)
+    private static object LocalizeTouch(JsonElement setting, SessionLanguage language)
+    {
+        // An installed touch mod may offer additional settings we have no translation for. Keep its
+        // definition intact, including optional fields and the exact English bytes.
+        if (language == SessionLanguage.English) return setting;
+        var key = setting.GetProperty("key").GetString()!;
+        var localized = JsonObject.Create(setting)!;
+        foreach (var field in new[] { "label", "help" })
+            if (localized.ContainsKey(field) && language.TouchText(key, field) is { } text)
+                localized[field] = text;
+        return localized;
+    }
+
+    private static byte[] Document(SessionLanguage language, string scope, IEnumerable<object> more)
         => JsonSerializer.SerializeToUtf8Bytes(new
     {
         schema = 1,
         settings = new object[]
         {
-            new { key = "refresh_rate", type = "range", label = "Refresh rate", @default = 24, min = 4, max = 60,
+            new { key = "refresh_rate", type = "range", label = language.Text("refresh_rate_label"), @default = 24, min = 4, max = 60,
                 step = 1, scope, applies = "live", group = "performance", impact = new[] { "fps", "delay", "battery" },
-                help = rateHelp },
-            new { key = "stream_freeze_spines", type = "bool", label = "Freeze character animations", @default = false,
+                help = language.Text("refresh_rate_help_" + scope) },
+            new { key = "stream_freeze_spines", type = "bool", label = language.Text("freeze_spines_label"), @default = false,
                 scope, applies = "live", group = "performance", impact = new[] { "fps", "battery" },
-                help = freezeHelp },
+                help = language.Text("freeze_spines_help_" + scope) },
         }.Concat(more),
         presets = new[]
         {
-            new { id = "balanced", label = "Balanced", values = new { refresh_rate = 24, stream_freeze_spines = false } },
-            new { id = "smooth", label = "Smooth", values = new { refresh_rate = 60, stream_freeze_spines = false } },
+            new { id = "balanced", label = language.Text("balanced"), values = new { refresh_rate = 24, stream_freeze_spines = false } },
+            new { id = "smooth", label = language.Text("smooth"), values = new { refresh_rate = 60, stream_freeze_spines = false } },
         },
         actions = new[]
         {
-            new { id = "confirm", label = "Confirm", kind = "confirm" },
-            new { id = "back", label = "Back", kind = "trigger" },
+            new { id = "confirm", label = language.Text("confirm"), kind = "confirm" },
+            new { id = "back", label = language.Text("back"), kind = "trigger" },
         },
-        seats = Seats.Keys.Select(id => new { id, label = "Seat " + id[5..] }),
+        seats = Seats.Keys.Select(id => new { id, label = language.Seat(id[5..]) }),
         gestures = new { peek = true, drag = true, scroll = true },
     });
 
@@ -94,23 +113,23 @@ internal static partial class SessionProfile
     internal static byte[]? Predictor => Enabled && Environment.GetEnvironmentVariable("COUCHCOOP_SESSION_A") != "0"
         ? Module.Value : null;
 
-    internal static object[] Layers(bool isSecure, bool minor1)
+    internal static object[] Layers(bool isSecure, bool minor1, SessionLanguage language)
     {
-        object stream = new { layer = "C", features = new[] { new { id = "stream", label = "Live view" } },
-            fallback = "Live view required", requires = new[] { "stream" } };
+        object stream = new { layer = "C", features = new[] { new { id = "stream", label = language.Text("feature_stream") } },
+            fallback = language.Text("fallback_stream"), requires = new[] { "stream" } };
         if (!Enabled) return [stream];
-        var profile = Served(minor1);
+        var profile = Served(minor1, language);
         object controls = new { layer = "B", schema = 1, bytes = profile.Bytes.Length, sha256 = profile.Sha256,
-            features = new[] { new { id = "controls", label = "Seat and game controls" },
-                new { id = "movement", label = "Immediate card movement" },
-                new { id = "dragContinuity", label = "Keep dragging after pickup" },
-                new { id = "streamIdentity", label = "Extra controls on a shared screen" } },
-            fallback = "Use live view without local card movement or added controls",
+            features = new[] { new { id = "controls", label = language.Text("feature_controls") },
+                new { id = "movement", label = language.Text("feature_movement") },
+                new { id = "dragContinuity", label = language.Text("feature_drag_continuity") },
+                new { id = "streamIdentity", label = language.Text("feature_stream_identity") } },
+            fallback = language.Text("fallback_controls"),
             requires = new[] { "profile", "movement" } };
         if (!isSecure || Predictor is not { } guest) return [stream, controls];
         return [stream, controls, new { layer = "A", abi = 1, bytes = guest.Length, sha256 = Digest(guest),
-            features = new[] { new { id = "prediction", label = "Local aiming and hand layout" } },
-            fallback = "Keep extra controls and immediate card movement",
+            features = new[] { new { id = "prediction", label = language.Text("feature_prediction") } },
+            fallback = language.Text("fallback_prediction"),
             requires = new[] { "profile", "movement", "prediction" } }];
     }
 }

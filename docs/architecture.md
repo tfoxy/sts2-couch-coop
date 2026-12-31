@@ -41,7 +41,11 @@ The browser receives a larger initial snapshot and the assets needed by the curr
 The [hosted page](configuration.md#hosted-browser-pages), native apps and
 [dedicated web clients](configuration.md#dedicated-https-client) use the game host's
 `/client/session/` routes. The same access checks apply to the offer, player list, icons and control
-connection. The host sends `Cache-Control: no-store` on the HTTP documents.
+connection. The host sends `Cache-Control: no-store` on the HTTP documents. Each device can request its own
+language. The minor 1 offer lists supported language tags in `languages`. Set `lang` to one of those
+tags on the offer, profile and player list requests and in the join record. An omitted or unsupported
+tag selects English. The offered profile's size and digest describe the exact profile in the requested
+language. Player names, IDs, settings values and the game's language are independent of this choice.
 
 1. Request `GET /client/session/offer.json?minor=1`. A reply with `minor: 1` and `players: true` offers
    player selection. If using the profile, request `/client/session/profile.json?minor=1` to match

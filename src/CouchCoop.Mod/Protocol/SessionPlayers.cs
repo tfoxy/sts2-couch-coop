@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Contracts;
 using CouchCoop.Mod.Server;
@@ -47,8 +48,12 @@ internal sealed class SessionPlayers(ICouchCoopAssetHttpAdapter assets)
 {
     internal const string Path = "/client/session/players.json";
     internal const string IconPrefix = "/client/session/icon/";
-    internal sealed record Snapshot(byte[] Bytes, IReadOnlyDictionary<string, Task<byte[]?>> Icons);
-    private sealed record Row(string Id, string Name, bool? Host, string? Icon, int Devices, bool Joinable, string? Reason);
+    internal sealed record Snapshot(IReadOnlyDictionary<SessionLanguage, byte[]> Documents, IReadOnlyDictionary<string, Task<byte[]?>> Icons)
+    {
+        internal byte[] ForLanguage(SessionLanguage language) => Documents[language];
+    }
+    private sealed record Row(string Id, string Name, bool? Host, string? Icon, int Devices, bool Joinable, string? Reason,
+        [property: JsonIgnore] string? ReasonKey);
     private static readonly JsonSerializerOptions Json = new(BrowserJson.Options)
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
@@ -57,7 +62,7 @@ internal sealed class SessionPlayers(ICouchCoopAssetHttpAdapter assets)
     private Row[] _players = [];
     private bool _nameEntry;
     private uint _revision;
-    private volatile Snapshot _current = new(Encode(0, false, []), new Dictionary<string, Task<byte[]?>>());
+    private volatile Snapshot _current = new(EncodeAll(0, false, [], out _), new Dictionary<string, Task<byte[]?>>());
 
     internal Snapshot Current => _current;
 
@@ -87,7 +92,7 @@ internal sealed class SessionPlayers(ICouchCoopAssetHttpAdapter assets)
                 var name = player.IsHost ? player.Name : SeatName(seat, player.Name);
                 var id = player.IsHost ? registry.PlayerIds.Host : registry.PlayerIds.ForSeat(netId, name, seat.OwnerChangesFor(name));
                 rows.Add(new Row(id, DisplayName(name), player.IsHost ? true : null, IconPath(player.CharacterId),
-                    Math.Clamp(player.IsHost ? hostDevices : seat.Devices, 0, 64), status.IsReady, status.Reason));
+                    Math.Clamp(player.IsHost ? hostDevices : seat.Devices, 0, 64), status.IsReady, status.Reason, ReasonKey(status.Status)));
             }
 
             if (mode == "mp-character-select" && seats.Count > 0 && roster.Lobby is { NetType: NetTypeNames.Host } lobby)
@@ -116,25 +121,20 @@ internal sealed class SessionPlayers(ICouchCoopAssetHttpAdapter assets)
         }
         var playersNow = rows.OrderBy(row => row.Name, StringComparer.Ordinal).Take(64).ToArray();
         if (nameEntry == _nameEntry && playersNow.SequenceEqual(_players)) return;
-        var bytes = Encode(checked(_revision + 1), nameEntry, playersNow);
-        if (bytes.Length > 65536)
-        {
-            // A 256-byte name can expand to 768 bytes of surrogate escapes. Without optional
-            // icons even 64 such names fit with their ids, device counts and offline reasons.
-            for (var i = 0; i < playersNow.Length; i++) playersNow[i] = playersNow[i] with { Icon = null };
-            if (nameEntry == _nameEntry && playersNow.SequenceEqual(_players)) return;
-            bytes = Encode(_revision + 1, nameEntry, playersNow);
-        }
+        var documents = EncodeAll(checked(_revision + 1), nameEntry, playersNow, out var keepsIcons);
         var icons = new Dictionary<string, Task<byte[]?>>(StringComparer.Ordinal);
-        foreach (var row in playersNow)
+        if (keepsIcons)
         {
-            if (row.Icon is not { } path || icons.ContainsKey(path)) continue;
-            icons[path] = _current.Icons.TryGetValue(path, out var pending) ? pending : LoadIconAsync(path);
+            foreach (var row in playersNow)
+            {
+                if (row.Icon is not { } path || icons.ContainsKey(path)) continue;
+                icons[path] = _current.Icons.TryGetValue(path, out var pending) ? pending : LoadIconAsync(path);
+            }
         }
         _nameEntry = nameEntry;
         _players = playersNow;
         _revision++;
-        _current = new Snapshot(bytes, icons);
+        _current = new Snapshot(documents, icons);
     }
 
     // A live binding can lead the game's display name. A dormant reconnect claim
@@ -142,8 +142,37 @@ internal sealed class SessionPlayers(ICouchCoopAssetHttpAdapter assets)
     internal static string SeatName(MirrorSeatDescription seat, string rosterName)
         => (seat.Devices > 0 || seat.ProcessLive) && seat.ClaimedName is { } claimed ? claimed : rosterName;
 
-    private static byte[] Encode(uint revision, bool nameEntry, Row[] players)
-        => JsonSerializer.SerializeToUtf8Bytes(new { revision, nameEntry, players }, Json);
+    private static string? ReasonKey(string status) => status switch
+    {
+        "blocked" => "player_blocked",
+        MirrorSeatStatuses.Stuck => "player_stuck",
+        MirrorSeatStatuses.Offline => "player_offline",
+        MirrorSeatStatuses.Finished => "player_finished",
+        _ => null,
+    };
+
+    private static IReadOnlyDictionary<SessionLanguage, byte[]> EncodeAll(uint revision, bool nameEntry, Row[] rows,
+        out bool keepsIcons)
+    {
+        keepsIcons = false;
+        var documents = new Dictionary<SessionLanguage, byte[]>();
+        foreach (var language in SessionLanguage.All)
+        {
+            var players = language == SessionLanguage.English ? rows : rows.Select(row => row.ReasonKey is { } key
+                ? row with { Reason = language.Text(key) } : row).ToArray();
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { revision, nameEntry, players }, Json);
+            if (bytes.Length > 65536)
+            {
+                // A 256-byte name can expand to 768 bytes of surrogate escapes. Omit optional
+                // icons only from the documents that exceed the limit.
+                players = players.Select(row => row with { Icon = null }).ToArray();
+                bytes = JsonSerializer.SerializeToUtf8Bytes(new { revision, nameEntry, players }, Json);
+            }
+            else keepsIcons = true;
+            documents.Add(language, bytes);
+        }
+        return documents;
+    }
 
     private static string DisplayName(string name)
     {

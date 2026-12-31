@@ -27,16 +27,16 @@ public sealed partial class CouchCoopWebSocketConnection
             || PresentationHost is not { } presentation
             || !GenerationAcceptsInput)
         {
-            await DenyAsync(PictureRefusal, PictureUnsupported).ConfigureAwait(false);
+            await DenyAsync("refusal_picture", PictureUnsupported).ConfigureAwait(false);
             return;
         }
-        string? Claim() => GameMainThread.Invoke(() => !GenerationAcceptsInput ? PictureRefusal
-            : host.SessionRenderer.Claim(owner, !_hostShaders) ? null : EffectsRefusal);
+        string? Claim() => GameMainThread.Invoke(() => !GenerationAcceptsInput ? "refusal_picture"
+            : host.SessionRenderer.Claim(owner, !_hostShaders) ? null : "refusal_effects");
 
         // The host can free a place before the departing view has released its shader mode.
         var refusal = Claim();
         var deadline = Environment.TickCount64 + 1000;
-        while (refusal == EffectsRefusal)
+        while (refusal == "refusal_effects")
         {
             var remaining = deadline - Environment.TickCount64;
             if (remaining <= 0) break;
@@ -94,7 +94,7 @@ public sealed partial class CouchCoopWebSocketConnection
             }
             if (AccessState is { Allowed: false } denied)
             {
-                await DenyAsync(AccessRefusal,
+                await DenyAsync("refusal_access",
                     ScreenAccessOff(denied) ? AccessOff : null).ConfigureAwait(false);
                 return;
             }
@@ -116,7 +116,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 var state = AccessState;
                 if (!Owned() || !state.Allowed || view.State == "failed")
                 {
-                    await DenyAsync(PictureRefusal, view.State == "failed" ? PictureUnsupported
+                    await DenyAsync("refusal_picture", view.State == "failed" ? PictureUnsupported
                         : ScreenAccessOff(state) ? AccessOff : null).ConfigureAwait(false);
                     return;
                 }
@@ -130,13 +130,13 @@ public sealed partial class CouchCoopWebSocketConnection
                         || descriptor?.Presentation is not [var width, var height] || width != view.Width || height != view.Height
                         || !_rendererSwapHost.WantsRenderStream(page))
                     {
-                        await DenyAsync(PictureRefusal).ConfigureAwait(false);
+                        await DenyAsync("refusal_picture").ConfigureAwait(false);
                         return;
                     }
                     if (_profile && _rendererSwapHost is not ISessionFixture { CapturePictures: false }
                         && !SessionHandCapture.Ready(view.SessionId))
                     {
-                        await DenyAsync(PictureRefusal).ConfigureAwait(false);
+                        await DenyAsync("refusal_picture").ConfigureAwait(false);
                         return;
                     }
                     attached = view;
@@ -200,7 +200,7 @@ public sealed partial class CouchCoopWebSocketConnection
                 try { await change.ConfigureAwait(false); }
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested)
                 {
-                    await DenyAsync(PictureRefusal).ConfigureAwait(false);
+                    await DenyAsync("refusal_picture").ConfigureAwait(false);
                     return;
                 }
             }

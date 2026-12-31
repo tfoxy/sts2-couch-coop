@@ -413,6 +413,12 @@ if (args is ["session-shape", ..])
     return;
 }
 
+if (args is ["session-languages"])
+{
+    await BrowserServerRouteTests.RunSessionLanguagesAsync();
+    return;
+}
+
 if (args is ["session-v1", ..])
 {
     await BrowserServerRouteTests.RunSessionRoutesAsync(args.ElementAtOrDefault(1));

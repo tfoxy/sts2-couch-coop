@@ -234,7 +234,7 @@ internal sealed partial class BrowserServerRouteTests
             if (typeof(T) == typeof(BrowserActionResultEnvelope) && Queued.TrySetResult())
                 Resume.Task.Wait(token);
             var result = main.Invoke(action);
-            if (result is EffectsRefusal) ShaderConflict.TrySetResult();
+            if (result is "refusal_effects") ShaderConflict.TrySetResult();
             return result;
         }
 

@@ -778,6 +778,7 @@ internal sealed partial class BrowserServerRouteTests
                 (_, _, _) => RelayedPadNamesAsync(token, Check)));
             await PartAsync("unknown access during join", token => UnknownAccessDuringJoinAsync(token, Check));
             await PartAsync("refusals", token => SessionRefusalsAsync(token, Check));
+            await PartAsync("languages", token => SessionLanguagesAsync(token, Check));
             await PartAsync("tunnel join", token => WithSessionServerAsync(new SessionHost(), async (server, _, _) =>
             {
                 var link = await ConnectSessionAsync(server, token, secure: true, origin: "https://tunnel.example",

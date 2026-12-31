@@ -24,36 +24,38 @@ internal static class SessionWire
     internal const string AccessOff = "access-off";
     internal const string PictureUnsupported = "picture-unsupported";
     internal const string NameUnknown = "name-unknown";
-    internal const string PictureRefusal = "The picture could not be started. Try again. If it keeps happening, restart the game on the host.";
-    internal const string AccessRefusal = "The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player.";
-
-    internal static string? RefusalText(string? code) => code switch
+    internal static string? RefusalText(string? code, SessionLanguage language) => code switch
     {
-        AccessOff => AccessRefusal,
-        PictureUnsupported => PictureRefusal,
-        NameUnknown => "No player has that name.",
+        AccessOff => language.Text("refusal_access"),
+        PictureUnsupported => language.Text("refusal_picture"),
+        NameUnknown => language.Text("refusal_name"),
         _ => null,
     };
 
     internal static byte[] Offer(bool autoSeat, string? anchor, bool isSecure, bool minor1 = false,
-        bool webTransport = false, bool audio = false, string? refusal = null) => JsonSerializer.SerializeToUtf8Bytes(new
+        bool webTransport = false, bool audio = false, string? refusal = null, SessionLanguage? language = null)
     {
-        sessionVersion = 1, minor = minor1 ? 1 : (int?)null, gameId = "sts2", streamVersions = new[] { 24 }, autoSeat, hostLobby = false,
-        refusal = minor1 && !autoSeat && RefusalText(refusal) is { } text ? new { code = refusal, text } : null,
-        settingsAnchor = anchor switch
+        language ??= SessionLanguage.English;
+        return JsonSerializer.SerializeToUtf8Bytes(new
         {
-            "top-left" or "top-right" or "bottom-left" or "bottom-center" or "bottom-right" => anchor,
-            _ => "top-center",
-        },
-        otherPage = minor1 ? LegacyPage.OtherPage : null,
-        players = minor1 ? true : (bool?)null,
-        aspect = minor1 ? true : (bool?)null,
-        // The seat's game shaders, sent as code for the viewer to run. Offered over HTTP too, as on the game's own page.
-        hostShaders = minor1 ? true : (bool?)null,
-        webTransport = minor1 && webTransport ? true : (bool?)null,
-        audio = minor1 && audio ? true : (bool?)null,
-        layers = SessionProfile.Layers(isSecure, minor1),
-    }, OfferJson);
+            sessionVersion = 1, minor = minor1 ? 1 : (int?)null, gameId = "sts2", streamVersions = new[] { 24 }, autoSeat, hostLobby = false,
+            refusal = minor1 && !autoSeat && RefusalText(refusal, language) is { } text ? new { code = refusal, text } : null,
+            settingsAnchor = anchor switch
+            {
+                "top-left" or "top-right" or "bottom-left" or "bottom-center" or "bottom-right" => anchor,
+                _ => "top-center",
+            },
+            otherPage = minor1 ? LegacyPage.OtherPage : null,
+            players = minor1 ? true : (bool?)null,
+            aspect = minor1 ? true : (bool?)null,
+            // The seat's game shaders, sent as code for the viewer to run. Offered over HTTP too, as on the game's own page.
+            hostShaders = minor1 ? true : (bool?)null,
+            webTransport = minor1 && webTransport ? true : (bool?)null,
+            audio = minor1 && audio ? true : (bool?)null,
+            languages = minor1 ? SessionLanguage.Tags : null,
+            layers = SessionProfile.Layers(isSecure, minor1, language),
+        }, OfferJson);
+    }
 
     internal static async Task<JsonElement?> ReadAsync(WebSocket socket, CancellationToken token, bool fromProfileSeat = false)
     {
@@ -180,6 +182,11 @@ internal static class SessionWire
             fields = [.. fields, "aspect"];
             Require(obj.TryGetProperty("minor", out _));
             _ = ReadAspect(aspect);
+        }
+        if (obj.TryGetProperty("lang", out var language))
+        {
+            fields = [.. fields, "lang"];
+            Require(language.ValueKind == JsonValueKind.String && obj.TryGetProperty("minor", out _));
         }
         Exact(obj, fields);
         Require(obj.GetProperty("type").GetString() == "join" && (profile || obj.GetProperty("layer").GetString() == "C")

@@ -915,7 +915,7 @@ public sealed partial class CouchCoopWebSocketConnection
     // One join-progress frame, serialized exactly like the pong above (BrowserJson: web camelCase, nulls omitted)
     // and pushed through the same send gate, so it interleaves safely with the join's own reply.
     private Task SendJoinProgressAsync(BrowserJoinProgressEnvelope progress)
-        => _layered ? SendSessionAsync(new { type = "progress", viewGeneration = _generation, text = progress.Stage }, _sessionToken)
+        => _layered ? SendSessionAsync(new { type = "progress", viewGeneration = _generation, text = _sessionLanguage.Text("progress_" + progress.Stage.Replace('-', '_')) }, _sessionToken)
             : SendBytesAsync(Encoding.UTF8.GetBytes(BrowserJson.Serialize(progress)));
 
     // SeatNoticeHub's delivery callback. Called on the seat monitor's 250 ms loop, which must not block on a

@@ -241,7 +241,7 @@ internal sealed partial class BrowserServerRouteTests
                     "/client/session/offer.json" + (minor1 ? "?minor=1" : ""), secure: true, token));
             }
             string usual = await Offer(null, false), usualMinor = await Offer(null, true);
-            var offered = usualMinor.Replace("\"layers\":", "\"webTransport\":true,\"layers\":");
+            var offered = usualMinor.Replace("\"languages\":", "\"webTransport\":true,\"languages\":");
             check(offered != usualMinor && !usualMinor.Contains("webTransport", StringComparison.Ordinal),
                 "the default offers nothing without the UDP socket");
             foreach (var mode in new[] { "shared", "seat", "off", "tunnel" })
@@ -466,13 +466,13 @@ internal sealed partial class BrowserServerRouteTests
         }
 
         public async Task<(ClientWebSocket Socket, Task Done, JsonElement Descriptor)> JoinAsync(string join,
-            CancellationToken token, IPAddress? from = null)
+            CancellationToken token, IPAddress? from = null, Func<ClientWebSocket, Task<JsonElement>>? readDescriptor = null)
         {
             Renderer.Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var viewer = await ConnectSessionAsync(Server, token, from: from);
             await SendControlAsync(viewer.Socket, join);
             if (Pipe is null) await StartPipeAsync(token);
-            var descriptor = await StreamDescriptorAsync(viewer.Socket);
+            var descriptor = await (readDescriptor ?? StreamDescriptorAsync)(viewer.Socket);
             Expect(descriptor.GetProperty("resourceBase").GetString() == "/render-stream/" + Renderer.RenderStreamSeatRoute
                 && Launches.Count == 1, "the one launched seat's stream");
             // The seat gives its renderer back after it has released the page, so a view is over, and the seat free

@@ -4,7 +4,7 @@ using CouchCoop.Mod.Protocol;
 
 internal sealed partial class BrowserServerRouteTests
 {
-    private const string StillParticlesDefinition = """{"key":"still_particles","type":"bool","label":"Still particles","default":true,"scope":"seat","applies":"live","group":"performance","impact":["fps","battery"],"help":"Reduce work on the host by holding CPU particles for this seat."}""";
+    private const string StillParticlesDefinition = """{"key":"still_particles","type":"bool","label":"Still particles","default":true,"scope":"seat","applies":"live","group":"performance","impact":["fps","battery"],"help":"Send less data by holding some particles still for everyone on this screen."}""";
 
     // The seat's volumes, which only the profile with the minor declares.
     private static string SoundDefinitions => string.Join(',', new[]
@@ -41,7 +41,8 @@ internal sealed partial class BrowserServerRouteTests
                 {
                     var settings = document.RootElement.GetProperty("settings").EnumerateArray().ToArray();
                     check(settings.Length == 7 && settings.All(item => item.GetProperty("scope").GetString() == "seat"
-                        && item.GetProperty("help").GetString()!.EndsWith("for this seat.", StringComparison.Ordinal)),
+                        && (item.GetProperty("key").GetString() == "still_particles"
+                            || item.GetProperty("help").GetString()!.EndsWith("for this seat.", StringComparison.Ordinal))),
                         $"{scheme} every setting changes this seat");
                 }
 
@@ -56,7 +57,7 @@ internal sealed partial class BrowserServerRouteTests
                     $"{scheme} minor 1 offer describes the minor 1 profile");
                 var expectedOffer = todayOffer
                     .Replace("\"sessionVersion\":1,", "\"sessionVersion\":1,\"minor\":1,")
-                    .Replace("\"layers\":", "\"otherPage\":\"/legacy/\",\"players\":true,\"aspect\":true,\"hostShaders\":true,\"layers\":")
+                    .Replace("\"layers\":", "\"otherPage\":\"/legacy/\",\"players\":true,\"aspect\":true,\"hostShaders\":true,\"languages\":[\"en\",\"de\",\"es-419\",\"es-ES\",\"fr\",\"it\",\"ja\",\"ko\",\"pl\",\"pt-BR\",\"ru\",\"th\",\"tr\",\"zh-Hans\"],\"layers\":")
                     .Replace(controls.GetProperty("sha256").GetString()!, seatControls.GetProperty("sha256").GetString())
                     .Replace("\"bytes\":" + controls.GetProperty("bytes").GetInt32() + ",",
                         "\"bytes\":" + bytes.Length + ",");

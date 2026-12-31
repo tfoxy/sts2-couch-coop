@@ -99,7 +99,7 @@ internal sealed partial class BrowserServerRouteTests
                     "/client/session/offer.json" + (minor1 ? "?minor=1" : ""), secure: true, token));
             }
             string usual = await Offer(false, null, null, false), usualMinor = await Offer(false, null, null, true);
-            var offered = usualMinor.Replace("\"layers\":", "\"audio\":true,\"layers\":");
+            var offered = usualMinor.Replace("\"languages\":", "\"audio\":true,\"languages\":");
             check(offered != usualMinor && !usualMinor.Contains("audio", StringComparison.Ordinal),
                 "without the module file there is no offer");
             foreach (var host in new[] { null, "gsw" })

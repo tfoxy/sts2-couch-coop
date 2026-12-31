@@ -98,14 +98,14 @@ public sealed partial class CouchCoopBrowserServer
         }
     }
 
-    private async Task WriteSessionOfferAsync(Stream stream, bool minor1, bool isSecure,
+    private async Task WriteSessionOfferAsync(Stream stream, bool minor1, bool isSecure, SessionLanguage language,
         IReadOnlyDictionary<string, string> headers, CancellationToken token)
     {
         if (minor1 && !await AwaitPickerAsync(stream, headers, token).ConfigureAwait(false)) return;
         await WriteSessionDocumentAsync(stream, minor1,
             () => SessionWire.Offer(CanAssignSession(minor1, out var refusal),
                 Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"), isSecure, minor1,
-                OfferedSessionWebTransport() != SessionWebTransportMode.Off, OffersSessionAudio(), refusal),
+                OfferedSessionWebTransport() != SessionWebTransportMode.Off, OffersSessionAudio(), refusal, language),
             headers, token).ConfigureAwait(false);
     }
 
@@ -118,7 +118,7 @@ public sealed partial class CouchCoopBrowserServer
         return false;
     }
 
-    private async Task WritePlayersAsync(Stream stream, string? iconPath,
+    private async Task WritePlayersAsync(Stream stream, string? iconPath, SessionLanguage language,
         IReadOnlyDictionary<string, string> headers, CancellationToken token)
     {
         // The first reader after idle waits for the new subscription's publication. Subsequent
@@ -126,7 +126,7 @@ public sealed partial class CouchCoopBrowserServer
         if (!await AwaitPickerAsync(stream, headers, token).ConfigureAwait(false)) return;
         var snapshot = _players.Current;
         if (iconPath is null)
-            await HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", snapshot.Bytes, "application/json", headers, token)
+            await HttpResponseWriter.WriteBytesAsync(stream, 200, "OK", snapshot.ForLanguage(language), "application/json", headers, token)
                 .ConfigureAwait(false);
         else if (snapshot.Icons.TryGetValue(iconPath, out var icon)
             && await icon.WaitAsync(token).ConfigureAwait(false) is { } png)

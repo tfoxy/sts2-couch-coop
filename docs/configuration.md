@@ -615,7 +615,7 @@ and leave character animations alone. Saved choices in Settings override these d
 on a TV or monitor, Freeze spines starts off. Turning it on also freezes character animations on that screen.
 
 In session clients that support minor 1, **Still particles** in Performance holds CPU-computed particles on
-the game instance serving your screen, reducing simulation work while capture runs. It starts on for games
+the game instance serving your screen, so the stream sends less data. It starts on for games
 running without a window (including browser player instances and headless hosts), and off for games with a
 window. All devices sharing a screen share this setting. It takes effect during play and stays at the selected
 value for the lifetime of that game process, even when its last viewer leaves. Both performance presets leave

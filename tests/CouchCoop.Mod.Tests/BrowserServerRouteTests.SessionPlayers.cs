@@ -230,6 +230,16 @@ internal sealed partial class BrowserServerRouteTests
                 && bea.GetProperty("joinable").GetBoolean()
                 && bea.GetProperty("id").GetString() == replacement.GetProperty("id").GetString(),
                 "run shows live and offline places with stable ids");
+            foreach (var language in SessionLanguage.All)
+            {
+                var translated = await Read(list + "?lang=" + language.Tag);
+                var offline = PlayerRow(translated, "Cal");
+                Check(translated.GetProperty("revision").GetUInt32() == playing.GetProperty("revision").GetUInt32()
+                    && !offline.GetProperty("joinable").GetBoolean()
+                    && offline.GetProperty("id").GetString() == cal.GetProperty("id").GetString()
+                    && offline.GetProperty("reason").GetString() == language.Text("player_offline"),
+                    $"{language.Tag}: offline player reason in the same revision");
+            }
             Check((await SessionResponseAsync(server, icon, false, token)).Status == 404, "removed character expires with list");
 
             var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -281,8 +291,43 @@ internal sealed partial class BrowserServerRouteTests
             var many = Enumerable.Range(1, 64).Select(i =>
                 new RosterRunSeat(i == 1 ? host.Id : $"p:{1000 + i}",
                     string.Concat(Enumerable.Repeat(char.ConvertFromUtf32(0x1F600 + i), 64)),
-                    new string('a', 128), i == 1, false)).ToArray();
-            var largest = PlayerNameRosterTests.Run(many);
+                    "IRONCLAD", i == 1, false)).ToArray();
+            var translatedRoster = PlayerNameRosterTests.Run(many);
+            var english = await Push(translatedRoster);
+            var englishBytes = await SessionArtifactAsync(server, list, false, token);
+            const string ironcladIcon = "/client/session/icon/IRONCLAD.png";
+            var englishRows = english.GetProperty("players").EnumerateArray().ToArray();
+            Check(englishRows.Length == 64 && englishRows.All(row => row.TryGetProperty("icon", out var image)
+                && image.GetString() == ironcladIcon), "long translations cannot remove icons from the English list");
+            Check(englishRows.Count(row => row.GetProperty("joinable").GetBoolean()) == 1
+                && englishRows.All(row => row.GetProperty("devices").GetInt32() == 0),
+                "the large roster contains one ready host and 63 offline seats without devices");
+            foreach (var tag in new[] { "en", "unknown" })
+                Check((await SessionArtifactAsync(server, list + "?lang=" + tag, false, token)).SequenceEqual(englishBytes),
+                    $"{tag}: same bytes as the default list with icons");
+            Check((await SessionArtifactAsync(server, ironcladIcon, false, token)).SequenceEqual(new byte[] { 1, 2, 3 }),
+                "the icon advertised by the English list stays available");
+            var translatedLists = new Dictionary<string, byte[]>();
+            foreach (var language in SessionLanguage.All)
+            {
+                var bytes = await SessionArtifactAsync(server, list + "?lang=" + language.Tag, false, token);
+                translatedLists.Add(language.Tag, bytes);
+                var translated = JsonSerializer.Deserialize<JsonElement>(bytes);
+                var translatedRows = translated.GetProperty("players").EnumerateArray().ToArray();
+                var keepsIcons = language.Tag is not ("th" or "ru" or "ja" or "ko");
+                Check(bytes.Length <= 65536 && translatedRows.Length == 64
+                    && translatedRows.All(row => row.TryGetProperty("icon", out _) == keepsIcons),
+                    $"{language.Tag}: only oversized documents drop icons");
+                Check(translated.GetProperty("revision").GetUInt32() == english.GetProperty("revision").GetUInt32(),
+                    $"{language.Tag}: same revision as the default list");
+            }
+            Check((await Push(translatedRoster)).GetRawText() == english.GetRawText(),
+                "publishing the same large roster keeps the English list unchanged");
+            foreach (var (tag, bytes) in translatedLists)
+                Check((await SessionArtifactAsync(server, list + "?lang=" + tag, false, token)).SequenceEqual(bytes),
+                    $"{tag}: same roster keeps identical localized bytes and revision");
+
+            var largest = PlayerNameRosterTests.Run(many.Select(row => row with { CharacterId = new string('a', 128) }).ToArray());
             var maximum = await Push(largest);
             var ids = maximum.GetProperty("players").EnumerateArray().Select(p => p.GetProperty("id").GetString()).ToList();
             Check(ids.Count == 64 && ids.Distinct().Count() == 64 && ids.All(x => Guid.TryParseExact(x, "N", out _))
@@ -291,6 +336,11 @@ internal sealed partial class BrowserServerRouteTests
             Check(maximum.GetProperty("players").EnumerateArray().All(row =>
                 Encoding.UTF8.GetByteCount(row.GetProperty("name").GetString()!) == 256 && !row.TryGetProperty("icon", out _)),
                 "maximum display names survive JSON escaping when icons would exceed the limit");
+            foreach (var language in SessionLanguage.All)
+                Check((await SessionArtifactAsync(server, list + "?lang=" + language.Tag, false, token)).Length <= 65536,
+                    $"{language.Tag}: maximum player list fits the document limit");
+            Check((await SessionResponseAsync(server, SessionPlayers.IconPrefix + new string('a', 128) + ".png", false, token)).Status == 404,
+                "an icon omitted from every localized list is not served");
             Console.WriteLine($"64 players with 256-byte names: {Encoding.UTF8.GetByteCount(maximum.GetRawText())} bytes");
             Check((await Push(largest)).GetRawText() == maximum.GetRawText(),
                 "omitting optional icons for space does not change the revision again");

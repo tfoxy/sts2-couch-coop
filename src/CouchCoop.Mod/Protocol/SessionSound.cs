@@ -9,20 +9,20 @@ namespace CouchCoop.Mod.Protocol;
 internal static class SessionSound
 {
     /// <summary>In the profile's order, which is also <see cref="GameVolume"/>'s.</summary>
-    internal static readonly IReadOnlyList<(string Key, GameVolume Volume, string Label, string Help)> Volumes =
+    internal static readonly IReadOnlyList<(string Key, GameVolume Volume)> Volumes =
     [
-        ("game_master_volume", GameVolume.Master, "Game volume", "Volume of all game sound for this seat."),
-        ("game_music_volume", GameVolume.Music, "Music", "Volume of the music for this seat."),
-        ("game_effects_volume", GameVolume.Effects, "Sound effects", "Volume of the sound effects for this seat."),
-        ("game_ambience_volume", GameVolume.Ambience, "Ambience", "Volume of the background sounds for this seat."),
+        ("game_master_volume", GameVolume.Master),
+        ("game_music_volume", GameVolume.Music),
+        ("game_effects_volume", GameVolume.Effects),
+        ("game_ambience_volume", GameVolume.Ambience),
     ];
 
     internal static readonly IReadOnlyList<string> Keys = [.. Volumes.Select(setting => setting.Key)];
 
-    internal static IEnumerable<object> Definitions => Volumes.Select(setting => (object)new
+    internal static IEnumerable<object> Definitions(SessionLanguage language) => Volumes.Select(setting => (object)new
     {
-        key = setting.Key, type = "range", label = setting.Label, @default = 50, min = 0, max = 100, step = 1,
-        scope = "seat", applies = "live", group = "sound", platforms = new[] { "native" }, help = setting.Help,
+        key = setting.Key, type = "range", label = language.Text(setting.Key + "_label"), @default = 50, min = 0, max = 100, step = 1,
+        scope = "seat", applies = "live", group = "sound", platforms = new[] { "native" }, help = language.Text(setting.Key + "_help"),
     });
 
     internal static int Percent(GameVolumeLevels levels, GameVolume volume) => volume switch
