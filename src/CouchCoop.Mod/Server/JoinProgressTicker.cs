@@ -154,4 +154,17 @@ internal sealed class JoinProgressTicker
         ConnectionStage.Complete => BrowserJoinProgressStages.Complete,
         _ => BrowserJoinProgressStages.Failed
     };
+
+    /// <summary>
+    /// The join step a session client is shown for a <see cref="BrowserJoinProgressStages"/> token, or null where
+    /// there is no step to name. Coarser than the older page's tokens, which stay as they are.
+    /// </summary>
+    internal static string? SessionStage(string token) => token switch
+    {
+        BrowserJoinProgressStages.Connecting or BrowserJoinProgressStages.Choosing => "seat",
+        BrowserJoinProgressStages.Initializing => "starting",
+        BrowserJoinProgressStages.Joining => "joining",
+        BrowserJoinProgressStages.LoadingView or BrowserJoinProgressStages.Complete => "picture",
+        _ => null
+    };
 }

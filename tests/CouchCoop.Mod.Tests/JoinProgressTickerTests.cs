@@ -21,6 +21,27 @@ internal static class JoinProgressTickerTests
         await EmitsOnChangeAndCoalescesRepeatsAsync();
         await StopsWhenTheAttemptResolvesAsync();
         await ASendFailureNeverFaultsTheJoinAsync();
+        EveryTokenNamesItsSessionStage();
+    }
+
+    private static void EveryTokenNamesItsSessionStage()
+    {
+        var expected = new Dictionary<string, string?>
+        {
+            [BrowserJoinProgressStages.Connecting] = "seat",
+            [BrowserJoinProgressStages.Choosing] = "seat",
+            [BrowserJoinProgressStages.Initializing] = "starting",
+            [BrowserJoinProgressStages.Joining] = "joining",
+            [BrowserJoinProgressStages.LoadingView] = "picture",
+            [BrowserJoinProgressStages.Complete] = "picture",
+            [BrowserJoinProgressStages.Failed] = null,
+        };
+        var tokens = typeof(BrowserJoinProgressStages).GetFields()
+            .Select(field => (string)field.GetRawConstantValue()!);
+        Assert(expected.Keys.ToHashSet().SetEquals(tokens), "every declared token has an expected session stage");
+        foreach (var (token, stage) in expected)
+            Assert(JoinProgressTicker.SessionStage(token) == stage, $"the session stage of {token} is {stage ?? "none"}");
+        Assert(JoinProgressTicker.SessionStage("resting") is null, "an unknown token names no stage");
     }
 
     private static async Task EmitsOnChangeAndCoalescesRepeatsAsync()

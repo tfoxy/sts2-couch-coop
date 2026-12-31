@@ -223,6 +223,7 @@ internal sealed partial class BrowserServerRouteTests
                 await SendControlAsync(b, """{"type":"leave","viewGeneration":1}""");
                 await Task.WhenAll(first.Done, second.Done).WaitAsync(token);
                 await RelayedSessionLanguagesAsync(token, check);
+                await RelayedSessionStagesAsync(token, check);
             }, facts: new CouchCoopGameFactsTests.FakeFacts
             {
                 RosterRead = () => PlayerNameRosterTests.Lobby(new RosterLobbySeat("p:1", "Host", null, true)),

@@ -748,9 +748,17 @@ if (args is ["client-vitals", ..])
     return;
 }
 
+if (args is ["join-progress"])
+{
+    await JoinProgressTickerTests.RunAsync();
+    Console.WriteLine("join-progress: ok");
+    return;
+}
+
 if (args is ["connections", ..])
 {
     ConnectionRegistryTests.Run();
+    await JoinProgressTickerTests.RunAsync();
     // Host-side diagnostics: patch health, host-issue severity and deduplication. Registered in a verb for
     // the reason the note above HeadlessAudioMuteTargetsTests gives — it sat behind an abort for six days.
     HostPatchHealthTests.Run();
@@ -1501,6 +1509,7 @@ RunGroup(StreamCombatBackgroundTests.Run);
 RunGroup(HeadlessTermSignalTests.Run);
 RunGroup(SeatStopEventTests.Run);
 RunGroup(ConnectionRegistryTests.Run);
+await RunGroupAsync(JoinProgressTickerTests.RunAsync);
 RunGroup(ConnectionDeviceLabelTests.Run);
 RunGroup(ClientVitalsReceiptTests.Run);
 await RunGroupAsync(ConnectionReportFormatterTests.Run);

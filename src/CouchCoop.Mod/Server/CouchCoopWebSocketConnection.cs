@@ -870,8 +870,14 @@ public sealed partial class CouchCoopWebSocketConnection
     // One join-progress frame, serialized exactly like the pong above (BrowserJson: web camelCase, nulls omitted)
     // and pushed through the same send gate, so it interleaves safely with the join's own reply.
     private Task SendJoinProgressAsync(BrowserJoinProgressEnvelope progress)
-        => _layered ? SendSessionAsync(new { type = "progress", viewGeneration = _generation, text = _sessionLanguage.Text("progress_" + progress.Stage.Replace('-', '_')) }, _sessionToken)
+        => _layered ? SendSessionAsync(SessionProgress("progress_" + progress.Stage.Replace('-', '_'), progress.Stage), _sessionToken)
             : SendBytesAsync(Encoding.UTF8.GetBytes(BrowserJson.Serialize(progress)));
+
+    // A session client's progress record. `stage` goes only to a join that carried `minor`: a client without it
+    // refuses extra fields and ends the attempt. BrowserJson leaves a null stage off the wire.
+    private object SessionProgress(string textKey, string token)
+        => new { type = "progress", viewGeneration = _generation, text = _sessionLanguage.Text(textKey),
+            stage = _minor1 ? JoinProgressTicker.SessionStage(token) : null };
 
     // SeatNoticeHub's delivery callback. Called on the seat monitor's 250 ms loop, which must not block on a
     // socket and whose own exception handler tears the seat down — so this returns immediately and the send it

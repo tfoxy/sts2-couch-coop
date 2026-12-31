@@ -193,7 +193,10 @@ public sealed partial class CouchCoopWebSocketConnection
             _hostShaders = join.GetProperty("shaderMode").GetString() == HostShaders;
             _presentationPageId = (_profile ? SessionRenderer.ProfilePagePrefix : SessionRenderer.PagePrefix) + _id.ToString("N")
                 + (_hostShaders ? SessionRenderer.HostShadersSuffix : "");
-            await SendSessionAsync(new { type = "progress", viewGeneration = _generation, text = _sessionLanguage.Text("progress_start") }, stop.Token)
+            // A seat's game already runs, and the host passes this record on after its own: only the picture is
+            // left, so the viewer's steps do not go back.
+            await SendSessionAsync(SessionProgress("progress_start", _isHeadlessClient
+                    ? BrowserJoinProgressStages.LoadingView : BrowserJoinProgressStages.Connecting), stop.Token)
                 .ConfigureAwait(false);
             // Keep reading through cold launch. A leave or a broken link must cancel the actual allocation
             // and drain its callbacks before AcceptCore releases the slot.
