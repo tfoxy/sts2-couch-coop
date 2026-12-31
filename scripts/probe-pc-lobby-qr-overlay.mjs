@@ -625,30 +625,35 @@ async function assertCloseAndInputBlocking(panelPath) {
   // --- 8. input blocking, asserted on the INPUT path -------------------------------------------
   // A lobby control that is cheap to observe and reversible: the character buttons drive
   // characterSelect.view.selectedCharacterButtonId.
+  // Which button belongs to which character is learned by clicking: the node names differ between game versions.
+  // (a) is part of it: with the dialog CLOSED the controls work -> the click coords are known-good.
   const lobbyTree = await sceneTree();
-  const characterButtons = (lobbyTree.nodes ?? []).filter(node => /_button$/.test(node.name) && node.nodeType.endsWith("NCharacterSelectButton"));
-  assert(characterButtons.length >= 2, `need >=2 character buttons for the input-blocking leg, found ${characterButtons.length}`);
-
-  const selectedBefore = await selectedCharacterButtonId();
-  const target = characterButtons.find(node => node.name !== `${selectedBefore}_button`);
-  assert(target, `could not find a character button other than the selected ${selectedBefore}`);
-  const targetCharacter = target.name.replace(/_button$/, "");
-
-  // (a) with the dialog CLOSED the control works -> the click coords are known-good
-  const targetClick = await hoverAndClick(target.nodePath);
-  await sleep(600);
-  const afterUnblocked = await selectedCharacterButtonId();
-  assert(afterUnblocked === targetCharacter, `baseline: clicking ${targetCharacter} should select it, got ${afterUnblocked}`);
+  const buttonPaths = (lobbyTree.nodes ?? [])
+    .filter(node => node.nodeType.endsWith("NCharacterSelectButton"))
+    .map(node => node.nodePath);
+  const learned = [];
+  for (const nodePath of buttonPaths) {
+    const click = await hoverAndClick(nodePath);
+    await sleep(600);
+    const character = await selectedCharacterButtonId();
+    if (character && !learned.some(other => other.character === character)) learned.push({ nodePath, click, character });
+    if (learned.length === 2) break;
+  }
+  assert(learned.length === 2,
+    `the input-blocking leg needs two selectable characters; ${buttonPaths.length} buttons gave ` +
+    `${learned.map(({ character }) => character).join(", ") || "none"} (a new profile has only one unlocked)`);
+  const [blockedTarget, target] = learned;
+  const targetClick = target.click;
+  const afterUnblocked = target.character;
 
   // (b) reopen the dialog and click the SAME coords -> nothing may change
   const { dialogPath } = await openDialog(panelPath, "the blocking leg");
-  await shot("07-dialog-blocks-lobby-input.png", `dialog open over the lobby; a click on the ${selectedBefore} character button must not register`);
+  await shot("07-dialog-blocks-lobby-input.png", `dialog open over the lobby; a click on the ${blockedTarget.character} character button must not register`);
 
-  const blockedTargetNode = characterButtons.find(node => node.name === `${selectedBefore}_button`) ?? characterButtons[0];
-  const blockedRect = globalRect(await nodeDetails(blockedTargetNode.nodePath, { properties: false }));
+  const blockedRect = globalRect(await nodeDetails(blockedTarget.nodePath, { properties: false }));
   const blockedX = blockedRect.position.x + blockedRect.size.x / 2;
   const blockedY = blockedRect.position.y + blockedRect.size.y / 2;
-  const blockedCharacter = blockedTargetNode.name.replace(/_button$/, "");
+  const blockedCharacter = blockedTarget.character;
 
   const beforeBlockedClick = await selectedCharacterButtonId();
   await clickAt(blockedX, blockedY);

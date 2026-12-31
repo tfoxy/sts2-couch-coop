@@ -74,6 +74,8 @@ const SEATS_FOR_EMBARK = 1;
 
 /** How many times to press pause before calling it stuck -- a fresh run opens on Neow's intro. */
 const PAUSE_OPEN_ATTEMPTS = 6;
+/** How long the menu must stay open before it counts. */
+const PAUSE_SETTLE_MS = 4000;
 
 /**
  * What `joinSeats()` needs to put ONE real co-op seat in this host's lobby.
@@ -270,8 +272,9 @@ async function openPauseMenu() {
     // may have taken focus away in between.
     const landed = await hoverAndClick(findNodePath(tree, PAUSE_BUTTON_NAME)).catch(() => null);
     if (landed !== null) {
-      const opened = await pauseMenuOnScreen();
-      if (opened !== null) {
+      // A new run opens its map a few seconds in, which closes a menu that is already open.
+      const opened = await pauseMenuOnScreen() && (await sleep(PAUSE_SETTLE_MS), await pauseMenuOnScreen({ attempts: 1 }));
+      if (opened) {
         record("pause-menu-opened", { attempt });
         return opened;
       }

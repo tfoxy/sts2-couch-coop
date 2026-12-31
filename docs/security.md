@@ -18,9 +18,11 @@ only multiplayer lobbies and runs, with the native pause menu, Settings, and the
 single player; multiplayer retains its menu restriction and the main menu remains blocked. **EveryScreen** permits
 every host screen, including the main menu and multiplayer pause and Settings screens. Run summaries remain
 accessible wherever their run is permitted. The mode is a local host preference, never sent to browsers or
-settable by a browser message. CouchCoop's own host controls (the QR button, the pause-menu QR row, their dialog
-and its mode select) are never streamed, and browser pointer, key and pad input is refused while one of its
-dialogs is open, on those controls, and for the QR hotkey, so a blind tap cannot change the mode. **Off** and
+settable by a browser message. CouchCoop's own host controls are the QR button, the pause-menu QR row, their dialog
+and its mode select. A device that watches the host's screen sees them as part of the picture, the join address and
+the names of connected devices included; only the older page at `/legacy/` leaves them out. Browser pointer, key and
+pad input is refused while one of these dialogs is open, on those controls, and for the QR hotkey, so a device cannot
+change the mode. **Off** and
 **SoloScreens** suspend access during loading transitions and deny unreadable game state. **EveryScreen**
 permits known loading and keeps an existing grant through a temporary gap in screen information. A cold start
 with unreadable state and no known loading stays blocked. The server stops host scene transmission
