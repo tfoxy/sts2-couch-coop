@@ -49,6 +49,15 @@ internal sealed record QrMethodPresentation(QrMethodReadiness State, CouchCoopTe
         };
     }
 
+    internal string UnavailableText(QrSelectionModel selection)
+        => UsesSetupPlaceholder
+            ? CouchCoopLocalization.Resolve("couchcoop_https_qr_setup_body")
+                + (State is QrMethodReadiness.Preparing or QrMethodReadiness.NeedsAttention
+                    ? "\n\n" + Subtitle.Resolve() : string.Empty)
+            : State == QrMethodReadiness.Unavailable
+                ? selection.UnavailableMessage.Resolve()
+                : selection.Selected?.DisabledReason?.Resolve() ?? Subtitle.Resolve();
+
     public static bool OpensSetup(QrHostOption? option, bool explicitMethodSelection)
         => explicitMethodSelection && option is { Kind: QrHostOptionKind.DirectIpSecure, Selectable: true };
 }

@@ -5,13 +5,15 @@ namespace CouchCoop.Mod.Connections;
 /// <summary>A best-effort display label, never a connection identity or a compatibility decision.</summary>
 public static class ConnectionDeviceLabel
 {
-    public static string? FromUserAgent(string? userAgent)
+    public static string? FromUserAgent(string? userAgent) => Detect(userAgent).Label;
+
+    internal static (string? Label, ConnectionDeviceKind Kind) Detect(string? userAgent)
     {
-        if (string.IsNullOrWhiteSpace(userAgent)) return null;
+        if (string.IsNullOrWhiteSpace(userAgent)) return default;
         try
         {
             // User agents are untrusted, and parsing must not delay the game thread.
-            if (userAgent.Length > 2048) return null;
+            if (userAgent.Length > 2048) return default;
             var detector = new DeviceDetector(userAgent);
             detector.SkipBotDetection();
             detector.Parse();
@@ -31,12 +33,15 @@ public static class ConnectionDeviceLabel
             // Apple exposes an OS version in the UA, not the phone's hardware generation.
             var deviceLabel = model is "iPhone" or "iPad" or "iPod Touch"
                 ? Join(model, osLabel) : model ?? osLabel;
-            return deviceLabel is not null && browserLabel is not null
-                ? $"{deviceLabel} · {browserLabel}" : deviceLabel ?? browserLabel;
+            var kind = detector.IsTablet() ? ConnectionDeviceKind.Tablet
+                : detector.IsSmartphone() ? ConnectionDeviceKind.Phone
+                : detector.IsDesktop() ? ConnectionDeviceKind.Pc : ConnectionDeviceKind.Unknown;
+            return (deviceLabel is not null && browserLabel is not null
+                ? $"{deviceLabel} · {browserLabel}" : deviceLabel ?? browserLabel, kind);
         }
         catch
         {
-            return null;
+            return default;
         }
     }
 

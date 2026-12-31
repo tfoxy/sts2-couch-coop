@@ -63,7 +63,7 @@ public sealed class ConnectionRegistry
 
     internal bool TryBeginFirewallFix(Guid id, string verdict)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (_firewall is not { CanFix: true } || _firewall.Verdict != verdict || FirewallRow(id) is not { } row)
                 return false;
@@ -76,7 +76,7 @@ public sealed class ConnectionRegistry
 
     internal void FirewallFixFailed(Guid requester)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (_firewall is null) return;
             _firewall = _firewall with { Busy = false };
@@ -87,7 +87,7 @@ public sealed class ConnectionRegistry
 
     internal void ClearFirewallResults()
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (ClearFirewallResultsLocked()) Changed();
         }
@@ -108,7 +108,7 @@ public sealed class ConnectionRegistry
     internal void SetDeviceTrouble(IReadOnlyList<DeviceTrouble> devices, HostFirewallReading? firewall,
         Guid? requester = null, string? result = null)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             var listed = devices.Select(device => device.Address).ToHashSet(StringComparer.Ordinal);
             _dismissedTrouble.IntersectWith(listed);
@@ -156,7 +156,7 @@ public sealed class ConnectionRegistry
     /// </summary>
     public void EndDeviceTrouble()
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (_trouble.Count == 0 && _firewall is null) return;
             _firewall = null;
@@ -168,7 +168,7 @@ public sealed class ConnectionRegistry
 
     public void Connected(Guid id, string? deviceLabel)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (_clients.ContainsKey(id)) return;
             ConnectedLocked(id, deviceLabel, null);
@@ -177,19 +177,20 @@ public sealed class ConnectionRegistry
 
     public void ConnectedFromUserAgent(Guid id, string? userAgent, ConnectionArrivalLog? arrivals = null)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (_clients.ContainsKey(id)) return;
-            var label = (arrivals ?? _arrivals).DeviceLabels.Resolve(userAgent, LabelReady, out var pending);
-            ConnectedLocked(id, label, pending);
+            var label = (arrivals ?? _arrivals).DeviceLabels.Resolve(userAgent, LabelReady, out var pending, out var kind);
+            ConnectedLocked(id, label, pending, kind);
         }
     }
 
-    private void ConnectedLocked(Guid id, string? label, ConnectionDeviceLabelLookup.PendingLabel? pending)
+    private void ConnectedLocked(Guid id, string? label, ConnectionDeviceLabelLookup.PendingLabel? pending,
+        ConnectionDeviceKind kind = ConnectionDeviceKind.Unknown)
     {
         var entry = new Entry(id, id, _time.GetUtcNow(), _time.GetTimestamp())
         {
-            DeviceLabel = Clean(label, 256), PendingLabel = pending, IsLive = true,
+            DeviceLabel = Clean(label, 256), DeviceKind = kind, PendingLabel = pending, IsLive = true,
             LogSource = ConnectionAttemptLogs.CaptureStart(HostLogPath, null)
         };
         _clients.Add(id, entry);
@@ -199,7 +200,7 @@ public sealed class ConnectionRegistry
 
     private void LabelReady(ConnectionDeviceLabelLookup.PendingLabel pending, string? label)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             var changed = false;
             var clean = Clean(label, 256);
@@ -209,7 +210,8 @@ public sealed class ConnectionRegistry
             {
                 if (entry.PendingLabel != pending) continue;
                 entry.PendingLabel = null;
-                if (entry.DeviceLabel is not null || clean is null) continue;
+                if (entry.DeviceLabel is not null || (clean is null && pending.Kind == ConnectionDeviceKind.Unknown)) continue;
+                entry.DeviceKind = pending.Kind;
                 entry.DeviceLabel = clean;
                 changed = true;
             }
@@ -221,7 +223,7 @@ public sealed class ConnectionRegistry
 
     public string BeginAttempt(Guid id, ConnectionStage stage = ConnectionStage.Choosing)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!_clients.TryGetValue(id, out var entry)) return string.Empty;
             EndWaitingIssue(entry, ConnectionIssueOutcome.Ended);
@@ -262,7 +264,7 @@ public sealed class ConnectionRegistry
 
     public void Advance(Guid id, ConnectionStage stage, string? detail = null)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!_clients.TryGetValue(id, out var entry) || entry.Stage == ConnectionStage.Failed) return;
             if (stage < entry.Stage || stage == ConnectionStage.Failed) return;
@@ -277,7 +279,7 @@ public sealed class ConnectionRegistry
 
     public void SetReadiness(Guid id, bool member, bool childBrowser)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!_clients.TryGetValue(id, out var entry)) return;
             if (childBrowser)
@@ -313,7 +315,7 @@ public sealed class ConnectionRegistry
 
     public bool Presented(Guid id, string? attemptId)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!TryAttempt(id, attemptId, out var entry) || entry.Stage != ConnectionStage.LoadingView) return false;
             entry.FramePresented = true;
@@ -326,7 +328,7 @@ public sealed class ConnectionRegistry
 
     public bool ClientViewError(Guid id, string? attemptId, string? code, string? detail)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!TryAttempt(id, attemptId, out var entry) || entry.Stage is not (ConnectionStage.LoadingView or ConnectionStage.Complete)) return false;
             if (code == "browser-transport-lost")
@@ -361,7 +363,7 @@ public sealed class ConnectionRegistry
 
     public void Fail(Guid id, string code, string summary, string action, string? detail = null)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (_clients.TryGetValue(id, out var entry))
                 FailLocked(entry, new(Clean(code, 96) ?? "connection-failed", Clean(summary, 1024) ?? "Connection failed.",
@@ -381,7 +383,7 @@ public sealed class ConnectionRegistry
     /// </param>
     public Guid ReportHostIssue(string code, string summary, string action, string? detail = null, bool isWarning = false)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             // Match on the CLEANED code, which is the one a row ends up carrying — otherwise a caller whose code
             // arrives padded or over-length creates a second row that looks identical to the first.
@@ -432,7 +434,7 @@ public sealed class ConnectionRegistry
     /// </remarks>
     public void ReportSeatCondition(Guid id, ConnectionIssue? issue)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!_clients.TryGetValue(id, out var entry)) return;
             if (issue is null)
@@ -471,7 +473,7 @@ public sealed class ConnectionRegistry
 
     public void NoticeSlowView(Guid id)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!_clients.TryGetValue(id, out var entry) || entry.Stage != ConnectionStage.LoadingView || entry.SlowNotice) return;
             if (Elapsed(entry.StageStartedTicks) < 30_000) return;
@@ -490,7 +492,7 @@ public sealed class ConnectionRegistry
         while (!cancellationToken.IsCancellationRequested)
         {
             TimeSpan remaining;
-            lock (_gate)
+            using (new Mutation(this))
             {
                 if (!TryAttempt(id, attemptId, out var entry) || entry.Stage != ConnectionStage.LoadingView || entry.SlowNotice)
                     return;
@@ -515,7 +517,7 @@ public sealed class ConnectionRegistry
 
     public void Disconnected(Guid id)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!_clients.Remove(id, out var entry)) return;
             entry.IsLive = false;
@@ -527,7 +529,7 @@ public sealed class ConnectionRegistry
 
     public void TransportClosing(Guid id)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!_clients.TryGetValue(id, out var entry)) return;
             entry.TransportClosing = true;
@@ -549,7 +551,7 @@ public sealed class ConnectionRegistry
     internal void RunFinished(Guid id, string? attemptId, long generation)
     {
         if (string.IsNullOrEmpty(attemptId)) return;
-        lock (_gate)
+        using (new Mutation(this))
         {
             bool Matches(Entry entry) => entry.ClientId == id && entry.AttemptId == attemptId
                 && entry.ProcessGeneration == generation;
@@ -580,7 +582,7 @@ public sealed class ConnectionRegistry
 
     public bool Dismiss(Guid id)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (_clients.TryGetValue(id, out var entry))
             {
@@ -629,7 +631,7 @@ public sealed class ConnectionRegistry
     /// </remarks>
     public void HostingEnded()
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             foreach (var entry in _clients.Values)
             {
@@ -653,7 +655,7 @@ public sealed class ConnectionRegistry
 
     public void Clear()
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             _clients.Clear(); _issues.Clear(); _issueOrder.Clear(); _trouble.Clear(); _dismissedTrouble.Clear();
             _firewall = null;
@@ -664,7 +666,7 @@ public sealed class ConnectionRegistry
     public void RecordDiagnostic(Guid id, string key, string? value)
     {
         if (string.IsNullOrWhiteSpace(value) || key.Contains("token", StringComparison.OrdinalIgnoreCase)) return;
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!TryEntry(id, out var entry) || entry.DetailsExpired) return;
             if (entry.Facts.Count >= 32 && !entry.Facts.ContainsKey(key)) return;
@@ -679,7 +681,7 @@ public sealed class ConnectionRegistry
 
     public void AttachLogExcerpt(Guid id, string source, string text, string status)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!TryEntry(id, out var entry) || entry.DetailsExpired) return;
             entry.Logs[source == "host" ? "host" : "client"] = new(source, status, Clean(text, 32 * 1024) ?? "");
@@ -737,7 +739,7 @@ public sealed class ConnectionRegistry
     public string? AttemptId(Guid id) { lock (_gate) return _clients.GetValueOrDefault(id)?.AttemptId; }
     public bool ForAttempt(Guid id, string? attemptId, Action<ConnectionRegistry> action)
     {
-        lock (_gate)
+        using (new Mutation(this))
         {
             if (!TryAttempt(id, attemptId, out _)) return false;
             action(this);
@@ -757,7 +759,7 @@ public sealed class ConnectionRegistry
     }
     private void Update(Guid id, Action<Entry> action)
     {
-        lock (_gate) { if (!_clients.TryGetValue(id, out var e)) return; action(e); Changed(); }
+        using (new Mutation(this)) { if (!_clients.TryGetValue(id, out var e)) return; action(e); Changed(); }
     }
     private long Elapsed(long started) => Math.Max(0, (long)_time.GetElapsedTime(started).TotalMilliseconds);
     private void SetStage(Entry e, ConnectionStage stage)
@@ -856,7 +858,7 @@ public sealed class ConnectionRegistry
         _ = Task.Run(async () =>
         {
             var excerpts = await source.ReadErrorsAsync().ConfigureAwait(false);
-            lock (_gate)
+            using (new Mutation(this))
             {
                 if (!_issues.TryGetValue(issueId, out var issue)) return;
                 var active = _clients.Values.FirstOrDefault(client => client.IssueId == issueId);
@@ -900,14 +902,37 @@ public sealed class ConnectionRegistry
         e.StepTotal, issue, timing?.StageElapsedMs ?? (e.Stage == ConnectionStage.Failed || !e.IsLive ? 0 : Elapsed(e.StageStartedTicks)),
         e.IsLive, false, _overflow, e.Stage == ConnectionStage.Failed ? e.FailedStage : null,
         new(e.ClientId, e.AttemptId, e.StartedAtUtc, e.StageStartedTicks, e.IsLive,
-            e.ProcessId, e.ProcessGeneration, e.Facts.GetValueOrDefault("transport"), e.IssueId));
+            e.ProcessId, e.ProcessGeneration, e.Facts.GetValueOrDefault("transport"), e.IssueId), e.DeviceKind);
     }
     private void Trace(Entry e, string text)
     {
         e.Timeline.Add($"{_time.GetUtcNow():O} +{Elapsed(e.StartedTicks)} ms: {text}");
         if (e.Timeline.Count > 64) e.Timeline.RemoveAt(0);
     }
+    internal event Action? SnapshotChanged;
     private void Changed() => _revision++;
+
+    // ForAttempt and delayed stage transitions can nest mutations. Notify once, outside the outermost lock.
+    private readonly struct Mutation : IDisposable
+    {
+        private readonly ConnectionRegistry _owner;
+        private readonly long _before;
+
+        internal Mutation(ConnectionRegistry owner)
+        {
+            _owner = owner;
+            Monitor.Enter(owner._gate);
+            _before = owner._revision;
+        }
+
+        public void Dispose()
+        {
+            var changed = _before != _owner._revision;
+            Monitor.Exit(_owner._gate);
+            if (changed && !Monitor.IsEntered(_owner._gate)) _owner.SnapshotChanged?.Invoke();
+        }
+    }
+
     private static string? Clean(string? value, int cap) => string.IsNullOrWhiteSpace(value) ? null : value.Length > cap ? value[..cap] : value.Trim();
 
     private sealed class Entry(Guid id, Guid clientId, DateTimeOffset startedAtUtc, long startedTicks)
@@ -915,6 +940,7 @@ public sealed class ConnectionRegistry
         public Guid Id = id;
         public Guid ClientId = clientId;
         public string? DeviceLabel;
+        public ConnectionDeviceKind DeviceKind;
         public ConnectionDeviceLabelLookup.PendingLabel? PendingLabel;
         public string? DisplayName;
         public string? AttemptId;
@@ -949,7 +975,7 @@ public sealed class ConnectionRegistry
         public Dictionary<string, ConnectionLogExcerpt> Logs = [];
         public Entry CopyForIssue(long now) => new(IssueId!.Value, ClientId, StartedAtUtc, StartedTicks)
         {
-            DeviceLabel = DeviceLabel, PendingLabel = PendingLabel, DisplayName = DisplayName, AttemptId = AttemptId, IssueId = IssueId,
+            DeviceLabel = DeviceLabel, DeviceKind = DeviceKind, PendingLabel = PendingLabel, DisplayName = DisplayName, AttemptId = AttemptId, IssueId = IssueId,
             ProcessId = ProcessId, ProcessGeneration = ProcessGeneration, StageStartedTicks = StageStartedTicks, DetailsExpired = DetailsExpired,
             Issue = Issue, Stage = Stage, FailedStage = FailedStage, StepTotal = StepTotal, EndedTicks = now,
             InferredTransportIssue = InferredTransportIssue,
@@ -982,9 +1008,11 @@ public sealed record ConnectionIssue(string Code, string Summary, string Action,
 {
     internal HostFirewallReading? Firewall { get; init; }
 }
+public enum ConnectionDeviceKind { Unknown, Phone, Tablet, Pc }
+
 public sealed record ConnectionStatusRow(Guid Id, ConnectionStage Stage, long ElapsedMs, string? DisplayName,
     string? DeviceLabel, int StepCount, int StepTotal, ConnectionIssue? Issue, long StageElapsedMs,
-    bool IsLive = true, bool Dismissed = false, int IssueHistoryOverflow = 0, ConnectionStage? FailedStage = null, ConnectionAttemptSnapshot? Attempt = null);
+    bool IsLive = true, bool Dismissed = false, int IssueHistoryOverflow = 0, ConnectionStage? FailedStage = null, ConnectionAttemptSnapshot? Attempt = null, ConnectionDeviceKind DeviceKind = ConnectionDeviceKind.Unknown);
 public sealed record ConnectionRegistrySnapshot(long Revision, IReadOnlyList<ConnectionStatusRow> Rows, int OverflowCount = 0);
 
 public sealed record ConnectionAttemptSnapshot(Guid ClientId, string? AttemptId, DateTimeOffset StartedAtUtc,

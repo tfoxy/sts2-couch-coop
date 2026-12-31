@@ -77,7 +77,7 @@ internal sealed partial class CouchCoopQrHostPanel : Control
     private readonly Label _connectionNotice = new();
     private readonly TextureRect _connectionBadge = new();
     private readonly Label _connectionCount = new();
-    private readonly CouchCoopQrDialog _dialog = new();
+    private readonly Shared.HostDialogMount _dialog;
     private readonly CouchCoopHostTransportAlertDialog _alert = new();
     private readonly Action _openAction;
     private HostLobbyQrOverlayLayout _layout = HostLobbyQrOverlayLayout.Default;
@@ -108,11 +108,6 @@ internal sealed partial class CouchCoopQrHostPanel : Control
             Activated = OpenDialog,
         };
 
-        _dialog.Closed = () =>
-        {
-            _button.Visible = true;
-            RefreshConnectionAttention();
-        };
         _alert.Closed = () => _button.Visible = true;
 
         // Under the BUTTON, not the panel: the hint anchors to the button's bottom edge, so it follows the
@@ -153,7 +148,12 @@ internal sealed partial class CouchCoopQrHostPanel : Control
         _button.AddChild(_connectionNotice);
         _button.AddChild(_connectionBadge);
         AddChild(_button);
-        AddChild(_dialog);
+        _dialog = new Shared.HostDialogMount(this, lobby: true);
+        _dialog.Closed = () =>
+        {
+            _button.Visible = true;
+            RefreshConnectionAttention();
+        };
         // Added last so the alert draws over the QR dialog if the two are ever up together. They cannot
         // be in practice — the alert fires once, on mount, before the button is reachable.
         AddChild(_alert);
@@ -161,6 +161,8 @@ internal sealed partial class CouchCoopQrHostPanel : Control
 
     /// <summary>Wording is part of the QA contract; the probe reads this label.</summary>
     public static string ButtonText => CouchCoopLocalization.Resolve("couchcoop_qr_button");
+
+    internal bool SharedDialogOpen => _dialog.SharedOpen;
 
     public bool Solo
     {
@@ -289,16 +291,12 @@ internal sealed partial class CouchCoopQrHostPanel : Control
         ArgumentNullException.ThrowIfNull(snapshot);
         _snapshot = snapshot;
         RefreshLocalization();
-        _dialog.RefreshSecureAvailability(snapshot);
-        // Registry snapshots are memory-only and do not enumerate adapters or touch the browser server.
-        // Refreshing here lets an open dialog advance its elapsed timers without a second controller tick.
-        _dialog.RefreshConnections();
         RefreshConnectionAttention();
         // A no-op unless a modal is actually up. This is the only heartbeat the mod has in a lobby, and a
         // modal that opens by ITSELF during lobby setup — the transport alert — can lose both its cancel
         // binding and its controller focus to the screen finishing its own setup afterwards. See
         // CouchCoopModalDialog.ReassertWhileOpen.
-        _dialog.ReassertWhileOpen();
+        _dialog.LobbyTick(snapshot);
         _alert.ReassertWhileOpen();
     }
 

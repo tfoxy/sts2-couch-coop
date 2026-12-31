@@ -13,6 +13,7 @@ internal static class SessionWebTransportStoreTests
         EachStoredModeSurvivesReload();
         UnreadableOrUnknownContentMeansShared();
         TheVariableWinsOverTheStoredChoice();
+        SharedDialogSuspendsSavedChoice();
         ChangesPublishAfterPersistenceOnlyOnce();
         FailedSaveKeepsCurrentWithoutPublishing();
         Console.WriteLine("SessionWebTransportStoreTests: ok");
@@ -97,6 +98,40 @@ internal static class SessionWebTransportStoreTests
 
             Environment.SetEnvironmentVariable(SessionWebTransport.EnvironmentVariable, null);
         }
+    }
+
+    private static void SharedDialogSuspendsSavedChoice()
+    {
+        using var store = new TestStore();
+        var notifications = new List<Mode>();
+        SessionWebTransportStore.Changed += notifications.Add;
+        try
+        {
+            foreach (var (mode, name) in Modes)
+            {
+                notifications.Clear();
+                var original = $$"""{"mode":"{{name}}"}""";
+                store.Seed(original);
+                SessionWebTransportStore.UseSharedDialog(true);
+                Assert(SessionWebTransportStore.Current == Mode.Shared && notifications.Count == 0, "startup uses shared");
+                Assert(!SessionWebTransportStore.TrySet(Mode.Off) && File.ReadAllText(store.Path) == original,
+                    "shared dialog cannot overwrite the stored choice");
+                Environment.SetEnvironmentVariable(SessionWebTransport.EnvironmentVariable, "seat");
+                Assert(SessionWebTransportStore.Current == Mode.Seat, "the environment still wins");
+                Environment.SetEnvironmentVariable(SessionWebTransport.EnvironmentVariable, null);
+                SessionWebTransportStore.UseSharedDialog(false);
+                SessionWebTransportStore.UseSharedDialog(false);
+                Assert(notifications.SequenceEqual([mode]) && SessionWebTransportStore.Current == mode,
+                    "fallback publishes the saved mode once");
+            }
+            store.Seed("""{"mode":"off"}""");
+            SessionWebTransportStore.UseSharedDialog(true);
+            _ = SessionWebTransportStore.Current;
+            File.WriteAllText(store.Path, """{"mode":"seat"}""");
+            SessionWebTransportStore.UseSharedDialog(false);
+            Assert(SessionWebTransportStore.Current == Mode.Seat, "the shared path never cached the saved value");
+        }
+        finally { SessionWebTransportStore.Changed -= notifications.Add; }
     }
 
     private static void ChangesPublishAfterPersistenceOnlyOnce()

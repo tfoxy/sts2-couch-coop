@@ -24,6 +24,7 @@ internal static class HostTransportAlertTests
         UnmountReArmsSoTheNextLobbyShowsItAgain();
         AHealthyTransportNeverOpens();
         ANoteThatArrivesLateInTheSameMountStillOpens();
+        SharedDialogNotice();
         TheTextIsTheTransportsOwnNote();
         TheCouchSideFailingToBindAlsoOpensTheAlert();
         NothingIsRememberedAcrossAFreshState();
@@ -130,6 +131,32 @@ internal static class HostTransportAlertTests
         var late = HostTransportAlert.Decide(state, hostLobbyMounted: true, Note);
         Expect(late.Open, "the note arriving mid-mount still opens the alert");
         Expect(!HostTransportAlert.Decide(late.Next, true, Note).Open, "and only once");
+    }
+
+    private static void SharedDialogNotice()
+    {
+        var note = CouchCoopText.FromLiteral(Note);
+        var visit = HostTransportAlert.Decide(default, true, "").Next;
+        var pending = HostTransportAlert.Decide(visit, true, Note, sharedDialogOpen: true);
+        Expect(!pending.Open && pending.Next == visit, "a notice alone cannot spend the alert");
+        var continued = HostTransportAlert.Continue(pending.Next, note, note);
+        Expect(!HostTransportAlert.Decide(continued, true, Note).Open, "Continue prevents another alert on close");
+        Expect(HostTransportAlert.Decide(pending.Next, true, Note).Open, "closing without Continue shows the small alert");
+        var cleared = HostTransportAlert.Decide(pending.Next, true, "", sharedDialogOpen: true);
+        Expect(!HostTransportAlert.Decide(cleared.Next, true, "").Open && cleared.Next == visit,
+            "a cleared note neither opens nor consumes the alert");
+        Expect(HostTransportAlert.Continue(visit, note, null) == visit
+            && HostTransportAlert.Continue(visit, note, CouchCoopText.FromLiteral("replacement")) == visit,
+            "an old Continue cannot acknowledge a missing or replacement note");
+        var left = HostTransportAlert.Decide(pending.Next, false, Note, sharedDialogOpen: true);
+        Expect(!left.Open && HostTransportAlert.Continue(left.Next, note, note) == default,
+            "leaving while open cancels this visit");
+        Expect(HostTransportAlert.Decide(left.Next, true, Note).Open, "next visit starts armed");
+        var hidden = HostTransportAlert.Decide(pending.Next, true, Note, sharedDialogOpen: true);
+        Expect(!hidden.Open && HostTransportAlert.Decide(hidden.Next, true, Note).Open,
+            "a notice hidden on another page still opens the alert after close");
+        Expect(HostTransportAlert.Decide(visit, true, Note).Next.ShownThisMount,
+            "the original path still latches at the decision");
     }
 
     // ---- the payload ------------------------------------------------------------------------------

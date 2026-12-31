@@ -1,10 +1,13 @@
 name: pc-lobby-qr-overlay
 description: >-
   Validates the in-game CouchCoop QR host panel on the PC host lobby: the "Couch Co-Op QR Code"
-  button at its contract rect on BOTH lobby screens, the host-select dialog it opens (plain IPv4 default,
-  option switch re-renders the QR), that the open dialog blocks lobby input without removing semantic
-  actions, both close paths, and that no CouchCoopQr* node ever reaches a mirror client.
+  button at its contract rect on BOTH lobby screens, the dialog it opens (plain IPv4 default, an address
+  switch re-renders the QR), that the open dialog blocks lobby input without removing semantic
+  actions, both close paths, and that nothing of the open dialog reaches a mirror client.
 
+# The button opens the original dialog, or the shared one with COUCHCOOP_HOST_DIALOG=new in the
+# environment of this command: the restarted host and the probe both read it.
+#
 # Run with a fresh preference file so the restarted host and probe inherit the same override.
 #   mkdir -p .sts2/artifacts/pc-lobby-qr-overlay
 #   qr_dir=$(mktemp -d "$PWD/.sts2/artifacts/pc-lobby-qr-overlay/prefs.XXXXXXXX")

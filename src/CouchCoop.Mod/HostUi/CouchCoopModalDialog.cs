@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using CouchCoop.Mod.Session;
 using Godot;
-using MegaCrit.Sts2.Core.ControllerInput;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 
 namespace CouchCoop.Mod.HostUi;
@@ -63,14 +62,7 @@ internal abstract partial class CouchCoopModalDialog : Control
     private readonly Panel _card;
     private readonly StyleBoxFlat _cardStyle = new();
     private readonly CouchCoopSkipButton _dismiss;
-    private readonly Action _closeAction;
-    private readonly Action _selectAction;
-    private readonly Action _tabAction;
-    private readonly Action _pageUpAction;
-    private readonly Action _pageDownAction;
-    private readonly StringName _tabKey;
-    private readonly StringName _pageUpKey;
-    private readonly StringName _pageDownKey;
+    private readonly ModalHotkeys _hotkeys;
     private readonly Callable _inputModeChanged;
     private readonly Vector2 _cardSize;
     private readonly Vector2 _dismissSize;
@@ -82,16 +74,8 @@ internal abstract partial class CouchCoopModalDialog : Control
     private readonly List<Control> _declared = [];
     private readonly List<Control> _chain = [];
 
-    // The InputMap actions THIS dialog created, so unbinding erases only those. The three names are
-    // instance-id scoped, so nothing collides today -- but "erase whatever is registered under this name"
-    // is the shape of a bug that deletes a game action permanently and leaves the engine logging a missing
-    // action for every input event afterwards, which is not a failure a player could ever attribute to us.
-    private readonly HashSet<StringName> _ownedInputActions = [];
-
     private HostLobbyQrOverlayLayout _layout = HostLobbyQrOverlayLayout.Default;
     private Control? _restoreFocus;
-    private bool _cancelBound;
-
     private bool _inputModeWired;
     private bool _installed;
     private bool _closing;
@@ -126,15 +110,8 @@ internal abstract partial class CouchCoopModalDialog : Control
         _cardSize = cardSize;
         _dismissSize = dismissSize ?? CouchCoopSkipButton.DesignSize;
         _dismissBottomInset = dismissBottomInset;
-        _closeAction = Close;
-        _selectAction = SelectFocusedControl;
-        _tabAction = MoveKeyboardFocus;
-        _pageUpAction = () => PageFocusedControl(Key.Pageup);
-        _pageDownAction = () => PageFocusedControl(Key.Pagedown);
-        var inputPrefix = $"couchcoop_modal_{GetInstanceId()}";
-        _tabKey = new StringName($"{inputPrefix}_tab");
-        _pageUpKey = new StringName($"{inputPrefix}_page_up");
-        _pageDownKey = new StringName($"{inputPrefix}_page_down");
+        _hotkeys = new ModalHotkeys(this, Close, SelectFocusedControl, MoveKeyboardFocus,
+            () => PageFocusedControl(Key.Pageup), () => PageFocusedControl(Key.Pagedown));
         _inputModeChanged = Callable.From(OnInputModeChanged);
 
         Name = names.Root;
@@ -720,35 +697,7 @@ internal abstract partial class CouchCoopModalDialog : Control
     // NInspectRelicScreen both bind cancel AND pauseAndBack to their Close). Before this, Start on a pad
     // did nothing at all while a modal was up.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void BindCancel()
-    {
-        if (_cancelBound)
-        {
-            return;
-        }
-
-        try
-        {
-            _cancelBound = true;
-            var hotkeys = CouchCoopGameHotkeys.Shared;
-            if (!hotkeys.TryPush(MegaInput.cancel, this, _closeAction)
-                || !hotkeys.TryPush(MegaInput.pauseAndBack, this, _closeAction)
-                || !hotkeys.TryPush(MegaInput.select, this, _selectAction)
-                || !BindKeyboardAction(_tabKey, Key.Tab, _tabAction)
-                || !BindKeyboardAction(_pageUpKey, Key.Pageup, _pageUpAction)
-                || !BindKeyboardAction(_pageDownKey, Key.Pagedown, _pageDownAction))
-            {
-                TryHotkeys("unbind", UnbindCancel);
-            }
-        }
-        catch (Exception exception)
-        {
-            // Roll back partial registration so the next heartbeat can retry cleanly.
-            _cancelBound = true;
-            TryHotkeys("unbind", UnbindCancel);
-            CouchCoopLog.Stderr($"modal cancel bind failed name={Name} detail={exception.GetType().Name}: {exception.Message}");
-        }
-    }
+    private void BindCancel() => _hotkeys.Bind();
 
     /// <summary>
     /// The open modal's heartbeat, called from the lobby panel's 0.25s scan: re-take the cancel bindings
@@ -795,56 +744,10 @@ internal abstract partial class CouchCoopModalDialog : Control
     /// </para>
     /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void ReassertCancelBinding()
-    {
-        if (!_cancelBound || !Visible)
-        {
-            return;
-        }
-
-        try
-        {
-            var hotkeys = CouchCoopGameHotkeys.Shared;
-            hotkeys.TryRemove(MegaInput.cancel, this, _closeAction);
-            hotkeys.TryPush(MegaInput.cancel, this, _closeAction);
-            hotkeys.TryRemove(MegaInput.pauseAndBack, this, _closeAction);
-            hotkeys.TryPush(MegaInput.pauseAndBack, this, _closeAction);
-            hotkeys.TryRemove(MegaInput.select, this, _selectAction);
-            hotkeys.TryPush(MegaInput.select, this, _selectAction);
-            ReassertKeyboardAction(_tabKey, _tabAction);
-            ReassertKeyboardAction(_pageUpKey, _pageUpAction);
-            ReassertKeyboardAction(_pageDownKey, _pageDownAction);
-        }
-        catch (Exception exception)
-        {
-            CouchCoopLog.Stderr($"modal cancel reassert failed name={Name} detail={exception.GetType().Name}: {exception.Message}");
-        }
-    }
+    private void ReassertCancelBinding() => _hotkeys.Reassert();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void UnbindCancel()
-    {
-        if (!_cancelBound)
-        {
-            return;
-        }
-
-        _cancelBound = false;
-        try
-        {
-            var hotkeys = CouchCoopGameHotkeys.Shared;
-            hotkeys.TryRemove(MegaInput.cancel, this, _closeAction);
-            hotkeys.TryRemove(MegaInput.pauseAndBack, this, _closeAction);
-            hotkeys.TryRemove(MegaInput.select, this, _selectAction);
-            UnbindKeyboardAction(_tabKey, _tabAction);
-            UnbindKeyboardAction(_pageUpKey, _pageUpAction);
-            UnbindKeyboardAction(_pageDownKey, _pageDownAction);
-        }
-        catch (Exception exception)
-        {
-            CouchCoopLog.Stderr($"modal cancel unbind failed name={Name} detail={exception.GetType().Name}: {exception.Message}");
-        }
-    }
+    private void UnbindCancel() => _hotkeys.Unbind();
 
     /// <summary>Consumes select while a modal is open, so it cannot trigger lobby controls behind it.</summary>
     private void SelectFocusedControl()
@@ -872,31 +775,6 @@ internal abstract partial class CouchCoopModalDialog : Control
         {
             button.EmitSignal(Button.SignalName.Pressed);
         }
-    }
-
-    private bool BindKeyboardAction(StringName action, Key key, Action callback)
-    {
-        if (!InputMap.HasAction(action))
-        {
-            InputMap.AddAction(action);
-            InputMap.ActionAddEvent(action, new InputEventKey { Keycode = key });
-            _ownedInputActions.Add(action);
-        }
-        return CouchCoopGameHotkeys.Shared.TryPush(action, this, callback);
-    }
-
-    private void ReassertKeyboardAction(StringName action, Action callback)
-    {
-        CouchCoopGameHotkeys.Shared.TryRemove(action, this, callback);
-        CouchCoopGameHotkeys.Shared.TryPush(action, this, callback);
-    }
-
-    private void UnbindKeyboardAction(StringName action, Action callback)
-    {
-        CouchCoopGameHotkeys.Shared.TryRemove(action, this, callback);
-        // Only what this dialog created. An action registered by the game (or another mod) under the same
-        // name is theirs to erase, not ours.
-        if (_ownedInputActions.Remove(action) && InputMap.HasAction(action)) InputMap.EraseAction(action);
     }
 
     private void MoveKeyboardFocus()

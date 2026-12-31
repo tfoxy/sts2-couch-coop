@@ -49,6 +49,10 @@ public readonly record struct HostTransportAlertDecision(HostTransportAlertState
 /// </remarks>
 public static class HostTransportAlert
 {
+    internal static HostTransportAlertState Continue(HostTransportAlertState state, CouchCoopText drawn, CouchCoopText? current)
+        => state.Mounted && drawn == current && !string.IsNullOrWhiteSpace(drawn.Resolve())
+            ? state with { ShownThisMount = true } : state;
+
     public static HostTransportAlertDecision Decide(
         HostTransportAlertState state,
         bool hostLobbyMounted,
@@ -68,7 +72,8 @@ public static class HostTransportAlert
     public static HostTransportAlertDecision Decide(
         HostTransportAlertState state,
         bool hostLobbyMounted,
-        string? transportNote)
+        string? transportNote,
+        bool sharedDialogOpen = false)
     {
         if (!hostLobbyMounted)
         {
@@ -79,7 +84,9 @@ public static class HostTransportAlert
         var mounted = new HostTransportAlertState(Mounted: true, ShownThisMount: state.Mounted && state.ShownThisMount);
 
         var note = transportNote?.Trim();
-        if (mounted.ShownThisMount || string.IsNullOrEmpty(note))
+        // A card may be hidden on another page. Only Continue consumes the alert there.
+        // Otherwise the next evaluation after close can still show the small alert.
+        if (sharedDialogOpen || mounted.ShownThisMount || string.IsNullOrEmpty(note))
         {
             return new HostTransportAlertDecision(mounted, Open: false, Text: string.Empty);
         }

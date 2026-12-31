@@ -94,7 +94,7 @@ internal sealed partial class CouchCoopPauseMenuQrEntry : Control
     /// </remarks>
     private static readonly List<ulong> Mounted = [];
 
-    private readonly CouchCoopQrDialog _dialog = new();
+    private readonly Shared.HostDialogMount _dialog;
     private readonly Callable _visibilityChanged;
     private Control? _row;
     private IDisposable? _hostOnlyRow;
@@ -110,7 +110,7 @@ internal sealed partial class CouchCoopPauseMenuQrEntry : Control
         // The dialog's scrim does its own blocking once it is up.
         MouseFilter = MouseFilterEnum.Ignore;
         _visibilityChanged = Callable.From(OnPauseMenuVisibilityChanged);
-        AddChild(_dialog);
+        _dialog = new Shared.HostDialogMount(this, lobby: false);
     }
 
     public static event Action<bool>? SoloEntryPresented;

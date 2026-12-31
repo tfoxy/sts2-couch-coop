@@ -200,7 +200,7 @@ internal static class CouchCoopGameUiTheme
         label.AddThemeConstantOverride("shadow_offset_y", 0);
     }
 
-    private static Font ResolveBodyFont()
+    internal static Font ResolveBodyFont()
     {
         try
         {
@@ -211,7 +211,7 @@ internal static class CouchCoopGameUiTheme
     }
 
     /// <summary>Locales outside Kreon's Latin coverage use the game's matching substitute bold font.</summary>
-    private static Font? ResolveBoldFont(Font? fallback)
+    internal static Font? ResolveBoldFont(Font? fallback)
     {
         if (!ShouldUseLocaleFont(CouchCoopLocalization.Language))
         {

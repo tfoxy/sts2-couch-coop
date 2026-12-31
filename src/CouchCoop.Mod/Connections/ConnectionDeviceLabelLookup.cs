@@ -10,7 +10,7 @@ internal sealed class ConnectionDeviceLabelLookup
 
     private readonly object _gate = new();
     private readonly TimeProvider _time;
-    private readonly Func<string, string?> _parse;
+    private readonly Func<string, (string? Label, ConnectionDeviceKind Kind)> _parse;
     private readonly Dictionary<string, PendingLabel> _labels = new(StringComparer.Ordinal);
     private readonly Queue<(string UserAgent, PendingLabel Pending)> _queue = new();
     private Task? _worker;
@@ -20,7 +20,7 @@ internal sealed class ConnectionDeviceLabelLookup
     internal ConnectionDeviceLabelLookup(TimeProvider? time = null, Func<string, string?>? parse = null)
     {
         _time = time ?? TimeProvider.System;
-        _parse = parse ?? ConnectionDeviceLabel.FromUserAgent;
+        _parse = parse is null ? ConnectionDeviceLabel.Detect : agent => (parse(agent), ConnectionDeviceKind.Unknown);
         _windowStart = _time.GetTimestamp();
     }
 
@@ -28,6 +28,7 @@ internal sealed class ConnectionDeviceLabelLookup
     internal sealed class PendingLabel
     {
         internal string? Label;
+        internal ConnectionDeviceKind Kind;
         internal bool Complete;
         internal readonly HashSet<Action<PendingLabel, string?>> Observers = [];
     }
@@ -38,14 +39,23 @@ internal sealed class ConnectionDeviceLabelLookup
     /// One observer per consumer and agent suffices, even for arbitrarily many arrivals with the same agent.
     /// </summary>
     internal string? Resolve(string? userAgent, Action<PendingLabel, string?> completed, out PendingLabel? pending)
+        => Resolve(userAgent, completed, out pending, out _);
+
+    internal string? Resolve(string? userAgent, Action<PendingLabel, string?> completed, out PendingLabel? pending,
+        out ConnectionDeviceKind kind)
     {
         pending = null;
+        kind = ConnectionDeviceKind.Unknown;
         if (string.IsNullOrWhiteSpace(userAgent) || userAgent.Length > 2048) return null;
         lock (_gate)
         {
             if (_labels.TryGetValue(userAgent, out var cached))
             {
-                if (cached.Complete) return cached.Label;
+                if (cached.Complete)
+                {
+                    kind = cached.Kind;
+                    return cached.Label;
+                }
                 pending = cached;
                 pending.Observers.Add(completed);
                 return null;
@@ -104,7 +114,7 @@ internal sealed class ConnectionDeviceLabelLookup
             }
 
             string? label;
-            try { label = _parse(work.userAgent); }
+            try { (label, work.pending.Kind) = _parse(work.userAgent); }
             catch { label = null; }
 
             Action<PendingLabel, string?>[] observers;

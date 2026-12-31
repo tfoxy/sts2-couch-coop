@@ -31,8 +31,18 @@ public static class SessionWebTransportStore
     private static readonly object Gate = new();
     private static SessionWebTransportMode? _saved;
 
+    private static volatile bool _sharedDialog;
+
+    // At startup the listener has not yet applied a choice. A later fallback must reconfigure it.
+    internal static void UseSharedDialog(bool enabled)
+    {
+        if (_sharedDialog == enabled) return;
+        _sharedDialog = enabled;
+        if (!enabled) Changed?.Invoke(Current);
+    }
+
     /// <summary>The mode in force.</summary>
-    public static SessionWebTransportMode Current => Override ?? Saved;
+    public static SessionWebTransportMode Current => Override ?? (_sharedDialog ? SessionWebTransportMode.Shared : Saved);
 
     /// <summary>What the environment variable fixes the mode to; null leaves the saved choice in force.</summary>
     public static SessionWebTransportMode? Override
@@ -49,7 +59,7 @@ public static class SessionWebTransportStore
     /// <summary>Publish a new choice only after it has been saved successfully.</summary>
     public static bool TrySet(SessionWebTransportMode mode)
     {
-        if (Name(mode) is not { } name) return false;
+        if (_sharedDialog || Name(mode) is not { } name) return false;
         bool changed;
         lock (Gate)
         {
@@ -119,5 +129,6 @@ public static class SessionWebTransportStore
     internal static void ResetForTests()
     {
         lock (Gate) _saved = null;
+        _sharedDialog = false;
     }
 }

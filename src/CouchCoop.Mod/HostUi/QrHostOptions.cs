@@ -35,6 +35,24 @@ namespace CouchCoop.Mod.HostUi;
 /// </remarks>
 public static class QrHostOptions
 {
+    internal static IReadOnlyList<QrHostOption> ForHost(CouchCoopHostUiSnapshot snapshot)
+        => Build(
+            System.Environment.MachineName,
+            AdvertisedHostOverride.Read(),
+            LanAddresses.Gather(),
+            snapshot.ListenerBaseUri?.Port ?? 0,
+            Server.CouchCoopWebOrigin.Resolve(),
+            snapshot.SecureDomain,
+            snapshot.SecurePort,
+            snapshot.SecureUnavailableReason,
+            // Read per OPEN, not once: the self-check completes a couple of seconds after the responder
+            // starts, which can easily be after this dialog was first constructed.
+            CouchCoopHostUiNotices.MdnsRowTrusted(),
+            secureOriginEnabled: SecureOriginCertificates.Enabled,
+            directIpHttps: snapshot.DirectIpHttps,
+            // Taken anew with the adapters above: an open dialog rebuilds after this PC's addresses have changed.
+            joinLink: LanAddresses.JoinLinks());
+
     /// <summary>Complete adapter × method data cap, including override and mDNS rows.</summary>
     public const int MaxOptions = (MaxAdapterGroups * 4) + 2;
 

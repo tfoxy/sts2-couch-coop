@@ -29,11 +29,29 @@ namespace CouchCoop.Mod.HostUi;
 /// </remarks>
 public static class CouchCoopHostUiNotices
 {
+    private static readonly object Gate = new();
+    private static CouchCoopText? _transport;
+    private static bool? _mdns;
+    internal static event Action? TransportChanged;
+    internal static event Action? MdnsChanged;
+
     /// <summary>
     /// Set by the hosting transport when the session is degraded in a way a joining player should
     /// know about; <see langword="null"/> (the default) renders no label and pops no modal.
     /// </summary>
-    public static CouchCoopText? HostTransportNote { get; set; }
+    public static CouchCoopText? HostTransportNote
+    {
+        get { lock (Gate) return _transport; }
+        set
+        {
+            lock (Gate)
+            {
+                if (Nullable.Equals(_transport, value)) return;
+                _transport = value;
+            }
+            TransportChanged?.Invoke();
+        }
+    }
 
     /// <summary>
     /// Whether this machine's <c>.local</c> name is believed to actually resolve on the LAN, as observed by
@@ -45,7 +63,19 @@ public static class CouchCoopHostUiNotices
     /// null-check — a reference to a best-effort background service that may never have started. Same
     /// reasoning as <see cref="HostTransportNote"/> above.
     /// </remarks>
-    public static bool? MdnsNameResolves { get; set; }
+    public static bool? MdnsNameResolves
+    {
+        get { lock (Gate) return _mdns; }
+        set
+        {
+            lock (Gate)
+            {
+                if (_mdns == value) return;
+                _mdns = value;
+            }
+            MdnsChanged?.Invoke();
+        }
+    }
 
     /// <summary>
     /// Set to <c>0</c>/<c>false</c>/<c>off</c>/<c>no</c> to ignore <see cref="MdnsNameResolves"/> and leave

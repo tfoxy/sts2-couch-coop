@@ -396,6 +396,22 @@ cp "$4/libcouch_host.so" "$4/libcouch_host.dylib"
 echo licences > "$4/THIRD_PARTY_LICENSES.txt"
 echo extension > "$4/couch_host.gdextension"
 STUB
+# The host dialog's pack builder. Its source here is one file, so the deployed pack says which one it packed.
+mkdir -p "$client/host/ui"
+echo dialog-one > "$client/host/ui/dialog.gd"
+cat > "$client/host/scripts/build-ui.py" <<'STUB'
+import os
+import sys
+from pathlib import Path
+
+assert len(sys.argv) == 3 and sys.argv[1] == "--out"
+if os.environ.get("FAIL_DIALOG_BUILD"):
+    sys.exit("fixture dialog build failure")
+out = Path(sys.argv[2])
+out.parent.mkdir(parents=True, exist_ok=True)
+out.write_bytes((Path(__file__).parents[1] / "ui" / "dialog.gd").read_bytes())
+print(f"{out}: wrote")
+STUB
 host_target=linux
 [[ "$(uname -s)" != Darwin ]] || host_target=macos
 host_library=libcouch_host.so
@@ -411,6 +427,7 @@ eq 'first deploy builds the library' "$host_target" "$(cat "$log/host-build")"
 eq 'the library is deployed' one "$(cat "$host_deployed/$host_library")"
 ok 'its licences go with it' test -f "$host_deployed/THIRD_PARTY_LICENSES.txt"
 ok 'nothing else is deployed' test ! -e "$host_deployed/couch_host.gdextension"
+eq 'the dialog pack is deployed beside the system folder' dialog-one "$(cat "$output/couch-host/couch_host_ui.pck")"
 eq 'stdout still ends with the deploy JSON' "$output" "$(tail -n 1 "$tmp/stdout" | jq -r .outputDir)"
 host_build
 eq 'a second build succeeds' 0 "$?"
@@ -429,6 +446,23 @@ ok 'the install is left as it was' test -f "$output/keep.dll"
 eq 'the deployed library is left as it was' two "$(cat "$host_deployed/$host_library")"
 host_build
 eq 'a failed build is tried again' "$host_target" "$(cat "$log/host-build")"
+echo dialog-two > "$client/host/ui/dialog.gd"
+host_build
+eq 'a changed dialog is packed again' dialog-two "$(cat "$output/couch-host/couch_host_ui.pck")"
+echo dialog-three > "$client/host/ui/dialog.gd"
+echo keep > "$output/keep.dll"
+host_build FAIL_DIALOG_BUILD=1
+eq 'a failed dialog build fails the deploy' 1 "$?"
+ok 'a failed dialog build never publishes' test ! -e "$log/publish"
+ok 'the install is left as it was' test -f "$output/keep.dll"
+eq 'the deployed pack is left as it was' dialog-two "$(cat "$output/couch-host/couch_host_ui.pck")"
+mv "$client/host/scripts/build-ui.py" "$tmp/build-ui-kept"
+host_build
+eq 'a checkout without the dialog builder still deploys' 0 "$?"
+ok 'the missing pack is reported' grep -qF 'skipping the host dialog pack' "$tmp/stderr"
+ok 'no stale pack is left' test ! -e "$output/couch-host/couch_host_ui.pck"
+ok 'the library still ships' test -f "$host_deployed/$host_library"
+mv "$tmp/build-ui-kept" "$client/host/scripts/build-ui.py"
 mv "$client/host" "$tmp/host-kept"
 host_build
 eq 'a checkout without host/ still deploys' 0 "$?"

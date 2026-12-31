@@ -189,6 +189,8 @@
   "couchcoop_connection_outcome_detail_recovered": "게임 화면이 이제 작동합니다. 이 이전 경고는 참고용으로 저장됩니다.",
   "couchcoop_connection_outcome_detail_ended": "지연이 해소되기 전에 이 연결이 종료되었습니다.",
   "couchcoop_connection_outcome_detail_degraded": "협동 플레이가 제한된 상태로 실행 중입니다. 참고용으로 여기에 저장됩니다.",
+  "couchcoop_host_mod_gameplay_reason": "게임을 변경하므로 모든 플레이어에게 필요합니다",
+  "couchcoop_host_mod_dependency_reason": "게임을 변경하는 {mod}에 필요합니다",
   "couchcoop_seatmods_title": "브라우저 플레이어용 모드",
   "couchcoop_seatmods_purpose": "모드 때문에 브라우저 플레이어의 게임이 충돌하면 여기에서 해당 플레이어들을 위해 그 모드를 끄세요.",
   "couchcoop_seatmods_visuals": "해당 플레이어는 시각 효과를 포함해 그 모드가 없는 상태로 게임을 보게 됩니다.",

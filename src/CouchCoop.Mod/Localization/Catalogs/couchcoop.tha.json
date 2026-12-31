@@ -189,6 +189,8 @@
   "couchcoop_connection_outcome_detail_recovered": "หน้าจอเกมใช้งานได้แล้ว คำเตือนก่อนหน้านี้ถูกบันทึกไว้เพื่ออ้างอิง",
   "couchcoop_connection_outcome_detail_ended": "การเชื่อมต่อนี้สิ้นสุดลงก่อนที่ความล่าช้าจะหมดไป",
   "couchcoop_connection_outcome_detail_degraded": "โหมดหลายคนกำลังทำงานโดยมีข้อจำกัด ระบบบันทึกไว้ที่นี่เพื่อใช้อ้างอิง",
+  "couchcoop_host_mod_gameplay_reason": "เปลี่ยนแปลงเกม ผู้เล่นทุกคนจึงต้องมี",
+  "couchcoop_host_mod_dependency_reason": "จำเป็นสำหรับ {mod} ซึ่งเปลี่ยนแปลงเกม",
   "couchcoop_seatmods_title": "ม็อดสำหรับผู้เล่นผ่านเบราว์เซอร์",
   "couchcoop_seatmods_purpose": "หากม็อดใดทำให้เกมของผู้เล่นผ่านเบราว์เซอร์ล่ม ให้ปิดม็อดนั้นสำหรับพวกเขาที่นี่",
   "couchcoop_seatmods_visuals": "พวกเขาจะเห็นเกมโดยไม่มีม็อดนั้น รวมถึงไม่มีองค์ประกอบด้านภาพของม็อดนั้นด้วย",

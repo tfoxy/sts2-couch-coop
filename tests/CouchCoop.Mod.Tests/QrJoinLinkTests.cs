@@ -181,7 +181,7 @@ internal static class QrJoinLinkTests
         Expect(after == $"http://{vpn}:{Port}/#a={Front}", $"only the new address (got {after})");
     }
 
-    // The dialog is an engine node, so it cannot run here: what it passes is read from the source.
+    // The dialogs are engine nodes, so they cannot run here: what they pass is read from the source.
     private static void TheDialogTakesANewListForEachRebuild()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -190,13 +190,19 @@ internal static class QrJoinLinkTests
             directory = directory.Parent;
         }
 
-        var dialog = File.ReadAllText(
-            Path.Combine(directory!.FullName, "src", "CouchCoop.Mod", "HostUi", "CouchCoopQrDialog.cs"));
-        var build = dialog.IndexOf("QrHostOptions.Build(", StringComparison.Ordinal);
-        var taken = dialog.IndexOf("joinLink: LanAddresses.JoinLinks());", StringComparison.Ordinal);
-        Expect(build >= 0 && taken > build && taken < dialog.IndexOf("_selection.Refresh(", build, StringComparison.Ordinal),
+        string Source(string file) => File.ReadAllText(
+            Path.Combine(directory!.FullName, "src", "CouchCoop.Mod", "HostUi", file));
+        var rows = Source("QrHostOptions.cs");
+        var build = rows.IndexOf("=> Build(", StringComparison.Ordinal);
+        var taken = rows.IndexOf("joinLink: LanAddresses.JoinLinks());", StringComparison.Ordinal);
+        Expect(build >= 0 && taken > build && taken < rows.IndexOf("MaxOptions =", build, StringComparison.Ordinal),
             "the list is taken where the rows are built");
-        Expect(dialog.Split("LanAddresses.JoinLinks(").Length == 2, "and nowhere else, so none is kept between rebuilds");
+        var dialog = Source("CouchCoopQrDialog.cs");
+        var asked = dialog.IndexOf("QrHostOptions.ForHost(snapshot)", StringComparison.Ordinal);
+        Expect(asked >= 0 && asked < dialog.IndexOf("_selection.Refresh(", asked, StringComparison.Ordinal),
+            "the dialog builds its rows anew before it shows them");
+        Expect(rows.Split("LanAddresses.JoinLinks(").Length == 2 && !dialog.Contains("LanAddresses.JoinLinks("),
+            "and nowhere else, so none is kept between rebuilds");
     }
 
     private static void AnUnavailableLibraryOrErrorLeavesThePictureAsItWas()

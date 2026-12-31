@@ -24,7 +24,8 @@ By default, builds into game.modsDir/couchcoop or game.path/mods/couchcoop, reso
 Honours $SPIRECTL_DEPLOY_OUTPUT_DIR (set by `sts2 game deploy --build`) when no --output is given.
 Builds the hosted web client from COUCHCOOP_COUCH_CLIENT_ROOT (default ../godot-couch-client) into frontend/
 and the old browser page into frontend-legacy/. Prepare the client checkout as described in its docs/hosted-web.md.
-Builds the shared host library when its sources in the Couch Client checkout changed, into couch-host/<system>/.
+Builds the shared host library when its sources in the Couch Client checkout changed, into couch-host/<system>/,
+and that checkout's host dialog pack into couch-host/couch_host_ui.pck.
 Builds the new renderer's parts when stale (scripts/build-render-stream.sh); COUCHCOOP_SKIP_RENDER_STREAM=1 skips.
 Builds the native client pack with client-pack/build.sh and stages it in client-pack/ beside frontend/, as a
 release does. It always signs with the private companion's development key as the development publisher, never
@@ -216,6 +217,15 @@ else
     "$repo_root/scripts/build-couch-host.sh" --target "$couch_host_target" --out "$couch_host_build" >&2
 fi
 
+# The shared host dialog (COUCHCOOP_HOST_DIALOG=new): one resource pack for every system.
+couch_dialog_pack=""
+if [[ -f "$couch_client_root/host/scripts/build-ui.py" ]] && command -v python3 >/dev/null; then
+  couch_dialog_pack="$repo_root/.sts2/couch-host/couch_host_ui.pck"
+  python3 -I "$couch_client_root/host/scripts/build-ui.py" --out "$couch_dialog_pack" >&2
+else
+  echo "build-local-mod: skipping the host dialog pack: it needs python3 and $couch_client_root/host/scripts/build-ui.py" >&2
+fi
+
 # Finish compilation (including the predictor) before touching an existing install.
 mkdir -p "$repo_root/.local"
 staging="$(mktemp -d "$repo_root/.local/publish.XXXXXXXX")"
@@ -284,8 +294,8 @@ rm -rf "$output_dir/lanes" "$output_dir/frontend" "$output_dir/frontend-legacy"
 
 cp -R "$staging/." "$output_dir/"
 
-# couch-host/<system>/ below the mod root, where HostUi/HostLibrary.cs loads it. A library from an earlier deploy is
-# removed first, so a skipped build never leaves a stale one in use.
+# couch-host/<system>/ below the mod root, where HostUi/HostLibrary.cs loads it, with the dialog's pack beside the
+# system folders. An earlier deploy's files are removed first, so a skipped build never leaves a stale one in use.
 rm -rf "$output_dir/couch-host"
 if [[ -n "$couch_host_build" ]]; then
   mkdir -p "$output_dir/couch-host/$couch_host_target"
@@ -293,6 +303,10 @@ if [[ -n "$couch_host_build" ]]; then
     "$couch_host_build/THIRD_PARTY_LICENSES.txt"; do
     [[ ! -f "$file" ]] || cp "$file" "$output_dir/couch-host/$couch_host_target/"
   done
+fi
+if [[ -n "$couch_dialog_pack" ]]; then
+  mkdir -p "$output_dir/couch-host"
+  cp "$couch_dialog_pack" "$output_dir/couch-host/"
 fi
 
 # Drop stray JSON a previous deploy left in hot-reload/. `dotnet build` overwrites but never deletes, so a

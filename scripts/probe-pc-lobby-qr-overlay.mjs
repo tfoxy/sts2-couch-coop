@@ -3,6 +3,9 @@
 // Live probe for the lobby QR host panel: the game-styled "Couch Co-Op QR Code" button and
 // the host-select dialog it opens, which together REPLACED the always-on QR overlay.
 //
+// The button opens one of two dialogs, by COUCHCOOP_HOST_DIALOG: the original, or the shared one
+// ("new"). Start the host and the probe with the same value.
+//
 // What it proves, in order:
 //   1. it is safe to drive the live game at all (advisory live-session lock)
 //   2. the button is absent on a non-host screen              [negative gate]
@@ -17,7 +20,7 @@
 //      the same click works once the dialog is closed         [asserted on the INPUT path]
 //   8. the dialog closes by its Close button AND by an outside click
 //   9. the SAME button sits at the SAME rect on the LOAD-RUN host lobby
-//  10. no CouchCoopQr* node ever reaches a passive client
+//  10. with the dialog open, nothing of it reaches a passive client
 //  11. every claim above has a screenshot under .sts2/artifacts/pc-lobby-qr-overlay/
 //
 // See --help for running with an isolated preference file.
@@ -29,7 +32,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { readEnviron } from "./lib/process-sampler.mjs";
 import { socketOwners } from "./lib/session-rig.mjs";
 import {
-  NAMES, BUTTON_RECT, BUTTON_TEXT, CLOSE_BUTTON_TEXT, DIALOG_TITLE_TEXT,
+  NAMES, HOST_DIALOG, DIALOG_PARTS, BUTTON_RECT, BUTTON_TEXT, CLOSE_BUTTON_TEXT, DIALOG_TITLE_TEXT,
   SCREEN_START_RUN_LOBBY, SCREEN_LOAD_RUN_LOBBY,
   FIXTURE_HOST_LOBBY, FIXTURE_LOAD_RUN_HOST_LOBBY, FIXTURE_MAIN_MENU,
   ProbeError, assert, sleep, sts2Tolerant,
@@ -37,6 +40,7 @@ import {
   sceneTree, sceneTreeWithProperties, nodesNamed, findNodePath, nodeDetails,
   globalRect, isVisible, textOf, rowLabelText,
   hoverAndClick, hoverNode, clickAt, bareScrimPoint, holdViewer,
+  openDialogPath, openDialogLeakPatterns,
   loadFixture, waitFor, selectedCharacterButtonId, lobbyNetGameType,
   screenshot, designRectToPixels, roiDiffRatio, scanMirrorForQrNodes
 } from "./probe-lib-lobby-qr.mjs";
@@ -136,10 +140,32 @@ async function waitForPanel(expectedScreenId) {
 const at = (panelPath, suffix) => (suffix ? `${panelPath}/${suffix}` : panelPath);
 const DIALOG = NAMES.dialog;
 const DIALOG_PANEL = `${NAMES.dialog}/${NAMES.dialogPanel}`;
+/** The parts of whichever dialog the host was started with, below the open dialog's path. */
+const PARTS = DIALOG_PARTS[HOST_DIALOG];
 
 async function dialogVisible(panelPath) {
-  const node = await nodeDetails(at(panelPath, DIALOG), { transform: false });
-  return isVisible(node);
+  return (await openDialogPath(panelPath)) !== null;
+}
+
+/** Clicks the lobby button and returns the path of the dialog it opened. */
+async function openDialog(panelPath, why) {
+  const click = await hoverAndClick(at(panelPath, NAMES.button));
+  await sleep(600);
+  const dialogPath = await openDialogPath(panelPath);
+  assert(dialogPath, `${why}: clicking the QR button must open the ${HOST_DIALOG} dialog`);
+  return { click, dialogPath };
+}
+
+async function closeByButton(panelPath, why) {
+  const dialogPath = await openDialogPath(panelPath);
+  assert(dialogPath, `${why}: there is no open dialog to close`);
+  await hoverAndClick(`${dialogPath}/${PARTS.close}`);
+  await sleep(500);
+  assert(!(await dialogVisible(panelPath)), `${why}: the close button must close the dialog`);
+}
+
+async function textAt(path) {
+  return textOf(await nodeDetails(path, { transform: false }));
 }
 
 /**
@@ -202,9 +228,7 @@ async function ensureDialogOpen(panelPath, expectedScreenId, why) {
       panelReinstalls += 1;
       record("dialog-closed-unexpectedly", { why, panelPath: fresh });
     }
-    await hoverAndClick(at(fresh, NAMES.button));
-    await sleep(700);
-    assert(await dialogVisible(fresh), `${why}: could not (re)open the dialog`);
+    await openDialog(fresh, why);
   }
   return fresh;
 }
@@ -225,7 +249,7 @@ async function assertNegativeGate() {
     { what: "a main-menu screen (main-menu or Screens.MainMenu.NMainMenu)" }
   );
   const found = nodesNamed(tree, NAMES.panel);
-  const anyQr = (tree.nodes ?? []).filter(node => node.name.startsWith("CouchCoopQr"));
+  const anyQr = (tree.nodes ?? []).filter(node => node.name.startsWith("CouchCoopQr") || node.name === "HostDialog");
   assert(found.length === 0, `${NAMES.panel} must not exist on the main menu, found ${found.length}`);
   assert(anyQr.length === 0, `no CouchCoopQr* node may exist off a host lobby, found ${anyQr.map(n => n.name).join(", ")}`);
 
@@ -264,10 +288,20 @@ async function assertStartRunLobby() {
 
   // --- 4. open the dialog ---------------------------------------------------------------------
   assert(!(await dialogVisible(panelPath)), "the dialog must start hidden");
-  const openClick = await hoverAndClick(at(panelPath, NAMES.button));
-  await sleep(600);
-  assert(await dialogVisible(panelPath), "clicking the QR button must open the dialog");
+  const opened = await openDialog(panelPath, "start-run lobby");
 
+  // --- 5. and 6. what the open dialog shows, and a switch of address ----------------------------
+  const inspect = HOST_DIALOG === "new" ? assertSharedDialogContent : assertOriginalDialogContent;
+  const content = await inspect(panelPath, opened);
+  panelPath = content.panelPath;
+  const { defaultOption, defaultUrl } = content;
+
+  await assertCloseAndInputBlocking(panelPath);
+  return { panelPath, defaultOption, defaultUrl };
+}
+
+/** Steps 5 and 6 on the original dialog. */
+async function assertOriginalDialogContent(panelPath, { click: openClick }) {
   const dialogTree = await sceneTreeWithProperties(at(panelPath, DIALOG));
   const title = (dialogTree.nodes ?? []).find(n => n.name === NAMES.title);
   assert(textOf(title) === DIALOG_TITLE_TEXT, `dialog title must read ${JSON.stringify(DIALOG_TITLE_TEXT)}`);
@@ -431,16 +465,7 @@ async function assertStartRunLobby() {
   assert(tipNodes.length >= 1, "hovering an option row must show the game-native hover-tip set");
   await shot("03b-row-hover-tips.png", `hover-tip pair for the web-link row (${webLabel})`);
 
-  const tipScan = await scanMirrorForQrNodes({
-    ...mirrorScanOptions(),
-    durationMs: 6000,
-    extraPatterns: [/sts2-couch\.pages\.dev/g, /local-ip\.co/g, /Wired \(Ethernet\)/g, /Plain address/g]
-  });
-  assert(!tipScan.socketError, `tip-leak mirror scan could not connect: ${tipScan.socketError}`);
-  assert(tipScan.sawFullKeyframe,
-    `tip-leak mirror scan never saw a full keyframe to scan (${describeScan(tipScan)})`);
-  assert(tipScan.matches.length === 0,
-    `hover-tip content leaked to a mirror client: ${tipScan.matches.join(", ")} — the created NHoverTipSet must be stream-skip stamped`);
+  const tipScan = await scanTipLeak();
   record("hover-tips", { tipNodes: tipNodes.map(node => node.name), tipScanMessages: tipScan.messages, tipScanMatches: tipScan.matches });
 
   // --- 6c. switch to the LAST (mdns) option -> URL + QR both change ------------------------------
@@ -453,7 +478,123 @@ async function assertStartRunLobby() {
 
   const qrAfter = await shot("04-dialog-switched-to-mdns.png", `option switched to ${mdnsLabel}; QR re-rendered`);
 
-  // Prove the QR PIXELS changed, over the QR's own rect only.
+  await assertQrPixelsChanged(qrRect, qrBefore, qrAfter,
+    { optionNames, switchedOption: lastOption, switchedLabel: mdnsLabel, switchedUrl });
+
+  return { panelPath, defaultOption, defaultUrl };
+}
+
+/** The rows of the shared dialog's open drop-down list, in order, with what each one says. */
+async function listRows(dialogPath) {
+  const tree = await sceneTreeWithProperties(`${dialogPath}/${PARTS.list}`);
+  const nodes = tree.nodes ?? [];
+  const text = path => textOf(nodes.find(node => node.nodePath === path));
+  return nodes
+    .filter(node => /^Entry\d+$/.test(node.name))
+    .sort((a, b) => Number(a.name.slice(5)) - Number(b.name.slice(5)))
+    .map(node => ({ path: node.nodePath, title: text(`${node.nodePath}/Title`), line: text(`${node.nodePath}/Line`) }));
+}
+
+async function openList(dialogPath, selector) {
+  await hoverAndClick(`${dialogPath}/${selector}`);
+  await sleep(500);
+  const list = await nodeDetails(`${dialogPath}/${PARTS.list}`, { transform: false });
+  assert(isVisible(list), `clicking ${selector} must open its list`);
+  return await listRows(dialogPath);
+}
+
+/**
+ * Steps 5 and 6 on the shared dialog: the network and the way are separate selectors, and its own layout
+ * contract belongs to the client repository, so only what the host supplies is checked here.
+ */
+async function assertSharedDialogContent(panelPath, { click: openClick, dialogPath }) {
+  const rail = (await sceneTree(`${dialogPath}/${PARTS.rail}`)).nodes ?? [];
+  const pages = ["couch_play", "players", "textures", "mods"].filter(id => rail.some(node => node.name === id));
+  assert(pages.includes("players") && !pages.includes("couch_play"),
+    `a hosted lobby shows the players page and no couch play page, got ${JSON.stringify(pages)}`);
+  const close = await nodeDetails(`${dialogPath}/${PARTS.close}`, { transform: false });
+  assert(isVisible(close), "the dialog must show its close button");
+  record("dialog-open", { openClick, pages, heading: await textAt(`${dialogPath}/${PARTS.heading}`) });
+
+  // --- 5. default is the best adapter's plain address -------------------------------------------
+  const defaultUrl = await textAt(`${dialogPath}/${PARTS.url}`);
+  const address = /^http:\/\/(\d+\.\d+\.\d+\.\d+):(\d+)\/$/.exec(defaultUrl ?? "");
+  assert(address, `the default address must be a plain interface IPv4 with a port, got ${JSON.stringify(defaultUrl)}`);
+  const defaultOption = `${address[1]}:${address[2]}`;
+  const networkLine = await textAt(`${dialogPath}/${PARTS.network}/Line`);
+  assert(networkLine === address[1], `the network selector must show ${address[1]}, got ${JSON.stringify(networkLine)}`);
+  const wayLine = await textAt(`${dialogPath}/${PARTS.way}/Line`);
+  assert(wayLine === defaultUrl, `the way selector must show ${defaultUrl}, got ${JSON.stringify(wayLine)}`);
+  learnMirrorOrigin(defaultUrl);
+
+  const qrRect = globalRect(await nodeDetails(`${dialogPath}/${PARTS.qr}`));
+  const urlRect = globalRect(await nodeDetails(`${dialogPath}/${PARTS.url}`));
+  assert(isVisible(await nodeDetails(`${dialogPath}/${PARTS.qr}`, { transform: false })),
+    "the QR must be visible once an address is selected");
+  assert(Math.abs(qrRect.size.x - qrRect.size.y) <= RECT_EPSILON, `the QR box must be square, got ${qrRect.size.x}x${qrRect.size.y}`);
+  assert(qrRect.size.x >= 200, `the QR must be large enough to scan across a room, got ${qrRect.size.x}`);
+  assert(urlRect.position.y >= qrRect.position.y + qrRect.size.y - RECT_EPSILON,
+    "the address must sit below the QR box, not over its border");
+  const copy = await nodeDetails(`${dialogPath}/${PARTS.copy}`, { transform: false });
+  assert(isVisible(copy), "the copy button must be visible once an address is selected");
+
+  await shot("02-dialog-open-default-ipv4.png", `dialog open, default address ${defaultOption}`);
+  record("default-option", { defaultOption, defaultUrl, qrRect });
+
+  // --- 6. the ways, a row's hover tip, which never reaches a mirror ------------------------------
+  const ways = await openList(dialogPath, PARTS.way);
+  assert(ways.length === 4, `the way list must offer all four ways, got ${ways.length}`);
+  await shot("03-host-select-open.png", "way list open");
+
+  await hoverNode(ways[1].path);
+  await sleep(400);
+  const tipNodes = ((await sceneTree()).nodes ?? []).filter(node =>
+    /hover_?tip/i.test(node.name) || /NHoverTipSet/.test(node.nodeType ?? ""));
+  assert(tipNodes.length >= 1, "hovering a way row must show the game-native hover-tip set");
+  await shot("03b-row-hover-tips.png", `hover tip for the way row ${ways[1].title}`);
+  const tipScan = await scanTipLeak();
+  record("hover-tips", { tipNodes: tipNodes.map(node => node.name), tipScanMessages: tipScan.messages, tipScanMatches: tipScan.matches });
+
+  // Choosing the chosen row closes the list without changing anything.
+  await hoverAndClick(ways[0].path);
+  await sleep(500);
+
+  // --- 6c. switch to the last network (the .local name) -> address + QR both change --------------
+  const qrBefore = await shot("03a-qr-before-switch.png", "QR for the default address, baseline for the ROI diff");
+  const networks = await openList(dialogPath, PARTS.network);
+  const mdns = networks[networks.length - 1];
+  const mdnsHost = /[A-Za-z0-9._-]+\.local/.exec(mdns?.line ?? "")?.[0];
+  assert(mdnsHost, `the LAST network must be the .local name, got ${JSON.stringify(mdns?.line)}`);
+  record("list-shape", { ways: ways.map(row => row.title), networks: networks.map(row => row.line), mdnsLast: mdns.line });
+  await hoverAndClick(mdns.path);
+  await sleep(700);
+
+  const switchedUrl = await textAt(`${dialogPath}/${PARTS.url}`);
+  assert(switchedUrl === `http://${mdnsHost}:${address[2]}/`,
+    `the address must follow the picked network, expected http://${mdnsHost}:${address[2]}/ got ${switchedUrl}`);
+  const qrAfter = await shot("04-dialog-switched-to-mdns.png", `network switched to ${mdnsHost}; QR re-rendered`);
+  await assertQrPixelsChanged(qrRect, qrBefore, qrAfter, { switchedLabel: mdns.line, switchedUrl });
+
+  return { panelPath, defaultOption, defaultUrl };
+}
+
+/** Scans the old page's scene stream while a row's hover tip is up. */
+async function scanTipLeak() {
+  const tipScan = await scanMirrorForQrNodes({
+    ...mirrorScanOptions(),
+    durationMs: 6000,
+    extraPatterns: [/sts2-couch\.pages\.dev/g, /local-ip\.co/g, /Wired \(Ethernet\)/g, /Plain address/g]
+  });
+  assert(!tipScan.socketError, `tip-leak mirror scan could not connect: ${tipScan.socketError}`);
+  assert(tipScan.sawFullKeyframe,
+    `tip-leak mirror scan never saw a full keyframe to scan (${describeScan(tipScan)})`);
+  assert(tipScan.matches.length === 0,
+    `hover-tip content leaked to a mirror client: ${tipScan.matches.join(", ")} — the created NHoverTipSet must be stream-skip stamped`);
+  return tipScan;
+}
+
+/** Proves the QR PIXELS changed, over the QR's own rect only. */
+async function assertQrPixelsChanged(qrRect, qrBefore, qrAfter, detail) {
   const roiPixels = designRectToPixels(
     { x: qrRect.position.x, y: qrRect.position.y, width: qrRect.size.x, height: qrRect.size.y },
     qrAfter
@@ -461,22 +602,24 @@ async function assertStartRunLobby() {
   const regionsPath = relArtifact("qr-roi.json");
   await writeFile(new URL("qr-roi.json", artifactDir), `${JSON.stringify({ regions: [{ id: "qr", ...roiPixels }] }, null, 2)}\n`);
   const roi = await roiDiffRatio(qrBefore.path, qrAfter.path, regionsPath);
-  assert(roi.diffRatio > 0.05, `the QR region should visibly re-render on a host switch; ROI diff ratio was only ${roi.diffRatio}`);
+  assert(roi.diffRatio > 0.05, `the QR region should visibly re-render on a switch; ROI diff ratio was only ${roi.diffRatio}`);
 
   record("option-switch", {
-    optionNames, switchedOption: lastOption, switchedLabel: mdnsLabel, switchedUrl,
+    ...detail,
     qrRoiPixels: roiPixels,
     qrRoiDiffRatio: roi.diffRatio,
     qrRoiDiffPixels: roi.diffPixels,
     baseline: qrBefore.path,
     actual: qrAfter.path
   });
+}
 
+/** Steps 7 and 8, the same for both dialogs: the close button, input blocking, the outside click. */
+async function assertCloseAndInputBlocking(panelPath) {
   // --- 7. close via the Close BUTTON -----------------------------------------------------------
-  await hoverAndClick(at(panelPath, `${DIALOG_PANEL}/${NAMES.closeButton}`));
-  await sleep(500);
-  assert(!(await dialogVisible(panelPath)), "the Close QR Code button must close the dialog");
-  await shot("05-dialog-closed-via-button.png", "dialog closed by its Close QR Code button");
+  panelPath = await ensureDialogOpen(panelPath, SCREEN_START_RUN_LOBBY, "close by the button");
+  await closeByButton(panelPath, "start-run lobby");
+  await shot("05-dialog-closed-via-button.png", "dialog closed by its close button");
   record("close-via-button", { closed: true });
 
   // --- 8. input blocking, asserted on the INPUT path -------------------------------------------
@@ -498,9 +641,7 @@ async function assertStartRunLobby() {
   assert(afterUnblocked === targetCharacter, `baseline: clicking ${targetCharacter} should select it, got ${afterUnblocked}`);
 
   // (b) reopen the dialog and click the SAME coords -> nothing may change
-  await hoverAndClick(at(panelPath, NAMES.button));
-  await sleep(600);
-  assert(await dialogVisible(panelPath), "the dialog must reopen for the blocking leg");
+  const { dialogPath } = await openDialog(panelPath, "the blocking leg");
   await shot("07-dialog-blocks-lobby-input.png", `dialog open over the lobby; a click on the ${selectedBefore} character button must not register`);
 
   const blockedTargetNode = characterButtons.find(node => node.name === `${selectedBefore}_button`) ?? characterButtons[0];
@@ -524,7 +665,7 @@ async function assertStartRunLobby() {
   // to prove both — but the single-select card consumes them (clicking blank card space must not
   // dismiss the dialog under a player's finger). The outside-click close needs its own point.
   assert(await dialogVisible(panelPath), "a blocked lobby click on the card surface must NOT close the dialog");
-  const { point: outside, surfaces: dialogSurfaces } = await bareScrimPoint(at(panelPath, DIALOG));
+  const { point: outside, surfaces: dialogSurfaces } = await bareScrimPoint(dialogPath, { scrimName: PARTS.cover });
   await clickAt(outside.x, outside.y);
   await sleep(500);
   assert(!(await dialogVisible(panelPath)), "a click outside the dialog card must close the dialog");
@@ -550,8 +691,6 @@ async function assertStartRunLobby() {
     blockedClick: { at: { x: blockedX, y: blockedY }, before: beforeBlockedClick, after: afterBlockedClick },
     afterClose: { expected: blockedCharacter, actual: afterReenabled }
   });
-
-  return { panelPath, defaultOption, defaultUrl };
 }
 
 // =================================================================================================
@@ -569,17 +708,13 @@ async function assertLoadRunLobby() {
   record("button-rect-load-run", { screen: SCREEN_LOAD_RUN_LOBBY, rect: globalRect(button), panelPath });
 
   // It must still open here -- the dialog is per-panel, and there are two panels this session.
-  const openClick = await hoverAndClick(at(panelPath, NAMES.button));
-  await sleep(600);
-  assert(await dialogVisible(panelPath), "the QR button must also open the dialog on the load-run lobby");
-  await hoverAndClick(at(panelPath, `${DIALOG_PANEL}/${NAMES.closeButton}`));
-  await sleep(400);
-  assert(!(await dialogVisible(panelPath)), "the load-run dialog must close again");
+  const { click: openClick } = await openDialog(panelPath, "load-run lobby");
+  await closeByButton(panelPath, "load-run lobby");
   record("load-run-dialog", { openClick, openedAndClosed: true });
 }
 
 // =================================================================================================
-// Step 10 -- nothing from the CouchCoopQr* family may reach a mirror client
+// Step 10 -- with the dialog open, nothing of it may reach a mirror client
 // =================================================================================================
 /**
  * A viewer held open for the mirror-exclusion scan, so the connections panel is actually POPULATED while the
@@ -592,7 +727,14 @@ async function assertMirrorExclusion() {
   const panelPath = await loadLobbyFixtureStable(FIXTURE_HOST_LOBBY, SCREEN_START_RUN_LOBBY);
   const tree = await sceneTree();
   const inGameTree = (tree.nodes ?? []).filter(node => node.name.startsWith("CouchCoopQr")).map(node => node.name);
-  assert(inGameTree.length >= 5, `the panel subtree should be visible to dev inspection, found ${inGameTree.length}`);
+  // The panel and its button at least; the original dialog is built with the panel and adds its own.
+  assert(inGameTree.length >= (HOST_DIALOG === "old" ? 5 : 2),
+    `the panel subtree should be visible to dev inspection, found ${inGameTree.length}`);
+
+  // The scan runs with the dialog OPEN: that is when a leak would show what a phone could press.
+  const { dialogPath } = await openDialog(panelPath, "mirror exclusion");
+  const shownUrl = await textAt(`${dialogPath}/${PARTS.url}`);
+  assert(shownUrl, "the open dialog shows no join address, so the scan could not look for it");
 
   // A SECOND viewer, held open for the scan, and it is the point of this leg rather than decoration: a live
   // row is what puts the connections panel on screen with a player's NAME in it. That panel is a sibling of
@@ -607,11 +749,13 @@ async function assertMirrorExclusion() {
       durationMs: 8000,
       // `CouchCoopConnection*` is NOT covered by the CouchCoopQr* default -- the two families share a stamped
       // root and nothing else, so the older pattern would have watched a leak of the whole roster go past.
-      extraPatterns: [/CouchCoopConnection[A-Za-z0-9_]*/g]
+      extraPatterns: [/CouchCoopConnection[A-Za-z0-9_]*/g, ...openDialogLeakPatterns(shownUrl)]
     });
+    assert(await dialogVisible(panelPath), "the dialog closed during the scan, so it did not scan an open dialog");
   } finally {
     witness.close();
   }
+  await closeByButton(panelPath, "mirror exclusion");
 
   assert(!scan.socketError, `mirror scan could not connect: ${scan.socketError}`);
   assert(scan.messages > 0, "mirror scan received no messages -- is the browser server up?");
@@ -630,9 +774,10 @@ async function assertMirrorExclusion() {
     bytes: scan.bytes,
     fullKeyframeBytes: scan.fullKeyframeBytes,
     couchCoopQrNamesInGameTree: inGameTree.length,
+    dialogOpenDuringScan: HOST_DIALOG,
     hostOnlyMatchesOnMirror: scan.matches.length,
     witnessViewer: { name: SCAN_WITNESS_VIEWER, sawSession: witness.sawSession },
-    scannedFamilies: ["CouchCoopQr*", "CouchCoopConnection*"],
+    scannedFamilies: ["CouchCoopQr*", "CouchCoopConnection*", "HostDialog*", "the shown join address"],
     whyTheNameIsNotAsserted:
       "The retired activity-log probe also asserted that the viewer's NAME never appeared. That cannot be " +
       "carried over honestly, and both halves were measured here. While the viewer is LIVE its name is on " +
@@ -718,6 +863,7 @@ async function main() {
 
 Set the same absolute ${QR_PREFS_ENV} scratch path when starting the local Linux host and the probe.
 The scenario deploys and restarts the host with the override from its environment.
+COUCHCOOP_HOST_DIALOG=new probes the shared dialog; it goes to the host and the probe the same way.
 
   mkdir -p .sts2/artifacts/pc-lobby-qr-overlay
   qr_dir=$(mktemp -d "$PWD/.sts2/artifacts/pc-lobby-qr-overlay/prefs.XXXXXXXX")
@@ -733,6 +879,7 @@ The scenario deploys and restarts the host with the override from its environmen
     await rm(new URL("failure.json", artifactDir), { force: true });
     lock = await acquireLiveLock("pc-lobby-qr-probe");
     record("live-lock", lock);
+    record("host-dialog", { dialog: HOST_DIALOG });
     qrPrefs = await verifyQrPrefs();
     record("qr-prefs-verified", qrPrefs);
 
@@ -743,6 +890,7 @@ The scenario deploys and restarts the host with the override from its environmen
 
     const result = {
       ok: true,
+      hostDialog: HOST_DIALOG,
       defaultHostOption: startRun.defaultOption,
       defaultJoinUrl: startRun.defaultUrl,
       assertions: {

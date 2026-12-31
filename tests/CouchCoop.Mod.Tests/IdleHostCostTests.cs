@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using CouchCoop.Mod.HostUi;
+using CouchCoop.Mod.Localization;
 using CouchCoop.Mod.Patches;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Server;
@@ -544,10 +545,22 @@ internal static class IdleHostCostTests
             services.StartDiscoveryServices();
             Expect(attempts == 0, "restoring the host without selecting HTTPS leaves setup idle");
 
-            var first = services.RequestSecureOriginAsync();
-            await providers[0].Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            providers[0].Complete.TrySetResult(null);
-            await first.WaitAsync(TimeSpan.FromSeconds(5));
+            var changes = new List<CouchCoopHostUiSnapshot>();
+            void RecordAvailability() => changes.Add(services.Snapshot);
+            CouchCoopHostUiServices.AvailabilityChanged += RecordAvailability;
+            try
+            {
+                var first = services.RequestSecureOriginAsync();
+                await providers[0].Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                providers[0].Complete.TrySetResult(null);
+                await first.WaitAsync(TimeSpan.FromSeconds(5));
+                Expect(changes.Count >= 3 && changes[0].SecureUnavailableReason == CouchCoopSecureText.Checking
+                    && changes[1].SecureDomain == providers[0].Domain
+                    && changes[^1].SecureUnavailableReason == services.Snapshot.SecureUnavailableReason
+                    && changes[^1].SecureUnavailableReason != CouchCoopSecureText.Checking,
+                    "dialog sees checking, domain selection and failed setup");
+            }
+            finally { CouchCoopHostUiServices.AvailabilityChanged -= RecordAvailability; }
             Expect(attempts == 1 && services.Snapshot.SecurePort == 0,
                 "the first provider failure leaves HTTPS unavailable and retryable");
 

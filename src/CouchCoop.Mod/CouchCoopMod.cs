@@ -427,6 +427,7 @@ public static class CouchCoopMod
 #endif
             if (!IsHeadlessClient) GameSeatLoadedMods.ScheduleCapture();
             SessionTouch.ScheduleDecision();
+            if (!IsHeadlessClient) TryFeature("host-dialog", HostUi.Shared.HostDialogMount.Initialize);
             TryFeature("host-ui-services", () => StartHostUiServices(_runtime));
             TryFeature("spine-prerender", () => StartSpinePrerenderIfRequested(_runtime));
             TryFeature("geoclip-prerender", () => StartGeoclipPrerenderIfRequested(_runtime));

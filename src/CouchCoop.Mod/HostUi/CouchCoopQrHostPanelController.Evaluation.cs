@@ -246,6 +246,11 @@ public static partial class CouchCoopQrHostPanelController
         return mounted;
     }
 
+    internal static bool AlertPending() => _alertState is { Mounted: true, ShownThisMount: false };
+
+    internal static void ContinueAlert(CouchCoopText drawn)
+        => _alertState = HostTransportAlert.Continue(_alertState, drawn, CouchCoopHostUiNotices.HostTransportNote);
+
     /// <summary>Show the transport alert once per host lobby mount.</summary>
     /// <param name="mounted">The visible host panel, or <see langword="null"/> to re-arm the alert.</param>
     /// <remarks>Skip this update while a modal covers the lobby so its dismissal leaves the alert latched.</remarks>
@@ -261,7 +266,7 @@ public static partial class CouchCoopQrHostPanelController
         var decision = HostTransportAlert.Decide(
             _alertState,
             mounted is not null,
-            notice);
+            notice?.Resolve(), mounted?.SharedDialogOpen == true);
         _alertState = decision.Next;
 
         if (!decision.Open || mounted is null)

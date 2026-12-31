@@ -268,6 +268,11 @@ libraries and takes the universal, ad-hoc-signed macOS one, with `couch_host-THI
 from `COUCHCOOP_MACOS_CAPTURE_DIR`. A pinned commit without `host/` stops the build.
 `verify-release-archive.sh` requires each file, its format and its exports.
 
+Beside the libraries, every payload carries the host dialog as `couchcoop/couch-host/couch_host_ui.pck`,
+one file for every system, which `package-release.sh` builds with `host/scripts/build-ui.py` of the same
+commit. A pinned commit without that script stops the build, and `verify-release-archive.sh` requires the
+pack and accepts no other pack, script or extension file there.
+
 The release's `macos-capture` job builds the macOS library from the pinned commit. In the macOS check, every
 job that compiles the mod takes that checkout through `scripts/checkout-couch-client.sh`, and the dispatch
 input `couch_client_commit` replaces the pin for one run. The build keeps the paths of the building machine out

@@ -189,6 +189,8 @@
   "couchcoop_connection_outcome_detail_recovered": "La vista di gioco ora funziona. Questo avviso precedente viene conservato come riferimento.",
   "couchcoop_connection_outcome_detail_ended": "Questa connessione è terminata prima che il ritardo si risolvesse.",
   "couchcoop_connection_outcome_detail_degraded": "La co-op funziona con una limitazione. È salvata qui come riferimento.",
+  "couchcoop_host_mod_gameplay_reason": "Modifica il gioco, quindi serve a tutti",
+  "couchcoop_host_mod_dependency_reason": "Richiesto da {mod}, che modifica il gioco",
   "couchcoop_seatmods_title": "Mod per i giocatori da browser",
   "couchcoop_seatmods_purpose": "Se una mod manda in crash il gioco dei giocatori da browser, disattivala qui per loro.",
   "couchcoop_seatmods_visuals": "Vedranno il gioco senza quella mod, anche senza i suoi elementi visivi.",

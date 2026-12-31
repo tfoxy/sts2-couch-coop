@@ -9,6 +9,13 @@
     <RestoreLockedMode>true</RestoreLockedMode>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/CouchCoop.Mod/HostUi/Shared/HostDialogButton.cs" Link="Production/HostDialogButton.cs" />
+    <Compile Include="../../src/CouchCoop.Mod/HostUi/Shared/SharedHostDialog.cs" Link="Production/SharedHostDialog.cs" />
+    <Compile Include="../../src/CouchCoop.Mod/HostUi/Shared/HostDialogPack.cs" Link="Production/HostDialogPack.cs" />
+    <Compile Include="../../src/CouchCoop.Mod/HostUi/Shared/HostDialogLook.cs" Link="Production/HostDialogLook.cs" />
+    <Compile Include="../../src/CouchCoop.Mod/Session/SessionWebTransportStore.cs" Link="Production/SessionWebTransportStore.cs" />
+    <Compile Include="../../src/CouchCoop.Mod/Session/CouchCoopStorage.cs" Link="Production/CouchCoopStorage.cs" />
+    <Compile Include="../../src/CouchCoop.Mod/Protocol/SessionWebTransport.cs" Link="Production/SessionWebTransport.cs" />
     <Compile Include="../../src/CouchCoop.Mod/HostUi/DirectIpSetupProgressStrip.cs" Link="Production/DirectIpSetupProgressStrip.cs" />
     <Compile Include="../../src/CouchCoop.Mod/HostUi/DirectIpSetupHelpView.cs" Link="Production/DirectIpSetupHelpView.cs" />
     <Compile Include="../../src/CouchCoop.Mod/HostUi/DirectIpSetupLayout.cs" Link="Production/DirectIpSetupLayout.cs" />

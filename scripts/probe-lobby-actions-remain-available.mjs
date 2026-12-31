@@ -2,10 +2,13 @@
 //
 // Live probe: the QR host panel must not REPLACE or BLOCK the lobby's semantic actions.
 //
+// The button opens one of two dialogs, by COUCHCOOP_HOST_DIALOG: the original, or the shared one ("new").
+// Start the host and the probe with the same value.
+//
 // Structure is three legs -- available -> blocked -> available:
 //   A. dialog CLOSED : lobby semantic actions are advertised and execute, and a raw click on a lobby
 //                      control lands (the panel root is MouseFilter.Ignore, so it is inert)
-//   B. dialog OPEN   : the raw click no longer lands (the scrim is MouseFilter.Stop and covers the
+//   B. dialog OPEN   : the raw click no longer lands (the dialog's scrim or cover takes the whole
 //                      screen) -- but the SEMANTIC actions are still advertised and still execute
 //   C. dialog CLOSED : the raw click lands again, so B blocked input rather than breaking the lobby
 //
@@ -19,16 +22,18 @@
 // filter with `mouseFilter === undefined || ...`, which passed vacuously on every run. The real
 // behaviour is therefore asserted on the INPUT path below, and the declared filters are guarded by a
 // regex search over the WHOLE HostUi directory -- not over named files, which is how this check came
-// to fail on a healthy build after the scrim moved into the shared modal base.
+// to fail on a healthy build after the scrim moved into the shared modal base. That source check covers
+// the lobby panel and the original dialog; the shared dialog's filters belong to the client repository,
+// so for it only the input path speaks.
 
 import { mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
-  NAMES, SCREEN_START_RUN_LOBBY, FIXTURE_HOST_LOBBY,
+  NAMES, HOST_DIALOG, DIALOG_PARTS, SCREEN_START_RUN_LOBBY, FIXTURE_HOST_LOBBY,
   ProbeError, assert, sleep,
   acquireLiveLock, releaseLiveLock,
-  sts2, sceneTree, nodesNamed, findNodePath, nodeDetails, globalRect, isVisible,
-  hoverAndClick, clickAt, bareScrimPoint,
+  sts2, sceneTree, nodesNamed, findNodePath, nodeDetails, globalRect,
+  hoverAndClick, clickAt, bareScrimPoint, openDialogPath,
   loadFixture, waitFor, selectedCharacterButtonId,
   screenshot
 } from "./probe-lib-lobby-qr.mjs";
@@ -47,10 +52,9 @@ async function shot(name, note) {
 }
 
 const at = (panelPath, suffix) => `${panelPath}/${suffix}`;
-const DIALOG_PANEL = `${NAMES.dialog}/${NAMES.dialogPanel}`;
 
 async function dialogVisible(panelPath) {
-  return isVisible(await nodeDetails(at(panelPath, NAMES.dialog), { transform: false }));
+  return (await openDialogPath(panelPath)) !== null;
 }
 
 // =================================================================================================
@@ -211,6 +215,7 @@ try {
   lock = await acquireLiveLock("lobby-actions-probe");
   evidence.liveLock = lock;
 
+  evidence.hostDialog = HOST_DIALOG;
   await assertDeclaredMouseFilters();
 
   // Load the lobby and prove it STAYS. A freshly restarted game finishes its boot flow (logo / FTUE /
@@ -271,7 +276,8 @@ try {
   // ---------------------------------------------------------------------------------------------
   await hoverAndClick(at(panelPath, NAMES.button));
   await sleep(600);
-  assert(await dialogVisible(panelPath), "leg B: the QR button must open the dialog");
+  const dialogPath = await openDialogPath(panelPath);
+  assert(dialogPath, `leg B: the QR button must open the ${HOST_DIALOG} dialog`);
   await shot("02-leg-b-dialog-open.png", "leg B: dialog open over the lobby");
 
   // Semantic actions must survive the modal -- a browser player still has to be able to act.
@@ -292,7 +298,7 @@ try {
   const afterRawB = await selectedCharacterButtonId();
   assert(
     afterRawB === beforeRawB,
-    `leg B: a raw click at (${blockedX},${blockedY}) must be captured by the scrim, but selection moved ${beforeRawB} -> ${afterRawB}`
+    `leg B: a raw click at (${blockedX},${blockedY}) must be captured by the dialog, but selection moved ${beforeRawB} -> ${afterRawB}`
   );
 
   // The blocked click above is NOT an outside click, and this leg used to assume it was. The character
@@ -301,7 +307,8 @@ try {
   // dismiss the dialog under a player's finger. So the close needs its own point, on scrim that nothing
   // covers: the connections panel is up there too whenever the host has a saved connection problem.
   assert(await dialogVisible(panelPath), "leg B: a click on the card surface must NOT close the dialog");
-  const { point: outside, surfaces: dialogSurfaces } = await bareScrimPoint(at(panelPath, NAMES.dialog));
+  const { point: outside, surfaces: dialogSurfaces } =
+    await bareScrimPoint(dialogPath, { scrimName: DIALOG_PARTS[HOST_DIALOG].cover });
   await clickAt(outside.x, outside.y);
   await sleep(500);
   assert(!(await dialogVisible(panelPath)), "leg B: a click on bare scrim must close the dialog");
@@ -330,6 +337,7 @@ try {
 
   const result = {
     ok: true,
+    hostDialog: HOST_DIALOG,
     assertions: {
       declaredMouseFilters: "ok",
       legA_actionsAvailableAndInputLands: "ok",

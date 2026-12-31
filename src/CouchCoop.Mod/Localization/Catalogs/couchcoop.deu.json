@@ -189,6 +189,8 @@
   "couchcoop_connection_outcome_detail_recovered": "Die Spielansicht funktioniert jetzt. Diese frühere Warnung bleibt als Hinweis gespeichert.",
   "couchcoop_connection_outcome_detail_ended": "Diese Verbindung endete, bevor die Verzögerung behoben war.",
   "couchcoop_connection_outcome_detail_degraded": "Couch Co-Op läuft mit einer Einschränkung. Sie wird hier zur Information gespeichert.",
+  "couchcoop_host_mod_gameplay_reason": "Verändert das Spiel, daher brauchen es alle",
+  "couchcoop_host_mod_dependency_reason": "Wird von {mod} benötigt, das das Spiel verändert",
   "couchcoop_seatmods_title": "Mods für Browser-Spieler",
   "couchcoop_seatmods_purpose": "Wenn eine Mod die Spiele von Browser-Spielern abstürzen lässt, schalte sie hier für diese Spieler aus.",
   "couchcoop_seatmods_visuals": "Diese Spieler sehen das Spiel dann ohne die Mod, auch ohne ihre visuellen Elemente.",

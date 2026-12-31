@@ -421,22 +421,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
     private void RefreshOptions(CouchCoopHostUiSnapshot snapshot)
     {
         _lastSnapshot = snapshot;
-        var options = QrHostOptions.Build(
-            System.Environment.MachineName,
-            AdvertisedHostOverride.Read(),
-            LanAddresses.Gather(),
-            snapshot.ListenerBaseUri?.Port ?? 0,
-            Server.CouchCoopWebOrigin.Resolve(),
-            snapshot.SecureDomain,
-            snapshot.SecurePort,
-            snapshot.SecureUnavailableReason,
-            // Read per OPEN, not once: the self-check completes a couple of seconds after the responder
-            // starts, which can easily be after this dialog was first constructed.
-            CouchCoopHostUiNotices.MdnsRowTrusted(),
-            secureOriginEnabled: SecureOriginCertificates.Enabled,
-            directIpHttps: snapshot.DirectIpHttps,
-            // Taken anew with the adapters above: an open dialog rebuilds after this PC's addresses have changed.
-            joinLink: LanAddresses.JoinLinks());
+        var options = QrHostOptions.ForHost(snapshot);
 
         // Keep the player's pick across a reopen when it is still on offer (so re-scanning after a
         // failed attempt does not silently switch them back to the default), falling back to the pick
@@ -542,13 +527,7 @@ internal sealed partial class CouchCoopQrDialog : CouchCoopModalDialog
         if (_selection.Url is not { } uri)
         {
             _url.Text = string.Empty;
-            _unavailable.Text = presentation.UsesSetupPlaceholder
-                ? CouchCoopLocalization.Resolve("couchcoop_https_qr_setup_body")
-                    + (presentation.State is QrMethodReadiness.Preparing or QrMethodReadiness.NeedsAttention
-                        ? "\n\n" + presentation.Subtitle.Resolve() : string.Empty)
-                : presentation.State == QrMethodReadiness.Unavailable
-                    ? _selection.UnavailableMessage.Resolve()
-                    : _selection.Selected?.DisabledReason?.Resolve() ?? presentation.Subtitle.Resolve();
+            _unavailable.Text = presentation.UnavailableText(_selection);
             _unavailable.Visible = true;
             _qr.Texture = null;
             _qr.Visible = false;

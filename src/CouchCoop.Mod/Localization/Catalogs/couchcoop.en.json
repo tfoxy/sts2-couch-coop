@@ -189,6 +189,8 @@
   "couchcoop_connection_outcome_detail_recovered": "The game view is now working. This earlier warning is saved for reference.",
   "couchcoop_connection_outcome_detail_ended": "This connection ended before the delay cleared.",
   "couchcoop_connection_outcome_detail_degraded": "Co-op is running with a limitation. It is saved here for reference.",
+  "couchcoop_host_mod_gameplay_reason": "Changes the game, so everybody needs it",
+  "couchcoop_host_mod_dependency_reason": "Needed by {mod}, which changes the game",
   "couchcoop_seatmods_title": "Mods for browser players",
   "couchcoop_seatmods_purpose": "If a mod crashes browser players' games, turn it off for them here.",
   "couchcoop_seatmods_visuals": "They'll see the game without it, including its visuals.",

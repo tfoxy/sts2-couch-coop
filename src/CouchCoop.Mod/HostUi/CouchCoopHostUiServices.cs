@@ -51,7 +51,17 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
     internal Func<Action<string>, IReadOnlyList<LanAddressCandidate>> ReadRankedAddresses { get; set; } = LanAddresses.Ranked;
     internal TimeProvider AddressTime { get; set; } = TimeProvider.System;
     private SecureOriginCertificates? _secureCertificates;
-    private CouchCoopHostUiSnapshot _snapshot = CouchCoopHostUiSnapshot.Unavailable([]);
+    private volatile CouchCoopHostUiSnapshot _snapshot = CouchCoopHostUiSnapshot.Unavailable([]);
+    internal static event Action? AvailabilityChanged;
+
+    private CouchCoopHostUiSnapshot Published
+    {
+        set
+        {
+            _snapshot = value;
+            AvailabilityChanged?.Invoke();
+        }
+    }
 
     // The startup URIs for the listener and its other services, plus the address selection discovery can refresh.
     // Null until StartAsync has bound.
@@ -332,7 +342,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
         // selected. The host's browser listener and the LAN-only discovery paths are already available.
         if (_browserServer?.SecurePort > 0 && _secureCertificates is not null)
         {
-            _snapshot = _snapshot with
+            Published = _snapshot with
             {
                 SecurePort = _browserServer.SecurePort,
                 SecureDomain = _secureCertificates.Domain,
@@ -341,7 +351,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
         }
         else
         {
-            _snapshot = _snapshot with
+            Published = _snapshot with
             {
                 SecureDomain = LocalIpCoCertificateProvider.DefaultDomain,
                 SecureUnavailableReason = SecureOriginCertificates.Enabled
@@ -415,7 +425,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
 
             if (!SecureOriginCertificates.Enabled)
             {
-                _snapshot = _snapshot with
+                Published = _snapshot with
                 {
                     SecureUnavailableReason = CouchCoopSecureText.Disabled(SecureOriginCertificates.EnabledEnvironmentVariable),
                 };
@@ -424,7 +434,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
 
             if (!_discoveryStarted || _discoveryStop is null)
             {
-                _snapshot = _snapshot with { SecureUnavailableReason = CouchCoopSecureText.SetupFailed };
+                Published = _snapshot with { SecureUnavailableReason = CouchCoopSecureText.SetupFailed };
                 return Task.CompletedTask;
             }
 
@@ -435,7 +445,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
 
             var generation = _discoveryGeneration;
             var cancellationToken = _discoveryStop.Token;
-            _snapshot = _snapshot with
+            Published = _snapshot with
             {
                 SecureDomain = LocalIpCoCertificateProvider.DefaultDomain,
                 SecureUnavailableReason = CouchCoopSecureText.Checking,
@@ -449,7 +459,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
     {
         if (!SecureOriginCertificates.Enabled)
         {
-            _snapshot = _snapshot with
+            Published = _snapshot with
             {
                 SecureUnavailableReason = CouchCoopSecureText.Disabled(SecureOriginCertificates.EnabledEnvironmentVariable),
             };
@@ -468,7 +478,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
             && !QrHostOptions.BestPerAdapter(LanAddresses.Gather())
                 .Any(candidate => SecureOriginHost.IsSecureOriginEligible(candidate.Address)))
         {
-            _snapshot = _snapshot with { SecureUnavailableReason = CouchCoopSecureText.AddressIneligible };
+            Published = _snapshot with { SecureUnavailableReason = CouchCoopSecureText.AddressIneligible };
             return Task.CompletedTask;
         }
 
@@ -483,7 +493,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
                 {
                     if (generation != _discoveryGeneration || !_discoveryStarted || cancellationToken.IsCancellationRequested)
                         return;
-                    _snapshot = _snapshot with { SecureDomain = certificates.Domain };
+                    Published = _snapshot with { SecureDomain = certificates.Domain };
                 }
                 await certificates.StartAsync(cancellationToken).ConfigureAwait(false);
                 lock (_discoveryGate)
@@ -493,7 +503,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
                     var status = certificates.Status;
                     if (!status.IsReady || _browserServer is null)
                     {
-                        _snapshot = _snapshot with { SecureUnavailableReason = status.Text };
+                        Published = _snapshot with { SecureUnavailableReason = status.Text };
                         return;
                     }
 
@@ -501,7 +511,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
                     {
                         _secureCertificates = certificates;
                         retained = true;
-                        _snapshot = _snapshot with
+                        Published = _snapshot with
                         {
                             SecurePort = _browserServer.SecurePort,
                             SecureDomain = certificates.Domain,
@@ -510,7 +520,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
                     }
                     else
                     {
-                        _snapshot = _snapshot with { SecureUnavailableReason = CouchCoopSecureText.SetupFailed };
+                        Published = _snapshot with { SecureUnavailableReason = CouchCoopSecureText.SetupFailed };
                     }
                 }
             }
@@ -519,7 +529,7 @@ public sealed partial class CouchCoopHostUiServices : IAsyncDisposable
                 lock (_discoveryGate)
                 {
                     if (generation != _discoveryGeneration || !_discoveryStarted) return;
-                    _snapshot = _snapshot with { SecureUnavailableReason = CouchCoopSecureText.SetupFailed };
+                    Published = _snapshot with { SecureUnavailableReason = CouchCoopSecureText.SetupFailed };
                 }
                 _log($"host-ui diagnostic code={SecureOriginCertificates.UnavailableCode} "
                     + $"detail={exception.GetType().Name}: {exception.Message}");

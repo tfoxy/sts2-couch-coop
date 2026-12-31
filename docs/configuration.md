@@ -58,7 +58,7 @@ For the local build wrapper, run `CouchClientPredictor=false scripts/build-local
 
 Keep `spirectl`, `godot-scenewire` and `godot-scene-web` beside your CouchCoop checkout. A snapshot build also needs `godot-couch-client` and `sts2-better-touch`, found beside the main checkout from a linked worktree too; `COUCHCOOP_COUCH_CLIENT_ROOT` and `CouchCoopBetterTouchRoot` select other checkouts. A development build takes its copy of the touch mod from `CouchCoopBetterTouchRoot` (default `../sts2-better-touch`) and carries none without it. `COUCHCOOP_SCENEWIRE_ROOT` selects the stream sources and defaults to `../godot-scenewire`. `COUCHCOOP_SCENE_WEB_ROOT` selects the scene sources and defaults to `../godot-scene-web`. `COUCHCOOP_SPIRECTL_ROOT` selects the spirectl presentation sources the dev server aliases and defaults to `../spirectl`. Frontend typechecking resolves these sibling paths from `frontend/tsconfig.json`.
 
-The mod also compiles the shared host library's C# declarations from a godot-couch-client checkout that has `host/`: `COUCHCOOP_COUCH_CLIENT_ROOT`, or `../godot-couch-client`. `scripts/build-local-mod.sh` builds the library itself when its sources changed (cargo, with its crates already fetched) and deploys it as `couch-host/<system>/` in the mod folder. The mod reads this PC's addresses through it and answers LAN discovery probes with it; its reply adds the host's identifier `id`, kept in `couch-host.json` in the mod's folder in the game's user data. When the library is missing, does not load or has another interface version, the mod logs the reason once (`host-library off reason=…`). Automatic discovery is unavailable, and **Connections** explains why. Players can still join by QR code using a private IPv4 address of this PC. Addresses on adapters with an IPv4 gateway are offered first.
+The mod also compiles the shared host library's C# declarations from a godot-couch-client checkout that has `host/`: `COUCHCOOP_COUCH_CLIENT_ROOT`, or `../godot-couch-client`. `scripts/build-local-mod.sh` builds the library itself when its sources changed (cargo, with its crates already fetched) and deploys it as `couch-host/<system>/` in the mod folder. It also packs that checkout's host dialog, with `host/scripts/build-ui.py`, as `couch-host/couch_host_ui.pck` ([Host dialog](#host-dialog)). The mod reads this PC's addresses through it and answers LAN discovery probes with it; its reply adds the host's identifier `id`, kept in `couch-host.json` in the mod's folder in the game's user data. When the library is missing, does not load or has another interface version, the mod logs the reason once (`host-library off reason=…`). Automatic discovery is unavailable, and **Connections** explains why. Players can still join by QR code using a private IPv4 address of this PC. Addresses on adapters with an IPv4 gateway are offered first.
 
 LAN discovery replies use the highest-ranked current IPv4 address when the browser listener binds to all
 interfaces. The initial reading is made at listener startup, then refreshed on demand off the game thread.
@@ -813,6 +813,19 @@ at the host. A player who turns sound on in such a client hears their seat.
   [seat audio](#seat-audio).
 
 See [security.md](security.md#sound-for-session-clients) for what crosses the network.
+
+## Host dialog
+
+The lobby's QR button, its hotkey and the pause menu's row open the host dialog. `COUCHCOOP_HOST_DIALOG=new` in the
+game's environment makes them open the one shared with the Couch Client, from `couch-host/couch_host_ui.pck` in the mod
+folder. Unset, or with any other value, they open the mod's own dialog. The value is read once, when the game starts,
+and only one of the two dialogs is used in a game process.
+
+- A pack that is missing or cannot be loaded is logged once (`Shared host dialog unavailable, using original dialog: …`),
+  and the mod's own dialog is used until the game exits.
+- While the shared dialog is in use, the saved **Native app connection** choice is not read and counts as
+  **WebTransport** on the shared port ([WebTransport for session clients](#webtransport-for-session-clients)).
+  `COUCHCOOP_SESSION_WEBTRANSPORT` still applies, and the saved file is not changed.
 
 ## Seat lifetime when the host exits
 

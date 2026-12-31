@@ -1,4 +1,4 @@
-// Shared helpers for the two live PC-host-lobby probes.
+// Shared helpers for the live host-dialog probes.
 //
 // Both probes drive the REAL game through `sts2`, so everything here is written against the live CLI
 // shapes:
@@ -87,7 +87,42 @@ export const ALERT_DISMISS_TEXT = "Continue";
 /** Button rect in design space -- the layout contract (HostLobbyQrOverlayLayout.Default). */
 export const BUTTON_RECT = { x: 226, y: 732, width: 352, height: 136 };
 
+/**
+ * Which dialog the button opens. The mod reads `COUCHCOOP_HOST_DIALOG` once at start and treats exactly
+ * "new" as the shared dialog, so a probe must run with the value its host was started with.
+ */
+export const HOST_DIALOG = process.env.COUCHCOOP_HOST_DIALOG === "new" ? "new" : "old";
+
+/**
+ * The parts a probe touches, as paths below the open dialog. The shared dialog's names belong to the
+ * client repository's `host/ui` scripts.
+ */
+export const DIALOG_PARTS = {
+  old: {
+    cover: NAMES.scrim,
+    close: `${NAMES.dialogPanel}/${NAMES.closeButton}`,
+    url: `${NAMES.dialogPanel}/${NAMES.urlLabel}`,
+    qr: `${NAMES.dialogPanel}/${NAMES.qrTexture}`,
+    copy: `${NAMES.dialogPanel}/${NAMES.copyButton}`
+  },
+  new: {
+    cover: "Cover",
+    close: "Panel/Page/Close",
+    url: "Join/Address/Text",
+    qr: "Join/Code/Raster",
+    copy: "Join/Address/Copy",
+    network: "Join/Network",
+    way: "Join/Way",
+    list: "List",
+    heading: "Panel/Page/Heading",
+    rail: "Panel/RailScroll/Rail"
+  }
+};
+
 export const BUTTON_TEXT = "Couch Co-Op QR Code";
+/** The pause row and the original dialog's title say these in a single player run. */
+export const SOLO_BUTTON_TEXT = "Couch QR Code";
+export const SOLO_DIALOG_TITLE_TEXT = "Scan to play with Couch";
 export const CLOSE_BUTTON_TEXT = "Close QR Code";
 export const DIALOG_TITLE_TEXT = "Scan to join Couch Co-Op";
 
@@ -273,6 +308,62 @@ export function rowLabelText(tree, rowName) {
     }
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// the host dialog, either of the two
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The paths below `mountPath` (the lobby panel or the pause row's entry) that are a dialog of `kind`.
+ *
+ * The shared dialog is instantiated for every opening, and a closed one can still be in the tree when the
+ * next is added, which the engine then renames. So it is recognised by its parts, not by its node name.
+ */
+export function dialogCandidates(tree, mountPath, kind = HOST_DIALOG) {
+  const nodes = tree?.nodes ?? [];
+  const children = nodes.filter(node => node.parentNodePath === mountPath);
+  if (kind === "old") {
+    return children.filter(node => node.name === NAMES.dialog).map(node => node.nodePath);
+  }
+  const has = (parent, name) => nodes.some(node => node.parentNodePath === parent && node.name === name);
+  return children
+    .filter(node => has(node.nodePath, DIALOG_PARTS.new.cover) && has(node.nodePath, "Panel"))
+    .map(node => node.nodePath);
+}
+
+/**
+ * Throws when a probe of the shared dialog finds the original one under `mountPath`. A host in shared mode
+ * never adds it, so without this the failure would only say that the shared dialog was not found.
+ */
+export function assertNoFallback(tree, mountPath, kind = HOST_DIALOG) {
+  if (kind !== "new" || dialogCandidates(tree, mountPath, "old").length === 0) return;
+  throw new ProbeError(
+    `COUCHCOOP_HOST_DIALOG=new, but the host put the original dialog under ${mountPath}: it was started ` +
+    "without the switch, or it fell back because the shared dialog could not be loaded (its log then says " +
+    "\"Shared host dialog unavailable\")."
+  );
+}
+
+/** The path of the dialog that is showing under `mountPath`, or null when none is. */
+export async function openDialogPath(mountPath) {
+  const tree = await sceneTree(mountPath);
+  assertNoFallback(tree, mountPath);
+  for (const path of dialogCandidates(tree, mountPath)) {
+    if (isVisible(await nodeDetails(path, { transform: false }))) return path;
+  }
+  return null;
+}
+
+/**
+ * What a scan with the dialog open must not find besides the `CouchCoopQr*` names: the shared dialog's
+ * node name, and the join address either dialog is showing, which a leak carries whatever the nodes are
+ * called. A dialog on a way that is not ready shows no address, and then only the names are scanned for.
+ */
+export function openDialogLeakPatterns(shownUrl) {
+  const patterns = [/HostDialog[A-Za-z0-9_]*/g];
+  if (shownUrl) patterns.push(new RegExp(shownUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"));
+  return patterns;
 }
 
 // ---------------------------------------------------------------------------------------------

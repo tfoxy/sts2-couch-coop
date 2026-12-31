@@ -952,6 +952,10 @@ if (args is ["host-ui", ..])
     CouchPlayPanelModelTests.Run();
     CouchPlayPanelLayoutContractTests.Run();
     AppConnectionRowTests.Run();
+    HostDialogStateTests.Run();
+    HostDialogCommandsTests.Run();
+    HostDialogSourceTests.Run();
+    HostTransportAlertTests.Run();
     Console.WriteLine("host ui: ok");
     return;
 }
@@ -1370,6 +1374,9 @@ RunGroup(PhoneTextureButtonModelTests.Run);
 RunGroup(CouchPlayPanelModelTests.Run);
 RunGroup(CouchPlayPanelLayoutContractTests.Run);
 RunGroup(AppConnectionRowTests.Run);
+RunGroup(HostDialogStateTests.Run);
+RunGroup(HostDialogCommandsTests.Run);
+RunGroup(HostDialogSourceTests.Run);
 // …and the seat rule that protects the player's SAVES rather than their session: the verdict a failed cloud
 // isolation becomes, its test lever and its copy. Pure strings, so it sits up here with the rest, above the
 // suite that can take this process down. Also reachable alone as `-- connections`.

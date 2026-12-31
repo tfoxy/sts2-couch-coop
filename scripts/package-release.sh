@@ -248,6 +248,11 @@ if [[ "${COUCHCOOP_RELEASE_STAGED:-}" != "1" ]]; then
     exit 1
   }
 
+  [[ -f "$source_parent/godot-couch-client/host/scripts/build-ui.py" ]] || {
+    echo "package-release: godot-couch-client at $sibling_commit_godot_couch_client has no host/scripts/build-ui.py, the shared host dialog" >&2
+    exit 1
+  }
+
   [[ -x "$source_parent/godot-couch-client/scripts/build-hosted-web.sh" ]] || {
     echo "package-release: godot-couch-client at $sibling_commit_godot_couch_client has no executable scripts/build-hosted-web.sh" >&2
     exit 1
@@ -606,6 +611,11 @@ for target in "${capture_targets[@]}"; do
   cp "$library" "$payload_dir/couch-host/$target/"
   cp "$library_licenses" "$payload_dir/licenses/couch-host/$target/THIRD_PARTY_LICENSES.txt"
 done
+# The shared host dialog, one resource pack for every system, which the mod mounts from beside the libraries.
+python3 -I "$COUCHCOOP_COUCH_CLIENT_ROOT/host/scripts/build-ui.py" \
+  --out "$payload_dir/couch-host/couch_host_ui.pck" >&2 || {
+  echo "package-release: the host dialog pack was not built" >&2; exit 1;
+}
 
 # The merged payload declares ONE floor for every lane it carries, and it has to be the lowest of
 # them: the manifest gate runs before any lane is selected, so a v0.111.0 floor would make this one

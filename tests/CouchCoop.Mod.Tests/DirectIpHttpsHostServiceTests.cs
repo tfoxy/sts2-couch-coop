@@ -25,7 +25,18 @@ internal static class DirectIpHttpsHostServiceTests
         Expect(factories == 0 && reads == 0 && service.State.Port == 0, "construction does no certificate or network work");
         using (var dormant = await service.RefreshForConnectionAsync(first, CancellationToken.None))
             Expect(dormant is null && factories == 0, "a remote connection cannot create identity");
-        await service.PrepareAsync();
+        var changes = new List<DirectIpHttpsState>();
+        void RecordState() => changes.Add(service.State);
+        DirectIpHttpsHostService.StateChanged += RecordState;
+        try
+        {
+            await service.PrepareAsync();
+            Expect(changes is [{ Preparing: true }, { Preparing: false, Port: 13337 }],
+                "subscribers see preparation and the installed address");
+            using var reuse = await service.RefreshForConnectionAsync(first, CancellationToken.None);
+            Expect(changes.Count == 2, "reusing an unchanged certificate does not trigger a network refresh");
+        }
+        finally { DirectIpHttpsHostService.StateChanged -= RecordState; }
         Expect(factories == 1 && authority.Issues == 1 && service.State.Covers(first), "native setup activates the actual bound port");
         var fingerprint = service.State.CaFingerprint;
         var before = reads;

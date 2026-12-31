@@ -3,9 +3,11 @@ description: >-
   Validates the pause menu's "Couch Co-Op QR Code" row -- the mid-run entry point to the join dialog,
   which exists because the lobby button is gone once a run embarks. Proves the row is carried by the
   game's own button column directly above "Give Up", that the CONTAINER laid it out (its x/width match
-  a game-owned sibling's), that it opens and closes CouchCoopQrDialog, that the gate hides it in a
-  singleplayer run, and that no injected node reaches a mirror client.
+  a game-owned sibling's), that it opens and closes the host dialog, that a singleplayer run shows the
+  row too and opens the dialog's solo form, and that no injected node reaches a mirror client.
 
+# The row opens the original dialog, or the shared one with COUCHCOOP_HOST_DIALOG=new in the
+# environment of this command: the restarted host and the probe both read it.
 steps:
   # Builds via game.deployBuildCommand into <repo>/dist/couchcoop, deploys that into the game's mods
   # dir, then restarts and verifies the bridge -- so the probe always runs against the current tree.

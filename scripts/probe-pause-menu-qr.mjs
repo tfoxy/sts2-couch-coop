@@ -2,6 +2,9 @@
 //
 // Live probe for the pause menu's "Couch Co-Op QR Code" row -- the mid-run twin of the lobby QR button.
 //
+// The row opens one of two dialogs, by COUCHCOOP_HOST_DIALOG: the original, or the shared one ("new").
+// Start the host and the probe with the same value.
+//
 // WHY IT EXISTS. The lobby button is gone the moment a run embarks, so a device that joined and then lost
 // its browser (locked phone, closed tab, dropped Wi-Fi) had no way back to the join URL. The row is that way
 // back, and every claim below is one the unit suites cannot make: the unit suites own the GATE, this owns
@@ -14,13 +17,13 @@
 //   4. the row sits IMMEDIATELY ABOVE GiveUp in the game's own ButtonContainer
 //   5. the CONTAINER laid it out -- its x/width match a game-owned sibling row's, and it is
 //      vertically between its neighbours. Nothing in the mod positions it.
-//   6. hovering + clicking it opens CouchCoopQrDialog                  [NClickableControl is focus-gated]
-//   7. the dialog closes by its Close button
-//   8. no CouchCoopPauseMenuQr* / CouchCoopQr* node ever reaches a passive client
-//   9. in a SINGLEPLAYER run the row is present but HIDDEN                       [the gate, live]
+//   6. hovering + clicking it opens the dialog                         [NClickableControl is focus-gated]
+//   7. with the dialog open, nothing of it reaches a passive client
+//   8. the dialog closes by its Close button
+//   9. in a SINGLEPLAYER run the row is shown and opens the dialog's solo form   [the gate, live]
 //  10. every claim above has a screenshot under .sts2/artifacts/pause-menu-qr/
 //
-// The positive legs run BEFORE the negative one on purpose: leg 2 is the only expensive, flaky-by-nature
+// The hosted legs run BEFORE the single player one on purpose: leg 2 is the only expensive, flaky-by-nature
 // step here (it drives a real embark), so the evidence a reviewer actually wants is captured before
 // anything can time out.
 //
@@ -32,13 +35,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
-  NAMES, DIALOG_TITLE_TEXT, BUTTON_TEXT,
+  NAMES, HOST_DIALOG, DIALOG_PARTS, DIALOG_TITLE_TEXT, BUTTON_TEXT, SOLO_BUTTON_TEXT, SOLO_DIALOG_TITLE_TEXT,
   SCREEN_START_RUN_LOBBY, FIXTURE_HOST_LOBBY, FIXTURE_MAIN_MENU,
   ProbeError, assert, sleep, sts2,
   acquireLiveLock, releaseLiveLock,
   sceneTree, nodesNamed, findNodePath, nodeDetails,
   globalRect, isVisible, isEffectivelyVisible, textOf,
-  hoverAndClick,
+  hoverAndClick, openDialogPath, openDialogLeakPatterns,
   loadFixture, state, waitFor, lobbyNetGameType,
   screenshot, scanMirrorForQrNodes
 } from "./probe-lib-lobby-qr.mjs";
@@ -55,6 +58,10 @@ const ENTRY_NAME = "CouchCoopPauseMenuQrEntry";
 const GIVE_UP_NAME = "GiveUp";
 const PAUSE_BUTTON_NAME = "PauseButton";
 const RESUME_NAME = "Resume";
+/** The parts of whichever dialog the host was started with, below the open dialog's path. */
+const PARTS = DIALOG_PARTS[HOST_DIALOG];
+/** The original dialog's single player panel. */
+const COUCH_PLAY_NAME = "CouchCoopCouchPlayPanel";
 /** A run fixture is ALWAYS the singleplayer SetUpNewSingleplayer path. */
 const FIXTURE_SINGLEPLAYER_RUN = "tests/fixtures/act1-last-boss.sts2.fixture.yaml";
 
@@ -175,8 +182,7 @@ async function loadHostLobbyStable({ attempts = 5, settleMs = 3000 } = {}) {
  * Adding a SYNTHETIC seat (`act join-lobby-player`) does not help either: that seat reports
  * `isConnected: false` and the same barrier holds with both checkmarks green -- the shape
  * `synthetic-seat-game-barriers` warns about. And a `run:` fixture can never stand in, because the
- * fixture loader always takes the no-ENet singleplayer path, which is the one netGameType this gate must
- * NOT fire on.
+ * fixture loader always takes the no-ENet singleplayer path, which gets the dialog's solo form.
  *
  * So the embark needs one genuinely CONNECTED peer, which means a real browser seat: a page joins the
  * host's browser server, the host spawns that seat's headless game, and it joins over ENet like any
@@ -229,12 +235,12 @@ async function embarkHostedRun() {
     { attempts: 120, intervalMs: 500, what: "the run to begin" }
   );
 
-  // THE LEG THE WHOLE PROBE HANGS ON. The gate requires a HOSTED run; a `run:` fixture would have been the
-  // easy way here and is always the singleplayer path, so it could never have exercised the positive case.
+  // THE LEG THE WHOLE PROBE HANGS ON. These legs need a HOSTED run; a `run:` fixture would have been the
+  // easy way here and is always the singleplayer path, so it could never have exercised them.
   assert(
     run.netGameType === "host",
-    `the run embarked as netGameType=${run.netGameType}, not host -- this probe cannot prove the gate's ` +
-    `positive case against it (a run: fixture is always the singleplayer path; only the lobby fixture hosts)`
+    `the run embarked as netGameType=${run.netGameType}, not host -- this probe cannot prove the hosted ` +
+    `row against it (a run: fixture is always the singleplayer path; only the lobby fixture hosts)`
   );
   record("run-embarked", { netGameType: run.netGameType, actFloor: run.actFloor ?? null });
   return run;
@@ -285,10 +291,9 @@ async function openPauseMenu() {
  * KEYED ON THE GAME'S OWN `Resume` ROW, deliberately, and never on ours. Visibility rather than presence
  * is the right question -- the entry is mounted for the whole run, so "the node exists" is true long
  * before the menu is drawn, and a screenshot taken on that signal catches the run behind it instead --
- * but asking it of `CouchCoopPauseMenuQrButton` would make this function unusable for the leg that
- * matters most: in a singleplayer run the gate HIDES our row, so a wait on it could only ever time out,
- * and the probe would report "the menu never opened" for a menu that opened perfectly with the row
- * correctly hidden. `Resume` is in the menu on every net type and is never gated.
+ * but asking it of `CouchCoopPauseMenuQrButton` would mix two questions: where the gate hides our row, the
+ * probe would report "the menu never opened" for a menu that opened perfectly. `Resume` is in the menu on
+ * every net type and is never gated.
  *
  * `effectiveVisible`, not `visible`: a row's own flag stays true while the MENU above it is hidden, which
  * is exactly the state being waited out. `properties` must stay ON, since that is where both flags live.
@@ -321,13 +326,13 @@ async function closePauseMenu(tree) {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The row exists once, is visible, and says what the lobby button says.
+ * The row exists once, is visible, and says what the lobby button says (its own wording in single player).
  *
  * The wording is asserted LITERALLY because it is a QA contract shared with the lobby probe: both entry
  * points resolve the same `couchcoop_qr_button` key, and a change that split them would be invisible
  * anywhere else.
  */
-async function assertRowPresent(tree) {
+async function assertRowPresent(tree, expectedText = BUTTON_TEXT) {
   const rows = nodesNamed(tree, ROW_NAME);
   assert(rows.length === 1, `expected exactly one ${ROW_NAME}, found ${rows.length}`);
 
@@ -336,7 +341,7 @@ async function assertRowPresent(tree) {
 
   const rowPath = findNodePath(tree, ROW_NAME);
   const row = await nodeDetails(rowPath);
-  assert(isVisible(row), `${ROW_NAME} is hidden in a hosted run -- the gate should be showing it`);
+  assert(isVisible(row), `${ROW_NAME} is hidden -- the gate should be showing it in this run`);
 
   // The row node itself carries no text; the wording lives on its MegaLabel child. Read through
   // `nodeDetails`, NOT `rowLabelText(tree, …)`: a `dev scene tree` dump carries no `properties`, so the
@@ -345,8 +350,8 @@ async function assertRowPresent(tree) {
   // tree; this one holds the whole run's tree and does not.
   const { label, labelNode } = await readRowLabel(rowPath);
   assert(
-    label === BUTTON_TEXT,
-    `${ROW_NAME} reads "${label}", not the contract wording "${BUTTON_TEXT}"`
+    label === expectedText,
+    `${ROW_NAME} reads "${label}", not the contract wording "${expectedText}"`
   );
 
   assertLabelFitsThePlate(labelNode);
@@ -470,71 +475,89 @@ async function assertContainerLaidItOut(rowPath, containerPath, order) {
   });
 }
 
-/** Hover + click the row, and assert the QR dialog came up. */
-async function assertRowOpensTheDialog(rowPath) {
+/** Hover + click the row, and assert the dialog came up in the form this kind of run calls for. */
+async function assertRowOpensTheDialog(rowPath, { solo = false } = {}) {
+  const entryPath = findNodePath(await sceneTree(), ENTRY_NAME);
+  assert(entryPath !== null, `${ENTRY_NAME} is not in the tree -- there is nothing for the dialog to open under`);
+  assert((await openDialogPath(entryPath)) === null, "the dialog must start closed");
+
   await hoverAndClick(rowPath);
   await sleep(600);
 
-  const tree = await waitFor(
-    () => sceneTree(),
-    value => nodesNamed(value, NAMES.dialog).length === 1,
-    { attempts: 20, intervalMs: 300, what: `${NAMES.dialog} to be built` }
+  const dialogPath = await waitFor(
+    () => openDialogPath(entryPath),
+    value => value !== null,
+    { attempts: 20, intervalMs: 300, what: `the ${HOST_DIALOG} dialog to open` }
   );
 
-  const dialogPath = findNodePath(tree, NAMES.dialog);
-  const dialog = await nodeDetails(dialogPath);
-  assert(isVisible(dialog), `${NAMES.dialog} exists but is not visible after clicking the row`);
+  const form = HOST_DIALOG === "new"
+    ? await assertSharedDialogForm(dialogPath, solo)
+    : await assertOriginalDialogForm(dialogPath, solo);
+  const shownUrl = textOf(await nodeDetails(`${dialogPath}/${PARTS.url}`, { transform: false }).catch(() => null));
 
-  const title = await nodeDetails(findNodePath(tree, NAMES.title));
-  assert(
-    textOf(title) === DIALOG_TITLE_TEXT,
-    `dialog title reads "${textOf(title)}", not "${DIALOG_TITLE_TEXT}"`
-  );
-
-  record("dialog-open", { dialogPath, title: textOf(title) });
-  return { tree, dialogPath };
+  record("dialog-open", { dialog: HOST_DIALOG, solo, dialogPath, shownUrl, ...form });
+  return { entryPath, dialogPath, shownUrl };
 }
 
-async function assertDialogClosesByItsButton(tree, dialogPath) {
-  const closePath = findNodePath(tree, NAMES.closeButton);
-  assert(closePath !== null, `${NAMES.closeButton} is not in the tree -- the dialog cannot be closed`);
+async function assertOriginalDialogForm(dialogPath, solo) {
+  const tree = await sceneTree(dialogPath);
+  const title = textOf(await nodeDetails(findNodePath(tree, NAMES.title)));
+  const expected = solo ? SOLO_DIALOG_TITLE_TEXT : DIALOG_TITLE_TEXT;
+  assert(title === expected, `dialog title reads "${title}", not "${expected}"`);
+  if (solo) {
+    const panel = findNodePath(tree, COUCH_PLAY_NAME);
+    assert(panel !== null && isVisible(await nodeDetails(panel, { transform: false })),
+      `the single player dialog must show ${COUCH_PLAY_NAME}`);
+  }
+  return { title };
+}
 
-  await hoverAndClick(closePath);
+/** The shared dialog has no visible title; its rail says which run it was opened from. */
+async function assertSharedDialogForm(dialogPath, solo) {
+  const rail = (await sceneTree(`${dialogPath}/${PARTS.rail}`)).nodes ?? [];
+  const pages = ["couch_play", "players", "textures", "mods"].filter(id => rail.some(node => node.name === id));
+  assert(pages.includes("players"), `the dialog has no players page: ${JSON.stringify(pages)}`);
+  assert(pages.includes("couch_play") === solo,
+    `the couch play page belongs to single player only, got ${JSON.stringify(pages)} (solo=${solo})`);
+  assert(!solo || !pages.includes("mods"), `a single player dialog has no mods page: ${JSON.stringify(pages)}`);
+  return { pages };
+}
+
+async function assertDialogClosesByItsButton({ entryPath, dialogPath }) {
+  await hoverAndClick(`${dialogPath}/${PARTS.close}`);
   await sleep(600);
 
-  const dialog = await nodeDetails(dialogPath);
-  assert(!isVisible(dialog), `${NAMES.dialog} is still visible after its close button was clicked`);
-  record("dialog-closed", { via: NAMES.closeButton });
+  assert((await openDialogPath(entryPath)) === null, "the dialog is still open after its close button was clicked");
+  record("dialog-closed", { via: PARTS.close });
 }
 
 /**
- * No injected node reaches a passive mirror client.
+ * With the dialog OPEN, nothing of it reaches a passive mirror client.
  *
  * Load-bearing, not tidiness: a viewer who picked "watch the host" mirrors THIS tree and drives it with
  * real injected input, so a row that reached a phone could be pressed onto the host's television.
  */
-async function assertNothingLeaksToAMirror() {
-  const scan = await scanMirrorForQrNodes({ extraPatterns: [ROW_NAME, ENTRY_NAME] });
+async function assertNothingLeaksToAMirror({ entryPath, shownUrl }) {
+  const scan = await scanMirrorForQrNodes({
+    extraPatterns: [new RegExp(ROW_NAME, "g"), new RegExp(ENTRY_NAME, "g"), ...openDialogLeakPatterns(shownUrl)]
+  });
   assert(
     scan.sawFullKeyframe,
     `the mirror scan never saw a full keyframe (${scan.socketError ?? "no socket error"}), so it proves nothing`
   );
   assert(
     scan.matches.length === 0,
-    `these injected nodes reached a passive client: ${scan.matches.join(", ")}`
+    `host-only content reached a passive client: ${scan.matches.join(", ")}`
   );
+  assert((await openDialogPath(entryPath)) !== null, "the dialog closed during the scan, so it did not scan an open dialog");
   record("mirror-clean", {
-    url: scan.url, messages: scan.messages, bytes: scan.bytes, fullKeyframeBytes: scan.fullKeyframeBytes
+    url: scan.url, messages: scan.messages, bytes: scan.bytes, fullKeyframeBytes: scan.fullKeyframeBytes,
+    dialogOpenDuringScan: HOST_DIALOG, addressScannedFor: shownUrl ?? null
   });
 }
 
-/**
- * THE GATE, LIVE. A singleplayer run must carry the row HIDDEN, not absent.
- *
- * Hidden rather than absent is the assertion worth making: it proves the gate ran and said no, where an
- * absence would equally well mean the mount never happened and the positive leg above had been luck.
- */
-async function assertHiddenInASingleplayerRun() {
+/** THE GATE, LIVE. A single player run shows the row too, and it opens the dialog's solo form. */
+async function assertOpensInASingleplayerRun() {
   // VIA THE MAIN MENU, and not as tidiness. Dropping a singleplayer `run:` fixture straight onto a live
   // HOSTED run does create the run -- and then the hosted session's own teardown lands, pops everything
   // and leaves the game on the main menu, taking the fresh run with it. The probe then hunts a top bar
@@ -565,19 +588,12 @@ async function assertHiddenInASingleplayerRun() {
   );
 
   const tree = await openPauseMenu();
-  const rowPath = findNodePath(tree, ROW_NAME);
-  const row = await nodeDetails(rowPath);
-  assert(
-    !isVisible(row),
-    `${ROW_NAME} is VISIBLE in a ${run.netGameType} run -- the gate must hide it, nothing can join`
-  );
+  const { rowPath } = await assertRowPresent(tree, SOLO_BUTTON_TEXT);
+  const opened = await assertRowOpensTheDialog(rowPath, { solo: true });
+  await shot("04-singleplayer-dialog.png", "single player run: the dialog open over the pause menu");
+  await assertDialogClosesByItsButton(opened);
 
-  const giveUp = await nodeDetails(rowPath.replace(new RegExp(`${ROW_NAME}$`), GIVE_UP_NAME)).catch(() => null);
-  record("singleplayer-gate", {
-    netGameType: run.netGameType,
-    rowVisible: isVisible(row),
-    giveUpVisible: giveUp === null ? null : isVisible(giveUp)
-  });
+  record("singleplayer-gate", { netGameType: run.netGameType, rowVisible: true });
   return tree;
 }
 
@@ -587,6 +603,7 @@ async function main() {
   await mkdir(artifactDir, { recursive: true });
   const lock = await acquireLiveLock("pause-menu-qr-probe");
   let failure = null;
+  record("host-dialog", { dialog: HOST_DIALOG });
 
   try {
     await loadHostLobbyStable();
@@ -600,17 +617,15 @@ async function main() {
     await assertContainerLaidItOut(rowPath, containerPath, order);
 
     const opened = await assertRowOpensTheDialog(rowPath);
-    await shot("02-dialog-over-paused-run.png", "the QR dialog open over the paused run");
-    await assertDialogClosesByItsButton(opened.tree, opened.dialogPath);
-    await shot("03-dialog-closed.png", "dialog closed by its Close QR Code button; the row is back");
-
-    await assertNothingLeaksToAMirror();
+    await shot("02-dialog-over-paused-run.png", "the dialog open over the paused run");
+    await assertNothingLeaksToAMirror(opened);
+    await assertDialogClosesByItsButton(opened);
+    await shot("03-dialog-closed.png", "dialog closed by its close button; the row is back");
 
     tree = await sceneTree();
     await closePauseMenu(tree);
 
-    const singleplayer = await assertHiddenInASingleplayerRun();
-    await shot("04-singleplayer-row-hidden.png", "singleplayer run: the row is mounted but the gate hides it");
+    const singleplayer = await assertOpensInASingleplayerRun();
     await closePauseMenu(singleplayer);
 
     // Leave the game where the next probe expects to find it.
@@ -631,6 +646,7 @@ async function main() {
 
   const result = {
     ok: failure === null,
+    hostDialog: HOST_DIALOG,
     error: failure === null ? null : `${failure.name}: ${failure.message}`,
     screenshots: screenshots.map(entry => entry.path)
   };

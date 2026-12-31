@@ -267,6 +267,8 @@ check_host_sources() {
 run_reject no-host-sources 'has no host/, the shared host library' check_host_sources
 mkdir -p "$source_parent/godot-couch-client/host/scripts"
 printf '#!/usr/bin/env bash\n' > "$source_parent/godot-couch-client/host/scripts/build.sh"
+run_reject no-dialog-sources 'has no host/scripts/build-ui.py, the shared host dialog' check_host_sources
+printf '# fixture\n' > "$source_parent/godot-couch-client/host/scripts/build-ui.py"
 run_reject no-web-sources 'scripts/build-hosted-web.sh' check_host_sources
 mkdir -p "$COUCHCOOP_COUCH_CLIENT_ROOT/scripts" "$COUCHCOOP_COUCH_CLIENT_ROOT/web"
 cat > "$COUCHCOOP_COUCH_CLIENT_ROOT/scripts/build-hosted-web.sh" <<'SHWEB'
@@ -332,6 +334,18 @@ awk '/^# The host library, which the host.s process loads/ { selected = 1 }
 ' "$repo_root/scripts/package-release.sh" > "$scratch/host-stage.sh"
 mkdir -p "$scratch/couch/scripts/lib"
 cp "$repo_root/scripts/lib/couch-host-library.py" "$repo_root/scripts/lib/render-capture-macos.py" "$scratch/couch/scripts/lib/"
+mkdir -p "$COUCHCOOP_COUCH_CLIENT_ROOT/host/scripts"
+cat > "$COUCHCOOP_COUCH_CLIENT_ROOT/host/scripts/build-ui.py" <<'PYUI'
+import os
+from pathlib import Path
+import sys
+assert len(sys.argv) == 3 and sys.argv[1] == "--out"
+if os.environ.get("UI_FAIL") == "1":
+    sys.exit("fixture dialog build failure")
+out = Path(sys.argv[2])
+out.parent.mkdir(parents=True, exist_ok=True)
+out.write_text("GDPC fixture\n")
+PYUI
 stage_host() {
   rm -rf "$scratch/host-payload"
   bash -euo pipefail -c \
@@ -339,7 +353,8 @@ stage_host() {
     fixture "$scratch/couch" "$scratch/host-payload" "$scratch/bundle" "$scratch/host-stage.sh"
 }
 stage_host
-[[ "$(cd "$scratch/host-payload" && find . -type f | LC_ALL=C sort)" == "./couch-host/linux/libcouch_host.so
+[[ "$(cd "$scratch/host-payload" && find . -type f | LC_ALL=C sort)" == "./couch-host/couch_host_ui.pck
+./couch-host/linux/libcouch_host.so
 ./couch-host/macos/libcouch_host.dylib
 ./couch-host/windows/couch_host.dll
 ./licenses/couch-host/linux/THIRD_PARTY_LICENSES.txt
@@ -357,6 +372,9 @@ for file in "$scratch/couch/.sts2/couch-host/linux/libcouch_host.so" \
   run_reject "host-$target-wrong" "package-release: $target host library check failed" stage_host
   cp "$scratch/kept-library" "$file"
 done
+export -f stage_host
+run_reject host-dialog-build-fails 'package-release: the host dialog pack was not built' env UI_FAIL=1 \
+  scratch="$scratch" bash -euo pipefail -c stage_host
 stage_host
 # The included touch mod is built once and copied beside the Mod in every packaged lane. Run the packager's
 # own blocks with a fixture build of the mod.

@@ -224,6 +224,7 @@ make_valid_payload() { # make_valid_payload <root> [lane]...
     mkdir -p "$root/licenses/couch-host/$os"
     printf 'fixture license\n' > "$root/licenses/couch-host/$os/THIRD_PARTY_LICENSES.txt"
   done
+  printf 'GDPC fixture\n' > "$root/couch-host/couch_host_ui.pck"
   printf 'fixture\n' > "$root/licenses/godot-couch-client-LICENSE"
   printf 'fixture\n' > "$root/licenses/godot-couch-client-NOTICE"
   mkdir -p "$root/licenses/render-capture/net"
@@ -962,7 +963,8 @@ for file in render-capture/linux/libgrc_fmod.so render-capture/windows/grc_fmod.
 done
 
 # ------------------------------------------------------------------------------------------------
-# The shared host library: every file by name, its format, its architectures and its exports.
+# The shared host library: every file by name, its format, its architectures and its exports. And the host
+# dialog's pack beside it, by its one name.
 # ------------------------------------------------------------------------------------------------
 host_cases=0
 host_reject() { # host_reject <label> <needle> <payload>
@@ -970,14 +972,14 @@ host_reject() { # host_reject <label> <needle> <payload>
   host_cases=$((host_cases + 1))
 }
 for file in couch-host/linux/libcouch_host.so couch-host/windows/couch_host.dll couch-host/macos/libcouch_host.dylib \
-  licenses/couch-host/{linux,windows,macos}/THIRD_PARTY_LICENSES.txt licenses/godot-couch-client-{LICENSE,NOTICE}; do
+  couch-host/couch_host_ui.pck licenses/couch-host/{linux,windows,macos}/THIRD_PARTY_LICENSES.txt licenses/godot-couch-client-{LICENSE,NOTICE}; do
   label="host-missing-${file//\//-}"
   bad="$(clone_payload "$label")"
   rm "$bad/$file"
   host_reject "$label" "release payload is missing: $file" "$bad"
   : > "$bad/$file"
   case "$file" in
-    licenses/*) host_reject "$label-empty" "release payload is missing: $file" "$bad" ;;
+    licenses/*|*.pck) host_reject "$label-empty" "release payload is missing: $file" "$bad" ;;
   esac
 done
 while IFS='|' read -r system mode needle; do
@@ -1001,8 +1003,11 @@ macos|unsigned|missing LC_CODE_SIGNATURE
 macos|missing-export|arm64: missing exports: couch_host_abi_version
 macos|x86_64-missing-export|x86_64: missing exports: couch_host_abi_version
 CASES
-# Only the library ships: the client's build also writes a Godot descriptor, which the mod does not use.
-for extra in couch-host/linux/couch_host.gdextension couch-host/linux/couch_host.dll; do
+# Only the libraries and the one pack ship: the client's build also writes a Godot descriptor, which the mod does
+# not use, and no other pack, script or extension may join them.
+for extra in couch-host/linux/couch_host.gdextension couch-host/linux/couch_host.dll couch-host/linux/couch_host_ui.pck \
+  couch-host/couch_host_ui2.pck couch-host/couch_host_ui.gd couch-host/couch_host_ui.gdc \
+  couch-host/couch_host_ui.gdextension couch_host_ui.pck; do
   label="host-extra-${extra//\//-}"
   bad="$(clone_payload "$label")"
   printf 'fixture\n' > "$bad/$extra"

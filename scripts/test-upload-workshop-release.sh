@@ -114,6 +114,7 @@ for os in linux windows; do
   mkdir -p "$payload/licenses/couch-host/$os"
   printf 'fixture license\n' > "$payload/licenses/couch-host/$os/THIRD_PARTY_LICENSES.txt"
 done
+printf 'GDPC fixture\n' > "$payload/couch-host/couch_host_ui.pck"
 printf 'fixture\n' > "$payload/licenses/godot-couch-client-LICENSE"
 printf 'fixture\n' > "$payload/licenses/godot-couch-client-NOTICE"
 printf 'fixture notice\n' > "$payload/licenses/render-capture/net/THIRD_PARTY_NOTICES.md"

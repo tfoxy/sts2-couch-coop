@@ -47,6 +47,17 @@ public sealed class DirectIpHttpsHostService : IDirectIpHttpsSetupActions, IAsyn
         _observeNetwork = observeNetwork;
     }
 
+    internal static event Action? StateChanged;
+
+    private void SetState(DirectIpHttpsState state)
+    {
+        var previous = Interlocked.Exchange(ref _state, state);
+        // Reusing the same certificate publishes a fresh array on every connection.
+        if (StateChanged is { } changed && (previous with { Addresses = state.Addresses } != state
+            || !(previous.Addresses ?? []).SequenceEqual(state.Addresses ?? [])))
+            changed();
+    }
+
     public DirectIpHttpsState State
     {
         get
@@ -73,7 +84,7 @@ public sealed class DirectIpHttpsHostService : IDirectIpHttpsSetupActions, IAsyn
                     NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
                     _subscribed = true;
                 }
-                Volatile.Write(ref _state, State with { Preparing = true, ErrorCode = null });
+                SetState(State with { Preparing = true, ErrorCode = null });
                 await EnsureAsync(refreshAddresses: true, replace, _stop.Token).ConfigureAwait(false);
             }
             finally { _gate.Release(); }
@@ -188,7 +199,7 @@ public sealed class DirectIpHttpsHostService : IDirectIpHttpsSetupActions, IAsyn
             // explicit authority replacement must stop accepting the old identity immediately.
             if (replace || _material is null || _material.Addresses.Any(a => !_knownAddresses.Contains(a)))
                 _disable();
-            Volatile.Write(ref _state, State with { Port = 0, Preparing = true });
+            SetState(State with { Port = 0, Preparing = true });
             _authority ??= _createAuthority();
             var material = await _authority.PrepareAsync(_knownAddresses, replace, token).ConfigureAwait(false);
             try
@@ -213,7 +224,7 @@ public sealed class DirectIpHttpsHostService : IDirectIpHttpsSetupActions, IAsyn
         }
     }
 
-    private void Publish(DirectIpCertificateMaterial material) => Volatile.Write(ref _state,
+    private void Publish(DirectIpCertificateMaterial material) => SetState(
         new DirectIpHttpsState(_port(), material.Addresses.Select(a => a.ToString()).ToArray(),
             material.CaFingerprint, material.CaExpiresAt, material.LeafExpiresAt, CanExport: true));
 
@@ -222,7 +233,7 @@ public sealed class DirectIpHttpsHostService : IDirectIpHttpsSetupActions, IAsyn
         _disable();
         _material?.Dispose();
         _material = null;
-        Volatile.Write(ref _state, State with { Port = 0, Addresses = [], Preparing = false, CanExport = false, ErrorCode = code });
+        SetState(State with { Port = 0, Addresses = [], Preparing = false, CanExport = false, ErrorCode = code });
     }
 
     internal static DirectIpCertificateMaterial Clone(DirectIpCertificateMaterial material)

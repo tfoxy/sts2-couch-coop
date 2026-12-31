@@ -27,6 +27,15 @@ public partial class FixtureRoot : Control
         try
         {
             var arguments = OS.GetCmdlineUserArgs();
+            var pack = Array.IndexOf(arguments, "--host-dialog-pack");
+            if (pack >= 0)
+            {
+                var pages = Array.IndexOf(arguments, "--host-dialog-pages");
+                await CheckHostDialog(Path.GetFullPath(arguments[pack + 1]),
+                    pages >= 0 ? Path.GetFullPath(arguments[pages + 1]) : null);
+                GetTree().Quit();
+                return;
+            }
             for (var i = 0; i < arguments.Length; i++)
                 if (arguments[i] == "--shots-dir") _shots = Path.GetFullPath(arguments[++i]);
             if (_shots is not null) Directory.CreateDirectory(_shots);

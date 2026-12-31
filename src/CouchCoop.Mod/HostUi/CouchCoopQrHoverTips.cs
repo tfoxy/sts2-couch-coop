@@ -77,7 +77,11 @@ internal static class CouchCoopQrHoverTips
     internal static IReadOnlyList<(string TitleKey, string Description)> NetworkOptionTipSpecsFor(QrHostOption option)
         => [QrHoverTipCopy.NetworkTipFor(option)];
 
-    private static bool ShowSpecs(Control owner, IReadOnlyList<(string TitleKey, string Description)> specs)
+    internal static bool ShowShared(Control owner, string title, string text)
+        => ShowSpecs(owner, [("couchcoop_host_tip.title", text)], title);
+
+    private static bool ShowSpecs(Control owner, IReadOnlyList<(string TitleKey, string Description)> specs,
+        string? title = null)
     {
         if (owner is null || specs is null)
         {
@@ -86,7 +90,9 @@ internal static class CouchCoopQrHoverTips
 
         try
         {
-            EnsureTitlesRegistered();
+            if (title is null) EnsureTitlesRegistered();
+            else LocManager.Instance?.GetTable(QrHoverTipCopy.LocTableName)
+                .MergeWith(new Dictionary<string, string> { [specs[0].TitleKey] = title });
 
             var tips = specs
                 .Select(spec => (IHoverTip)new HoverTip(

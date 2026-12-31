@@ -189,6 +189,8 @@
   "couchcoop_connection_outcome_detail_recovered": "Экран игры теперь работает. Это предыдущее предупреждение сохранено для справки.",
   "couchcoop_connection_outcome_detail_ended": "Это подключение завершилось до устранения задержки.",
   "couchcoop_connection_outcome_detail_degraded": "Совместная игра работает с ограничением. Оно сохранено здесь для справки.",
+  "couchcoop_host_mod_gameplay_reason": "Меняет игру, поэтому нужен всем",
+  "couchcoop_host_mod_dependency_reason": "Необходим для {mod}, который меняет игру",
   "couchcoop_seatmods_title": "Моды для игроков в браузере",
   "couchcoop_seatmods_purpose": "Если мод вызывает сбой игры у игроков в браузере, отключите его для них здесь.",
   "couchcoop_seatmods_visuals": "Они увидят игру без этого мода, в том числе без его визуальных элементов.",

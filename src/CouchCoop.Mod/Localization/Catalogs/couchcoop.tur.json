@@ -189,6 +189,8 @@
   "couchcoop_connection_outcome_detail_recovered": "Oyun görünümü artık çalışıyor. Bu önceki uyarı bilgi için saklandı.",
   "couchcoop_connection_outcome_detail_ended": "Bu bağlantı gecikme giderilmeden önce sona erdi.",
   "couchcoop_connection_outcome_detail_degraded": "Co-op bir kısıtlamayla çalışıyor. Bilgi için burada saklanıyor.",
+  "couchcoop_host_mod_gameplay_reason": "Oyunu değiştirir, bu yüzden herkesin buna ihtiyacı var",
+  "couchcoop_host_mod_dependency_reason": "Oyunu değiştiren {mod} için gerekli",
   "couchcoop_seatmods_title": "Tarayıcı oyuncuları için modlar",
   "couchcoop_seatmods_purpose": "Bir mod tarayıcı oyuncularının oyununu çökertiyorsa onu buradan onlar için kapat.",
   "couchcoop_seatmods_visuals": "Oyunu, görsel öğeleri de dahil olmak üzere o mod olmadan görürler.",

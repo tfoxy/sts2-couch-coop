@@ -189,6 +189,8 @@
   "couchcoop_connection_outcome_detail_recovered": "La vue du jeu fonctionne maintenant. Cet avertissement précédent est conservé à titre de référence.",
   "couchcoop_connection_outcome_detail_ended": "Cette connexion s'est terminée avant que le retard ne se résorbe.",
   "couchcoop_connection_outcome_detail_degraded": "Le mode coopératif fonctionne avec une limitation. Elle est conservée ici à titre d'information.",
+  "couchcoop_host_mod_gameplay_reason": "Modifie le jeu, tout le monde en a donc besoin",
+  "couchcoop_host_mod_dependency_reason": "Requis par {mod}, qui modifie le jeu",
   "couchcoop_seatmods_title": "Mods pour les joueurs sur navigateur",
   "couchcoop_seatmods_purpose": "Si un mod fait planter le jeu des joueurs sur navigateur, désactivez-le ici pour eux.",
   "couchcoop_seatmods_visuals": "Ils verront le jeu sans ce mod, y compris sans ses éléments visuels.",

@@ -189,6 +189,8 @@
   "couchcoop_connection_outcome_detail_recovered": "游戏画面现已正常工作。此较早的警告会保留供参考。",
   "couchcoop_connection_outcome_detail_ended": "此连接在延迟消除前结束。",
   "couchcoop_connection_outcome_detail_degraded": "联机正在受限状态下运行。此信息保存在这里以供参考。",
+  "couchcoop_host_mod_gameplay_reason": "会改变游戏，因此每位玩家都需要它",
+  "couchcoop_host_mod_dependency_reason": "会改变游戏的 {mod} 需要它",
   "couchcoop_seatmods_title": "浏览器玩家的模组",
   "couchcoop_seatmods_purpose": "如果某个模组导致浏览器玩家的游戏崩溃，可以在这里为他们关闭该模组。",
   "couchcoop_seatmods_visuals": "他们看到的游戏将不含该模组，包括其视觉效果。",

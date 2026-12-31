@@ -69,6 +69,9 @@ internal sealed class HostLibrary
     /// <summary>The process's holder.</summary>
     public static HostLibrary Current => _testHolder ?? ProcessHolder;
 
+    internal static string DialogPath(string assemblyDirectory) => Path.GetFullPath(Path.Combine(
+        CouchCoopHostUiServices.ResolvePayloadRoot(assemblyDirectory), PayloadDirectoryName, "couch_host_ui.pck"));
+
     /// <summary>Test seam: makes <paramref name="holder"/> the <see cref="Current"/> one until disposed.</summary>
     internal static IDisposable UseForTest(HostLibrary holder) => new TestScope(holder);
 
@@ -282,7 +285,7 @@ internal sealed class HostLibrary
         _log(_unavailableDetail);
     }
 
-    private static string DefaultAssemblyDirectory()
+    internal static string DefaultAssemblyDirectory()
     {
         var directory = Path.GetDirectoryName(typeof(HostLibrary).Assembly.Location);
         return string.IsNullOrWhiteSpace(directory) ? AppContext.BaseDirectory : directory;

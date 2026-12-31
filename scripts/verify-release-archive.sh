@@ -131,7 +131,7 @@ is_allowed_payload_file() {
     licenses/FontAwesome-Free-6.7.2-LICENSE.txt|licenses/FontAwesome-CC-BY-4.0.txt|licenses/QRCoder-1.6.0-MIT.txt|licenses/DeviceDetector.NET-6.5.2-Apache-2.0.txt|licenses/LiteDB-5.0.21-MIT.txt|licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.10-MIT.txt|licenses/Microsoft.Extensions.Logging.Abstractions-10.0.10-MIT.txt|licenses/System.Diagnostics.DiagnosticSource-10.0.10-MIT.txt|licenses/YamlDotNet-18.1.0-MIT.txt|licenses/spirectl-LICENSE|licenses/spirectl-NOTICE|licenses/godot-scene-web-LICENSE|licenses/HarfBuzz-LICENSE|licenses/Emscripten-LICENSE|licenses/OpenSans-LICENSE|licenses/npm-dependencies.tsv) return 0 ;;
     licenses/godot-scenewire-LICENSE|licenses/godot-scenewire-NOTICE|licenses/godot-scene-web-NOTICE|licenses/sts2-better-touch-LICENSE) return 0 ;;
     render-capture/linux/libgrc_fmod.so|render-capture/windows/grc_fmod.dll|render-capture/macos/libgrc_fmod.dylib|licenses/render-capture/grc_fmod-NOTICE.txt) return 0 ;;
-    couch-host/linux/libcouch_host.so|couch-host/windows/couch_host.dll|couch-host/macos/libcouch_host.dylib) return 0 ;;
+    couch-host/linux/libcouch_host.so|couch-host/windows/couch_host.dll|couch-host/macos/libcouch_host.dylib|couch-host/couch_host_ui.pck) return 0 ;;
     licenses/godot-couch-client-LICENSE|licenses/godot-couch-client-NOTICE) return 0 ;;
     licenses/couch-host/linux/THIRD_PARTY_LICENSES.txt|licenses/couch-host/windows/THIRD_PARTY_LICENSES.txt|licenses/couch-host/macos/THIRD_PARTY_LICENSES.txt) return 0 ;;
     render-capture/linux/librender_stream_capture.so|render-capture/linux/render_stream_capture.gdextension|render-capture/linux/librender_stream_net.so|render-capture/windows/render_stream_capture.dll|render-capture/windows/render_stream_capture.gdextension|render-capture/windows/render_stream_net.dll|render-capture/macos/librender_stream_capture.dylib|render-capture/macos/librender_stream_net.dylib|render-capture/macos/render_stream_capture.gdextension) return 0 ;;
@@ -227,6 +227,7 @@ required_files=(
   render-capture/windows/grc_fmod.dll
   couch-host/linux/libcouch_host.so
   couch-host/windows/couch_host.dll
+  couch-host/couch_host_ui.pck
   licenses/couch-host/linux/THIRD_PARTY_LICENSES.txt
   licenses/couch-host/windows/THIRD_PARTY_LICENSES.txt
   licenses/godot-couch-client-LICENSE
@@ -389,7 +390,7 @@ PYCAPTURE
 }
 
 # The shared host library of each system: format, both macOS architectures, the C ABI's exports, and the
-# licence texts that travel with it.
+# licence texts that travel with it. The host dialog's pack sits beside them, one for every system.
 verify_host_libraries() {
   local payload="$1" system library license
   local systems=(linux:libcouch_host.so windows:couch_host.dll)
@@ -399,6 +400,9 @@ verify_host_libraries() {
   for license in licenses/godot-couch-client-LICENSE licenses/godot-couch-client-NOTICE; do
     [[ -s "$payload/$license" ]] || { echo "release payload is missing: $license" >&2; return 1; }
   done
+  [[ -s "$payload/couch-host/couch_host_ui.pck" ]] || {
+    echo "release payload is missing: couch-host/couch_host_ui.pck" >&2; return 1;
+  }
   for library in "${systems[@]}"; do
     system="${library%%:*}"
     library="couch-host/$system/${library#*:}"

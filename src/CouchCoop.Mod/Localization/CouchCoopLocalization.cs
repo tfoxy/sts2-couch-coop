@@ -38,6 +38,7 @@ public static class CouchCoopLocalization
 
     /// <summary>Moves on each observed game-locale change, so retained UI knows to repaint.</summary>
     public static int Revision => Volatile.Read(ref _revision);
+    internal static event Action? LanguageChanged;
     public static string Language => Volatile.Read(ref _language);
 
     public static string SelectCatalogLanguage(string? gameLanguage)
@@ -69,6 +70,7 @@ public static class CouchCoopLocalization
                 manager?.SubscribeToLocaleChange(_callback);
                 RefreshLocked(manager);
             }
+            LanguageChanged?.Invoke();
         }
         catch
         {
@@ -169,6 +171,7 @@ public static class CouchCoopLocalization
             _language = SelectCatalogLanguage(language);
             Interlocked.Increment(ref _revision);
         }
+        LanguageChanged?.Invoke();
     }
 
     private static void OnLocaleChanged()
@@ -178,6 +181,7 @@ public static class CouchCoopLocalization
             RefreshLocked(_subscribedManager);
         }
 
+        LanguageChanged?.Invoke();
         HostUi.CouchCoopQrHostPanelController.RefreshAll();
     }
 

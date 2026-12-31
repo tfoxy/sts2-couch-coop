@@ -189,6 +189,8 @@
   "couchcoop_connection_outcome_detail_recovered": "ゲーム画面は現在正常に動作しています。以前のこの警告は参考として保存されています。",
   "couchcoop_connection_outcome_detail_ended": "この接続は遅延が解消される前に終了しました。",
   "couchcoop_connection_outcome_detail_degraded": "協力プレイは制限付きで動作しています。この内容は参考として保存されます。",
+  "couchcoop_host_mod_gameplay_reason": "ゲーム内容を変更するため、全員に必要です",
+  "couchcoop_host_mod_dependency_reason": "ゲーム内容を変更する {mod} に必要です",
   "couchcoop_seatmods_title": "ブラウザで参加するプレイヤーのMOD",
   "couchcoop_seatmods_purpose": "MODが原因でブラウザで参加するプレイヤーのゲームがクラッシュする場合は、ここでそのプレイヤー向けにオフにしてください。",
   "couchcoop_seatmods_visuals": "そのプレイヤーには、見た目の変更も含めて、そのMODがない状態のゲームが表示されます。",
