@@ -49,6 +49,7 @@ tests=(
   test-review-sandbox.py
   test-cut-release.sh
   test-run-session-soak.mjs
+  test-measure-still-particles.mjs
   lib/test-renderer-source-roots.sh
   lib/test-game-free-hosted-server.py
   lib/h17-client-confirm-readiness.test.mjs

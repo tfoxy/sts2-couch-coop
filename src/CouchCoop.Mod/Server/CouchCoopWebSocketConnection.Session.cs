@@ -27,7 +27,7 @@ internal interface ISessionFixture
     void PictureBound(Guid device, string streamId) { }
     void Delivered(JsonElement action) { }
     BrowserSettingsRequestEnvelope? RunningSettings => null;
-    void SettingsApplied(BrowserSettingsRequestEnvelope settings) { }
+    void SettingsApplied(BrowserSettingsRequestEnvelope settings, bool session = false) { }
     /// <summary>Between the writing of a settings record and its sending.</summary>
     Task SettingsWrittenAsync(CancellationToken token) => Task.CompletedTask;
     /// <summary>Before a view in this process acts on a fallback it has read.</summary>
@@ -367,7 +367,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         if (type == "settings" && _minor1 && _profile)
                         {
                             // The seat's process may declare more than the profile this viewer was given.
-                            _ = Settings(record, profile: true, SessionTouch.SettingKeys, [], []);
+                            _ = Settings(record, profile: true, SessionTouch.SettingKeys, [], [], minor1: true);
                             if (seatSettings.Request(record) is { } request) await Send(request).ConfigureAwait(false);
                         }
                         else await Forward(record).ConfigureAwait(false);

@@ -127,13 +127,13 @@ internal sealed partial class BrowserServerRouteTests
     private static async Task SessionSoundSeatAsync(CancellationToken token, Action<bool, string> check,
         SettingsSave save, Func<(string, float)[]> called)
     {
-        const string held = "\"refresh_rate\":60,\"stream_freeze_spines\":false";
+        const string held = "\"refresh_rate\":60,\"stream_freeze_spines\":false,\"still_particles\":true";
         const string sound = "\"game_master_volume\":20,\"game_music_volume\":25,\"game_effects_volume\":76,"
             + "\"game_ambience_volume\":100";
         const string seated = ""","unavailable":[],"sharedScreen":false""";
         const string without = ""","unavailable":[""" + SoundKeys + """],"sharedScreen":false""";
         using var root = new TempStaticRoot();
-        var renderer = new SessionHost();
+        var renderer = new SessionHost { StillParticles = true };
         await using var seat = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
             new CapturingAssetAdapter(), new RecordingSpirectlRuntime().NewEnvelopeFactory(), preferredPort: 0,
             isHeadlessClient: true, rendererSwapHost: renderer);
@@ -334,7 +334,7 @@ internal sealed partial class BrowserServerRouteTests
             using var socket = viewer.Socket;
             await SendControlAsync(socket, AudioProfileJoin);
             var first = await NextSettingsAsync(socket);
-            check(SameJson(first, SettingsRecord("\"refresh_rate\":60,\"stream_freeze_spines\":false",
+            check(SameJson(first, SettingsRecord("\"refresh_rate\":60,\"stream_freeze_spines\":false,\"still_particles\":false",
                 ""","unavailable":[""" + SoundKeys + """],"sharedScreen":true""")),
                 $"the host's own view has none: {first.GetRawText()}");
             await OnGameThread(() => MoveSlider(save, GameVolume.Music, .9f));

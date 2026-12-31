@@ -86,10 +86,17 @@ internal sealed partial class BrowserServerRouteTests
                 isHeadlessClient: false, headlessManager: manager, hostBrowserAccess: access, rendererSwapHost: host);
             await server.StartAsync();
 
-            var seatEnds = sharedPictures is null ? null : Channel.CreateUnbounded<Task>();
+            var seatEnds = sharedPictures is not null || sharedReturns && minor1 ? Channel.CreateUnbounded<Task>() : null;
             async Task<(SeatBrowserPipe Pipe, Guid Id)> StartPipeAsync(SessionHost renderer, CouchCoopBrowserServer seat)
                 => await StartSessionPipeAsync(manager, await launched.Reader.ReadAsync(token), renderer, seat,
                     seatEnds: seatEnds?.Writer);
+            // The relay can finish before the seat has released the viewer. Each tracked join waits for its
+            // descriptor before opening the next, so the two ends pair in order.
+            async Task BothEnds(Task relay)
+            {
+                if (seatEnds is null) await relay;
+                else await Task.WhenAll(relay, await seatEnds.Reader.ReadAsync(token));
+            }
 
             // Returns the first settings record, which no request asked for.
             async Task<JsonElement?> PresentAsync(ClientWebSocket socket, Guid id, SessionHost renderer)
@@ -120,7 +127,7 @@ internal sealed partial class BrowserServerRouteTests
                 var values = first.GetProperty("values").GetRawText();
                 // Only with a minor and controls does the record go on with the touch mod's settings.
                 Expect((minor1 && profile
-                        ? values.StartsWith("""{"refresh_rate":60,"stream_freeze_spines":false""", StringComparison.Ordinal)
+                        ? values.StartsWith("""{"refresh_rate":60,"stream_freeze_spines":false,"still_particles":true""", StringComparison.Ordinal)
                         : values == (profile ? """{"refresh_rate":60,"stream_freeze_spines":false}"""
                             : """{"refreshRate":60,"streamFreezeSpines":false}"""))
                     && first.TryGetProperty("sharedScreen", out var shared) == minor1 && (!minor1 || !shared.GetBoolean())
@@ -148,8 +155,18 @@ internal sealed partial class BrowserServerRouteTests
             CouchCoopBrowserServer Seat(SessionHost renderer, RecordingSpirectlRuntime sink) =>
                 new(new StaticSpaFileProvider(root.Path), new CapturingAssetAdapter(), sink.NewEnvelopeFactory(),
                     preferredPort: 0, isHeadlessClient: true, rendererSwapHost: renderer);
-            var first = new SessionHost { CapturePictures = sharedPictures is not null };
-            var second = new SessionHost();
+            var first = new SessionHost { CapturePictures = sharedPictures is not null, StillParticles = true };
+            var second = new SessionHost { StillParticles = true };
+            if (sharedReturns && minor1)
+            {
+                var firstControl = first.Touch = new TouchModControl(seat: true, _ => { });
+                var secondControl = second.Touch = new TouchModControl(seat: true, _ => { });
+                await OnGameThread(() =>
+                {
+                    firstControl.DecideNothing("test");
+                    secondControl.DecideNothing("test");
+                });
+            }
             var firstSink = new RecordingSpirectlRuntime { ActionSucceeds = true };
             var secondSink = new RecordingSpirectlRuntime { ActionSucceeds = true };
             await using var seatA = Seat(first, firstSink);
@@ -175,10 +192,6 @@ internal sealed partial class BrowserServerRouteTests
             await using var pipeA = launchA.Pipe;
             if (sharedPictures is not null)
             {
-                // The relay can finish before the seat has released the renderer. Each join here
-                // waits for its descriptor before opening the next, so the two ends pair in order.
-                async Task BothEnds(Task relay) => await Task.WhenAll(relay, await seatEnds!.Reader.ReadAsync(token));
-
                 async Task<(ClientWebSocket Socket, Task Done)> Open(string request)
                 {
                     var link = await ConnectSessionAsync(server, token, secure);
@@ -191,6 +204,7 @@ internal sealed partial class BrowserServerRouteTests
                     "all shared picture viewers used the original seat, and only the public host held receipts");
                 return;
             }
+            a = (a.Socket, BothEnds(a.Done));
             var toldA = await PresentAsync(viewerA, launchA.Id, first);
             if (joined is not null) return;
 
@@ -205,7 +219,7 @@ internal sealed partial class BrowserServerRouteTests
                     Expect(stream.GetProperty("descriptor").GetProperty("resourceBase").GetString()
                         == "/render-stream/" + renderer.RenderStreamSeatRoute, "shared join reuses the requested seat stream");
                     var settings = await NextSettingsAsync(link.Socket);
-                    return (link.Socket, link.Done, settings);
+                    return (link.Socket, BothEnds(link.Done), settings);
                 }
                 catch
                 {
@@ -255,6 +269,7 @@ internal sealed partial class BrowserServerRouteTests
             await SendControlAsync(viewerB, sharedReturns ? secondJoin : secondJoin.Replace("Alex", "Bea"));
             var launchB = await StartPipeAsync(second, seatB);
             await using var pipeB = launchB.Pipe;
+            b = (b.Socket, BothEnds(b.Done));
             string? movedId = null;
             if (sharedReturns && minor1)
             {
@@ -275,28 +290,40 @@ internal sealed partial class BrowserServerRouteTests
             {
                 Expect(manager.NetIdForClaimedName("Alex") == 1002,
                     "the original seat remains the name's claim after the move");
+                if (minor1 && profile)
+                {
+                    await SendControlAsync(viewerA, SettingsRequest(ParticlesOff));
+                    Expect(SameJson(await NextSettingsAsync(viewerA), SettingsRecord(ParticlesOff))
+                        && !first.StillParticles && second.StillParticles && !host.StillParticles,
+                        "still particles changes only the selected seat");
+                }
                 await LeaveSharedAsync(a);
                 await LeaveSharedAsync(b);
                 Expect(manager.DescribeSeats().Where(seat => seat.NetId is 1002 or 1003).All(seat => seat.Detached),
                     "each seat retains its process in grace after its last viewer leaves");
-                var movedReturn = await OpenSharedAsync(movedId is null ? secondJoin
+                var movedReturn = await OpenSharedWithSettingsAsync(movedId is null ? secondJoin
                     : join[..^1] + ",\"playerId\":\"" + movedId + "\"}", second);
                 using var movedSocket = movedReturn.Socket;
                 using var choices = JsonDocument.Parse(await ReadNextWsMessageOfTypeAsync(movedSocket, "choices"));
                 Expect(choices.RootElement.GetProperty("seats").EnumerateArray().Any(item => item.GetString() == "seat-2"),
                     "the picker offers the original seat as soon as its last device leaves");
-                var plainReturn = await OpenSharedAsync(join, first);
+                var plainReturn = await OpenSharedWithSettingsAsync(join, first);
                 using var plainSocket = plainReturn.Socket;
-                var originalReturn = await OpenSharedAsync(join[..^1] + ",\"seatId\":\"seat-2\"}", first);
+                var originalReturn = await OpenSharedWithSettingsAsync(join[..^1] + ",\"seatId\":\"seat-2\"}", first);
                 using var originalSocket = originalReturn.Socket;
                 Expect(!launched.Reader.TryPeek(out _) && manager.CountLiveSeatProcesses() == 2
                     && manager.NetIdForClaimedName("Alex") == 1002,
                     "the named return and explicit seat returns reuse both processes and preserve the name claim");
-                await LeaveSharedAsync(plainReturn);
+                if (minor1 && profile)
+                    Expect(StillParticles(movedReturn.First) && !StillParticles(plainReturn.First)
+                        && !plainReturn.First.TryGetProperty("inUse", out _)
+                        && !StillParticles(originalReturn.First) && originalReturn.First.GetProperty("inUse").GetBoolean(),
+                        "returning alone and sharing the process preserve the seat's changed particle setting");
+                await LeaveSharedAsync((plainReturn.Socket, plainReturn.Done));
                 Expect(!manager.DescribeSeats().Single(seat => seat.NetId == 1002).Detached,
                     "the first remaining viewer still owns the original seat");
-                await LeaveSharedAsync(originalReturn);
-                await LeaveSharedAsync(movedReturn);
+                await LeaveSharedAsync((originalReturn.Socket, originalReturn.Done));
+                await LeaveSharedAsync((movedReturn.Socket, movedReturn.Done));
                 return;
             }
             Expect(host.Receipts == 2 && first.Receipts == 0 && second.Receipts == 0,

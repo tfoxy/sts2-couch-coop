@@ -583,6 +583,17 @@ a window, such as a browser player's own game. Desktop browsers start with anima
 and leave character animations alone. Saved choices in Settings override these defaults. When a game is shown
 on a TV or monitor, Freeze spines starts off. Turning it on also freezes character animations on that screen.
 
+In session clients that support minor 1, **Still particles** in Performance holds CPU-computed particles on
+the game instance serving your screen, reducing simulation work while capture runs. It starts on for games
+running without a window (including browser player instances and headless hosts), and off for games with a
+window. All devices sharing a screen share this setting. It takes effect during play and stays at the selected
+value for the lifetime of that game process, even when its last viewer leaves. Both performance presets leave
+the setting alone. GPU-computed particles still have their own device-side setting.
+
+When Still particles is on, CPU particles are held for every viewer of that screen. When it is off and no
+session client watches the screen, the old browser pages can still hold them by unanimously requesting static
+particles. Older session clients do not offer the new setting.
+
 The new renderer's **Compressed textures** setting uses compressed textures from the host when available to
 save graphics memory. It starts on for phones and tablets and off for desktop browsers. Set
 `COUCHCOOP_RENDER_STREAM_TEXTURES=passthrough` before launching the host to disable delivery of the extra
@@ -785,6 +796,25 @@ players never need them, and each is off (or at its default) when unset.
   a live session can compare the last one with the real roster at a settled moment. Default: off.
 - `COUCHCOOP_AUDIO_DIAG=1` writes `[audio-diag]` lines (per-stage audio timings, losses and a final seal line) to
   `godot.log` for the audio QA leg. Default: off.
+- `COUCHCOOP_PARTICLE_DIAG=1` in a development build writes a `[stream-particles] measurement` line to the
+  drawing process's `godot.log` after an explicit Still particles settings request, even if the value is
+  unchanged. It includes the number of visible CPU emitters eligible for freezing (including those held), the
+  number held, and cumulative process CPU time. Default: off. The measurement is omitted from release builds.
+  For an isolated, already-running instance with an active capture, run the following using its PID and log
+  and the player ID from the allocating host's `/client/session/players.json`. Keep a stream viewer connected
+  to the measured screen throughout the run so its capture stays armed.
+
+  ```sh
+  node scripts/measure-still-particles.mjs --port PORT --player-id ID --pid PID --log GAME_LOG
+  ```
+
+  The tool compares four alternating 12-second legs with two seconds of settling after each switch. Choose
+  `--shader-mode parametersOnly` if the other session viewers use parameter-only shaders. Its JSON records each
+  leg's process CPU time, elapsed time and emitter counts at the start and end. A CPU percentage of 100
+  represents one full core.
+  The tool refuses a comparison with no active emitters or an unconfirmed hold or release, and restores the
+  original setting when it finishes. If its control connection closes, it tries to rejoin once to restore the
+  setting and reports any restoration failure.
 - `COUCHCOOP_HEADLESS_DEATH_DELAY_CAP=<seconds>` is the timeout for one boss death effect that would otherwise
   wait forever while a windowless instance has its animations frozen. Other deaths, and instances whose
   animations are not frozen, are unaffected. Only a positive number takes effect. Default: 10.

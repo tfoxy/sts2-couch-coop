@@ -36,7 +36,7 @@
 // installed in this repo's node_modules, so the bundled server is what runs — the self-test exercises it
 // end-to-end. Node's built-in global WebSocket (Node >= 22) is used for the self-test CLIENT.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { requireReproHeader } from "./lib/repro-recording.mjs";
 import { replaySession } from "./lib/replay-session.mjs";
 import { createReplayTiming } from "./lib/replay-timing.mjs";
@@ -46,7 +46,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { EventEmitter, once } from "node:events";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -283,7 +283,7 @@ function tryLoadWs() {
 
 // Build an http.Server that upgrades WebSocket connections and calls onConnection(conn) with a MiniConn-shaped
 // handle. Uses `ws` if available (wrapped to the same shape), else the bundled server. Returns { httpServer, impl }.
-function makeTransport(onConnection, assetsOrigin, astcCache) {
+export function makeTransport(onConnection, assetsOrigin, astcCache) {
   // Optional read-only asset reverse-proxy: when --assets-origin <url> is set, any NON-upgrade GET (the client's
   // `/res/...` texture/font/shader/spine fetches, built as BaseUrl + relUrl) is forwarded verbatim to the origin
   // host (the live game's HTTP server), so a phone with a COLD AssetDiskCache still gets real art from the recorded
@@ -924,7 +924,9 @@ async function main() {
   });
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}

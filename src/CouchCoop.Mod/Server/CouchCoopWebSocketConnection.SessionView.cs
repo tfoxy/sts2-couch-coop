@@ -136,7 +136,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     }
                     else
                         feed = new(null, !_isHeadlessClient, () => RunningSettings() ?? new("settings"), observeSettings: fixture is null
-                            ? SessionTouch.ObserveSettings : fixture.ObserveSettings);
+                            ? SessionTouch.ObserveSettings : fixture.ObserveSettings, minor1: false);
                     await SendSessionAsync(new
                     {
                         type = "seat", viewGeneration = generation, seatId = relay.RenderStreamSeatRoute, playerId = _sessionPlayerId,
@@ -253,7 +253,8 @@ public sealed partial class CouchCoopWebSocketConnection
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static BrowserSettingsRequestEnvelope HeldSettingsInGodot()
         => new("settings", RefreshRate: CouchCoopHeadlessVisualSuspender.ReadBaselineMaxFps(),
-            StreamFreezeSpines: CouchCoopHeadlessVisualSuspender.StreamFreezeSpines);
+            StreamFreezeSpines: CouchCoopHeadlessVisualSuspender.StreamFreezeSpines,
+            StreamStaticParticles: CouchCoopStreamStaticParticles.StillParticles);
 
     private async Task SendSettingsAsync(SessionSettingsFeed feed, Func<Dictionary<string, object>?> compose,
         Func<bool> current, CancellationToken token)
@@ -409,7 +410,7 @@ public sealed partial class CouchCoopWebSocketConnection
                     var touched = type == "settings" && _minor1 && _profile ? new Dictionary<string, bool>() : null;
                     var volumes = touched is null ? null : new Dictionary<Audio.Seat.GameVolume, int>();
                     var settings = type == "settings"
-                        ? Settings(record, _profile, touched is null ? null : touch?.Keys, touched, volumes) : null;
+                        ? Settings(record, _profile, touched is null ? null : touch?.Keys, touched, volumes, minor1: _minor1) : null;
                     if (action is not null)
                     {
                         last++;
@@ -508,8 +509,9 @@ public sealed partial class CouchCoopWebSocketConnection
                         if (feed?.HasTrack == true)
                             foreach (var (volume, percent) in work.Volumes ?? [])
                                 touch!.SetVolume(volume, percent);
-                        (_rendererSwapHost as ISessionFixture)?.SettingsApplied(settings);
-                        if (settings.RefreshRate is not null || settings.StreamFreezeSpines is not null)
+                        (_rendererSwapHost as ISessionFixture)?.SettingsApplied(settings, session: true);
+                        if (settings.RefreshRate is not null || settings.StreamFreezeSpines is not null
+                            || settings.StreamStaticParticles is not null)
                         {
                             if (touch is not null) touch.NotifySettingsChanged();
                             else if (_rendererSwapHost is ISessionFixture screen) screen.NotifySettingsChanged();
@@ -519,7 +521,7 @@ public sealed partial class CouchCoopWebSocketConnection
                             ? work.Profile && touch is not null ? feed.Answer(generation, settings, work.Touch!.Keys, work.Volumes!.Keys)
                                 : feed.Plain(generation, settings, work.Profile)
                             : new { type = "settings", viewGeneration = generation,
-                                values = Values(settings, work.Profile) ?? new { } };
+                                values = Values(settings, work.Profile, _minor1) ?? new { } };
                         return null;
                     });
                     if (work.Action is not null)
@@ -565,5 +567,10 @@ public sealed partial class CouchCoopWebSocketConnection
         if (!CouchCoopMod.EngineAvailable) return;
         if (settings.RefreshRate is int fps) CouchCoopHeadlessVisualSuspender.ApplyBaselineMaxFps(fps);
         if (settings.StreamFreezeSpines is bool freeze) CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(freeze);
+        if (settings.StreamStaticParticles is bool particles)
+        {
+            CouchCoopStreamStaticParticles.SetStillParticles(particles);
+            CouchCoopStreamStaticParticles.LogMeasurement();
+        }
     }
 }

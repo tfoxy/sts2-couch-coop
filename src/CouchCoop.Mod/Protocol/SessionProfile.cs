@@ -31,7 +31,7 @@ internal static partial class SessionProfile
     private static readonly ConditionalWeakTable<IReadOnlyList<JsonElement>, Artifact> WithMod = new();
 
     /// <summary>
-    /// The profile for a viewer with or without minor 1. With it, the touch mod's settings follow the two of
+    /// The profile for a viewer with or without minor 1. With it, the touch mod's settings follow those of
     /// this mod, so the caller waits for <see cref="SessionTouch.WaitForDecisionAsync"/> first.
     /// </summary>
     internal static Artifact Served(bool minor1)
@@ -44,12 +44,15 @@ internal static partial class SessionProfile
 
     private static Artifact Measure(byte[] bytes) => new(bytes, Digest(bytes));
 
-    // Minor 1 says what a seat's process does with these two settings: they change that seat alone. It adds the
-    // seat's sound, and after it the touch mod's settings.
+    // Minor 1 says what a seat's process does with these settings: they change that seat alone. It adds still particles,
+    // the seat's sound, and after it the touch mod's settings.
     private static byte[] SeatScopeDocument(IReadOnlyList<JsonElement> more) => Document("seat",
         "Limit the number of game updates per second for this seat.",
         "Reduce work on the host by pausing character animations for this seat.",
-        [.. SessionSound.Definitions, .. more.Select(setting => (object)setting)]);
+        [new { key = "still_particles", type = "bool", label = "Still particles", @default = true,
+            scope = "seat", applies = "live", group = "performance", impact = new[] { "fps", "battery" },
+            help = "Reduce work on the host by holding CPU particles for this seat." },
+            .. SessionSound.Definitions, .. more.Select(setting => (object)setting)]);
 
     private static byte[] Document(string scope, string rateHelp, string freezeHelp, IEnumerable<object> more)
         => JsonSerializer.SerializeToUtf8Bytes(new

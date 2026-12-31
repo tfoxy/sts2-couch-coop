@@ -4,6 +4,8 @@ using CouchCoop.Mod.Protocol;
 
 internal sealed partial class BrowserServerRouteTests
 {
+    private const string StillParticlesDefinition = """{"key":"still_particles","type":"bool","label":"Still particles","default":true,"scope":"seat","applies":"live","group":"performance","impact":["fps","battery"],"help":"Reduce work on the host by holding CPU particles for this seat."}""";
+
     // The seat's volumes, which only the profile with the minor declares.
     private static string SoundDefinitions => string.Join(',', new[]
     {
@@ -33,12 +35,12 @@ internal sealed partial class BrowserServerRouteTests
                         "Limit the number of game updates per second for this seat.")
                     .Replace("Reduce work on the host by pausing character animations.",
                         "Reduce work on the host by pausing character animations for this seat.")
-                    .Replace("}],\"presets\":", "}," + SoundDefinitions + "],\"presets\":");
-                check(minorProfile == expectedProfile, $"{scheme} minor 1 profile differs in scope, help and sound");
+                    .Replace("}],\"presets\":", "}," + StillParticlesDefinition + "," + SoundDefinitions + "],\"presets\":");
+                check(minorProfile == expectedProfile, $"{scheme} minor 1 profile differs in scope, help, particles and sound");
                 using (var document = JsonDocument.Parse(minorProfile))
                 {
                     var settings = document.RootElement.GetProperty("settings").EnumerateArray().ToArray();
-                    check(settings.Length == 6 && settings.All(item => item.GetProperty("scope").GetString() == "seat"
+                    check(settings.Length == 7 && settings.All(item => item.GetProperty("scope").GetString() == "seat"
                         && item.GetProperty("help").GetString()!.EndsWith("for this seat.", StringComparison.Ordinal)),
                         $"{scheme} every setting changes this seat");
                 }

@@ -50,6 +50,7 @@ public sealed partial class CouchCoopBrowserServer
         var streamStaticBg = 0;
         var streamPages = new List<(bool WantsStaticBg, string? Ready)>();
         var particlePages = new List<bool>();
+        var sessionWatching = false;
         var decorPages = new List<(bool Decor, bool Flipbooks)>();
         var tweenPages = new List<bool>();
         var connections = _connections.ToArray();
@@ -62,7 +63,8 @@ public sealed partial class CouchCoopBrowserServer
             if (connection.IsRenderStreamPage)
             {
                 streamPages.Add((connection.WantsStreamStaticBg, connection.StreamStaticBgReady));
-                particlePages.Add(connection.WantsStreamStaticParticles);
+                if (connection.IsSessionViewer) sessionWatching = true;
+                else particlePages.Add(connection.WantsStreamStaticParticles);
                 decorPages.Add((connection.WantsStreamClientDecor, connection.SupportsStreamClientFlipbooks));
                 tweenPages.Add(connection.WantsStreamClientTweens);
             }
@@ -98,7 +100,7 @@ public sealed partial class CouchCoopBrowserServer
         _staticBgTracker?.SetStreamStillSource(stillSource?.Path, stillSource?.SourceFor);
         _staticBgTracker?.SetDesiredStreamHide(streamHide ? descriptorId : null);
         _streamParticleFreezeDesired = ComputeStreamParticleFreezeDesired(
-            !_generationStopped && rendererSwapHost?.RendererStatus.State == "armed", particlePages);
+            !_generationStopped && rendererSwapHost?.RendererStatus.State == "armed", particlePages, sessionWatching);
         CouchCoopStreamStaticParticles.SetDesired(_streamParticleFreezeDesired);
         var armed = !_generationStopped && rendererSwapHost?.RendererStatus.State == "armed";
         var (decor, intents) = ComputeStreamClientDesired(armed, CouchCoopStreamSpineStills.IsHeadedInstance, decorPages);
@@ -144,8 +146,8 @@ public sealed partial class CouchCoopBrowserServer
     private volatile bool _streamParticleFreezeDesired;
     internal bool StreamParticleFreezeDesiredForTest => _streamParticleFreezeDesired;
 
-    internal static bool ComputeStreamParticleFreezeDesired(bool armed, IReadOnlyList<bool> pages)
-        => armed && pages.Count > 0 && pages.All(wantsStaticParticles => wantsStaticParticles);
+    internal static bool ComputeStreamParticleFreezeDesired(bool armed, IReadOnlyList<bool> pages, bool sessionWatching = false)
+        => armed && !sessionWatching && pages.Count > 0 && pages.All(wantsStaticParticles => wantsStaticParticles);
 
     private bool HasAnyStaticBgViewer
         => _streamStaticBgViewerCount > 0

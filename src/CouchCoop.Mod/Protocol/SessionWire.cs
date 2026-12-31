@@ -187,12 +187,13 @@ internal static class SessionWire
     /// </summary>
     internal static BrowserSettingsRequestEnvelope Settings(JsonElement obj, bool profile = false,
         IReadOnlyList<string>? declared = null, Dictionary<string, bool>? touch = null,
-        Dictionary<GameVolume, int>? sound = null)
+        Dictionary<GameVolume, int>? sound = null, bool minor1 = false)
     {
         Exact(obj, "type", "viewGeneration", "values");
         var values = obj.GetProperty("values");
         int? rate = null;
         bool? freeze = null;
+        bool? particles = null;
         foreach (var item in values.EnumerateObject())
         {
             switch (item.Name)
@@ -205,6 +206,7 @@ internal static class SessionWire
                     break;
                 case "streamFreezeSpines" when !profile:
                 case "stream_freeze_spines" when profile: freeze = item.Value.GetBoolean(); break;
+                case "still_particles" when profile && minor1: particles = item.Value.GetBoolean(); break;
                 case var key when sound is not null && SessionSound.Keys.Contains(key):
                     var percent = Counter(values, key);
                     Require(percent <= 100);
@@ -216,14 +218,19 @@ internal static class SessionWire
                     break;
             }
         }
-        return new("settings", RefreshRate: rate, StreamFreezeSpines: freeze);
+        // Inside a session request this field is the screen's setting. Only the old page's
+        // settings message uses the same envelope field as a per-page vote.
+        return new("settings", RefreshRate: rate, StreamFreezeSpines: freeze, StreamStaticParticles: particles);
     }
 
     /// <summary>The values of a `settings` record to a viewer, or null when none can be reported.</summary>
-    internal static object? Values(BrowserSettingsRequestEnvelope settings, bool profile)
+    internal static object? Values(BrowserSettingsRequestEnvelope settings, bool profile, bool minor1 = false)
     {
         // A view with no cap, or one above the setting's range, has no rate a client accepts.
         int? rate = settings.RefreshRate is >= 4 and <= 60 ? settings.RefreshRate : null;
+        if (profile && minor1 && settings.StreamStaticParticles is not null)
+            return new { refresh_rate = rate, stream_freeze_spines = settings.StreamFreezeSpines,
+                still_particles = settings.StreamStaticParticles };
         if (rate is null && settings.StreamFreezeSpines is null) return null;
         return profile ? new { refresh_rate = rate, stream_freeze_spines = settings.StreamFreezeSpines }
             : new { refreshRate = rate, streamFreezeSpines = settings.StreamFreezeSpines };

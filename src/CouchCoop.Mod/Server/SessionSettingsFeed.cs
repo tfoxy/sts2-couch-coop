@@ -24,6 +24,7 @@ internal sealed class SessionSettingsFeed : IDisposable
     private readonly TouchSession? _touch;
     private readonly IDisposable? _screenSettings;
     private readonly bool _sharedScreen;
+    private readonly bool _minor1;
     private readonly Func<BrowserSettingsRequestEnvelope> _held;
     private readonly Func<bool> _lastInput;
     private readonly Channel<bool> _due = Channel.CreateBounded<bool>(1);
@@ -49,10 +50,11 @@ internal sealed class SessionSettingsFeed : IDisposable
     private KeyValuePair<string, long>[] _naming = [];
 
     internal SessionSettingsFeed(TouchSession? touch, bool sharedScreen, Func<BrowserSettingsRequestEnvelope> held,
-        Func<bool>? lastInput = null, Func<Action, IDisposable>? observeSettings = null)
+        Func<bool>? lastInput = null, Func<Action, IDisposable>? observeSettings = null, bool minor1 = true)
     {
         _touch = touch;
         _sharedScreen = sharedScreen;
+        _minor1 = minor1;
         _held = held;
         _lastInput = lastInput ?? (() => false);
         if (touch is null)
@@ -140,6 +142,8 @@ internal sealed class SessionSettingsFeed : IDisposable
                 held = held with { RefreshRate = (int)rate };
             if (values.TryGetValue("stream_freeze_spines", out var freeze) || values.TryGetValue("streamFreezeSpines", out freeze))
                 held = held with { StreamFreezeSpines = (bool)freeze };
+            if (values.TryGetValue("still_particles", out var particles))
+                held = held with { StreamStaticParticles = (bool)particles };
             _sentHeld = held;
         }
         // A key chosen again since this record was composed stays for the next one.
@@ -168,7 +172,7 @@ internal sealed class SessionSettingsFeed : IDisposable
     internal Dictionary<string, object> Full(uint view)
     {
         if (_touch is null) return Plain(view, _held(), profile: true);
-        var values = Held(rate: true, freeze: true);
+        var values = Held(rate: true, freeze: true, particles: true);
         var now = _touch.Values;
         foreach (var (key, value) in now) values[key] = _told[key] = value;
         var levels = Levels();
@@ -196,7 +200,8 @@ internal sealed class SessionSettingsFeed : IDisposable
     internal Dictionary<string, object> Answer(uint view, BrowserSettingsRequestEnvelope asked,
         IReadOnlyCollection<string> touched, IReadOnlyCollection<GameVolume> volumes)
     {
-        var values = Held(asked.RefreshRate is not null, asked.StreamFreezeSpines is not null);
+        var values = Held(asked.RefreshRate is not null, asked.StreamFreezeSpines is not null,
+            asked.StreamStaticParticles is not null);
         var now = _touch!.Values;
         foreach (var key in touched)
             if (now.TryGetValue(key, out var value)) values[key] = value;
@@ -232,12 +237,13 @@ internal sealed class SessionSettingsFeed : IDisposable
         return values.Count > 0 || record.ContainsKey("gestures") ? record : null;
     }
 
-    /// <summary>A record with only the frame limit and animation setting, in the view's own names.</summary>
+    /// <summary>A record with the screen settings in the view's own names.</summary>
     internal Dictionary<string, object> Plain(uint view, BrowserSettingsRequestEnvelope settings, bool profile = false)
     {
         var values = new Dictionary<string, object>();
         if (settings.RefreshRate is { } cap and >= 4 and <= 60) values[profile ? "refresh_rate" : "refreshRate"] = cap;
         if (settings.StreamFreezeSpines is { } freeze) values[profile ? "stream_freeze_spines" : "streamFreezeSpines"] = freeze;
+        if (profile && _minor1 && settings.StreamStaticParticles is { } particles) values["still_particles"] = particles;
         var record = Record(view, values);
         if (_touch is null) return record;
         record["sharedScreen"] = _sharedScreen;
@@ -298,15 +304,18 @@ internal sealed class SessionSettingsFeed : IDisposable
             values[profile ? "refresh_rate" : "refreshRate"] = cap;
         if (held.StreamFreezeSpines is { } freeze && freeze != sent.StreamFreezeSpines)
             values[profile ? "stream_freeze_spines" : "streamFreezeSpines"] = freeze;
+        if (profile && _minor1 && held.StreamStaticParticles is { } particles && particles != sent.StreamStaticParticles)
+            values["still_particles"] = particles;
     }
 
-    private Dictionary<string, object> Held(bool rate, bool freeze)
+    private Dictionary<string, object> Held(bool rate, bool freeze, bool particles)
     {
         var held = _held();
         var values = new Dictionary<string, object>();
         // A cap outside the profile's range, such as none at all, is not a value the client can show.
         if (rate && held.RefreshRate is { } cap and >= 4 and <= 60) values["refresh_rate"] = cap;
         if (freeze && held.StreamFreezeSpines is { } frozen) values["stream_freeze_spines"] = frozen;
+        if (particles && _minor1 && held.StreamStaticParticles is { } still) values["still_particles"] = still;
         return values;
     }
 

@@ -3,13 +3,13 @@ using Godot;
 
 namespace CouchCoop.Mod.Session;
 
-/// <summary>Event-driven CPU particle stills for a capture whose pages unanimously opt in.</summary>
+/// <summary>Event-driven CPU particle stills while a capture is armed.</summary>
 public static class CouchCoopStreamStaticParticles
 {
     // EngineAvailable guards method bodies; engine-typed statics must initialize only behind that guard.
     private static class EngineState
     {
-        internal static readonly FrozenNodeStates<Node.ProcessModeEnum> Frozen = new();
+        internal static readonly FrozenNodeStates<bool> Frozen = new();
         internal static readonly Dictionary<CpuParticles2D, Emitter> Emitters = new(ReferenceEqualityComparer.Instance);
         internal static readonly Dictionary<CpuParticles2D, object> PendingStarts = new(ReferenceEqualityComparer.Instance);
         internal static readonly HashSet<Callable> DeferredFrames = [];
@@ -19,22 +19,56 @@ public static class CouchCoopStreamStaticParticles
 
     private const double FinishMarginSeconds = 0.25;
     [ThreadStatic] private static bool _updatingEmitter;
+    private static readonly object RequestSync = new();
     private static volatile bool _armed;
     private static volatile bool _desired;
+    private static volatile bool _stillParticles;
     private static volatile bool _active;
+    private static bool _warmExisting;
     private static int _generation;
 
+    // The screen's setting survives the last viewer and server reload. Capture arming alone gates its effect.
+    public static bool StillParticles => _stillParticles;
+
+    internal static void ConfigureInstance(bool headlessSeat, bool headlessDisplay)
+        => SetStillParticles(headlessSeat || headlessDisplay);
+
+    public static void SetStillParticles(bool still)
+    {
+        lock (RequestSync)
+        {
+            if (_stillParticles == still) return;
+            var wasRequested = FreezeRequested;
+            _stillParticles = still;
+            RecordActivation(wasRequested);
+        }
+        Reconcile();
+    }
+
+    internal static bool FreezeRequested => ShouldFreeze(_armed, _desired || _stillParticles);
+
+    // The legacy stream pages' unanimous demand. The screen's setting takes precedence.
     // Public because the reloadable server calls the process-wide session owner in the mod assembly.
     public static void SetDesired(bool desired)
     {
-        if (_desired == desired) return;
-        _desired = desired;
+        lock (RequestSync)
+        {
+            if (_desired == desired) return;
+            var wasRequested = FreezeRequested;
+            _desired = desired;
+            RecordActivation(wasRequested);
+        }
         Reconcile();
     }
 
     internal static void SetArmed(bool armed)
     {
-        _armed = armed;
+        lock (RequestSync)
+        {
+            var wasRequested = FreezeRequested;
+            _armed = armed;
+            RecordActivation(wasRequested, warmExisting: armed);
+        }
         Reconcile();
     }
 
@@ -71,21 +105,48 @@ public static class CouchCoopStreamStaticParticles
     }
 
     internal static bool CanFreeze(bool insideTree, bool emitting, bool visible, Node.ProcessModeEnum ownMode,
-        bool canProcess, bool exempt, bool oneShot, bool warmed)
+        bool canProcess, bool processingInternal, bool exempt, bool oneShot, bool warmed)
         => insideTree && (emitting || (warmed && oneShot)) && visible
-            && ownMode != Node.ProcessModeEnum.Disabled && canProcess && !exempt;
+            && ownMode != Node.ProcessModeEnum.Disabled && canProcess && processingInternal && !exempt;
 
     private static bool CanFreeze(CpuParticles2D node, bool oneShot, bool warmed)
     {
         if (!node.IsInsideTree()) return false;
         return CanFreeze(true, node.Emitting, node.IsVisibleInTree(), node.ProcessMode, node.CanProcess(),
-            IsExempt(node), oneShot, warmed);
+            node.IsProcessingInternal(), IsExempt(node), oneShot, warmed);
     }
 
-    internal static void RestoreSavedMode(FrozenNodeStates<Node.ProcessModeEnum> frozen, ulong id,
-        Func<bool> isValid, Action<Node.ProcessModeEnum> restore)
+    // Disable only the emitter's simulation. Descendants and the emitter's own script still process normally.
+    internal static bool TryHoldProcessing(FrozenNodeStates<bool> frozen, ulong id, bool processingInternal,
+        Action<bool> setProcessing)
     {
-        if (frozen.TryRemove(id, out var mode) && isValid()) restore(mode);
+        if (!processingInternal || !frozen.Remember(id, processingInternal)) return false;
+        setProcessing(false);
+        return true;
+    }
+
+    internal static void RestoreSavedProcessing(FrozenNodeStates<bool> frozen, ulong id,
+        Func<bool> isValid, Action<bool> restore)
+    {
+        if (frozen.TryRemove(id, out var processing) && isValid()) restore(processing);
+    }
+
+    // A newly armed capture may have empty buffers after visual suspension. During play, keep the
+    // current loopers' buffers and let existing bursts finish at their original pace.
+    internal static StreamParticleFreezePlan PlanFreeze(bool oneShot, bool warm = true)
+    {
+        if (!warm) return oneShot ? StreamParticleFreezePlan.LeaveLive : StreamParticleFreezePlan.HoldCurrent;
+        return oneShot ? StreamParticleFreezePlan.WarmBurst : StreamParticleFreezePlan.WarmLoop;
+    }
+
+    private static void RecordActivation(bool wasRequested, bool warmExisting = false)
+    {
+        if (!wasRequested && FreezeRequested) _warmExisting = warmExisting;
+    }
+
+    internal static bool WarmExistingOnActivation
+    {
+        get { lock (RequestSync) return _warmExisting; }
     }
 
     private static void Reconcile()
@@ -95,11 +156,11 @@ public static class CouchCoopStreamStaticParticles
 
     private static void ReconcileWithEngine()
     {
-        if (!ShouldFreeze(_armed, _desired) && !_active && EngineState.Tree is null) return;
+        if (!FreezeRequested && !_active && EngineState.Tree is null) return;
         // Arming can arrive in a capture signal; the initial walk always waits a full frame.
         GameDeferred.Post(() =>
         {
-            if (!ShouldFreeze(_armed, _desired)) Deactivate();
+            if (!FreezeRequested) Deactivate();
             else if (!_active && Engine.GetMainLoop() is SceneTree tree)
             {
                 EngineState.Tree = tree;
@@ -110,11 +171,11 @@ public static class CouchCoopStreamStaticParticles
 
     private static void Activate()
     {
-        if (_active || !ShouldFreeze(_armed, _desired) || EngineState.Tree is null) return;
+        if (_active || !FreezeRequested || EngineState.Tree is null) return;
         if (!Patches.StreamStaticParticleStartPatch.Apply()) return;
         _active = true;
         EngineState.Tree.NodeAdded += OnNodeAdded;
-        Walk(EngineState.Tree.Root);
+        Walk(EngineState.Tree.Root, warm: WarmExistingOnActivation);
         // The walk's requests need an internal process before the buffers can be held.
         NextFrame(() => NextFrame(() => LogTransition("active")));
     }
@@ -132,15 +193,60 @@ public static class CouchCoopStreamStaticParticles
         EngineState.DeferredFrames.Clear();
         EngineState.Deadlines.Clear();
         EngineState.PendingStarts.Clear();
-        foreach (var emitter in EngineState.Emitters.Values) emitter.Disconnect();
+        foreach (var emitter in EngineState.Emitters.Values)
+        {
+            Restore(emitter);
+            emitter.Disconnect();
+        }
         EngineState.Emitters.Clear();
-        CouchCoopHeadlessVisualSuspender.Unfreeze(EngineState.Frozen);
         EngineState.Tree = null;
     }
 
     private static void LogTransition(string transition)
         => CouchCoopLog.Info($"[stream-particles] {transition}: frozen loopers={EngineState.Emitters.Values.Count(e => e.Frozen && !e.OneShot)}, "
             + $"one-shots={EngineState.Emitters.Values.Count(e => e.Frozen && e.OneShot)}");
+
+    // A settings request (including an unchanged value) can sample the actual drawing process in a dev build.
+    // This also works for seats with no HTTP listener. There is no recurring scene walk.
+    public static void LogMeasurement()
+    {
+#if COUCHCOOP_DEV_PATHS
+        if (CouchCoopMod.EngineAvailable && System.Environment.GetEnvironmentVariable("COUCHCOOP_PARTICLE_DIAG") == "1")
+            GameNextFrame.Schedule(LogMeasurementOnGameThread);
+#endif
+    }
+
+#if COUCHCOOP_DEV_PATHS
+    private static void LogMeasurementOnGameThread()
+    {
+        if (Engine.GetMainLoop() is not SceneTree tree) return;
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        var cpuTicks = process.TotalProcessorTime.Ticks;
+        var monotonicMs = System.Environment.TickCount64;
+        var active = 0;
+        var held = 0;
+        Count(tree.Root);
+        CouchCoopLog.Info($"[stream-particles] measurement pid={process.Id} still={(_stillParticles ? 1 : 0)} "
+            + $"armed={(_armed ? 1 : 0)} active={active} held={held} cpuTicks={cpuTicks} monotonicMs={monotonicMs}");
+
+        void Count(Node node)
+        {
+            if (CouchCoopHeadlessVisualSuspender.IsParticleFreezeExemptSubtreeRoot(node.GetType().Name)
+                || CouchCoopHeadlessVisualSuspender.IsOffscreenExtractionSubtreeRoot(node.Name.ToString())) return;
+            if (node is CpuParticles2D particles && particles.IsVisibleInTree())
+            {
+                // Include held bursts that have stopped emitting but still have a visible buffer.
+                if (EngineState.Frozen.Contains(particles.GetInstanceId()))
+                {
+                    held++;
+                    active++;
+                }
+                else if (CanFreeze(particles, particles.OneShot, warmed: false)) active++;
+            }
+            foreach (var child in node.GetChildren()) Count(child);
+        }
+    }
+#endif
 
     private static void NextFrame(Action action)
     {
@@ -162,16 +268,15 @@ public static class CouchCoopStreamStaticParticles
             if (_active && GodotObject.IsInstanceValid(node) && node.IsInsideTree() && !IsExempt(node)) Walk(node);
         });
 
-    internal static void NotifyStarted(CpuParticles2D node)
+    internal static void NotifyStarted(CpuParticles2D node, bool restart = false)
     {
-        if (!_active || !ShouldFreeze(_armed, _desired) || _updatingEmitter) return;
+        if (!_active || !FreezeRequested || _updatingEmitter) return;
         // The hook only invalidates managed work; every emitter read waits until the next frame.
-        if (EngineState.Emitters.TryGetValue(node, out var emitter))
-        {
-            if (!emitter.OneShot) return;
-            emitter.Invalidate();
+        EngineState.Emitters.TryGetValue(node, out var emitter);
+        if (emitter?.Exited == true) emitter = null;
+        if (!StreamParticleWork.TryStart(emitter, restart)) return;
+        if (emitter is not null)
             EngineState.Deadlines.Cancel(emitter.Id);
-        }
         var token = new object();
         EngineState.PendingStarts[node] = token;
         var startedAt = System.Environment.TickCount64;
@@ -179,7 +284,7 @@ public static class CouchCoopStreamStaticParticles
         {
             if (!EngineState.PendingStarts.TryGetValue(node, out var pending) || pending != token) return;
             EngineState.PendingStarts.Remove(node);
-            if (!_active || !GodotObject.IsInstanceValid(node) || !node.IsInsideTree() || !node.OneShot || IsExempt(node)) return;
+            if (!_active || !GodotObject.IsInstanceValid(node) || !node.IsInsideTree() || IsExempt(node)) return;
             var current = Track(node);
             current.Invalidate();
             EngineState.Deadlines.Cancel(current.Id);
@@ -192,7 +297,7 @@ public static class CouchCoopStreamStaticParticles
 
     internal static void NotifyStopped(CpuParticles2D node)
     {
-        if (!_active || !ShouldFreeze(_armed, _desired) || _updatingEmitter) return;
+        if (!_active || !FreezeRequested || _updatingEmitter) return;
         EngineState.PendingStarts.Remove(node);
         if (!EngineState.Emitters.TryGetValue(node, out var emitter)) return;
         emitter.Stop(() => EngineState.Deadlines.Cancel(emitter.Id), () =>
@@ -209,15 +314,15 @@ public static class CouchCoopStreamStaticParticles
         return false;
     }
 
-    private static void Walk(Node node)
+    private static void Walk(Node node, bool warm = true)
     {
         if (CouchCoopHeadlessVisualSuspender.IsParticleFreezeExemptSubtreeRoot(node.GetType().Name)
             || CouchCoopHeadlessVisualSuspender.IsOffscreenExtractionSubtreeRoot(node.Name.ToString())) return;
         if (node is CpuParticles2D { Emitting: true } particles)
         {
-            if (!EngineState.PendingStarts.ContainsKey(particles)) QueueFreeze(Track(particles));
+            if (!EngineState.PendingStarts.ContainsKey(particles)) QueueFreeze(Track(particles), warm);
         }
-        foreach (var child in node.GetChildren()) Walk(child);
+        foreach (var child in node.GetChildren()) Walk(child, warm);
     }
 
     private static Emitter Track(CpuParticles2D node)
@@ -230,23 +335,32 @@ public static class CouchCoopStreamStaticParticles
         emitter = new Emitter(node);
         EngineState.Emitters.Add(node, emitter);
         node.VisibilityChanged += emitter.VisibilityChanged;
+        node.Finished += emitter.Finished;
         node.TreeExiting += emitter.TreeExiting;
         return emitter;
     }
 
-    private static void QueueFreeze(Emitter emitter)
+    private static void QueueFreeze(Emitter emitter, bool warm = true)
     {
         var node = emitter.Node;
-        if (!_active || !ShouldFreeze(_armed, _desired) || emitter.Exited || emitter.Pending || emitter.Frozen || emitter.Retired
-            || !GodotObject.IsInstanceValid(node) || !CanFreeze(node, emitter.OneShot, warmed: false)) return;
-        emitter.Pending = true;
+        if (!_active || !FreezeRequested || emitter.Exited || emitter.Pending || emitter.Frozen || emitter.Retired
+            || EngineState.PendingStarts.ContainsKey(node) || !GodotObject.IsInstanceValid(node)
+            || !CanFreeze(node, emitter.OneShot, warmed: false)) return;
         emitter.OneShot = node.OneShot;
+        var plan = PlanFreeze(emitter.OneShot, warm);
+        if (plan == StreamParticleFreezePlan.LeaveLive) return;
+        if (plan == StreamParticleFreezePlan.HoldCurrent)
+        {
+            Hold(emitter, warmed: false);
+            return;
+        }
+        emitter.Pending = true;
         var revision = emitter.Revision;
         var warmup = WarmupSeconds(node.OneShot, node.Lifetime, node.Explosiveness, node.LifetimeRandomness);
         _updatingEmitter = true;
         try { node.RequestParticlesProcess((float)warmup); }
         finally { _updatingEmitter = false; }
-        if (emitter.OneShot)
+        if (plan == StreamParticleFreezePlan.WarmBurst)
         {
             var delay = RemovalDelaySeconds(node.Lifetime, node.Explosiveness, node.SpeedScale, node.LifetimeRandomness);
             var remaining = RemainingSeconds(node.Lifetime, node.Explosiveness, node.LifetimeRandomness);
@@ -258,15 +372,22 @@ public static class CouchCoopStreamStaticParticles
         {
             if (revision != emitter.Revision) return;
             emitter.Pending = false;
-            // A prepared burst can stop emitting during warmup while its particles are still alive.
-            if (!_active || !ShouldFreeze(_armed, _desired) || emitter.Exited || !GodotObject.IsInstanceValid(node)
-                || !CanFreeze(node, emitter.OneShot, warmed: true)) return;
-            if (EngineState.Frozen.Remember(node.GetInstanceId(), node.ProcessMode))
-            {
-                node.ProcessMode = Node.ProcessModeEnum.Disabled;
-                emitter.Frozen = true;
-            }
+            Hold(emitter, warmed: true);
         }));
+    }
+
+    private static void Hold(Emitter emitter, bool warmed)
+    {
+        var node = emitter.Node;
+        // A prepared burst can stop emitting during warmup while its particles are still alive.
+        if (!_active || !FreezeRequested || emitter.Exited || !GodotObject.IsInstanceValid(node)
+            || !CanFreeze(node, emitter.OneShot, warmed))
+        {
+            EngineState.Deadlines.Cancel(emitter.Id);
+            return;
+        }
+        if (TryHoldProcessing(EngineState.Frozen, emitter.Id, node.IsProcessingInternal(), node.SetProcessInternal))
+            emitter.Frozen = true;
     }
 
     private static void Restore(Emitter emitter)
@@ -275,8 +396,8 @@ public static class CouchCoopStreamStaticParticles
         _updatingEmitter = true;
         try
         {
-            RestoreSavedMode(EngineState.Frozen, emitter.Id, () => GodotObject.IsInstanceValid(emitter.Node),
-                mode => emitter.Node.ProcessMode = mode);
+            RestoreSavedProcessing(EngineState.Frozen, emitter.Id, () => GodotObject.IsInstanceValid(emitter.Node),
+                emitter.Node.SetProcessInternal);
             emitter.Frozen = false;
         }
         finally { _updatingEmitter = updating; }
@@ -287,7 +408,7 @@ public static class CouchCoopStreamStaticParticles
         emitter.Invalidate();
         emitter.Retired = true;
         var node = emitter.Node;
-        if (!_active || !ShouldFreeze(_armed, _desired) || emitter.Exited || !GodotObject.IsInstanceValid(node)
+        if (!_active || !FreezeRequested || emitter.Exited || !GodotObject.IsInstanceValid(node)
             || !node.IsInsideTree()) return;
         _updatingEmitter = true;
         try
@@ -306,17 +427,24 @@ public static class CouchCoopStreamStaticParticles
 
 
 
-    private sealed class Emitter(CpuParticles2D node) : StreamParticleWork
+    private sealed class Emitter(CpuParticles2D node) : StreamParticleWork(node.OneShot)
     {
         internal ulong Id { get; } = node.GetInstanceId();
         internal CpuParticles2D Node { get; } = node;
         internal bool Frozen;
-        internal bool OneShot = node.OneShot;
         internal bool Exited;
         internal bool Retired;
         internal long? StartedAtMsec;
 
         internal void VisibilityChanged() => NextFrame(() => QueueFreeze(this));
+
+        // Godot can emit finished one internal frame before disabling its own processing.
+        internal void Finished()
+        {
+            if (!OneShot || Frozen) return;
+            Retired = true;
+            CancelFreeze(() => EngineState.Deadlines.Cancel(Id));
+        }
 
         internal void TreeExiting()
         {
@@ -339,17 +467,32 @@ public static class CouchCoopStreamStaticParticles
         {
             if (!GodotObject.IsInstanceValid(Node)) return;
             Node.VisibilityChanged -= VisibilityChanged;
+            Node.Finished -= Finished;
             Node.TreeExiting -= TreeExiting;
         }
     }
 }
 
-/// <summary>Invalidates deferred freeze work before stops or exits release the saved mode.</summary>
-internal class StreamParticleWork
+internal enum StreamParticleFreezePlan { LeaveLive, HoldCurrent, WarmLoop, WarmBurst }
+
+/// <summary>Invalidates deferred freeze work before stops or exits release the saved processing state.</summary>
+internal class StreamParticleWork(bool oneShot = false)
 {
     internal int Revision;
     internal bool Pending;
+    internal bool OneShot = oneShot;
+    private bool _running = true;
     private bool _cleanedUp;
+
+    internal static bool TryStart(StreamParticleWork? work, bool restart)
+    {
+        if (work is null) return true;
+        // Loopers keep emitting until stopped. Repeated emitting=true must preserve their current buffer.
+        if (!restart && !work.OneShot && work._running) return false;
+        work._running = true;
+        work.Invalidate();
+        return true;
+    }
 
     internal void Invalidate()
     {
@@ -359,13 +502,19 @@ internal class StreamParticleWork
 
     internal void Stop(Action cancelDeadline, Action restore, Action<Action> nextFrame)
     {
-        Invalidate();
-        cancelDeadline();
+        _running = false;
+        CancelFreeze(cancelDeadline);
         var revision = Revision;
         nextFrame(() =>
         {
             if (revision == Revision) restore();
         });
+    }
+
+    internal void CancelFreeze(Action cancelDeadline)
+    {
+        Invalidate();
+        cancelDeadline();
     }
 
     internal void Cleanup(Action cleanup)

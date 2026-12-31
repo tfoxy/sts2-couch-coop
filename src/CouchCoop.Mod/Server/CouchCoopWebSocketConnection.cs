@@ -324,6 +324,7 @@ public sealed partial class CouchCoopWebSocketConnection
     public bool WantsStreamClientTweens => !_closing && _wantsStreamClientTweens;
     public string? StreamStaticBgReady => Volatile.Read(ref _streamStaticBgReady);
     internal SeatStillAdmission? StreamStaticBgAdmission => Volatile.Read(ref _streamStaticBgSource);
+    internal bool IsSessionViewer => _layered;
     public bool IsRenderStreamPage => !_closing && IsSelfRenderStreamPage
         && _rendererSwapHost?.WantsRenderStream(RendererPageId) == true
         && (PresentationHost is not { } host || host.IsPresentationPageOwner(RendererPageId, _id.ToString("N")));

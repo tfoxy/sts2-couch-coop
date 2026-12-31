@@ -1038,7 +1038,7 @@ internal sealed partial class BrowserServerRouteTests
                 var a = await Join(joinB);
                 using var first = a.Socket;
                 await Told(first, SettingsRecord(
-                    "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"confirm_tap\":true,\"larger_text\":false",
+                    "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"still_particles\":false,\"confirm_tap\":true,\"larger_text\":false",
                     own + Tapping), "the first viewer starts with the defaults");
                 await Ask(first, "\"confirm_tap\":false,\"refresh_rate\":30,\"stream_freeze_spines\":true",
                     SettingsRecord("\"confirm_tap\":false,\"refresh_rate\":30,\"stream_freeze_spines\":true", OneTap));
@@ -1046,7 +1046,7 @@ internal sealed partial class BrowserServerRouteTests
                 var b = await Join(joinB);
                 using var second = b.Socket;
                 await Told(second, SettingsRecord(
-                    "\"refresh_rate\":30,\"stream_freeze_spines\":true,\"confirm_tap\":false,\"larger_text\":false",
+                    "\"refresh_rate\":30,\"stream_freeze_spines\":true,\"still_particles\":false,\"confirm_tap\":false,\"larger_text\":false",
                     own + ""","inUse":true""" + OneTap), "the second viewer inherits the running settings");
                 check(mod.Begun.Count == 1, "only one mod session begins");
 
@@ -1078,7 +1078,7 @@ internal sealed partial class BrowserServerRouteTests
                 access.Set(true);
                 foreach (var socket in new[] { first, second })
                     await Told(socket, SettingsRecord(
-                        "\"refresh_rate\":18,\"stream_freeze_spines\":true,\"confirm_tap\":false,\"larger_text\":false",
+                        "\"refresh_rate\":18,\"stream_freeze_spines\":true,\"still_particles\":false,\"confirm_tap\":false,\"larger_text\":false",
                         own + OneTap), "access restored reports everything without inUse");
                 await End(a);
                 check(mod.InSession && mod.Ended == 0 && mod.Get("confirm_tap") == "false",
@@ -1114,7 +1114,7 @@ internal sealed partial class BrowserServerRouteTests
                 a = await Join(joinB);
                 using var again = a.Socket;
                 await Told(again, SettingsRecord(
-                    "\"refresh_rate\":36,\"stream_freeze_spines\":true,\"confirm_tap\":true,\"larger_text\":false",
+                    "\"refresh_rate\":36,\"stream_freeze_spines\":true,\"still_particles\":false,\"confirm_tap\":true,\"larger_text\":false",
                     own + Tapping), "a new session starts with touch defaults and no inUse");
 
                 // Change the setting immediately before the new feed subscribes. Its first record must read the
@@ -1137,7 +1137,7 @@ internal sealed partial class BrowserServerRouteTests
                 a = await Join(joinB);
                 using var returned = a.Socket;
                 await Told(returned, SettingsRecord(
-                    "\"refresh_rate\":40,\"stream_freeze_spines\":true,\"confirm_tap\":true,\"larger_text\":false",
+                    "\"refresh_rate\":40,\"stream_freeze_spines\":true,\"still_particles\":false,\"confirm_tap\":true,\"larger_text\":false",
                     own + ""","inUse":true""" + Tapping), "joining after a minorless viewer begins with touch defaults and inUse");
                 check(mod.InSession && mod.Suppressors == 0, "the returning session viewer lifts suppression");
                 await End(old);
@@ -1159,7 +1159,7 @@ internal sealed partial class BrowserServerRouteTests
                 a = await Join(joinB);
                 using var withLegacy = a.Socket;
                 await Told(withLegacy, SettingsRecord(
-                    "\"refresh_rate\":40,\"stream_freeze_spines\":true,\"confirm_tap\":true,\"larger_text\":false",
+                    "\"refresh_rate\":40,\"stream_freeze_spines\":true,\"still_particles\":false,\"confirm_tap\":true,\"larger_text\":false",
                     own + ""","inUse":true""" + Tapping), "the browser's prior watch counts for inUse");
                 check(mod.InSession && mod.Suppressors == 0, "a session beside a browser keeps touch on");
                 await End(a);
@@ -1180,7 +1180,7 @@ internal sealed partial class BrowserServerRouteTests
     private static async Task TouchModRecordRoutesAsync(CancellationToken token, Action<bool, string> check)
     {
         const string leave = """{"type":"leave","viewGeneration":1}""";
-        const string defaults = "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"confirm_tap\":true,\"larger_text\":false";
+        const string defaults = "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"still_particles\":false,\"confirm_tap\":true,\"larger_text\":false";
         const string plain = "\"refreshRate\":24,\"streamFreezeSpines\":false";
         const string own = ""","unavailable":[""" + SoundKeys + ""","larger_text"],"sharedScreen":true""";
         var joinC = SessionJoinText.Replace("\"layer\":\"C\"", "\"layer\":\"C\",\"minor\":1");
@@ -1301,7 +1301,7 @@ internal sealed partial class BrowserServerRouteTests
                     $"nothing is told while access is refused: {next.GetRawText()}");
                 next = await NextControlAsync(socket, token);
                 check(SameJson(next, SettingsRecord(
-                    "\"refresh_rate\":12,\"stream_freeze_spines\":true,\"confirm_tap\":true,\"larger_text\":false",
+                    "\"refresh_rate\":12,\"stream_freeze_spines\":true,\"still_particles\":false,\"confirm_tap\":true,\"larger_text\":false",
                     own + ""","gestures":{"peekLift":0,"oneTapActs":false}""")), $"then everything: {next.GetRawText()}");
 
                 await SendControlAsync(socket, """{"type":"fallback","viewGeneration":1,"layer":"C"}""");
@@ -1372,7 +1372,7 @@ internal sealed partial class BrowserServerRouteTests
                             && turn.GetProperty("allowed").GetBoolean() == allowed, $"access {allowed}: {turn.GetRawText()}");
                     }
                     gate.SetResult();
-                    await Told(socket, SettingsRecord("\"refresh_rate\":45,\"stream_freeze_spines\":false,"
+                    await Told(socket, SettingsRecord("\"refresh_rate\":45,\"stream_freeze_spines\":false,\"still_particles\":false,"
                         + (asked ? "\"confirm_tap\":true" : "\"confirm_tap\":false") + ",\"larger_text\":false",
                         own + (asked ? Tapping : OneTap)),
                         $"a record written before access was lost is not sent, asked {asked}");
@@ -1393,7 +1393,7 @@ internal sealed partial class BrowserServerRouteTests
                     access.Regrant();
                     gate.SetResult();
                     await Told(socket, SettingsRecord(
-                        "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"confirm_tap\":false,\"larger_text\":false",
+                        "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"still_particles\":false,\"confirm_tap\":false,\"larger_text\":false",
                         own + OneTap), $"a record of a grant that moved unheard is replaced, asked {asked}");
                     await End(view);
                 }
@@ -1406,7 +1406,7 @@ internal sealed partial class BrowserServerRouteTests
                 (host.Rate, host.Freeze) = (0, false);
                 await SendControlAsync(uncapped.Socket, joinB);
                 await Told(uncapped.Socket, SettingsRecord(
-                    "\"stream_freeze_spines\":false,\"confirm_tap\":true,\"larger_text\":false", own + Tapping),
+                    "\"stream_freeze_spines\":false,\"still_particles\":false,\"confirm_tap\":true,\"larger_text\":false", own + Tapping),
                     "an uncapped refresh rate is left out");
                 await Asked(uncapped.Socket, "\"refresh_rate\":30", SettingsRecord("\"refresh_rate\":30"),
                     "and can be changed");
@@ -1442,7 +1442,7 @@ internal sealed partial class BrowserServerRouteTests
 
                 await Decided(null);
                 view = await View(joinB);
-                await Told(view.Socket, SettingsRecord("\"refresh_rate\":24,\"stream_freeze_spines\":false",
+                await Told(view.Socket, SettingsRecord("\"refresh_rate\":24,\"stream_freeze_spines\":false,\"still_particles\":false",
                     ""","unavailable":[""" + SoundKeys + """],"sharedScreen":true"""), "without the mod");
                 await Asked(view.Socket, "\"refresh_rate\":12", SettingsRecord("\"refresh_rate\":12"), "its answer");
                 await End(view);
@@ -1465,7 +1465,7 @@ internal sealed partial class BrowserServerRouteTests
         const string pressed = ""","chosen":["confirm_tap"]""";
         var joinB = SessionJoinText.Replace("\"layer\":\"C\"", "\"layer\":\"B\",\"minor\":1");
         var joinC = SessionJoinText.Replace("\"layer\":\"C\"", "\"layer\":\"C\",\"minor\":1");
-        static string Everything(bool tap) => "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"confirm_tap\":"
+        static string Everything(bool tap) => "\"refresh_rate\":24,\"stream_freeze_spines\":false,\"still_particles\":false,\"confirm_tap\":"
             + (tap ? "true" : "false") + ",\"larger_text\":false";
         static TaskCompletionSource Source() => new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task OnGame(Action change) => GameMainThread.InvokeAsync(() =>
@@ -1708,7 +1708,7 @@ internal sealed partial class BrowserServerRouteTests
     private static async Task TouchModSeatRecordRoutesAsync(CancellationToken token, Action<bool, string> check)
     {
         const string leave = """{"type":"leave","viewGeneration":1}""";
-        const string held = "\"refresh_rate\":60,\"stream_freeze_spines\":false";
+        const string held = "\"refresh_rate\":60,\"stream_freeze_spines\":false,\"still_particles\":true";
         const string seated = ""","sharedScreen":false""";
         var prior = SessionTouch.Process;
         static FakeTouchMod Mod(string settings = TouchEntries) => new() { Settings = settings };

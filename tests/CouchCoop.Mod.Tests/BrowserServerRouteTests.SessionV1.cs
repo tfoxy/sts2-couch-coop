@@ -146,13 +146,16 @@ internal sealed partial class BrowserServerRouteTests
         }
         public void PackRequested() => Interlocked.Increment(ref PackRequests);
         internal readonly ConcurrentQueue<BrowserSettingsRequestEnvelope> Applied = new();
-        // What the game would hold of the two settings, and the touch mod of a seat that is a process of its own.
+        // What the game would hold of the screen settings, and the touch mod of a seat that is a process of its own.
         internal int Rate = 60;
         internal bool Freeze;
+        internal bool StillParticles;
+        internal Action<bool>? ParticleSettingApplied;
         internal TouchModControl? Touch;
         // The game actions of a seat that is a process of its own.
         internal RecordingSpirectlRuntime? Sink;
-        public BrowserSettingsRequestEnvelope? RunningSettings => new("settings", RefreshRate: Rate, StreamFreezeSpines: Freeze);
+        public BrowserSettingsRequestEnvelope? RunningSettings => new("settings", RefreshRate: Rate, StreamFreezeSpines: Freeze,
+            StreamStaticParticles: StillParticles);
         public TouchSession? ModSession(Action<TouchSession> listen) => Touch?.ModSession(listen);
         internal Action? BeforeObserveSettings;
         public IDisposable ObserveSettings(Action listener)
@@ -168,10 +171,15 @@ internal sealed partial class BrowserServerRouteTests
             if (Touch is { } control) control.NotifySettingsChanged();
             else SessionTouch.NotifySettingsChanged();
         }
-        public void SettingsApplied(BrowserSettingsRequestEnvelope settings)
+        public void SettingsApplied(BrowserSettingsRequestEnvelope settings, bool session = false)
         {
             Rate = settings.RefreshRate ?? Rate;
             Freeze = settings.StreamFreezeSpines ?? Freeze;
+            if (session && settings.StreamStaticParticles is { } still)
+            {
+                StillParticles = still;
+                ParticleSettingApplied?.Invoke(still);
+            }
             Applied.Enqueue(settings);
         }
         private readonly Dictionary<string, (string Owner, bool Requested)> _pages = new(StringComparer.Ordinal);
@@ -382,7 +390,7 @@ internal sealed partial class BrowserServerRouteTests
             {
                 Port = int.Parse(port), Token = File.ReadAllText(viewFile).Trim(),
                 Width = host.Width, Height = host.Height, ModeFollowsViewer = true, CapturePictures = true,
-                TraceDevices = true,
+                TraceDevices = true, StillParticles = true,
             };
             sound = new ListeningModule();
             await WithStandaloneSeatAsync(host, screen, address, name, File.ReadAllText(audioFile).Trim(), sound, Run);
@@ -805,6 +813,7 @@ internal sealed partial class BrowserServerRouteTests
             await PartAsync("shared access cancellation", token => SharedFixtureAccessCancellationAsync(token, Check));
             await PartAsync("shared view", token => SharedViewAsync(token, Check));
             await PartAsync("shared settings", token => SharedSessionSettingsAsync(token, Check));
+            await PartAsync("still particles", token => SessionParticleSettingsAsync(token, Check));
             await PartAsync("shared browser settings", token => SharedBrowserSettingsAsync(false, token, Check));
             await PartAsync("shared pictures", token => SessionIdentityRoutesAsync(token, Check));
             await PartAsync("seat process", token => SessionProcessAsync(true, token, Check));
@@ -814,6 +823,7 @@ internal sealed partial class BrowserServerRouteTests
             Task Served(Func<Task> body) => WithSessionServerAsync(new SessionHost(), (_, _, _) => body());
             await PartAsync("seat pipe", token => Served(() => Task.WhenAll(SeatPipeAsync(token), SeatPipeAsync(token))));
             await PartAsync("seats", token => Served(() => SessionSeatsAsync(token)));
+            await PartAsync("relayed still particles", token => Served(() => RelayedParticleSettingsAsync(token, Check)));
             await PartAsync("webtransport", token => Served(() => SessionWebTransportRoutesAsync(token, Check)));
             await PartAsync("audio", token => Served(() => SessionAudioRoutesAsync(token, Check)));
             await PartAsync("profile", token => Served(() => ProfileRoutesAsync(token, Check)));

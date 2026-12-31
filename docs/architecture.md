@@ -70,6 +70,13 @@ holds that place. It does not rename the player. If the place no longer exists, 
 uses the submitted name. The usual screen access and seat availability checks still apply.
 See [choosing and rejoining a player](configuration.md#choosing-and-rejoining-a-player).
 
+The minor 1 profile includes the seat-scoped `still_particles` setting with a default of `true`.
+The profile can be fetched before player selection, so the first `settings` record after joining
+reports the selected screen's actual value. A headless process starts with it on and a windowed
+process with it off. Clients without a stored choice use that reported value. Changes are shared
+by the viewers of that screen, and the setting lives as long as the game process. See
+[Still particles](configuration.md#streaming-the-new-renderer-over-the-lan) for its effect.
+
 When both `autoSeat` and `hostLobby` are false, the minor 1 offer can explain why in
 `refusal` with `code` and `text`. A later `denied` record can carry the same codes alongside
 its message. Display the text even if the code is unfamiliar. Without a minor, the host omits

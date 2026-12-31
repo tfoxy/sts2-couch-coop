@@ -48,7 +48,7 @@ internal static class StreamStaticParticleStartPatch
     }
 
     private static void RestartPostfix(CpuParticles2D __instance)
-        => CouchCoopStreamStaticParticles.NotifyStarted(__instance);
+        => CouchCoopStreamStaticParticles.NotifyStarted(__instance, restart: true);
 
     private static void SetEmittingPostfix(CpuParticles2D __instance, bool value)
     {

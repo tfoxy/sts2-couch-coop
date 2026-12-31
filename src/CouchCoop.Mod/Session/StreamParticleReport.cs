@@ -94,7 +94,8 @@ internal static class StreamParticleReport
     {
         if (node is CanvasItem item) alpha *= item.Modulate.A;
         if (node is CpuParticles2D particles)
-            emitters.Add(new(particles.Name.ToString(), particles.Emitting, particles.IsVisibleInTree(), particles.CanProcess(),
+            emitters.Add(new(particles.Name.ToString(), particles.Emitting, particles.IsVisibleInTree(),
+                particles.CanProcess() && particles.IsProcessingInternal(),
                 alpha * particles.SelfModulate.A < 0.01f));
         for (var index = 0; index < node.GetChildCount(); index++) Collect(node.GetChild(index), alpha, emitters);
     }
