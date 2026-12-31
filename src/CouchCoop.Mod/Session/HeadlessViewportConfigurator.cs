@@ -32,6 +32,7 @@ public static class HeadlessViewportConfigurator
         StreamCardRewardPlacementPatch.SetWidth(wide ? PresentationOwner.StreamWidth : 1920);
         StreamCreaturePlacementPatch.SetWidth(wide ? PresentationOwner.StreamWidth : 1920);
         StreamEnergyPlacementPatch.SetWidth(wide ? PresentationOwner.StreamWidth : 1920);
+        StreamCombatBackgroundPatch.SetWidth(wide ? PresentationOwner.StreamWidth : 1920);
     }
 
     // Main-thread only, shared with the swap so the existing mirror re-assert cannot fight capture sizing.

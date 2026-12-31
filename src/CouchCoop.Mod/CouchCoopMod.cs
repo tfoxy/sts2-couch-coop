@@ -272,6 +272,7 @@ public static class CouchCoopMod
             if (RenderStreamSelf.Enabled) TryFeature("StreamCardRewardPlacementPatch", () => StreamCardRewardPlacementPatch.Apply());
             if (RenderStreamSelf.Enabled) TryFeature("StreamCreaturePlacementPatch", () => StreamCreaturePlacementPatch.Apply());
             if (RenderStreamSelf.Enabled) TryFeature("StreamEnergyPlacementPatch", () => StreamEnergyPlacementPatch.Apply());
+            if (RenderStreamSelf.Enabled) TryFeature("StreamCombatBackgroundPatch", () => StreamCombatBackgroundPatch.Apply());
             // Feed the game an env-gated override table through CommandLineHelper. EMPTY on a host (it hosts
             // normally, Steam included — the old FastmpPatch forced ENet on everyone and made a real Steam
             // session impossible); on a headless couch seat it re-materializes "fastmp=join" + "clientId=<netId>"

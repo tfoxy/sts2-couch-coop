@@ -966,6 +966,18 @@ if (args is ["stream-creature", ..])
     return;
 }
 
+if (args is ["stream-combat-background", ..])
+{
+    StreamCombatBackgroundTests.Run();
+    return;
+}
+
+if (args is ["stream-energy", ..])
+{
+    StreamEnergyPlacementTests.Run();
+    return;
+}
+
 if (args is ["stream-card-reward", ..])
 {
     StreamCardRewardPlacementTests.Run();
@@ -995,6 +1007,7 @@ if (args is ["renderer-swap", ..])
     StreamCardRewardPlacementTests.Run();
     StreamCreaturePlacementTests.Run();
     StreamEnergyPlacementTests.Run();
+    StreamCombatBackgroundTests.Run();
     return;
 }
 
@@ -1243,6 +1256,7 @@ if (args is ["beta-targets", ..])
     Leg(nameof(StreamCardRewardPlacementTests), StreamCardRewardPlacementTests.TargetsResolve);
     Leg(nameof(StreamCreaturePlacementTests), StreamCreaturePlacementTests.TargetsResolve);
     Leg(nameof(StreamEnergyPlacementTests), StreamEnergyPlacementTests.TargetsResolve);
+    Leg(nameof(StreamCombatBackgroundTests), StreamCombatBackgroundTests.TargetsResolve);
     Leg(nameof(HostMusicStateTests), HostMusicStateTests.TargetsResolve);
     Leg(nameof(SeatAudioFeedTests), SeatAudioFeedTests.TargetsResolve);
     Leg(nameof(HostAudioReportTests), HostAudioReportTests.TargetsResolve);
@@ -1509,6 +1523,7 @@ RunGroup(StreamHandPlacementTests.Run);
 RunGroup(StreamCardRewardPlacementTests.Run);
 RunGroup(StreamCreaturePlacementTests.Run);
 RunGroup(StreamEnergyPlacementTests.Run);
+RunGroup(StreamCombatBackgroundTests.Run);
 RunGroup(HeadlessTermSignalTests.Run);
 RunGroup(SeatStopEventTests.Run);
 RunGroup(ConnectionRegistryTests.Run);

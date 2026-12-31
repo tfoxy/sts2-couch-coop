@@ -54,6 +54,8 @@ internal static class RenderStreamWarmup
         typeof(StreamCreaturePlacementPatch.Placement<NCreature>),
         typeof(StreamCreaturePlacementPatch.DeferredResize<NCreature>),
         typeof(StreamEnergyPlacementPatch.Placement<Control>), typeof(StreamMapDrawingToolsPatch.Placement<Control>),
+        typeof(StreamCombatBackgroundPatch), typeof(StreamCombatBackgroundPatch.Placement<Control>),
+        typeof(StreamCreaturePlacementPatch.DeferredResize<Control>),
         typeof(SceneState), typeof(PackedScene),
         typeof(Dictionary<long, (Node Node, Action Exit)>), typeof(HashSet<Callable>),
         typeof(Dictionary<ulong, (Node Node, Action Exit)>), typeof(Dictionary<ulong, bool>),

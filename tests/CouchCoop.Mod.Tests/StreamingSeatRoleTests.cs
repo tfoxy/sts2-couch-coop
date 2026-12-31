@@ -178,6 +178,7 @@ internal static class StreamingSeatRoleTests
         AssertGated(init, "StreamCardRewardPlacementPatch.Apply()", "if (RenderStreamSelf.Enabled)");
         AssertGated(init, "StreamCreaturePlacementPatch.Apply()", "if (RenderStreamSelf.Enabled)");
         AssertGated(init, "StreamEnergyPlacementPatch.Apply()", "if (RenderStreamSelf.Enabled)");
+        AssertGated(init, "StreamCombatBackgroundPatch.Apply()", "if (RenderStreamSelf.Enabled)");
 
         var launcher = File.ReadAllText(
             Path.Combine(root, "src", "CouchCoop.Mod", "Session", "HeadlessClientManager.Launch.cs"));
