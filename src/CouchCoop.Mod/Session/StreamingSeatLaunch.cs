@@ -40,7 +40,7 @@ internal static class StreamingSeatLaunch
     internal const string DefaultTextureDelivery = "astc";
     internal const long TextureCacheMaxBytes = 1024L * 1024 * 1024;
 
-    internal sealed record TextureLaunch(Func<string?> WritableCacheDirectory, string? DeliveryOverride, int ProcessorCount, int SeatCount);
+    internal sealed record TextureLaunch(Func<string?> WritableCacheDirectory, string? DeliveryOverride);
 
     /// <summary>The game's design size and every seat's initial presentation.</summary>
     internal const int PresentationBaseWidth = 1920;
@@ -411,9 +411,9 @@ internal static class StreamingSeatLaunch
         };
         if (textures is not null)
         {
-            // Reserve one thread for the host and one per seat, including the new seat.
-            var workers = textures.ProcessorCount > 1 + textures.SeatCount ? 1 : 0;
-            ConfigureTextureDelivery(environment, textures.DeliveryOverride, textures.WritableCacheDirectory, workers);
+            // Also on a PC without a spare thread: an image sent uncompressed costs a phone four times the memory and delays its
+            // first picture by seconds. The worker runs below normal priority and the shared cache keeps what it makes.
+            ConfigureTextureDelivery(environment, textures.DeliveryOverride, textures.WritableCacheDirectory, workers: 1);
         }
         // Hint only the curated list so the browser can stage it in the lobby. Plain hints cost host CPU
         // and frame rate without shortening the cold-scene wait.

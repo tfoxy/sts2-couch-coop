@@ -152,7 +152,7 @@ internal static class RenderStreamPairingTests
 
     private static void LaunchEnvironmentIsTheAcceptanceTable()
     {
-        var textures = new StreamingSeatLaunch.TextureLaunch(() => "/home/p/couch-coop/cache/textures", null, ProcessorCount: 3, SeatCount: 1);
+        var textures = new StreamingSeatLaunch.TextureLaunch(() => "/home/p/couch-coop/cache/textures", null);
         var env = StreamingSeatLaunch.Environment(new StreamingSeatLaunch.Config(Extension, Calibration),
             StreamingSeatLaunch.HubPortForSlot(2), "/home/p/couch-coop/render-stream/slot-2",
             StreamingSeatLaunch.AllowedOrigins(13337, null), textures: textures);
@@ -411,8 +411,8 @@ internal static class RenderStreamPairingTests
 #endif
             Assert(env["GRC_TEXTURE_CACHE_DIR"] == CouchCoopCacheRoot.TextureRootFor(CouchCoopCacheRoot.DefaultBaseRoot()!),
                 $"slot {slot} uses the host's shared texture cache");
-            Assert(env["GRC_TEXTURE_ENCODE_WORKERS"] == (Environment.ProcessorCount > i + 2 ? "1" : "0"),
-                $"slot {slot} budgets threads against the host and all seats launched so far");
+            Assert(env["GRC_TEXTURE_ENCODE_WORKERS"] == "1",
+                $"slot {slot} compresses textures however many seats already run");
         }
     }
 

@@ -503,8 +503,7 @@ public sealed partial class HeadlessClientManager
             && Environment.GetEnvironmentVariable(Protocol.StreamingSeatDescriptor.DirectEnvironmentVariable) == "1")
             (lan, lanTls) = PrepareStreamingSeatLanLocked(hostPort, ref origins);
         var textures = new StreamingSeatLaunch.TextureLaunch(Server.CouchCoopCacheRoot.DefaultWritableTextureRoot,
-            Environment.GetEnvironmentVariable(StreamingSeatLaunch.TextureDeliveryEnvironmentVariable),
-            Environment.ProcessorCount, CountLiveSeatProcesses() + 1);
+            Environment.GetEnvironmentVariable(StreamingSeatLaunch.TextureDeliveryEnvironmentVariable));
         var environment = StreamingSeatLaunch.Environment(config!, hubPort, evidence, origins, lan,
             Audio.Host.GrcFmodModule.SeatStreamAudio(), textures,
             webTransportOnLan: sessionSeat
@@ -518,8 +517,7 @@ public sealed partial class HeadlessClientManager
         if (environment.TryGetValue("GRC_TEXTURE_DELIVERY", out var delivery))
         {
             CouchCoopLog.Stderr($"streaming seat textures slot={slot} delivery={delivery} "
-                + $"encode_workers={environment.GetValueOrDefault("GRC_TEXTURE_ENCODE_WORKERS", "off")} "
-                + $"processors={textures.ProcessorCount} seats={textures.SeatCount}");
+                + $"encode_workers={environment.GetValueOrDefault("GRC_TEXTURE_ENCODE_WORKERS", "off")}");
         }
         CouchCoopLog.Stderr($"streaming seat launching slot={slot} hub={(lan is null ? "127.0.0.1" : "0.0.0.0")}:{hubPort.ToString(CultureInfo.InvariantCulture)} "
             + $"tls={lanTls} "
