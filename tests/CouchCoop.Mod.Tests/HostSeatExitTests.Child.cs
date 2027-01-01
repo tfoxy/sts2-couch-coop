@@ -10,7 +10,7 @@ internal static partial class HostSeatExitTests
         // Set by the exit-patch tests only; the connection test project compiles this file without them.
 #pragma warning disable CS0649
         public Action? OnSignal, OnWait, OnKill;
-        public bool ExitOnSignal, ThrowOnSignal, IgnoreWaitCancellation, CancelWaitImmediately;
+        public bool ExitOnSignal, ThrowOnSignal, IgnoreWaitCancellation, CancelWaitImmediately, SurvivesKill;
 #pragma warning restore CS0649
         public int Signals, Kills, HostExitKills, Disposals;
         public CancellationToken WaitToken;
@@ -33,7 +33,7 @@ internal static partial class HostSeatExitTests
             if (CancelWaitImmediately) return Task.FromCanceled(new CancellationToken(canceled: true));
             return IgnoreWaitCancellation ? _exit.Task : _exit.Task.WaitAsync(cancellationToken);
         }
-        public void Kill() { Kills++; OnKill?.Invoke(); _exit.TrySetResult(); }
+        public void Kill() { Kills++; OnKill?.Invoke(); if (!SurvivesKill) _exit.TrySetResult(); }
         public void KillForHostExit() { HostExitKills++; Kill(); }
         public void Exit() => _exit.TrySetResult();
         public void Dispose() { Disposals++; Disposed.TrySetResult(); }

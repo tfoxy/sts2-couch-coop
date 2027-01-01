@@ -14,6 +14,7 @@ namespace CouchCoop.Mod.Patches;
 /// Stage 0 (this file's postfixes) is pure bookkeeping and changes NO behavior: whenever the game starts an ENet
 /// host or tears a host down, we record what the couch side needs to know (host netId, whether an ENet listener
 /// exists for seats to join). Later stages add the <c>StartSteamHost</c> prefix that installs the composite host.
+/// The <c>StartENetHost</c> prefix only announces the coming bind (<c>CouchCoopHostTransport.HostBinding</c>).
 /// </para>
 /// </summary>
 internal static class CouchCoopHostTransportPatch
@@ -124,6 +125,7 @@ internal static class CouchCoopHostTransportPatch
                 typeof(NetHostGameService),
                 "StartENetHost",
                 [typeof(ushort), typeof(int)],
+                prefix: nameof(PrefixStartENetHost),
                 postfix: nameof(PostfixStartENetHost));
 
             Patch(
@@ -227,6 +229,9 @@ internal static class CouchCoopHostTransportPatch
                 Local(nameof(DispatchStartSteamHost))),
             StartENetHostMethod ?? throw new MissingMethodException("StartENetHost(ushort, int)"),
             Local(nameof(DispatchStartENetHost)));
+
+    // Prefix on NetHostGameService.StartENetHost(ushort, int): the port is about to be bound.
+    private static void PrefixStartENetHost() => CouchCoopHostTransport.NoteAboutToBind();
 
     // Postfix on NetHostGameService.StartENetHost(ushort, int): a plain ENet host is running (the stock -fastmp
     // path, the debug multiplayer screen, or a Steam-uninitialized launch). Host netId is 1 and couch seats can

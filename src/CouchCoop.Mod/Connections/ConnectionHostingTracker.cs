@@ -67,6 +67,7 @@ internal sealed class ConnectionHostingTracker : IDisposable
         _scheduleEvaluation = scheduleEvaluation;
         _time = time;
         CouchCoopHostTransport.HostingEnded += OnNativeHostingEnded;
+        CouchCoopHostTransport.HostBinding += OnHostBinding;
     }
 
     internal bool IsMonitoring
@@ -309,6 +310,8 @@ internal sealed class ConnectionHostingTracker : IDisposable
         }
     }
 
+    private void OnHostBinding() => _manager?.EndFinishedSeatsBeforeHostBind();
+
     private void OnNativeHostingEnded(bool runFinished)
     {
         lock (_hostingEndGate)
@@ -347,6 +350,7 @@ internal sealed class ConnectionHostingTracker : IDisposable
         }
 
         CouchCoopHostTransport.HostingEnded -= OnNativeHostingEnded;
+        CouchCoopHostTransport.HostBinding -= OnHostBinding;
         timer?.Dispose();
         subscription?.Dispose();
     }

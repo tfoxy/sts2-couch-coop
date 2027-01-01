@@ -26,6 +26,12 @@ internal static class CouchCoopHostTransport
 {
     internal static event Action<bool>? HostingEnded;
 
+    /// <summary>
+    /// Raised on the game main thread just before a hosting path binds <see cref="EnetPort"/>. The bind waits for
+    /// listeners, so each must return within a short limit and never wait for work that needs this thread.
+    /// </summary>
+    internal static event Action? HostBinding;
+
     // The net host this process installed for the current hosting session (dual Steam+ENet, or the ENet-only
     // fallback), dropped with the other transport facts. Written and read on the game main thread.
     private static volatile NetHost? _activeHost;
@@ -202,6 +208,24 @@ internal static class CouchCoopHostTransport
             isWarning: true);
     }
 
+    /// <summary>
+    /// Call just before every bind of <see cref="EnetPort"/>. A failing listener is logged and hosting goes on.
+    /// </summary>
+    internal static void NoteAboutToBind()
+    {
+        foreach (Action listener in HostBinding?.GetInvocationList() ?? [])
+        {
+            try
+            {
+                listener();
+            }
+            catch (Exception exception)
+            {
+                CouchCoopLog.Stderr($"host-binding callback failed: {exception.GetType().Name}: {exception.Message}");
+            }
+        }
+    }
+
     /// <summary>Forget the current host's transport facts.</summary>
     internal static void ResetTransportState()
     {
@@ -316,6 +340,7 @@ internal static class CouchCoopHostTransport
 
         // Bring the couch side up beside the live lobby. A bind failure degrades to Steam-only rather than
         // failing the host: the remote players who just got a lobby must not lose it because port 33771 is busy.
+        NoteAboutToBind();
         EnetAvailable = dualHost.TryStartEnetSide(EnetPort, maxClients);
         IsDual = EnetAvailable;
 
@@ -407,6 +432,7 @@ internal static class CouchCoopHostTransport
     /// </summary>
     private static NetErrorInfo? StartEnetOnly(NetHostGameService service, int maxClients, ulong? savedRunHostNetId)
     {
+        NoteAboutToBind();
         ENetHost enetHost = savedRunHostNetId is { } netId
             ? new SavedRunEnetHost(service, netId)
             : new ENetHost(service);

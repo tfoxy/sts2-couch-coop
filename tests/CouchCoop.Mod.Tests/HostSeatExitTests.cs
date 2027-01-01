@@ -21,7 +21,8 @@ internal static partial class HostSeatExitTests
         await AsyncSeatStopReusesTheDisposeTask();
         await GameOverWaitsOffThreadWithoutSignalling(cancelWait: false);
         await GameOverWaitsOffThreadWithoutSignalling(cancelWait: true);
-        Console.WriteLine("host seat exit: 11 passed.");
+        await HostBindEndsOnlyFinishedSeats();
+        Console.WriteLine("host seat exit: 12 passed.");
     }
 
     internal static void PatchTargetResolves()
@@ -257,6 +258,53 @@ internal static partial class HostSeatExitTests
             + $"kills={survivor.Kills}, signals={survivor.Signals}, disposals={survivor.Disposals})");
         Assert(manager.DescribeSeats().All(seat => !seat.RunFinished && !seat.ProcessLive),
             "the run-and-lobby cleanup clears the completion markers and the processes have gone");
+    }
+
+    private static async Task HostBindEndsOnlyFinishedSeats()
+    {
+        var closing = new Child(2);
+        var stuck = new Child(3) { SurvivesKill = true, IgnoreWaitCancellation = true };
+        var started = new Stopwatch();
+        var portBusy = true;
+        using var manager = new HeadlessClientManager(slot => slot == 2 ? closing : stuck,
+            (_, _) => Task.FromResult(true), registerProcessExit: false)
+        {
+            EndsFinishedSeatsBeforeHostBind = true,
+            HostPortBusy = () => portBusy && started.Elapsed < TimeSpan.FromSeconds(2),
+        };
+        using var tracker = new ConnectionHostingTracker(manager);
+        await manager.EnsureHeadlessAsync(Guid.NewGuid(), "closing", default);
+        await manager.EnsureHeadlessAsync(Guid.NewGuid(), "stuck", default);
+        TimeSpan Bind()
+        {
+            started.Restart();
+            CouchCoopHostTransport.NoteAboutToBind();
+            return started.Elapsed;
+        }
+        // The 1 s limit, less timer grain below and with a scheduling allowance above.
+        static bool AtTheLimit(TimeSpan waited) => waited.TotalMilliseconds is >= 950 and < 1300;
+
+        var idle = Bind();
+        Assert(closing.Kills == 0 && stuck.Kills == 0, "fault: a live seat of a current lobby is killed before a bind");
+        Assert(idle < HeadlessClientManager.FinishedSeatBindWait / 2,
+            "fault: the bind waits with no finished seat to end");
+        portBusy = false;
+
+        CouchCoopHostTransport.ResetSession(runFinished: true);
+        var waited = Bind();
+        Assert(closing.HostExitKills == 1 && closing.HasExited && stuck.HostExitKills == 1,
+            "fault: a finished seat that is still alive is not ended before the bind");
+        Assert(AtTheLimit(waited),
+            $"fault: the bind's wait for a seat that never exits is not held to its limit ({waited.TotalMilliseconds:F0}ms)");
+
+        // This time the seat exits halfway through, and the port stays busy past the limit.
+        portBusy = true;
+        stuck.OnKill = () => _ = Task.Delay(500).ContinueWith(_ => stuck.Exit());
+        waited = Bind();
+        Assert(stuck.HasExited && AtTheLimit(waited),
+            "fault: the bind goes on while the port is still busy after the exit, or the port wait gets a limit "
+            + $"of its own ({waited.TotalMilliseconds:F0}ms)");
+        await stuck.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(1));
     }
 
     private static void Assert(bool condition, string message)

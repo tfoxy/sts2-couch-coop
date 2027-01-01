@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using CouchCoop.MirrorProtocol.Envelopes;
 using CouchCoop.Mod.Connections;
@@ -272,6 +274,88 @@ public sealed partial class HeadlessClientManager
             else if (_ownedConnections.TryGetValue(slot, out var owned))
                 QuarantineLocked(owned, "The finished seat's process could not be terminated.");
         }
+    }
+
+    /// <summary>On Windows a seat that is still closing can keep the host's port from being bound.</summary>
+    internal bool EndsFinishedSeatsBeforeHostBind { get; init; } = OperatingSystem.IsWindows();
+
+    internal static readonly TimeSpan FinishedSeatBindWait = TimeSpan.FromSeconds(1);
+
+    /// <summary>Whether the host's port is still held. Throws on any other socket error.</summary>
+    internal Func<bool> HostPortBusy { get; init; } = IsHostPortBusy;
+
+    private static bool IsHostPortBusy()
+    {
+        // The address the game's ENet host binds. The IPv6 wildcard would not do: on Windows a dual-stack bind
+        // succeeds while the IPv4 port is still held. No address-reuse option: it would hide the holder.
+        using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        try
+        {
+            probe.Bind(new IPEndPoint(IPAddress.Any, CouchCoopHostTransport.EnetPort));
+            return false;
+        }
+        catch (SocketException exception) when (exception.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Runs on the game main thread just before a host binds its port: kills the seats of a finished run that are
+    /// still closing, then waits for them to exit and for the port to be free,
+    /// <see cref="FinishedSeatBindWait"/> at most in total. Their cleanup tasks still release the slots.
+    /// </summary>
+    internal void EndFinishedSeatsBeforeHostBind()
+    {
+        if (!EndsFinishedSeatsBeforeHostBind) return;
+        var entered = Stopwatch.GetTimestamp();
+        TimeSpan Left() => TimeSpan.FromTicks(
+            Math.Max(0, (FinishedSeatBindWait - Stopwatch.GetElapsedTime(entered)).Ticks));
+        IHeadlessProcess[] seats;
+        // Not held while waiting: the cleanup tasks take it as soon as their seats exit.
+        lock (_lock)
+        {
+            seats = _runFinishedCleanup.Keys.Select(slot => _processBySlot.GetValueOrDefault(slot))
+                .OfType<IHeadlessProcess>().ToArray();
+        }
+
+        using var deadline = new CancellationTokenSource(Left());
+        var exits = new List<Task>();
+        foreach (var process in seats)
+        {
+            try
+            {
+                if (process.HasExited || process is not IHeadlessProcessExitSignal signal) continue;
+                // Unlike Kill(), this does not wait for the exit itself, so the one limit covers every seat.
+                signal.KillForHostExit();
+                exits.Add(signal.WaitForExitAsync(deadline.Token));
+            }
+            catch (Exception exception)
+            {
+                CouchCoopLog.Stderr($"finished seat kill before host bind failed: {exception.Message}");
+            }
+        }
+        if (exits.Count == 0) return;
+
+        var all = Task.WhenAll(exits);
+        try { all.Wait(Left()); }
+        catch (AggregateException) { }
+
+        // The exit is not enough: Windows frees the port some milliseconds after it signals the exit, and a bind
+        // in between still fails. Nothing signals a freed port, so try it until it binds.
+        var portWaitStarted = Stopwatch.GetTimestamp();
+        var portFree = false;
+        try
+        {
+            while (!(portFree = !HostPortBusy()) && Left() > TimeSpan.Zero) Thread.Sleep(2);
+        }
+        catch (SocketException exception)
+        {
+            CouchCoopLog.Stderr($"port probe before host bind failed: {exception.SocketErrorCode}: {exception.Message}");
+        }
+        CouchCoopLog.Stderr($"ended {exits.Count} finished seat(s) before the host bind; "
+            + $"exitConfirmed={all.IsCompletedSuccessfully}; portFree={portFree} after "
+            + $"{Stopwatch.GetElapsedTime(portWaitStarted).TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture)}ms.");
     }
 
     private void RegisterHostExit()
