@@ -97,6 +97,12 @@ internal static class HeadlessUserDirSeederTests
         Directory.CreateDirectory(Path.Combine(hostUserDir, "mod_configs"));
         File.WriteAllText(Path.Combine(hostUserDir, "mod_configs", "couchcoop.json"), "host-config");
 
+        // The slot holds what its last start copied; the host has changed the setting since.
+        Directory.CreateDirectory(Path.Combine(hostUserDir, "ModConfig"));
+        File.WriteAllText(Path.Combine(hostUserDir, "ModConfig", "some-mod.json"), "host-changed");
+        Directory.CreateDirectory(Path.Combine(slotUserDir, "ModConfig"));
+        File.WriteAllText(Path.Combine(slotUserDir, "ModConfig", "some-mod.json"), "last-start");
+
         Directory.CreateDirectory(Path.Combine(hostUserDir, "steam", "123"));
         // language + fps live here...
         File.WriteAllText(Path.Combine(hostUserDir, "steam", "123", "settings.save"), "host-steam");
@@ -124,6 +130,8 @@ internal static class HeadlessUserDirSeederTests
             "default settings are copied");
         Assert(File.ReadAllText(Path.Combine(slotUserDir, "mod_configs", "couchcoop.json")) == "host-config",
             "mod config is copied");
+        Assert(File.ReadAllText(Path.Combine(slotUserDir, "ModConfig", "some-mod.json")) == "host-changed",
+            "a host ModConfig change reaches the seat on its next start");
         Assert(File.ReadAllText(Path.Combine(slotUserDir, "steam", "123", "settings.save")) == "host-steam",
             "existing slot profile IS overwritten from the host (language/fps propagate)");
         Assert(File.ReadAllText(Path.Combine(slotUserDir, "steam", "123", "modded", "profile2", "saves", "prefs.save")) == "host-fast",
@@ -165,6 +173,8 @@ internal static class HeadlessUserDirSeederTests
             _ => Path.Combine(root.Path, "home"));
 
         Assert(result is not null, "history seed prepare succeeds");
+        Assert(!Directory.Exists(Path.Combine(slotUserDir, "ModConfig")),
+            "a host without a ModConfig folder gives its seat none");
         Assert(File.ReadAllText(Path.Combine(slotUserDir, "logs", "godot.log")) == "previous run",
             "re-seed preserves the slot's logs dir");
         Assert(File.ReadAllText(Path.Combine(slotUserDir, historyDir, "run-1.save")) == "slot-run-1",

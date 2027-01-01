@@ -20,7 +20,7 @@ internal static partial class HeadlessUserDirSeeder
     // Copy writable configuration on each spawn so the seat owns a fresh copy of the host's settings.
     // SeatCloudSaveIsolationPatch keeps these profiles off Steam Cloud.
     // HeadlessSeatModSelection applies the seat's mod choices after the copy.
-    private static readonly string[] SeedCopyDirs = ["default", "mod_configs", "steam"];
+    private static readonly string[] SeedCopyDirs = ["default", "ModConfig", "mod_configs", "steam"];
 
     /// <summary>
     /// Keep other mod data outside these trees so it stays out of seat copies and the save store.

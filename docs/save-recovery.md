@@ -27,7 +27,7 @@ the seeder no longer hands a seat an in-progress run save. Affected releases: **
 | local files missing from the cloud are deleted | host log: `Deleting modded/profile1/saves/current_run.save because it does not exist on remote` |
 | rejected runs become `*.VAL.corrupt` | quarantined files present in the account's remote store |
 | the mod's per-player snapshot path | `HeadlessUserDirSeeder.SlotBase` + `ResolvePolicy` (`couch-coop/headless-slots/slot-<N>/`) |
-| what the snapshot contains | `HeadlessUserDirSeeder.SeedCopyDirs` = `default`, `mod_configs`, `steam` |
+| what the snapshot contains | `HeadlessUserDirSeeder.SeedCopyDirs` = `default`, `ModConfig`, `mod_configs`, `steam` |
 | the pre-session backup path and contents | `HostProfileBackup` (`couch-coop/save-backups/<utc stamp>/` holding `default/` + `steam/`), taken once per host session at the first join, three kept. Excludes in-progress run saves and `*.spirectl-backup-*`; **keeps** `*.VAL.corrupt` quarantines, because this page tells players those are still their save |
 | Linux save + log paths | observed on a live Linux install |
 
