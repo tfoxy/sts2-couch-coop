@@ -150,16 +150,17 @@ public sealed class MirrorSeatDirectory
     // The last evaluation's verdict per seat, so the JOIN handler can refuse a seat the picker would not have
     // offered (see RefuseJoin). Every join is preceded by the session envelope that built this, on the same screen.
     private Dictionary<ulong, MirrorSeatStatus> _lastStatuses = [];
-    private readonly Func<int?, IReadOnlyList<MirrorSeatDescription>>? _describeSeats;
+    private readonly Func<int?, IReadOnlySet<ulong>?, IReadOnlyList<MirrorSeatDescription>>? _describeSeats;
     private readonly Action<ulong>? _reapSeat;
     private readonly Func<DateTimeOffset> _clock;
 
     /// <param name="describeSeats">
-    /// Reads the host's live seat table (<see cref="HeadlessClientManager.DescribeSeats(int?)"/>), given the couch-seat
-    /// room of the live lobby the caller read with the roster (null when no cap is known), so describing the seats
-    /// reads no cap of its own. Null on a HEADLESS client instance (it owns no seats) and when the host could not
-    /// resolve its game exe — the directory then reports every seat ready, which is the correct degradation:
-    /// joinability is decided by the game, and we simply have nothing extra to say about it.
+    /// Reads the host's live seat table (<see cref="HeadlessClientManager.DescribeSeats(int?, IReadOnlySet{ulong}?)"/>),
+    /// given the netIds to list even above the lobby's room, and the couch-seat room of the live lobby the caller read
+    /// with the roster (null when no cap is known), so describing the seats reads no cap of its own. Null on a HEADLESS
+    /// client instance (it owns no seats) and when the host could not resolve its game exe — the directory then reports
+    /// every seat ready, which is the correct degradation: joinability is decided by the game, and we simply have
+    /// nothing extra to say about it.
     /// </param>
     /// <param name="reapSeat">
     /// Invoked once per seat that crosses into <c>stuck</c>: kills that seat's headless and cleans up after it (the
@@ -167,7 +168,7 @@ public sealed class MirrorSeatDirectory
     /// </param>
     /// <param name="clock">Injectable time source for tests; defaults to <see cref="DateTimeOffset.UtcNow"/>.</param>
     public MirrorSeatDirectory(
-        Func<int?, IReadOnlyList<MirrorSeatDescription>>? describeSeats = null,
+        Func<int?, IReadOnlySet<ulong>?, IReadOnlyList<MirrorSeatDescription>>? describeSeats = null,
         Action<ulong>? reapSeat = null,
         Func<DateTimeOffset>? clock = null)
     {
@@ -207,14 +208,19 @@ public sealed class MirrorSeatDirectory
     /// roster, or null when no cap is known. It sizes the seat table and nothing else; a directory built without a seat
     /// table ignores it.
     /// </param>
+    /// <param name="seatNetIds">
+    /// The netIds with a seat in a saved-run lobby or its save, or null. A save's slot numbers can have gaps, so one
+    /// of these above the cap is listed too.
+    /// </param>
     public IReadOnlyDictionary<ulong, MirrorSeatStatus> Evaluate(
         IReadOnlySet<ulong> gameConnectedNetIds,
         string? mirrorMode = null,
-        int? maxCouchSeats = null)
+        int? maxCouchSeats = null,
+        IReadOnlySet<ulong>? seatNetIds = null)
     {
         ArgumentNullException.ThrowIfNull(gameConnectedNetIds);
 
-        return EvaluateSeats(SafeDescribeSeats(maxCouchSeats), gameConnectedNetIds, mirrorMode, reap: true);
+        return EvaluateSeats(SafeDescribeSeats(maxCouchSeats, seatNetIds), gameConnectedNetIds, mirrorMode, reap: true);
     }
 
     // A picker owns its own grace clocks. It can observe a stuck seat without clearing the clock
@@ -410,7 +416,7 @@ public sealed class MirrorSeatDirectory
         return MirrorSeatStatuses.UnavailableRejection;
     }
 
-    private IReadOnlyList<MirrorSeatDescription> SafeDescribeSeats(int? maxCouchSeats)
+    private IReadOnlyList<MirrorSeatDescription> SafeDescribeSeats(int? maxCouchSeats, IReadOnlySet<ulong>? seatNetIds)
     {
         if (_describeSeats is null)
         {
@@ -419,7 +425,7 @@ public sealed class MirrorSeatDirectory
 
         try
         {
-            return _describeSeats(maxCouchSeats) ?? [];
+            return _describeSeats(maxCouchSeats, seatNetIds) ?? [];
         }
         catch (Exception ex)
         {

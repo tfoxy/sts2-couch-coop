@@ -136,9 +136,10 @@ public sealed partial class CouchCoopWebSocketConnection
 
     // Legacy pages refresh their directory with every session envelope. Layered connections
     // never send those envelopes, so a previous page's verdict can be from another screen.
+    // With minor 1, and in a saved-run lobby hosted here, they are judged by this join's own roster.
     private string? SeatRejection(ulong? netId, IReadOnlyDictionary<ulong, MirrorSeatStatus>? statuses)
     {
-        if (!_minor1) return _envelopeFactory.RefuseSeatJoin(netId);
+        if (!_minor1 && statuses is null) return _envelopeFactory.RefuseSeatJoin(netId);
         return netId is { } id && statuses is not null && statuses.TryGetValue(id, out var status)
             && !status.IsReady ? MirrorSeatStatuses.UnavailableRejection : null;
     }
@@ -232,11 +233,13 @@ public sealed partial class CouchCoopWebSocketConnection
                     manager.PublishRosterNames(rosterNames);
                 }
 
-                // A plain session uses saved names only as a fallback for a vanished seatId.
-                var resolveSessionSeat = !directOnly && (_minor1 || (_layered && join.PlayerId is not null));
-                var seats = resolveSessionSeat
+                // A saved-run lobby hosted here takes only the players in its save, so a name finds its seat there.
+                var savedLobby = ctx.SpawnAllowed && joinRead.Roster is { Run: null, Lobby.IsSavedRun: true };
+                // Elsewhere a plain session uses saved names only as a fallback for a vanished seatId.
+                var resolveSeatByName = !directOnly && (_minor1 || savedLobby || (_layered && join.PlayerId is not null));
+                var seats = resolveSeatByName
                     ? manager.DescribeSeats(joinRead.Seats.MaxCouchSeats, ctx.SeatNetIds) : [];
-                var statuses = _minor1 && !directOnly && joinRead.Roster is { } roster
+                var statuses = (_minor1 || (_layered && savedLobby)) && !directOnly && joinRead.Roster is { } roster
                     ? _envelopeFactory.PreviewSeats(roster, seats) : null;
                 var trimmedName = join.Name?.Trim();
                 ulong? targetNetId = null;
@@ -260,7 +263,7 @@ public sealed partial class CouchCoopWebSocketConnection
                         trimmedName = selection.Name;
                     }
                 }
-                if (resolveSessionSeat && !hostPick && targetNetId is null && trimmedName is not null
+                if (resolveSeatByName && !hostPick && targetNetId is null && trimmedName is not null
                     && !string.Equals(trimmedName, ctx.HostName, StringComparison.OrdinalIgnoreCase)
                     && joinRead.Roster is { Run: not null } or { Lobby.IsSavedRun: true })
                 {
@@ -284,11 +287,12 @@ public sealed partial class CouchCoopWebSocketConnection
                     // Rule 4: the HOST seat was selected — never spawn; watch the host's own stream.
                     directView = true;
                 }
-                else if (resolveSessionSeat && targetNetId is null && joinRead.Roster is { Run: not null } or { Lobby.IsSavedRun: true }
+                else if (resolveSeatByName && targetNetId is null && joinRead.Roster is { Run: not null } or { Lobby.IsSavedRun: true }
                     && !(joinRead.Roster.Run is not null && manager.NetIdForClaimedName(trimmedName) is ulong claimed
                         && ctx.MayRejoinNetId(claimed)))
                 {
-                    joinRejection = SessionWire.NameUnknown;
+                    // The older page has its own code for this. A session client's answer is worded from name-unknown.
+                    joinRejection = _layered ? SessionWire.NameUnknown : "not-a-session-player";
                 }
                 else if (_minor1 && !manager.CanStartSessionCapture())
                 {

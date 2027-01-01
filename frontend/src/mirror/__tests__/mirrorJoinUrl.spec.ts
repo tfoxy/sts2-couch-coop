@@ -822,6 +822,34 @@ describe("MirrorApp — join state in the page URL", () => {
     assertNoPrivacy();
   });
 
+  // A saved-run lobby and a running game answer an unknown name with the player list alone. A later list that has
+  // the name must not restart the join.
+  it.each([
+    ["not-a-session-player", "mp-load-game", null],
+    ["not-a-session-player", "mp-run", null],
+    ["not-a-session-player", "mp-character-select", "That name is not from a session player."],
+    ["spawn-failed", "mp-load-game", "Couldn't start your game view — please try again."]
+  ])("refuses a join with %s on %s", async (joinRejection, mirrorMode, message) => {
+    const screen = { ...mpCharSelect, mirrorMode };
+    mountAt("?name=Bob");
+    await settle();
+    latest().emit(sessionMessage({ players: [HOST_ROW] }));
+    await settle();
+    const host = latest();
+    const requestId = host.sentOfType("join")[0].requestId;
+    // The refusing envelope moves the screen: its own mode decides, not the one the join was sent from.
+    host.emit(sessionMessage({ screen, players: [HOST_ROW], requestId, joinRejection }));
+    await settle();
+
+    expect(app!.find('[data-testid="player-picker"]').exists()).toBe(true);
+    const shown = app!.find('[data-testid="mirror-join-message"]');
+    expect(shown.exists() ? shown.text() : null).toBe(message);
+
+    host.emit(sessionMessage({ screen, players: [HOST_ROW, { ...SEAT_ROW, name: "Bob" }] }));
+    await settle();
+    expect(host.sentOfType("join")).toHaveLength(1);
+  });
+
   // Unchanged behavior, and the reason the marker is gated on the screen: a solo run has no seat to return to
   // and no picker the viewer chose it from, so its (self-requested) direct view stamps nothing.
   it("stamps nothing for a singleplayer direct view", async () => {

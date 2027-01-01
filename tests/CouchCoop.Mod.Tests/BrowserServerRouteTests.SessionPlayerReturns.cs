@@ -138,7 +138,7 @@ internal sealed partial class BrowserServerRouteTests
         }, manager: manager, facts: facts);
     }
 
-    private static async Task SavedSeatAsync(CancellationToken token, Action<bool, string> check, bool stalePick)
+    private static async Task SavedSeatAsync(CancellationToken token, Action<bool, string> check, bool stalePick, bool minor1)
     {
         var host = new RosterLobbySeat("p:1", "Host", null, true);
         var alex = new RosterLobbySeat("p:1003", "Alex", null, false);
@@ -147,9 +147,12 @@ internal sealed partial class BrowserServerRouteTests
             ? new RosterLobby("host", host.Id, true, [host, bea, alex], [bea.Id, alex.Id])
             : new RosterLobby("host", host.Id, true, [host, alex], [alex.Id]);
         var cap = lobby.Seats.Count;
+        RosterFacts? run = PlayerNameRosterTests.Run(PlayerNameRosterTests.RunPlayer(host.Id, "Host", true),
+            PlayerNameRosterTests.RunPlayer(alex.Id, "Alex", false));
         var facts = new CouchCoopGameFactsTests.FakeFacts
         {
-            CapRead = () => cap, RosterRead = () => new(RosterRootScenes.LoadGame, lobby, null),
+            CapRead = () => run is null ? cap : null,
+            RosterRead = () => run ?? new(RosterRootScenes.LoadGame, lobby, null),
         };
         var launched = Channel.CreateUnbounded<int>();
         using var manager = new HeadlessClientManager(slot =>
@@ -167,13 +170,24 @@ internal sealed partial class BrowserServerRouteTests
                 await SendControlAsync(link.Socket, join);
                 return link;
             }
+            // An older page left its verdict of the run before the host loaded the save.
+            var page = await ConnectSessionAsync(server, token, origin: null, path: "/ws?" + GatedQuery);
+            using (page.Socket)
+            {
+                using (await ReadSessionAsync(page.Socket)) { }
+                page.Socket.Abort();
+                await page.Done.WaitAsync(token);
+            }
+            check(server.MirrorSeats().RefuseJoin(1003) is not null, "the closed page saw Alex offline in the run");
+            run = null;
             var players = JsonSerializer.Deserialize<JsonElement>(
                 await SessionArtifactAsync(server, SessionPlayers.Path, false, token));
             var alexRow = PlayerRow(players, "Alex");
             var alexId = alexRow.GetProperty("id").GetString();
             check(players.GetProperty("players").GetArrayLength() == cap && alexRow.GetProperty("joinable").GetBoolean(),
                 "Alex is available in the save");
-            var join = ProfileJoinText[..^1] + (stalePick ? ",\"seatId\":\"seat-4\"" : ",\"minor\":1");
+            var join = ProfileJoinText[..^1] + (stalePick ? ",\"seatId\":\"seat-4\"" : "")
+                + (minor1 ? ",\"minor\":1" : "");
             var missing = await Open(join.Replace("Alex", "Missing") + "}");
             using (missing.Socket)
             {
@@ -181,10 +195,10 @@ internal sealed partial class BrowserServerRouteTests
                 var started = launched.Reader.WaitToReadAsync(token).AsTask();
                 check(await Task.WhenAny(denial, started) == denial && !manager.HasNameClaim("Missing"),
                     "a missing name cannot launch or claim another saved player's seat");
-                if (stalePick)
+                if (!minor1)
                     check((await denial).GetRawText() == "{\"type\":\"denied\",\"viewGeneration\":1,\"text\":"
                         + "\"The host could not give you a place in the game. Try again. If it keeps happening, restart the game on the host.\"}",
-                        "a missing plain pick keeps the plain refusal bytes");
+                        "a missing plain name or pick keeps the plain refusal bytes");
                 else
                     check((await denial).GetProperty("code").GetString() == "name-unknown", "unknown saved name");
                 await missing.Done.WaitAsync(token);
@@ -205,10 +219,10 @@ internal sealed partial class BrowserServerRouteTests
             lobby = lobby with { Seats = [.. lobby.Seats.SkipLast(1), alex with { IsConnected = true }] };
             CouchCoopRosterSignals.NoteNameChanged();
             await using var pipe = (await StartSessionPipeAsync(manager, 3, renderer, seat)).Pipe;
-            if (stalePick)
+            if (!minor1)
             {
                 check(!(await answer).TryGetProperty("playerId", out _) && manager.CanReturnToSessionSeat(1003, "Alex")
-                    && manager.SessionSeatFree(1002), "a plain missing pick takes Alex's own place and omits playerId");
+                    && manager.SessionSeatFree(1002), "a plain join by name takes Alex's own place and omits playerId");
                 viewer.Abort();
                 await first.Done.WaitAsync(token);
                 return;

@@ -56,7 +56,7 @@ internal static class MirrorSeatRosterTests
         var reaped = new List<ulong>();
         var live = seats.ToList();
         var directory = new MirrorSeatDirectory(
-            describeSeats: _ => live,
+            describeSeats: (_, _) => live,
             reapSeat: netId =>
             {
                 reaped.Add(netId);
@@ -154,7 +154,7 @@ internal static class MirrorSeatRosterTests
         params MirrorSeatDescription[] seats)
     {
         var live = seats.ToList();
-        return (new MirrorSeatDirectory(describeSeats: _ => live), live);
+        return (new MirrorSeatDirectory(describeSeats: (_, _) => live), live);
     }
 
 

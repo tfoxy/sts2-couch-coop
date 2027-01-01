@@ -60,8 +60,9 @@ internal sealed partial class BrowserServerRouteTests
             await CouchCoopGameFactsTests.WithSourceAsync(facts, Run);
             Check(clock.ActiveCount == 0 && access.ListenerCount == 0, "stopping the server releases picker signals");
             await SparseProfileChoicesAsync(token, Check);
-            await SavedSeatAsync(token, Check, stalePick: true);
-            await SavedSeatAsync(token, Check, stalePick: false);
+            await SavedSeatAsync(token, Check, stalePick: true, minor1: false);
+            await SavedSeatAsync(token, Check, stalePick: false, minor1: false);
+            await SavedSeatAsync(token, Check, stalePick: false, minor1: true);
             await SessionPlayerReturnsAsync(token, Check, byId: true);
             await SessionPlayerReturnsAsync(token, Check, byId: false);
             await SessionSeatsAsync(token, profile: true, minor1: true, sharedReturns: true);

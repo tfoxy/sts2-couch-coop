@@ -69,7 +69,10 @@ public static class BrowserAssignmentClassifier
             var assignment = handle is not null
                 ? registry.JoinHandle(handle, requestedName, players, lobbyScreen, hostInRun: false)
                 : registry.JoinLobby(requestedName, players, lobbyScreen);
-            return StampSeats(assignment, LobbyConnectedNetIds(lobby), seats, mirrorMode, maxCouchSeats);
+            // A save's slot numbers can have gaps, so its lobby lists its own seats above the cap too.
+            var savedSeats = roster is { Run: null, Lobby.IsSavedRun: true }
+                ? CouchCoopLobbyParticipation.DescribeMirrorJoinContext(roster).SeatNetIds : null;
+            return StampSeats(assignment, LobbyConnectedNetIds(lobby), seats, mirrorMode, maxCouchSeats, savedSeats);
         }
 
         if (roster?.Run is { } run)
@@ -134,9 +137,11 @@ public static class BrowserAssignmentClassifier
         // while on a lobby screen the same seat is spawn-on-demand. See MirrorSeatDirectory's matrix.
         string? mirrorMode,
         // The live lobby's couch-seat room, for the seat table. Read by the caller with the roster, in the same hop.
-        int? maxCouchSeats = null)
+        int? maxCouchSeats = null,
+        // A saved run's seats, which the seat table lists even above that room.
+        IReadOnlySet<ulong>? seatNetIds = null)
     {
-        var statuses = seats?.Evaluate(gameConnectedNetIds, mirrorMode, maxCouchSeats);
+        var statuses = seats?.Evaluate(gameConnectedNetIds, mirrorMode, maxCouchSeats, seatNetIds);
         var stamped = new List<BrowserPlayerOption>(assignment.Players.Count);
         foreach (var player in assignment.Players)
         {

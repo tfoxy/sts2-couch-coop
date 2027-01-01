@@ -32,6 +32,7 @@ internal sealed partial class BrowserServerRouteTests
         {
             typeof(RenderStreamSelf).GetProperty(nameof(RenderStreamSelf.Enabled))!.SetValue(null, capture);
         }
+        await RunSavedSeatJoinsAsync();
         Console.WriteLine("older page: ok");
     }
 

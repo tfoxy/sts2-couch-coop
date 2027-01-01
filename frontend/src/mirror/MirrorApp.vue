@@ -897,10 +897,14 @@ function makeClient(url?: string, watchStream = false): MirrorClient {
       // Either way the rejection is the more specific answer about the same attempt, and it owns the screen: the
       // two surfaces are written in lockstep so a stale one can never sit under the other.
       seatNotice.value = verdict;
-      joinMessage.value = verdict ? null : rejectionMessage(reason);
+      // A saved-run lobby and a running game answer an unknown name with the player list alone. The client applies
+      // the refusing envelope before this callback, so this is the screen that refusal came with.
+      const mode = c.session?.screen?.mirrorMode;
+      const listAnswers = reason === "not-a-session-player" && (mode === "mp-load-game" || mode === "mp-run");
+      joinMessage.value = verdict || listAnswers ? null : rejectionMessage(reason);
       // The host's place-taken detail repeats the first sentence of the translated message.
       // A verdict's evidence is already shown on the seat notice.
-      joinDetail.value = verdict || reason === "place-taken" ? null : detail ?? null;
+      joinDetail.value = verdict || listAnswers || reason === "place-taken" ? null : detail ?? null;
       // DISARM the auto-rejoin. A refused seat that still reads "ready" on the next session would otherwise be
       // retried on every envelope — a silent request storm. From here the viewer taps the row themselves.
       rejoinTarget = null;
