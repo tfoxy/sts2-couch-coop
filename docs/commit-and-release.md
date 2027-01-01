@@ -74,6 +74,7 @@ Rules that keep it cheap:
   sentence. A trailer is not limited to what fits in the first line — v0.3.0 published
   "…so a player whose phone dropped out can", stopping mid-clause, because the collector used to
   keep only that first line. `scripts/test-collect-changelog.sh` now holds that case.
+- **A commit can carry several.** Each `Changelog:` trailer becomes its own entry.
 - **It sits in the last paragraph.** Git reads trailers from the final paragraph only, so other
   trailers such as `Co-Authored-By:` go directly below it with no blank line between. The hook
   rejects a `Changelog:` line that is cut off from that block; the collector still reads the

@@ -83,11 +83,11 @@ Changelog: A seat that goes quiet is now given longer to come back
   before the host is told anything is wrong,
   which is most of a slow phone'"'"'s first join.'
 
-# 3. Several trailers on one commit: the first still wins, as before.
+# 3. Several trailers on one commit are separate entries.
 commit 'perf(canvas): cache the retained subtree
 
 Changelog: Smoother card animations on slower phones.
-Changelog: This one is not the first and must not appear.'
+Changelog: Card art loads sooner on a cold start.'
 
 # 4. A one-line trailer is untouched by the folding.
 commit 'fix(cache): keep two version folders
@@ -117,11 +117,11 @@ Changelog: Shader effects now animate smoothly in the browser.
 
 Co-Authored-By: Fixture <fixture@example.invalid>'
 
-# 9. The same layout with a wrapped value.
+# 9. The same layout with a wrapped value, its continuation not indented.
 commit 'fix(stream): keep a seat streaming after a reconnect
 
 Changelog: A seat that reconnects keeps streaming
-  instead of showing a blank screen.
+instead of showing a blank screen.
 
 Co-Authored-By: Fixture <fixture@example.invalid>'
 
@@ -137,9 +137,9 @@ echo "== three lines fold too =="
 emits "three-line trailer is rejoined" \
   "- A seat that goes quiet is now given longer to come back before the host is told anything is wrong, which is most of a slow phone's first join."
 
-echo "== multiple trailers: first wins =="
+echo "== multiple trailers: each is an entry =="
 emits "the first trailer is kept" "- Smoother card animations on slower phones."
-omits "the second trailer is dropped" "must not appear"
+emits "the second trailer is kept" "- Card art loads sooner on a cold start."
 
 echo "== the unwrapped cases are unchanged =="
 emits "a one-line trailer"        "- Cached art no longer survives a game update."

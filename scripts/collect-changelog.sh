@@ -36,33 +36,17 @@ heading_for() { # heading_for <type>
   esac
 }
 
-# The commit's first `Changelog:` trailer, flattened to one line.
-#
-# A trailer whose value WRAPS reaches us as several lines, and so does a commit carrying several
-# trailers. Under `separator=%x0A` those two cases are indistinguishable, so taking the first line
-# dropped every continuation -- which is how v0.3.0 published "...so a player whose phone dropped
-# out can", mid-clause, to the GitHub Release and the Workshop change note.
-#
-# Separating MULTIPLE trailers with a byte no trailer can contain tells them apart again: after
-# that, every remaining newline is a continuation and folds to a space.
-#
-# Git only reads trailers from the LAST paragraph. A `Changelog:` line followed by a blank line and
-# a `Co-Authored-By:` paragraph is therefore no trailer at all, and the hook let that layout onto
-# main for a stretch of history. So when the trailer block has none, fall back to the first
-# `Changelog:` line in the message, with its indented continuation lines.
-changelog_trailer() { # changelog_trailer <sha>
-  local raw
-  raw="$(git log -1 --format='%(trailers:key=Changelog,valueonly,separator=%x1F)' "$1")"
-  if [ -z "${raw//[[:space:]]/}" ]; then
-    raw="$(git log -1 --format=%B "$1" | awk '
-      found && /^[[:space:]]+[^[:space:]]/ { print; next }
-      found { exit }
-      /^Changelog:/ { found = 1; sub(/^Changelog:/, ""); print }')"
-  fi
-  printf '%s' "$raw" \
-    | tr '\n' ' ' \
-    | cut -d$'\x1f' -f1 \
-    | sed -e 's/[[:space:]]\{1,\}/ /g' -e 's/^ //' -e 's/ $//'
+# Print each `Changelog:` entry of a commit on one line. An entry ends at a blank line or the next
+# trailer. This reads the message itself because git only sees trailers in the last paragraph, and
+# many commits have a blank line between `Changelog:` and `Co-Authored-By:`.
+changelog_entries() { # changelog_entries <sha>
+  git log -1 --format=%B "$1" | awk '
+    function flush() { $0 = entry; $1 = $1; if ($0 != "") print; entry = ""; open = 0 }
+    { line = $0 }
+    open && /^([[:space:]]*$|[A-Za-z0-9-]+: |BREAKING CHANGE: )/ { flush() }
+    line ~ /^Changelog:/ { open = 1; sub(/^Changelog:/, "", line) }
+    open { entry = entry " " line }
+    END { flush() }'
 }
 
 emitted=0
@@ -71,10 +55,9 @@ for want in feat fix perf; do
   while IFS=$'\t' read -r sha subject; do
     [ -n "$sha" ] || continue
     printf '%s' "$subject" | grep -Eq "^$want(\(|!|:)" || continue
-    entry="$(changelog_trailer "$sha")"
-    [ -n "$entry" ] || continue
-    [ "$entry" = "none" ] && continue
-    section+="- $entry"$'\n'
+    while IFS= read -r entry; do
+      section+="- $entry"$'\n'
+    done < <(changelog_entries "$sha" | grep -vx none)
   done < <(git log --no-merges --reverse --format='%H%x09%s' "$range")
 
   if [ -n "$section" ]; then
@@ -91,7 +74,7 @@ missing=""
 while IFS=$'\t' read -r sha subject; do
   [ -n "$sha" ] || continue
   printf '%s' "$subject" | grep -Eq '^(feat|fix|perf)(\(|!|:)' || continue
-  [ -n "$(changelog_trailer "$sha")" ] && continue
+  [ -n "$(changelog_entries "$sha")" ] && continue
   missing+="  ${sha:0:9}  $subject"$'\n'
 done < <(git log --no-merges --reverse --format='%H%x09%s' "$range")
 
