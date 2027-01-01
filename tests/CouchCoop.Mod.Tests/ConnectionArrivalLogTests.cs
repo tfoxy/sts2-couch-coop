@@ -337,11 +337,11 @@ internal static class ConnectionArrivalLogTests
         Assert(firstVisit != secondVisit, "two shell responses get different visit ids");
         Assert(ConnectionArrivalLog.NormalizeVisitId(firstVisit) == firstVisit, "the served id is in the minted shape");
 
-        // The hashed bundle is byte-identical for every device: it must not be rewritten, and its caching is
-        // left exactly as it was.
+        // The bundle is byte-identical for every device: it must not be rewritten, and its caching is
+        // that of any file without a version in its path.
         var bundle = await client.GetAsync("/app/main.js");
         Assert(await bundle.Content.ReadAsStringAsync() == "export const bundle = 1;\n", "a non-HTML file is served unmodified");
-        Assert(CacheControl(bundle) is null, "the shell's no-store does not leak onto other static files");
+        Assert(CacheControl(bundle) == "no-cache", "the shell's no-store does not leak onto other static files, which are revalidated");
 
         var named = await client.GetAsync("/?name=Alex");
         Assert(named.StatusCode == HttpStatusCode.OK, "a join URL with a name still serves the shell");
