@@ -1,3 +1,4 @@
+using CouchCoop.Mod.Extensions;
 using CouchCoop.Mod.Localization;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Contracts;
@@ -428,6 +429,8 @@ public static class CouchCoopMod
             if (!IsHeadlessClient) GameSeatLoadedMods.ScheduleCapture();
             SessionTouch.ScheduleDecision();
             if (!IsHeadlessClient) TryFeature("host-dialog", HostUi.Shared.HostDialogMount.Initialize);
+            // A fork's own code, in the host and in a seat, before the browser server can raise a host event.
+            TryFeature("extensions", () => CouchCoopExtensions.Start(IsHeadlessClient));
             TryFeature("host-ui-services", () => StartHostUiServices(_runtime));
             TryFeature("spine-prerender", () => StartSpinePrerenderIfRequested(_runtime));
             TryFeature("geoclip-prerender", () => StartGeoclipPrerenderIfRequested(_runtime));

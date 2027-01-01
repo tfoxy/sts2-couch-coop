@@ -1,3 +1,4 @@
+using CouchCoop.Mod.Extensions;
 using CouchCoop.Mod.Session;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Server;
@@ -98,6 +99,8 @@ internal static class RenderStreamSwapTests
             WithdrawnDemandDuringDisarmDoesNotRearm,
             StreamEndedFailsWithoutAutomaticRearm,
             StreamEndedDuringArmingAlsoDisarms,
+            () => StreamFailureIsAnnouncedOncePerArm(isSeat: false),
+            () => StreamFailureIsAnnouncedOncePerArm(isSeat: true),
             NewDemandDuringFailedTeardownCanRearm,
             SecondArmUsesTheNewSignalSnapshot,
             NoCaptureReportsFailureWithoutSideEffects,
@@ -1516,6 +1519,31 @@ internal static class RenderStreamSwapTests
         Assert(f.Swap.State == "failed" && f.Swap.Reason == reason && f.Capture.ArmCalls == 1, "failure survives teardown without retry");
     }
 
+    private static void StreamFailureIsAnnouncedOncePerArm(bool isSeat)
+    {
+        using var heard = new CouchCoop.Mod.Tests.ConnectionRegistryTests.HeardEvents();
+        using var f = new Fixture(events: heard.Events, isSeat: isSeat);
+        string[] Stops() => heard.Take().Cast<StreamStopped>().Select(stop => $"{stop.IsSeat} {stop.Reason}").ToArray();
+
+        f.Arm();
+        f.Swap.Request("page", false);
+        f.Capture.EmitDisarmed();
+        Assert(Stops().Length == 0, "a stop because nobody watches is not announced");
+
+        f.Capture.ArmResult = 1;
+        f.Swap.Request("page", true);
+        f.Swap.Request("page", true);
+        f.Swap.Request("page", false);
+        f.Swap.Request("page", true);
+        Assert(Stops() is [var refused] && refused == $"{isSeat} arm-refused", "one notice until armed again");
+
+        f.Capture.ArmResult = 0;
+        f.Arm();
+        f.Capture.EmitStreamEnded("listen on 192.168.1.20 failed: refused");
+        f.Capture.EmitDisarmed();
+        Assert(Stops() is [var ended] && ended == $"{isSeat} stream-failed", "armed again, announced again, without the address");
+    }
+
     private static void StreamEndedDuringArmingAlsoDisarms()
     {
         using var f = new Fixture();
@@ -1755,7 +1783,8 @@ internal static class RenderStreamSwapTests
         private TimeSpan _now;
 
         internal Fixture(int maxWidth = 2520, Action<Action>? deferSignal = null, Action<Action>? deferPresentation = null,
-            Func<int, bool>? canApply = null, bool windowedHost = false, bool autoHandlersAvailable = true, bool deferredLoad = false)
+            Func<int, bool>? canApply = null, bool windowedHost = false, bool autoHandlersAvailable = true, bool deferredLoad = false,
+            HostEvents? events = null, bool isSeat = false)
         {
             Capture = new FakeCapture(Events);
             Helpers = new(windowedHost, () =>
@@ -1802,7 +1831,7 @@ internal static class RenderStreamSwapTests
                 setStreamSpinesArmed: on => StreamSpinesArmed = on,
                 tryRestorePresentation: Presentation.TryRestoreMirror,
                 windowedHost: windowedHost, ensureCaptureLoaded: () => Deferred?.EnsureLoaded(), log: Logs.Add,
-                setCaptureAttached: Helpers.SetAttached);
+                setCaptureAttached: Helpers.SetAttached, events: events, isSeat: isSeat);
         }
 
         internal void Arm(string? sessionId = null)

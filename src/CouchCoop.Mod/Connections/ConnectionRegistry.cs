@@ -1,11 +1,12 @@
 using System.Reflection;
+using CouchCoop.Mod.Extensions;
 
 namespace CouchCoop.Mod.Connections;
 
 /// <summary>Process-owned status, independent of the dialog and hot-reloaded server generations.</summary>
 public sealed class ConnectionRegistry
 {
-    public static ConnectionRegistry Shared { get; } = new();
+    public static ConnectionRegistry Shared { get; } = new(null, null, null, HostEvents.Shared);
     public static string? HostLogPath { get; set; }
     public static string? HostGameVersion { get; set; }
     public const int MaximumRetainedFailures = 128;
@@ -23,13 +24,15 @@ public sealed class ConnectionRegistry
     private readonly Dictionary<string, Entry> _trouble = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dismissedTrouble = new(StringComparer.Ordinal);
     private HostFirewallReading? _firewall;
+    private readonly HostEvents? _events;
     private long _revision;
     private int _overflow;
 
     public ConnectionRegistry(TimeProvider? time = null) : this(time, null) { }
     internal ConnectionRegistry(TimeProvider? time, Func<TimeSpan, CancellationToken, Task>? delay,
-        ConnectionArrivalLog? arrivals = null)
+        ConnectionArrivalLog? arrivals = null, HostEvents? events = null)
     {
+        _events = events;
         _time = time ?? TimeProvider.System;
         _delay = delay ?? ((duration, cancellationToken) => Task.Delay(duration, _time, cancellationToken));
         _arrivals = arrivals ?? ConnectionArrivalLog.Shared;
@@ -226,6 +229,7 @@ public sealed class ConnectionRegistry
         using (new Mutation(this))
         {
             if (!_clients.TryGetValue(id, out var entry)) return string.Empty;
+            AttemptEnded(entry);
             EndWaitingIssue(entry, ConnectionIssueOutcome.Ended);
             ArchiveCurrent(entry);
             entry.AttemptId = Guid.NewGuid().ToString("N");
@@ -521,6 +525,7 @@ public sealed class ConnectionRegistry
         {
             if (!_clients.Remove(id, out var entry)) return;
             entry.IsLive = false;
+            AttemptEnded(entry);
             EndWaitingIssue(entry, ConnectionIssueOutcome.Ended);
             ArchiveCurrent(entry);
             Changed();
@@ -643,6 +648,7 @@ public sealed class ConnectionRegistry
 
     private void ResetHostingEntry(Entry entry)
     {
+        AttemptEnded(entry);
         entry.Issue = null; entry.IssueId = null; entry.Logs.Clear(); entry.Facts.Clear(); entry.Timeline.Clear();
         entry.AttemptId = null; entry.ProcessId = null; entry.ProcessGeneration = null;
         entry.FramePresented = entry.Member = entry.ChildBrowser = false;
@@ -657,6 +663,7 @@ public sealed class ConnectionRegistry
     {
         using (new Mutation(this))
         {
+            foreach (var entry in _clients.Values) AttemptEnded(entry);
             _clients.Clear(); _issues.Clear(); _issueOrder.Clear(); _trouble.Clear(); _dismissedTrouble.Clear();
             _firewall = null;
             _overflow = 0; Changed();
@@ -768,6 +775,24 @@ public sealed class ConnectionRegistry
         Trace(e, $"{e.Stage}: {Elapsed(e.StageStartedTicks)} ms");
         e.Stage = stage;
         e.StageStartedTicks = _time.GetTimestamp();
+        // An attempt can reach Complete again (a failure taken back); it is announced once.
+        if (stage != ConnectionStage.Complete || !e.IsLive || e.Announced) return;
+        e.Announced = true;
+        _events?.Raise(new PlayerConnected(_time.GetUtcNow(), e.ClientId, e.DisplayName));
+    }
+    // Rows without a client are never live, and a device with no attempt under way failed no join.
+    private void JoinFailed(Entry e, string code)
+    {
+        if (!e.IsLive || e.AttemptId is null || e.Announced || e.FailureAnnounced) return;
+        e.FailureAnnounced = true;
+        _events?.Raise(new PlayerJoinFailed(_time.GetUtcNow(), e.ClientId, e.DisplayName, code));
+    }
+    private void AttemptEnded(Entry e)
+    {
+        e.FailureAnnounced = false;
+        if (!e.Announced) return;
+        e.Announced = false;
+        _events?.Raise(new PlayerLeft(_time.GetUtcNow(), e.ClientId, e.DisplayName));
     }
     private void CompleteIfReady(Entry e)
     {
@@ -822,6 +847,7 @@ public sealed class ConnectionRegistry
         e.Issue = TimedIssue(e, issue, ConnectionIssueOutcome.Failed);
         SetStage(e, ConnectionStage.Failed);
         e.InferredTransportIssue = inferredTransport;
+        JoinFailed(e, e.Issue.Code);
         SaveIssue(e);
         Changed();
     }
@@ -960,6 +986,8 @@ public sealed class ConnectionRegistry
         public bool RequiresChild = true;
         public bool Member, ChildBrowser, FramePresented, SlowNotice;
         public bool TransportClosing, InferredTransportIssue;
+        /// <summary>What this attempt has raised: that it completed (until it ends), or that it failed.</summary>
+        public bool Announced, FailureAnnounced;
         /// <summary>
         /// Whether a browser has EVER been attached to this attempt's seat, as opposed to
         /// <see cref="ChildBrowser"/>, which is only whether one is attached right now. The transport-loss

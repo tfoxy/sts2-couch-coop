@@ -1,3 +1,4 @@
+using CouchCoop.Mod.Extensions;
 using CouchCoop.Mod.Runtime;
 using System.Globalization;
 using Godot;
@@ -56,6 +57,10 @@ internal sealed class RenderStreamSwap : IDisposable
     private int _graceGeneration;
     private int _armGeneration;
     private bool _disposed;
+    private readonly HostEvents? _events;
+    private readonly bool _isSeat;
+    private readonly TimeProvider _time;
+    private bool _stopAnnounced;
 
     internal string[] WantingPages => _pages.Where(p => p.Value.Stream == true && p.Value.Connected).Select(p => p.Key).ToArray();
 
@@ -76,8 +81,11 @@ internal sealed class RenderStreamSwap : IDisposable
         Action<Action>? deferSignal = null, Action<Action>? deferPresentation = null, Func<int, bool>? trySetPresentationWidth = null,
         Action<bool>? setStreamSpinesArmed = null, Func<bool>? tryRestorePresentation = null,
         bool windowedHost = false, Func<string?>? ensureCaptureLoaded = null, Action<string>? log = null,
-        Action<bool>? setCaptureAttached = null, TimeProvider? time = null)
+        Action<bool>? setCaptureAttached = null, TimeProvider? time = null, HostEvents? events = null, bool isSeat = false)
     {
+        _events = events;
+        _isSeat = isSeat;
+        _time = time ?? TimeProvider.System;
         _capture = capture;
         _schedule = schedule;
         _setSuspenderEnabled = setSuspenderEnabled;
@@ -395,6 +403,7 @@ internal sealed class RenderStreamSwap : IDisposable
         Snapshot = snapshot;
         State = "armed";
         Reason = null;
+        _stopAnnounced = false;
         if (_capture.Clients == 0) StartGrace();
         Recompute();
     }
@@ -582,7 +591,21 @@ internal sealed class RenderStreamSwap : IDisposable
     {
         State = state;
         Reason = reason;
+        if (state == "failed" && !_stopAnnounced)
+        {
+            _stopAnnounced = true;
+            _events?.Raise(new StreamStopped(_time.GetUtcNow(), _isSeat, StopCode(reason)));
+        }
         _onChanged();
+    }
+
+    // A reason can end in an exception's or the capture's own words, which may hold an address: only the
+    // leading code goes into the event.
+    private static string StopCode(string? reason)
+    {
+        var code = reason?.Split(':', 2)[0] ?? "";
+        return code.Length is > 0 and <= 64 && code.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or ' ')
+            ? code : "stream-failed";
     }
 
     public void Dispose()
@@ -622,7 +645,8 @@ internal sealed class RenderStreamSwap : IDisposable
             tryRestorePresentation: HeadlessViewportConfigurator.TryRestoreMirrorPresentation,
             windowedHost: HeadlessViewportConfigurator.WindowedHostPresentation,
             ensureCaptureLoaded: RenderStreamSelf.EnsureLoaded,
-            setCaptureAttached: RenderStreamSelf.SetCaptureAttached);
+            setCaptureAttached: RenderStreamSelf.SetCaptureAttached,
+            events: HostEvents.Shared, isSeat: CouchCoopMod.IsHeadlessClient);
         HeadlessViewportConfigurator.PresentationInvalidated += swap.InvalidatePresentation;
         HeadlessViewportConfigurator.PresentationReasserted += swap.ReassertedPresentation;
         swap._unsubscribeViewport = () =>

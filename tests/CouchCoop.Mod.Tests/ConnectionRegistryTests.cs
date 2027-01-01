@@ -1,4 +1,5 @@
 using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.Extensions;
 using static TestAssert.BaseException;
 
 namespace CouchCoop.Mod.Tests;
@@ -23,6 +24,209 @@ internal static class ConnectionRegistryTests
         CloseDismissOverflowAndDedupe();
         HostingEndedKeepsTheEvidenceAndResetsTheLiveRow();
         CouchSeatFactIsCapturedWhenTheIssueIsRecorded();
+        PlayerEventsFollowEachDeviceAndAttempt();
+        TransportLossAfterCompletionIsNotADeparture();
+        EveryWayAnAttemptEndsRaisesOneDeparture();
+        FailureEventsCarryTheCodeOnly();
+        HostEventsAreDeliveredOffTheCallerAndOutsideTheLock();
+        HostEventQueueIsBoundedAndIdleWithoutSubscribers();
+    }
+
+    private static void PlayerEventsFollowEachDeviceAndAttempt()
+    {
+        using var heard = new HeardEvents();
+        var time = new FakeTime();
+        var registry = new ConnectionRegistry(time, null, null, heard.Events);
+        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        registry.Connected(first, null);
+        registry.Connected(second, null);
+        time.Advance(1_000);
+        Complete(registry, first, "Alice");
+        Complete(registry, second, "Alice");
+        Expect(heard.Take(),
+            new PlayerConnected(time.GetUtcNow(), first, "Alice"), new PlayerConnected(time.GetUtcNow(), second, "Alice"));
+
+        registry.BeginAttempt(first);
+        Expect(heard.Take(), new PlayerLeft(time.GetUtcNow(), first, "Alice"));
+        // An attempt that never completed ends without a word.
+        registry.BeginAttempt(first);
+        Expect(heard.Take());
+
+        registry.Fail(first, "native-join-rejected", "Refused", "Retry");
+        registry.Fail(first, "process-exited", "Exited", "Retry");
+        registry.Dismiss(first);
+        registry.Fail(first, "process-exited", "Exited", "Retry");
+        Expect(heard.Take(), new PlayerJoinFailed(time.GetUtcNow(), first, "Alice", "native-join-rejected"));
+        registry.BeginAttempt(first);
+        registry.Fail(first, "process-exited", "Exited", "Retry");
+        registry.Disconnected(first);
+        Expect(heard.Take(), new PlayerJoinFailed(time.GetUtcNow(), first, "Alice", "process-exited"));
+
+        // A device that drops with no attempt under way, at the picker or after the hosting ended, failed no join.
+        var picker = Guid.NewGuid();
+        registry.Connected(picker, null);
+        registry.Fail(picker, "browser-transport-lost", "Lost", "Reload");
+        registry.Disconnected(picker);
+        registry.HostingEnded();
+        registry.Fail(second, "browser-transport-lost", "Lost", "Reload");
+        registry.Disconnected(second);
+        Expect(heard.Take(), new PlayerLeft(time.GetUtcNow(), second, "Alice"));
+    }
+
+    private static void TransportLossAfterCompletionIsNotADeparture()
+    {
+        using var heard = new HeardEvents();
+        var time = new FakeTime();
+        var registry = new ConnectionRegistry(time, null, null, heard.Events);
+        Guid retracted = Guid.NewGuid(), lost = Guid.NewGuid();
+        foreach (var id in new[] { retracted, lost })
+        {
+            registry.Connected(id, null);
+            Complete(registry, id);
+            registry.SetReadiness(id, member: true, childBrowser: false);
+        }
+        time.Advance(2_000);
+        heard.Take();
+        foreach (var id in new[] { retracted, lost }) registry.SetReadiness(id, member: true, childBrowser: false);
+        Assert(registry.Snapshot().Rows.All(row => row.Stage == ConnectionStage.Failed), "the loss is a failure on both rows");
+        registry.TransportClosing(retracted);
+        Assert(registry.Snapshot().Rows.Single(row => row.Id == retracted).Stage == ConnectionStage.Complete, "it is taken back");
+        registry.SetReadiness(retracted, member: true, childBrowser: true);
+        Expect(heard.Take());
+        registry.Disconnected(retracted);
+        registry.Disconnected(lost);
+        Expect(heard.Take(), new PlayerLeft(time.GetUtcNow(), retracted, null), new PlayerLeft(time.GetUtcNow(), lost, null));
+    }
+
+    private static void EveryWayAnAttemptEndsRaisesOneDeparture()
+    {
+        using var heard = new HeardEvents();
+        var registry = new ConnectionRegistry(new FakeTime(), null, null, heard.Events);
+        var id = Guid.NewGuid();
+        registry.Connected(id, null);
+        Action[] endings =
+        [
+            registry.HostingEnded,
+            () =>
+            {
+                registry.BindProcess(id, 1, 7);
+                registry.RunFinished(id, registry.AttemptId(id), 7);
+            },
+            registry.Clear,
+        ];
+        foreach (var ending in endings)
+        {
+            Complete(registry, id);
+            heard.Take();
+            ending();
+            ending();
+            registry.Disconnected(id);
+            Assert(heard.Take() is [PlayerLeft left] && left.ConnectionId == id, "one departure for one completed attempt");
+            registry.Connected(id, null);
+        }
+    }
+
+    private static void FailureEventsCarryTheCodeOnly()
+    {
+        using var heard = new HeardEvents();
+        var registry = new ConnectionRegistry(new FakeTime(), null, null, heard.Events);
+        registry.ReportHostIssue("host-service-failed", "Down", "Restart", "bind 192.168.1.20:4000");
+        registry.SetDeviceTrouble([new DeviceTrouble("192.168.1.30", Refused: false)]);
+        Expect(heard.Take());
+        var id = Guid.NewGuid();
+        registry.Connected(id, null);
+        registry.BeginAttempt(id);
+        registry.Fail(id, "native-join-rejected", "No route to 192.168.1.20", "Retry", "10.0.0.5:4000");
+        Assert(heard.Take() is [PlayerJoinFailed { Code: "native-join-rejected" } failed]
+            && !failed.ToString().Contains("192.168", StringComparison.Ordinal)
+            && !failed.ToString().Contains("10.0.0", StringComparison.Ordinal), "no address leaves with a failure");
+    }
+
+    private static void HostEventsAreDeliveredOffTheCallerAndOutsideTheLock()
+    {
+        var logs = new List<string>();
+        var events = new HostEvents(logs.Add);
+        var registry = new ConnectionRegistry(new FakeTime(), null, null, events);
+        using var returned = new ManualResetEventSlim();
+        using var snapshotted = new ManualResetEventSlim();
+        using var thrower = events.Subscribe(_ => throw new InvalidOperationException("listener broke"));
+        using var reader = events.Subscribe(_ =>
+        {
+            if (!returned.Wait(TimeSpan.FromSeconds(5))) return;
+            registry.Snapshot();
+            snapshotted.Set();
+        });
+        var id = Guid.NewGuid();
+        registry.Connected(id, null);
+        Complete(registry, id);
+        returned.Set();
+        Assert(snapshotted.Wait(TimeSpan.FromSeconds(5)), "a listener may read the registry, and the raiser never waits for it");
+        Assert(logs.Count == 1 && logs[0].Contains("listener broke", StringComparison.Ordinal), "a failing listener is logged");
+    }
+
+    private static void HostEventQueueIsBoundedAndIdleWithoutSubscribers()
+    {
+        var logs = new List<string>();
+        var events = new HostEvents(logs.Add);
+        HostEvent Numbered(int number) => new PlayerLeft(default, Guid.Empty, number.ToString());
+        events.Raise(Numbered(0));
+        Assert(events.Queued == 0 && !events.Delivering, "nothing is queued or started without a subscriber");
+
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var names = new List<string?>();
+        var subscription = events.Subscribe(raised =>
+        {
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(5));
+            names.Add(((PlayerLeft)raised).PlayerName);
+        });
+        events.Raise(Numbered(0));
+        Assert(entered.Wait(TimeSpan.FromSeconds(5)), "delivery starts");
+        for (var number = 1; number <= HostEvents.Capacity + 2; number++) events.Raise(Numbered(number));
+        release.Set();
+        Assert(SpinWait.SpinUntil(() => !events.Delivering, TimeSpan.FromSeconds(5)), "the queue drains");
+        Assert(names.SequenceEqual(new[] { 0 }.Concat(Enumerable.Range(3, HostEvents.Capacity)).Select(n => n.ToString())),
+            "the oldest are dropped and the rest arrive in order");
+        Assert(logs.Count == 1, "dropping is logged once");
+
+        subscription.Dispose();
+        events.Raise(Numbered(0));
+        Assert(events.Queued == 0 && !events.Delivering, "the last unsubscribe stops the queueing");
+    }
+
+    private static void Complete(ConnectionRegistry registry, Guid id, string? name = null)
+    {
+        var attempt = registry.BeginAttempt(id);
+        registry.SetDisplayName(id, name);
+        registry.Advance(id, ConnectionStage.LoadingView);
+        registry.SetReadiness(id, member: true, childBrowser: true);
+        Assert(registry.Presented(id, attempt), "the attempt completes");
+    }
+
+    private static void Expect(HostEvent[] heard, params HostEvent[] expected)
+        => Assert(heard.SequenceEqual(expected),
+            $"expected [{string.Join<HostEvent>("; ", expected)}], heard [{string.Join<HostEvent>("; ", heard)}]");
+
+    /// <summary>A listener on its own event source, read once delivery has gone quiet.</summary>
+    internal sealed class HeardEvents : IDisposable
+    {
+        private readonly List<HostEvent> _heard = [];
+        private readonly IDisposable _subscription;
+
+        public HeardEvents() => _subscription = Events.Subscribe(_heard.Add);
+
+        public HostEvents Events { get; } = new(_ => { });
+
+        public HostEvent[] Take()
+        {
+            Assert(SpinWait.SpinUntil(() => !Events.Delivering, TimeSpan.FromSeconds(5)), "delivery finishes");
+            var taken = _heard.ToArray();
+            _heard.Clear();
+            return taken;
+        }
+
+        public void Dispose() => _subscription.Dispose();
     }
 
     private static void LateDeviceLabelsPreserveConnectionState()

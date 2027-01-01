@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using CouchCoop.Mod;
 using CouchCoop.Mod.Audio.Host;
+using CouchCoop.Mod.Extensions;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Runtime;
 using HarmonyLib;
@@ -19,7 +20,8 @@ internal static class CouchCoopFeatureCompatibilityTests
         InitUsesGuardedDelegateBoundaries();
         AudioTargetsFailIndependently();
         AudioTargetsKeepTheirJitBoundaries();
-        Console.WriteLine("CouchCoopFeatureCompatibilityTests: 9 cases passed (8 audio target combinations)");
+        ExtensionRegistrationRunsOnceAndIsContained();
+        Console.WriteLine("CouchCoopFeatureCompatibilityTests: 10 cases passed (8 audio target combinations)");
     }
 
     private static void SuccessfulFeaturesStayEnabled()
@@ -152,6 +154,24 @@ internal static class CouchCoopFeatureCompatibilityTests
         Expect(PatchProcessor.GetOriginalInstructions(apply).Any(instruction =>
             instruction.operand is MethodInfo { DeclaringType: { } type } && type == typeof(HostAudioHookSetup)),
             "the live audio setup uses the tested per-target installer");
+    }
+
+    // A fork's Register: one call per start with this process's role, and a failure in it stays its own.
+    private static void ExtensionRegistrationRunsOnceAndIsContained()
+    {
+        foreach (var isSeat in new[] { false, true })
+        {
+            var seen = new List<ExtensionContext>();
+            CouchCoopExtensions.Run(seen.Add, isSeat);
+            Expect(seen.Count == 1 && seen[0].IsSeat == isSeat && ReferenceEquals(seen[0].Events, HostEvents.Shared),
+                "the registration is called once, with the process's role and its events");
+        }
+        var lines = new List<string>();
+        var compatibility = new CouchCoopFeatureCompatibility(lines.Add);
+        Expect(!compatibility.TryFeature("extensions",
+                () => CouchCoopExtensions.Run(_ => throw new InvalidOperationException("fork"), false))
+            && lines.Single() == "feature-disabled name=extensions reason=InvalidOperationException: fork",
+            "a throwing registration is logged and contained");
     }
 
     private static void Expect(bool condition, string label)
