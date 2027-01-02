@@ -18,6 +18,7 @@ internal sealed class HostDialogMount
     private bool _openingGuide;
     private bool _closing;
     private bool _solo;
+    private bool _refreshing;
 
     internal static bool SharedEnabled => Pack.Enabled;
     internal static void Initialize() => Pack.Initialize(HostLibrary.DialogPath(HostLibrary.DefaultAssemblyDirectory()));
@@ -91,6 +92,26 @@ internal sealed class HostDialogMount
             RefreshLocalization(snapshot);
         }
         _old!.Open(snapshot);
+        KeepRefreshed();
+    }
+
+    // The lobby's panel refreshes an open dialog four times a second. A pause menu has no such tick, so without
+    // this one the original dialog goes on saying that it prepares HTTPS after HTTPS is ready. It runs only while
+    // the original dialog or the setup guide is open: the shared dialog listens for changes itself.
+    private void KeepRefreshed()
+    {
+        if (_lobby || _refreshing || _parent.GetTree() is not { } tree) return;
+        _refreshing = true;
+        GameDeferred.Delay(tree, 0.25, () =>
+        {
+            _refreshing = false;
+            if (!GodotObject.IsInstanceValid(_parent) || _old?.IsOpen != true && _guide?.IsOpen != true) return;
+            var snapshot = CouchCoopMod.HostUiSnapshot;
+            _old?.RefreshSecureAvailability(snapshot);
+            _old?.RefreshConnections();
+            _guide?.Refresh(snapshot.DirectIpHttps);
+            KeepRefreshed();
+        });
     }
 
     internal void Close()
@@ -132,6 +153,7 @@ internal sealed class HostDialogMount
         {
             _shared?.Close();
             _guide.Open(CouchCoopMod.HostUiSnapshot.DirectIpHttps);
+            KeepRefreshed();
         }
         finally
         {
