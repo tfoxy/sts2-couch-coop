@@ -198,9 +198,11 @@ without the shared host library adds none.
 
 The page at `/` uses the host's own session endpoints. For a browser request with an Origin
 header, the host accepts its own scheme, host and port or the exact
-[dedicated client origin](configuration.md#dedicated-https-client). The Website bootstrap
-uses the older page's separate `/ws` rules. Native clients may omit Origin when the older page
-is enabled, and disabling the older page closes its external `/ws` routes for every client.
+[dedicated client origin](configuration.md#dedicated-https-client), which defaults to
+`https://godot-couch.pages.dev`. Set `COUCHCOOP_CLIENT_ORIGIN=off` or `0` to disable that
+origin. The Website bootstrap uses the older page's separate `/ws` rules. Native clients may
+omit Origin when the older page is enabled, and disabling the older page closes its external
+`/ws` routes for every client.
 
 Over HTTP, session requests also check the peer's address and the Host header. A peer with a
 private or loopback address may name:

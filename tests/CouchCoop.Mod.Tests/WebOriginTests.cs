@@ -15,13 +15,20 @@ internal static class WebOriginTests
         OriginNormalises();
         OriginRejectsNonHttpSchemes();
         ResolveFallsBackToTheShippedDefault();
+        DedicatedClientDefaultAndOverrides();
         JoinUrlCarriesTheHostAuthority();
 
-        OfferNeedsARoutableAddress();
-        OfferNeedsAPort();
-        OfferNeedsAConfiguredOrigin();
-        OfferEncodesThePublicOriginNotTheLan();
-        OfferSurvivesTheQrPayloadNormaliser();
+        var previous = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "off");
+            OfferNeedsARoutableAddress();
+            OfferNeedsAPort();
+            OfferNeedsAConfiguredOrigin();
+            OfferEncodesThePublicOriginNotTheLan();
+            OfferSurvivesTheQrPayloadNormaliser();
+        }
+        finally { Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, previous); }
 
         AbsentOriginIsAllowed();
         SameOriginIsAllowed();
@@ -77,6 +84,38 @@ internal static class WebOriginTests
         finally
         {
             Environment.SetEnvironmentVariable(CouchCoopWebOrigin.EnvironmentVariable, previous);
+        }
+    }
+
+    private static void DedicatedClientDefaultAndOverrides()
+    {
+        const string defaultClient = "https://godot-couch.pages.dev";
+        const string replacement = "https://client.example";
+        var previous = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable);
+        var website = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.EnvironmentVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.EnvironmentVariable, "https://website.example");
+            foreach (var (value, expected) in new (string?, string?)[]
+            {
+                (null, defaultClient), (replacement + "/", replacement), ("0", null), ("off", null),
+                (" OFF ", null), ("invalid", null), ("http://client.example", null),
+                ("https://client.example/path", null), ("https://user@client.example", null),
+                ("https://999.999.999.999", null), ("https://@client.example", null),
+                ("https://website.example", null), (CouchCoopWebOrigin.DefaultOrigin, null),
+            })
+            {
+                Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, value);
+                Expect(CouchCoopWebOrigin.ClientOrigin() == expected, $"client origin {value ?? "unset"}");
+                Expect(CouchCoopWebOrigin.AllowsClient(defaultClient) == (expected == defaultClient)
+                    && CouchCoopWebOrigin.AllowsClient(replacement) == (expected == replacement)
+                    && CouchCoopWebOrigin.AllowsClient(null), "session admission follows the resolved origin");
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, previous);
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.EnvironmentVariable, website);
         }
     }
 

@@ -18,11 +18,11 @@ separate install manifest or service worker for the older page. Over HTTPS, open
 replaces the old service worker and clears its CouchCoop caches. The new worker keeps the
 offline page and fetches the current app from the host on each visit.
 
-The [Website bootstrap](local-network-access.md) still opens the older client. It has its own
+The original [Website bootstrap](local-network-access.md) still opens the older client. It has its own
 install manifest and worker. Set `COUCHCOOP_LEGACY_PAGE=0` before starting the host to turn off
 the older page, its Website bootstrap route and external access to `/ws`. This also removes
 the link from the new client. The host's internal connection to each player stays available.
-Leave the switch at its default if anyone uses the Website bootstrap.
+Leave the switch at its default if anyone uses the original Website bootstrap.
 
 ## Game UDP port
 
@@ -840,21 +840,22 @@ and macOS retain their existing host-watchdog behavior.
 
 ## Dedicated HTTPS client
 
-Native clients can join the game host directly over local HTTP or trusted HTTPS. To use a separate
-web client, set `COUCHCOOP_CLIENT_ORIGIN` to its exact HTTPS origin, for example
-`https://client.example`, before starting the host. Use a dedicated origin with no path,
-credentials, query or fragment. It must differ from the Website origin and the game host.
-There is no default. Leaving it unset keeps the original links and allows native clients to join.
+Native clients can join the game host directly over local HTTP or trusted HTTPS. The dedicated
+web client defaults to `https://godot-couch.pages.dev`. To use a separate deployment, set
+`COUCHCOOP_CLIENT_ORIGIN` to its exact HTTPS origin before starting the host. Use a dedicated
+origin with no path, credentials, query or fragment. It must differ from the original Website
+origin and the game host. Set the variable to `0` or `off` to disable the dedicated client. An
+invalid value also disables it and logs a warning.
 
 Choose the host and check the game address before joining. Both QR and copy keep the address
 in a fragment, which the browser leaves out of its request to the client site.
 
-- **Website** opens a link such as `https://client.example/#host=http://192.168.1.5:13337`
+- **Website** opens a link such as `https://godot-couch.pages.dev/#host=http://192.168.1.5:13337`
   when the address qualifies for local HTTP and the QR has no tunnel fingerprint. Other Website
   links keep their original destination. Chromium requires local network permission. Use HTTPS,
   the native client or **LAN address** if the browser blocks local HTTP.
 - **Domain name** opens a link such as
-  `https://client.example/#host=https://192-168-1-5.local-ip.co:13337` after certificate setup.
+  `https://godot-couch.pages.dev/#host=https://192-168-1-5.my.local-ip.co:13337` after certificate setup.
   HTTPS and HTTP share the listener port. A failed HTTPS connection never switches to HTTP.
 
 Over local HTTP, use a dotted IPv4 address in `10.0.0.0/8`, `172.16.0.0/12`,
@@ -868,8 +869,8 @@ change player data and input. Use it only on a trusted network. Live view and ex
 work over HTTP. Prediction runs code supplied by the host and requires HTTPS.
 
 **LAN address** and **Direct address (HTTPS)** stay unchanged. End active sessions before
-switching configurations. Unset the variable and restart the host to restore the original
-links and stop allowing the separate site.
+switching configurations. Set `COUCHCOOP_CLIENT_ORIGIN=off` and restart the host to restore
+the original links and stop allowing the separate site. Unset the variable to restore the default.
 
 ## Testing the hosted pages
 

@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using CouchCoop.Mod.HostUi;
+using CouchCoop.Mod.Session;
 
 namespace CouchCoop.Mod.Server;
 
@@ -32,18 +33,28 @@ public static class CouchCoopWebOrigin
     /// <summary>Set to <c>0</c> to disable the WebSocket origin check entirely. See <see cref="IsAllowedWebSocketOrigin"/>.</summary>
     public const string OriginCheckEnvironmentVariable = "COUCHCOOP_WS_ORIGIN_CHECK";
 
-    /// <summary>Dedicated HTTPS shell origin, distinct from the legacy bootstrap.</summary>
+    /// <summary>Overrides the dedicated HTTPS shell origin. Set to 0 or off to disable it.</summary>
     public const string ClientOriginVariable = "COUCHCOOP_CLIENT_ORIGIN";
+    public const string DefaultClientOrigin = "https://godot-couch.pages.dev";
+    private static int _invalidClientOriginLogged;
 
     public static string? ClientOrigin()
     {
-        var configured = Environment.GetEnvironmentVariable(ClientOriginVariable)?.Trim().TrimEnd('/');
-        return configured is not null && configured.StartsWith("https://", StringComparison.Ordinal)
+        var configured = (Environment.GetEnvironmentVariable(ClientOriginVariable) ?? DefaultClientOrigin).Trim();
+        if (configured == "0" || configured.Equals("off", StringComparison.OrdinalIgnoreCase)) return null;
+        configured = configured.TrimEnd('/');
+        if (configured.StartsWith("https://", StringComparison.Ordinal)
+            && !configured.Contains('@')
             && Uri.TryCreate(configured, UriKind.Absolute, out var client)
+            && (client.HostNameType == UriHostNameType.IPv4 || !client.Host.TrimEnd('.').Split('.').Last().All(char.IsAsciiDigit))
             && client.UserInfo.Length == 0 && client.Port > 0 && Normalize(configured) == configured
             && !string.Equals(configured, Resolve(), StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(configured, DefaultOrigin, StringComparison.OrdinalIgnoreCase)
-            ? configured : null;
+            && !string.Equals(configured, DefaultOrigin, StringComparison.OrdinalIgnoreCase))
+            return configured;
+
+        if (Interlocked.Exchange(ref _invalidClientOriginLogged, 1) == 0)
+            CouchCoopLog.Warn($"Invalid {ClientOriginVariable}; dedicated client disabled.");
+        return null;
     }
 
     public static bool AllowsClient(string? origin)

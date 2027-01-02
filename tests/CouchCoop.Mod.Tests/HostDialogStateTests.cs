@@ -21,7 +21,7 @@ internal static class HostDialogStateTests
         var client = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable);
         try
         {
-            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "off");
             CouchCoopLocalization.SetLanguageForTests("eng");
             NetworkAndCode();
             PlayersAndTextures();
@@ -116,9 +116,11 @@ internal static class HostDialogStateTests
         Check(Text(Entry(Section(disabled, "ways"), "secure")!["state"]) == "off" && !Flag(Entry(Section(disabled, "ways"), "secure")!["enabled"]), "environment-disabled domain");
         var domainReady = Snapshot(Selection(domainMemory, securePort: 14452));
         Check(Text(Entry(Section(domainReady, "ways"), "secure")!["state"]) == "ready" && Text(Section(domainReady, "code")["copy"]).StartsWith("https://"), "ready domain restores code");
+        Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
+        Check(Text(Section(domainReady, "code")["copy"]) == "https://godot-couch.pages.dev/#host=https://192-168-1-20.my.local-ip.co:14452", "default client secure destination agrees with copy");
         Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "https://client.example");
         Check(Text(Section(domainReady, "code")["copy"]) == "https://client.example/#host=https://192-168-1-20.my.local-ip.co:14452", "dedicated client secure destination agrees with copy");
-        Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
+        Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "off");
         var httpsMemory = new QrSelectionMemory("direct-https", "192.168.1.20");
         foreach (var (direct, expected) in new (DirectIpHttpsState?, string)[] { (null, "setup"), (new(Preparing: true), "preparing"), (new(ErrorCode: "exception"), "problem"), (new(14452, ["192.168.1.20"]), "ready") })
         {

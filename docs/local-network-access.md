@@ -1,8 +1,10 @@
 # Local Network Access and mixed content: what browsers allow
 
-By default, the "Website" QR option serves a tiny bootstrap page from a public HTTPS origin (`sts2-couch.pages.dev`) and loads
-the rest of the client from the host over a WebRTC tunnel or direct HTTP. The direct path depends on browser
-rules about an HTTPS page talking to `http://<private IP>:<port>`. This note describes both paths.
+By default, the "Website" QR option opens the dedicated HTTPS client (`godot-couch.pages.dev`) for an
+eligible local IPv4 address. The original Website (`sts2-couch.pages.dev`) serves a tiny bootstrap page and
+loads the rest of the client from the host over a WebRTC tunnel or direct HTTP. Both sites depend on browser
+rules about an HTTPS page talking to `http://<private IP>:<port>` for the direct HTTP path. See
+[the link destinations below](#switching-website-and-domain-name-links-to-a-dedicated-client).
 
 ## Why the mode exists
 
@@ -84,7 +86,7 @@ secure origin instead.
 
 ## How the Website mode is built on these rules
 
-The Website loads the older page. Its direct fallback works as follows. With a tunnel, the bootstrap bridges these requests through a
+The original Website loads the older page. Its direct fallback works as follows. With a tunnel, the bootstrap bridges these requests through a
 service worker and sends WebSocket traffic through the data channel.
 
 ```
@@ -137,16 +139,18 @@ stage off screen and shows a black page with no error. All boot layout lives on 
 
 ## Switching Website and Domain name links to a dedicated client
 
-Set `COUCHCOOP_CLIENT_ORIGIN` before starting the host to use a separate HTTPS client site. Use its canonical
-origin, with no path, credentials, query or fragment. It must differ from both the Website origin and the game
-host. Leave the setting unset until the separate site is ready. See [Dedicated HTTPS client](configuration.md#dedicated-https-client).
+The dedicated HTTPS client defaults to `https://godot-couch.pages.dev`. Set `COUCHCOOP_CLIENT_ORIGIN`
+before starting the host to use a separate deployment. Use its canonical origin, with no path, credentials,
+query or fragment. It must differ from both the original Website origin and the game host. Set the variable
+to `0` or `off` to restore the original destinations. An invalid value also disables the dedicated client and
+logs a warning. See [Dedicated HTTPS client](configuration.md#dedicated-https-client).
 
-| Method | QR and copied link with the setting unset | Effect of setting it |
+| Method | QR and copied link with the dedicated client off | Default destinations |
 | --- | --- | --- |
 | LAN address | `http://192.168.1.5:13337/`. The QR may also list the PC's [other addresses](security.md#other-addresses-in-the-join-code) after `#a=`. | Same link |
 | Direct address (HTTPS) | `https://192.168.1.5:13337/` when the host's certificate is ready. Devices must trust its CA. | Same link |
-| Website | `https://sts2-couch.pages.dev/?h=192.168.1.5:13337`. If the tunnel is available, the QR also carries `f`. | QR and copy use `https://client.example/#host=http://192.168.1.5:13337` for an eligible local IPv4 address without a tunnel fingerprint. Otherwise the links stay unchanged. |
-| Domain name | `https://192-168-1-5.local-ip.co:13337/` once hostname HTTPS is ready | QR and copy use `https://client.example/#host=https://192-168-1-5.local-ip.co:13337` |
+| Website | `https://sts2-couch.pages.dev/?h=192.168.1.5:13337`. If the tunnel is available, the QR also carries `f`. | QR and copy use `https://godot-couch.pages.dev/#host=http://192.168.1.5:13337` for an eligible local IPv4 address without a tunnel fingerprint. Otherwise the links stay unchanged. |
+| Domain name | `https://192-168-1-5.my.local-ip.co:13337/` once hostname HTTPS is ready | QR and copy use `https://godot-couch.pages.dev/#host=https://192-168-1-5.my.local-ip.co:13337` |
 
 Both dedicated links keep the game address in a fragment that stays out of the request to the
 client site. The host accepts browser session requests only from the exact configured client
@@ -159,8 +163,9 @@ Existing direct links and Website bookmarks keep working. The original Website p
 `h` and the optional `f` from its query. The dedicated link never carries `f`. Browser storage
 is separate for each site.
 
-End active sessions before switching. Unset `COUCHCOOP_CLIENT_ORIGIN` and restart the host to
-restore both original destinations. Scan or copy a new link to replace a saved dedicated link.
+End active sessions before switching. Set `COUCHCOOP_CLIENT_ORIGIN=off` and restart the host to
+restore both original destinations. Unset the variable to restore the default dedicated site. Scan or copy
+a new link to replace a saved dedicated link.
 
 ## Rehearsing without deploying
 
@@ -171,11 +176,11 @@ cloudflared tunnel --url http://127.0.0.1:4173   # -> https://<random>.trycloudf
 # In another terminal, from frontend/, allow that exact hostname in Vite's preview server:
 __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=<random>.trycloudflare.com npm run preview:pages
 # Launch the game separately:
-COUCHCOOP_WEB_ORIGIN=https://<random>.trycloudflare.com  <launch the game>
+COUCHCOOP_CLIENT_ORIGIN=off COUCHCOOP_WEB_ORIGIN=https://<random>.trycloudflare.com  <launch the game>
 ```
 
 A quick tunnel is a genuinely public origin, which is all the permission requires, and `COUCHCOOP_WEB_ORIGIN`
-repoints the QR with no rebuild.
+repoints the original Website QR with no rebuild.
 
 To exercise only the mixed-content half, an https page served from this machine's LAN address (self-signed) against
 a plain-http stand-in host is enough. **The host side must not be `127.0.0.1`:** loopback is potentially trustworthy,

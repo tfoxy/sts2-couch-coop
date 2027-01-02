@@ -12,7 +12,7 @@ internal static class QrSelectionModelTests
         var website = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.EnvironmentVariable);
         try
         {
-            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "off");
             Environment.SetEnvironmentVariable(CouchCoopWebOrigin.EnvironmentVariable, "https://website.example");
             CheckSelection();
         }
@@ -95,14 +95,14 @@ internal static class QrSelectionModelTests
         Expect(model.Url is null && model.DisplayUrl is null && model.PreviewUrlFor("secure")?.AbsoluteUri == destination,
             "pending certificate remains preview only");
         model.Refresh([direct, web, ready, mdns], model.Memory);
-        foreach (var invalid in new[] { null, "http://client.example", "https://client.example/path",
+        foreach (var invalid in new[] { "off", "0", "http://client.example", "https://client.example/path",
                      "https://user@client.example", ready.ToUri().GetLeftPart(UriPartial.Authority),
                      CouchCoopWebOrigin.Resolve(), CouchCoopWebOrigin.DefaultOrigin })
         {
             Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, invalid);
             Expect(model.Url?.AbsoluteUri == ready.ToUri().AbsoluteUri, "unavailable client origin keeps original HTTPS QR");
         }
-        Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
+        Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "off");
         model.Refresh(options, new QrSelectionMemory("web", "10.1.2.3"));
         Expect(model.Network == direct && model.Method == "web", "missing adapter falls back while retaining method");
         model.Refresh(options, new QrSelectionMemory("mdns", null));
@@ -166,7 +166,10 @@ internal static class QrSelectionModelTests
             {
                 Expect(model.ChooseMethod(method), $"{method} can be saved before switching the client origin");
                 var saved = model.Memory;
-                foreach (var origin in new[] { null, client, null })
+                foreach (var (origin, destination) in new (string?, string?)[]
+                {
+                    (null, "https://godot-couch.pages.dev"), (client, client), ("off", null), ("0", null), ("invalid", null),
+                })
                 {
                     Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, origin);
                     model.Refresh(Options(), saved);
@@ -174,9 +177,9 @@ internal static class QrSelectionModelTests
                     {
                         "ipv4" => "http://192.168.1.5:14444/",
                         "direct-https" => "https://192.168.1.5:14444/",
-                        "web" when origin is not null && !tunnel => client + "/#host=http://192.168.1.5:14444",
+                        "web" when destination is not null && !tunnel => destination + "/#host=http://192.168.1.5:14444",
                         "web" => websiteQr,
-                        "secure" => origin is null ? domain + "/" : client + "/" + fragment,
+                        "secure" => destination is null ? domain + "/" : destination + "/" + fragment,
                         _ => throw new InvalidOperationException("Unexpected QR method " + method),
                     };
                     var expectedCopy = method == "web" && tunnel ? website : expectedQr;
@@ -195,9 +198,9 @@ internal static class QrSelectionModelTests
         }
 
         Expect(OfflineQrCode.EncodeJoinUrl(new Uri(client + "/#host=http://192.168.1.5:14444")).Payload == client + "/",
-            "HTTP fragment is dropped when the client origin is unset");
+            "HTTP fragment is dropped when the client origin is disabled");
         Expect(OfflineQrCode.EncodeJoinUrl(new Uri(client + "/" + fragment)).Payload == client + "/",
-            "the dedicated client fragment is dropped when the origin is unset");
+            "the dedicated client fragment is dropped when the origin is disabled");
     }
 
     private static void WebsiteDisplayOmitsFingerprint()

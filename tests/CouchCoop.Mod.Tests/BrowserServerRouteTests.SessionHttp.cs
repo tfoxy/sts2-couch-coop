@@ -77,12 +77,12 @@ internal sealed partial class BrowserServerRouteTests
             foreach (var origin in new[] { CouchCoopWebOrigin.Resolve(), "null", "", client + "/", client + ".invalid" })
                 check((await Request(origin: origin)).StartsWith("HTTP/1.1 403"), $"refuse Origin {origin}");
 
-            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "off");
             try
             {
-                check((await Request()).StartsWith("HTTP/1.1 403"), "no default dedicated origin");
+                check((await Request()).StartsWith("HTTP/1.1 403"), "disabled dedicated origin");
                 check((await Request("/render-stream/unknown/ws")).StartsWith("HTTP/1.1 403"),
-                    "no default dedicated relay origin");
+                    "disabled dedicated relay origin");
                 check((await Request(origin: null)).StartsWith("HTTP/1.1 200"), "native HTTP without client origin");
                 var link = await ConnectSessionAsync(server, token, secure: false, origin: null);
                 using var socket = link.Socket;

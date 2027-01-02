@@ -23,10 +23,12 @@ internal static class QrHostOptionsTests
         var previous = Environment.GetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable);
         try
         {
-            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "off");
             CheckOptions();
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, null);
+            DedicatedWebsiteDestinations("https://godot-couch.pages.dev");
             Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "https://client.example");
-            DedicatedWebsiteDestinations();
+            DedicatedWebsiteDestinations("https://client.example");
         }
         finally { Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, previous); }
         Console.WriteLine("QrHostOptionsTests: ok");
@@ -102,9 +104,8 @@ internal static class QrHostOptionsTests
     private const int SecurePort = Port;
     private const string Origin = "https://sts2-couch.pages.dev";
 
-    private static void DedicatedWebsiteDestinations()
+    private static void DedicatedWebsiteDestinations(string client)
     {
-        const string client = "https://client.example";
         foreach (var address in new[] { "10.1.2.3", "172.16.1.1", "192.168.0.1", "169.254.1.2" })
         {
             var adapter = new QrAdapterInfo("Wi-Fi", QrAdapterKind.Wifi, IPAddress.Parse(address));
