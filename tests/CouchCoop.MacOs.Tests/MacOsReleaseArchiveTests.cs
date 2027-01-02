@@ -161,11 +161,6 @@ internal static class MacOsReleaseArchiveTests
         Verify();
         File.Delete(Path.Combine(payload, "render-capture", "macos", "libgrc_fmod.dylib"));
         Verify();
-        // No native client pack ships.
-        var clientPack = Directory.CreateDirectory(Path.Combine(payload, "client-pack")).FullName;
-        File.WriteAllText(Path.Combine(clientPack, "manifest"), "{}");
-        ExpectFailure("shipped client pack", Verify);
-        Directory.Delete(clientPack, recursive: true);
         File.WriteAllText(Path.Combine(payload, "render-capture", "linux", "libgrc_fmod2.so"), "unexpected module");
         ExpectFailure("unreviewed host module filename", Verify);
         File.Delete(Path.Combine(payload, "render-capture", "linux", "libgrc_fmod2.so"));

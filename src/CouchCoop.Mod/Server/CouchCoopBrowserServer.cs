@@ -43,16 +43,12 @@ public sealed partial class CouchCoopBrowserServer(
     Action? requestSecureOrigin = null,
     IHostBrowserAccess? hostBrowserAccess = null,
     IHotRendererSwapHost? rendererSwapHost = null,
-    Func<HeadlessClientManager?>? headlessManagerFactory = null,
-    string? clientPackRoot = null) : IAsyncDisposable
+    Func<HeadlessClientManager?>? headlessManagerFactory = null) : IAsyncDisposable
 {
     /// <summary>Harness-only synthetic seat port injected into the control document; null in product hosting.</summary>
     public int? SyntheticSeatPort { get; set; }
     private readonly LegacyPage _legacy = LegacyPage.Register(staticFiles);
     private readonly IPAddress _bindAddress = bindAddress ?? IPAddress.Loopback;
-    private readonly ClientPackRoute _clientPack = new(
-        clientPackRoot ?? Path.Combine(staticFiles.RootDirectory, "..", ClientPackRoute.DirectoryName),
-        clientPackRoot is null ? staticFiles.DeployedRootDirectory : null);
     private readonly Action<string> _log = log ?? CouchCoopLog.Stderr;
     private readonly RateLimitedDiagnosticLog _networkDiagnostics = new(log ?? CouchCoopLog.Stderr);
     // Pre-WebSocket arrivals. The PROCESS-owned log by default (a seat is its own process and keeps its own),
@@ -838,12 +834,6 @@ public sealed partial class CouchCoopBrowserServer(
                 HttpStatusCode.OK,
                 new { securePort = SecureOriginEndpoint.LocalSecurePort },
                 cancellationToken);
-        }
-
-        if (ClientPackRoute.Matches(request.Path))
-        {
-            (rendererSwapHost as ISessionFixture)?.PackRequested();
-            return _clientPack.ServeAsync(stream, request, cancellationToken);
         }
 
         if (Environment.GetEnvironmentVariable("COUCHCOOP_AUDIO") == "off"

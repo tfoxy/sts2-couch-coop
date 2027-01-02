@@ -158,7 +158,7 @@ async function verify(engine, browser, proxies, test) {
     const result = await exercise(context, url, test, shot);
     await context.close();
     // The host reports its end only if it lived through the case.
-    const stopped = host.wait(/^session pack requests /);
+    const stopped = host.wait(/^session stopped$/);
     host.command("stop");
     await stopped;
     console.log("PASS", name, JSON.stringify(result));

@@ -33,7 +33,7 @@ internal sealed partial class BrowserServerRouteTests
         // The standalone fixture arms for whichever client joins, as a seat's capture does.
         internal bool ModeFollowsViewer;
         internal string? HostedRoot;
-        internal int Receipts, Releases, PackRequests;
+        internal int Receipts, Releases;
         private int _offers, _profiles, _predictors, _controls, _relays;
         public void RequestArrived(string path)
         {
@@ -147,7 +147,6 @@ internal sealed partial class BrowserServerRouteTests
         {
             if (!TraceDevices && Volatile.Read(ref _logDelivered)) Console.WriteLine($"session delivered {action.GetRawText()}");
         }
-        public void PackRequested() => Interlocked.Increment(ref PackRequests);
         internal readonly ConcurrentQueue<BrowserSettingsRequestEnvelope> Applied = new();
         // What the game would hold of the screen settings, and the touch mod of a seat that is a process of its own.
         internal int Rate = 60;
@@ -379,7 +378,7 @@ internal sealed partial class BrowserServerRouteTests
                 await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(host.HostedRoot ?? root.Path),
                     new CapturingAssetAdapter(), envelope, preferredPort: 0, headlessManager: manager, headlessManagerFactory: () => null,
                     isHeadlessClient: seat, rendererSwapHost: host, hostBrowserAccess: access,
-                    bindAddress: bindAddress, clientPackRoot: Path.Combine(root.Path, "absent"));
+                    bindAddress: bindAddress);
                 await server.StartAsync();
                 await body(server, runtime, access);
             });
@@ -487,7 +486,7 @@ internal sealed partial class BrowserServerRouteTests
                     case "deny": screen.SupportsRenderStreamRelay = false; break;
                     case "allow": screen.SupportsRenderStreamRelay = true; break;
                     case "stop":
-                        Console.WriteLine($"session pack requests {host.PackRequests}");
+                        Console.WriteLine("session stopped");
                         return;
                     default: throw new ArgumentException("Unknown fixture command.");
                 }

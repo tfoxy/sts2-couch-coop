@@ -168,7 +168,7 @@ internal sealed partial class BrowserServerRouteTests
             await Leave(second, b, 2);
             await Leave(returned, c, 3);
             await Command("stop");
-            await Until("session pack requests ");
+            await Until("session stopped");
             await child.WaitForExitAsync(token);
             check(child.ExitCode == 0, "session-host ended normally");
             var bindings = lines.Where(line => line.StartsWith("session bound ")).Select(line => line.Split(' ')).ToArray();

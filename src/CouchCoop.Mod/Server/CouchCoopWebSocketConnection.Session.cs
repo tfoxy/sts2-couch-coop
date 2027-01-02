@@ -19,7 +19,6 @@ internal interface ISessionFixture
     Task BeforeExecutionAsync(CancellationToken token);
     void Presented();
     void QueueFull();
-    void PackRequested();
     void RequestArrived(string path);
     bool CapturePictures => false;
     void PictureReceived(string? streamId) { }

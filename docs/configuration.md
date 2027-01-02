@@ -53,7 +53,7 @@ Local developer builds default to `game.modsDir/couchcoop` when `game.modsDir` i
 The hosted client goes in `frontend/` and the older page goes in `frontend-legacy/`.
 Prepare a godot-couch-client checkout with the dependencies in its
 [hosted web build instructions](https://github.com/tfoxy/godot-couch-client/blob/main/docs/hosted-web.md).
-The local build requires that checkout even when skipping the native client pack.
+The local build requires that checkout.
 Use `COUCHCOOP_FRONTEND_OUT_DIR=<dir>` for a standalone build of the older page or
 `-p:CouchCoopBuildToLocalMods=false -o <dir>` for a standalone C# build.
 

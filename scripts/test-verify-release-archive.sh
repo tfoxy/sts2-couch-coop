@@ -83,7 +83,6 @@ done
 [[ "$(printf '%s\n' v9.10.2 v10.2.1 v9.99.99 | release_semver_tag_latest)" == "v10.2.1" ]] \
   || fail "tag semantic ordering does not preserve the v prefix"
 
-# Throwaway publisher keys, generated for this run only.
 write_build_info() { # write_build_info <root> <version> <lane>...
   local root="$1" version="$2" lane
   shift 2
@@ -991,21 +990,6 @@ expect_reject_saying host-archive 'missing exports: couch_host_abi_version' \
   "$verifier" --archive "$host_archive" --version 1.2.3 "${all_lane_args[@]}" --complete
 host_cases=$((host_cases + 1))
 
-# ------------------------------------------------------------------------------------------------
-# No native client pack ships: a payload that carries one is refused, in either form of the check.
-# ------------------------------------------------------------------------------------------------
-pack_cases=0
-for name in manifest "$(printf 'a%.0s' {1..64}).pck"; do
-  bad="$(clone_payload "pack-shipped-$pack_cases")"
-  mkdir "$bad/client-pack"
-  printf 'pack\n' > "$bad/client-pack/$name"
-  expect_reject_saying "pack-shipped-$pack_cases" "not allowlisted: client-pack/$name" \
-    "$verifier" --payload "$bad" --version 1.2.3 "${all_lane_args[@]}" --complete
-  (cd "$(dirname "$bad")" && zip -X -q -r "$fixture_root/pack-shipped-$pack_cases.zip" couchcoop)
-  expect_reject_saying "pack-shipped-archive-$pack_cases" "client-pack/$name" \
-    "$verifier" --archive "$fixture_root/pack-shipped-$pack_cases.zip"
-  pack_cases=$((pack_cases + 2))
-done
 bad="$(clone_payload bad-couch-client)"
 jq '.dependencies.godotCouchClient = "1234"' "$valid/build-info.txt" > "$bad/build-info.txt"
 expect_reject_saying bad-couch-client 'no valid godotCouchClient commit' \
@@ -1014,4 +998,4 @@ good="$(clone_payload sha1-couch-client)"
 jq '.dependencies.godotCouchClient = "0000000000000000000000000000000000000004"' "$valid/build-info.txt" > "$good/build-info.txt"
 "$verifier" --payload "$good" --version 1.2.3 "${all_lane_args[@]}" --complete >/dev/null 2>&1 \
   || fail "a 40-digit godotCouchClient commit was refused"
-echo "test-verify-release-archive: ok ($web_cases browser page cases, $native_dev_checks native development-path rejection cases, 21 FMOD cases, $host_cases host library cases, $pack_cases client pack rejection cases passed)"
+echo "test-verify-release-archive: ok ($web_cases browser page cases, $native_dev_checks native development-path rejection cases, 21 FMOD cases, $host_cases host library cases passed)"

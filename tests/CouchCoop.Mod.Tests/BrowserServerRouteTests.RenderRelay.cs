@@ -619,7 +619,6 @@ internal sealed partial class BrowserServerRouteTests
         public Task BeforeExecutionAsync(CancellationToken token) => Task.CompletedTask;
         public void Presented() { }
         public void QueueFull() { }
-        public void PackRequested() { }
         public void RequestArrived(string path) => Arrivals.Enqueue(path);
         internal int Port;
         internal string? ListenOverride;

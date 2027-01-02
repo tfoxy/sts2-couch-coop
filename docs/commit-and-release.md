@@ -278,9 +278,6 @@ job that compiles the mod takes that checkout through `scripts/checkout-couch-cl
 input `couch_client_commit` replaces the pin for one run. The build keeps the paths of the building machine out
 of the library.
 
-No native client pack ships, and the release needs no pack signing key. `verify-release-archive.sh` refuses a
-payload with a `client-pack/` directory. The pack's source stays in [client-pack/](../client-pack/README.md).
-
 ### The included touch mod
 
 Every payload carries the included copy of [Better Touch](https://github.com/tfoxy/sts2-better-touch) as
