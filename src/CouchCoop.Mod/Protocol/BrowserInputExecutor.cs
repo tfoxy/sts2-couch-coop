@@ -27,7 +27,7 @@ public sealed class BrowserInputExecutor(ISemanticActionSource actions, string? 
         ? (long)Godot.Engine.GetProcessFrames() : uint.MaxValue;
     private readonly Action<InputEchoTag, bool> _markInputApplied = RenderStreamInputEcho.MarkInputApplied;
     private readonly Func<BrowserInputRequestEnvelope, bool> _hostOnly = request => HostOnlyInputGuard.Refuses(
-        request.Kind, request.CoordX, request.CoordY, request.ElementId, request.Key, request.Input);
+        request.Kind, request.CoordX, request.CoordY, request.ElementId, request.Key, request.Input, request.Modifiers);
 
     internal BrowserInputExecutor(ISemanticActionSource actions, Func<BrowserInputRequestEnvelope, bool>? hostOnly,
         Func<long>? frameSource = null, Action<InputEchoTag, bool>? markInputApplied = null) : this(actions)

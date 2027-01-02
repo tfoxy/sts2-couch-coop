@@ -48,8 +48,9 @@ internal sealed partial class BrowserServerRouteTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = deadline.Token;
         Task<HttpProbeResponse> Get(string path, string host = "192.168.1.5:13337", string? origin = null,
-            bool secure = false, string peer = "192.168.1.2", bool upgrade = false, string method = "GET")
-            => HostedPageRequestAsync(server, path, host, origin, secure, IPAddress.Parse(peer), upgrade, method, token);
+            bool secure = false, string peer = "192.168.1.2", bool upgrade = false, string method = "GET", string? local = null)
+            => HostedPageRequestAsync(server, path, host, origin, secure, IPAddress.Parse(peer), upgrade, method, token,
+                local is null ? null : IPAddress.Parse(local));
 
         const string policy = "default-src 'self'";
         // Old join, Website, install and renderer links all reach the new root document.
@@ -108,6 +109,10 @@ internal sealed partial class BrowserServerRouteTests
             Check((await Get(entry, origin: "https://website.example")).Body == "legacy javascript"
                 && (await Get(css, origin: "https://website.example")).Body == "legacy css", "Website manifest URLs load legacy assets");
         }
+        // The socket refuses this name, which a browser cannot tell its page.
+        using (var boot = JsonDocument.Parse((await Get("/app-boot.json", origin: "https://website.example", host: "foreign.example:13337")).Body))
+            Check(!boot.RootElement.GetProperty("originAllowed").GetBoolean()
+                && boot.RootElement.GetProperty("webOrigin").ValueKind == JsonValueKind.Null, "the manifest refuses a host name that the socket refuses");
         foreach (var path in new[] { "/legacy-only.txt", "/app/index-testhash1.js", "/legacy/assets/new-hash.js",
             "/legacy/missing.js", "/legacy/escape.txt", "/escape.txt", "/legacy/../frontend/index.html",
             "/legacy/%2e%2e/frontend/index.html", "/%2e%2e/frontend-legacy/index.html", "/legacy/%5c../frontend/index.html",
@@ -179,12 +184,38 @@ internal sealed partial class BrowserServerRouteTests
             Check(!document.RootElement.TryGetProperty("otherPage", out _), "old offers retain their fields");
         Check((await Get("/ws", origin: "https://website.example", upgrade: true)).StatusLine.Contains("503"),
             "Website still reaches the former control socket");
+        using var advertised = new EnvScope("COUCHCOOP_ADVERTISED_HOST", "play.example");
+        foreach (var (host, origin, secure, peer, local) in new (string, string, bool, string, string?)[]
+        {
+            ("192.168.1.5:13347", "http://192.168.1.5:13337", false, "192.168.1.2", null),
+            ("pc.local:13347", "http://pc.local:13337", false, "192.168.1.2", null),
+            ("192-168-1-5.my.local-ip.co:8453", "https://192-168-1-5.my.local-ip.co:8443", true, "192.168.1.2", null),
+            ("192.168.1.5:8443", "https://192.168.1.5:8443", true, "192.168.1.2", null),
+            ("100.64.0.1:13337", "http://100.64.0.1:13337", false, "100.64.0.2", "100.64.0.1"),
+            ("203.0.113.20:13337", "http://203.0.113.20:13337", false, "203.0.113.8", "203.0.113.20"),
+            ("203.0.113.20:23456", "http://203.0.113.20:23456", false, "203.0.113.8", "192.168.1.5"),
+            ("25.1.2.3:13337", "http://25.1.2.3:13337", false, "25.1.2.4", "192.168.1.5"),
+            ("[2001:db8::1]:13337", "http://[2001:db8::1]:13337", false, "2001:db8::2", "2001:db8::1"),
+            ("play.example:23456", "http://play.example:23456", false, "203.0.113.8", "192.168.1.5"),
+            (Environment.MachineName + ":13337", "http://" + Environment.MachineName + ":13337", false, "192.168.1.2", "192.168.1.5"),
+            ("localhost:13337", "http://localhost:13337", false, "127.0.0.1", "127.0.0.1"),
+        })
+            Check((await Get("/ws", host, origin, secure, peer, upgrade: true, local: local)).StatusLine.Contains("503"),
+                "legacy socket admits the existing address " + host);
+        foreach (var path in new[] { "/ws", "/ws?seat=old", "/ws?lane=audio" })
+        foreach (var origin in new[] { "http://foreign.example:13337", "https://website.example", null })
+            Check((await Get(path, "foreign.example:13337", origin, upgrade: true, local: "192.168.1.5"))
+                .StatusLine.Contains("403"), "legacy socket refuses foreign Host: " + path);
+        using (new EnvScope(CouchCoopWebOrigin.OriginCheckEnvironmentVariable, "0"))
+            Check((await Get("/ws", "foreign.example:13337", "http://foreign.example:13337", upgrade: true))
+                .StatusLine.Contains("403"), "the Origin switch cannot bypass Host admission");
         foreach (var (path, status) in new[] { ("/ws?watch=0", "503"), ("/ws?seat=old", "410") })
         {
-            var native = await Get(path, upgrade: true);
+            Check((await Get(path, upgrade: true)).StatusLine.Contains(status),
+                "legacy socket remains available without an Origin: " + path);
             using var disabledLegacy = new EnvScope(switchName, "0");
-            Check(native.StatusLine.Contains(status) && (await Get(path, upgrade: true)).StatusLine == native.StatusLine,
-                "native pack socket remains available without an Origin: " + path);
+            Check((await Get(path, upgrade: true)).StatusLine.Contains("404"),
+                "disabled legacy socket is unavailable without an Origin: " + path);
         }
 
         Environment.SetEnvironmentVariable(switchName, "0");
@@ -220,7 +251,8 @@ internal sealed partial class BrowserServerRouteTests
     }
 
     private static async Task<HttpProbeResponse> HostedPageRequestAsync(CouchCoopBrowserServer server, string path,
-        string host, string? origin, bool secure, IPAddress peer, bool upgrade, string method, CancellationToken token)
+        string host, string? origin, bool secure, IPAddress peer, bool upgrade, string method, CancellationToken token,
+        IPAddress? local)
     {
         var request = $"{method} {path} HTTP/1.1\r\nHost: {host}\r\n"
             + (origin is null ? "" : $"Origin: {origin}\r\n")
@@ -230,7 +262,7 @@ internal sealed partial class BrowserServerRouteTests
         var bytes = Encoding.ASCII.GetBytes(request);
         stream.Write(bytes);
         stream.Position = 0;
-        await server.ServeAsync(stream, secure, peer, token);
+        await server.ServeAsync(stream, secure, peer, token, bodyEndsAtEof: false, localAddress: local);
         var response = Encoding.UTF8.GetString(stream.ToArray(), bytes.Length, checked((int)stream.Length - bytes.Length));
         var split = response.IndexOf("\r\n\r\n", StringComparison.Ordinal);
         var lines = response[..split].Split("\r\n");

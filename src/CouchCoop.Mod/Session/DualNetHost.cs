@@ -116,7 +116,7 @@ internal sealed class DualNetHost : SteamHost
 
         try
         {
-            var error = _enet.StartHost(port, maxClients);
+            var error = CouchEnetHostStart.Start(_enet, port, maxClients);
             if (error.HasValue)
             {
                 CouchCoopHostTransport.LogWarning(

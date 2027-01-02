@@ -27,6 +27,7 @@ internal interface ISessionFixture
     void PictureBound(Guid device, string streamId) { }
     void Delivered(JsonElement action) { }
     BrowserSettingsRequestEnvelope? RunningSettings => null;
+    HostViewFrameCap? HostFrameCap => null;
     void SettingsApplied(BrowserSettingsRequestEnvelope settings, bool session = false) { }
     /// <summary>Between the writing of a settings record and its sending.</summary>
     Task SettingsWrittenAsync(CancellationToken token) => Task.CompletedTask;

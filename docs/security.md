@@ -5,6 +5,12 @@ client without a password, private link, or confirmation prompt. This keeps the 
 but it also means an untrusted device on the same reachable network can join, send ordinary controls, and disrupt
 play. Hosts should use a network whose participants they trust.
 
+The UDP game listener that CouchCoop adds beside Steam, or starts when Steam hosting fails, accepts
+connections at `127.0.0.1:33771` only. The local player processes use that listener. Setting
+`COUCHCOOP_ENET_ALLOW_LAN=1` on the host opens it to the network for direct game connections such as
+`COUCHCOOP_JOIN_HOST` from another PC. The game transport performs no device approval, so anyone who
+can reach the port can attempt to join. The game's own ENet hosting option continues to use its normal network bind.
+
 The browser boundary treats request paths, messages, semantic actions, and generated artifacts as untrusted. It
 validates decoded resource paths before cache lookup or extraction, resolves filesystem links before serving a
 file, and confines static and geoclip reads to their configured roots. `/res/{path}` accepts only an unprefixed,
@@ -193,7 +199,8 @@ without the shared host library adds none.
 The page at `/` uses the host's own session endpoints. For a browser request with an Origin
 header, the host accepts its own scheme, host and port or the exact
 [dedicated client origin](configuration.md#dedicated-https-client). The Website bootstrap
-uses the older page's separate `/ws` rules. Native clients may omit Origin.
+uses the older page's separate `/ws` rules. Native clients may omit Origin when the older page
+is enabled, and disabling the older page closes its external `/ws` routes for every client.
 
 Over HTTP, session requests also check the peer's address and the Host header. A peer with a
 private or loopback address may name:
@@ -211,6 +218,16 @@ literals are refused, and so is a public name, even one that points at the PC. T
 no adapter list and looks up no name. A connection that did not arrive over TCP, such as a
 data channel's, accepts only a private or loopback peer naming a local address or `.local`
 name.
+
+The older page's plain HTTP `/ws` routes check the Host header regardless of the peer's
+address. Any IP literal, single-label names (including `localhost`), names ending in `.local`,
+and the exact name in `COUCHCOOP_ADVERTISED_HOST` are allowed, including its browser ASCII spelling.
+A missing or empty Host is allowed. A non-empty Host must parse as an authority, including a valid
+port in 1–65535 if present.
+A player using their own DNS name over plain HTTP must set that variable on the host.
+This preserves existing IP-based connections, including forwarded ports and VPN addresses.
+Other DNS names are refused even with a matching Origin. HTTPS and the tunnel keep their
+existing admission rules.
 
 A PC whose network adapter has a public IPv4 address is therefore reachable at it **without
 encryption**, as with the older page. Use HTTPS or a firewall rule where that matters.

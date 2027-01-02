@@ -413,6 +413,8 @@ public sealed partial class CouchCoopWebSocketConnection
         // absent. The same EngineAvailable latch that keeps static-background work out of that process must gate
         // these game-side settings too. In every actual Godot host CouchCoopMod.Init sets it before serving /ws,
         // so production settings retain their existing behavior and errors.
+        if (settings.RefreshRate is int fps && fps is >= 4 and <= 60)
+            ApplyFrameCap(fps);
         if (CouchCoopMod.EngineAvailable)
             ApplyBrowserSettingsInGodot(settings);
 
@@ -431,13 +433,6 @@ public sealed partial class CouchCoopWebSocketConnection
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ApplyBrowserSettingsInGodot(BrowserSettingsRequestEnvelope settings)
     {
-        if (settings.RefreshRate is int fps && fps is >= 4 and <= 60)
-        {
-            // ExecuteWithAccess already admitted this request on the game thread. The
-            // shared settings feed must see the cap in the same order as session requests.
-            CouchCoopHeadlessVisualSuspender.ApplyBaselineMaxFps(fps);
-        }
-
         if (settings.FreezeParticles is bool freezeParticles)
         {
             CouchCoopHeadlessVisualSuspender.SetFreezeParticles(freezeParticles);

@@ -151,6 +151,14 @@ internal sealed partial class BrowserServerRouteTests
         internal readonly ConcurrentQueue<BrowserSettingsRequestEnvelope> Applied = new();
         // What the game would hold of the screen settings, and the touch mod of a seat that is a process of its own.
         internal int Rate = 60;
+        internal int ConfiguredRate = 60;
+        internal int FrameCapWriteThread;
+        public HostViewFrameCap HostFrameCap { get; }
+        public SessionHost() => HostFrameCap = new(() => Rate, fps =>
+        {
+            Rate = fps;
+            FrameCapWriteThread = Environment.CurrentManagedThreadId;
+        }, () => ConfiguredRate);
         internal bool Freeze;
         internal bool StillParticles;
         internal Action<bool>? ParticleSettingApplied;

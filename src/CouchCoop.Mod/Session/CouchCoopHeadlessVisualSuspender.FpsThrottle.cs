@@ -92,6 +92,18 @@ public static partial class CouchCoopHeadlessVisualSuspender
         }
     }
 
+    internal static void ApplyHostMaxFps(int fps)
+    {
+        if (_started && !_rescanOnly)
+        {
+            ApplyBaselineMaxFps(fps);
+            return;
+        }
+        // A windowed host can change its cap from the game's own settings at any time.
+        Engine.MaxFps = fps;
+        _baselineCaptured = false;
+    }
+
     /// <summary>
     /// The unthrottled cap for a caller that is on the game thread. Zero is an unset or unlimited cap.
     /// </summary>

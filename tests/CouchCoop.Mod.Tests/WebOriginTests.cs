@@ -27,6 +27,7 @@ internal static class WebOriginTests
         SameOriginIsAllowed();
         ConfiguredWebOriginIsAllowed();
         ForeignOriginIsRefused();
+        RebindingHostIsRefused();
         PortHopToAHeadlessSeatIsAllowed();
         UnparseableOriginIsRefused();
         KillSwitchAllowsEverything();
@@ -157,9 +158,8 @@ internal static class WebOriginTests
 
     private static void AbsentOriginIsAllowed()
     {
-        // Browsers ALWAYS send Origin on a WS handshake; the native Godot client, the QA probe and curl do
-        // not. Refusing them would break every non-browser consumer to defend against an attacker who can
-        // simply omit the header — the check defends against other PAGES, and only a browser is bound by it.
+        // Browsers always send Origin on a WS handshake. QA probes and curl can omit it when the older
+        // page is enabled; the legacy route checks the enable switch separately.
         Expect(CouchCoopWebOrigin.IsAllowedWebSocketOrigin(null, "192.168.1.5:13337", Web), "null origin allowed");
         Expect(CouchCoopWebOrigin.IsAllowedWebSocketOrigin("", "192.168.1.5:13337", Web), "empty origin allowed");
     }
@@ -196,6 +196,46 @@ internal static class WebOriginTests
         Expect(!CouchCoopWebOrigin.IsAllowedWebSocketOrigin(
             "http://evil.example:13337", "192.168.1.5:13337", Web),
             "…and matching only the PORT proves nothing");
+    }
+
+    private static void RebindingHostIsRefused()
+    {
+        // A matching Origin cannot vouch for a public name that resolves to the LAN host.
+        const string foreign = "evil.example:13337";
+        Expect(CouchCoopWebOrigin.IsAllowedWebSocketOrigin("http://" + foreign, foreign, Web)
+            && !CouchCoopWebOrigin.AllowsWebSocketHost(foreign, secure: false),
+            "the plain HTTP Host check refuses DNS rebinding despite a matching Origin");
+        Expect(CouchCoopWebOrigin.AllowsWebSocketHost(foreign, secure: true), "HTTPS keeps its existing admission");
+
+        var previous = Environment.GetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, "play.example");
+            foreach (var host in new[] { "203.0.113.20", "203.0.113.20:23456", "25.1.2.3:13337",
+                "[2001:db8::1]", "[2001:db8::1]:13337", "localhost", "pc", "pc.local:13337",
+                "PLAY.example:23456" })
+            {
+                Expect(CouchCoopWebOrigin.AllowsWebSocketHost(host, secure: false)
+                    && CouchCoopWebOrigin.IsAllowedWebSocketOrigin("http://" + host, host, Web),
+                    $"existing HTTP socket address {host} is allowed");
+            }
+            Expect(!CouchCoopWebOrigin.AllowsWebSocketHost("other.play.example", secure: false),
+                "only the exact configured name is allowed");
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, "café.example");
+            Expect(CouchCoopWebOrigin.AllowsWebSocketHost("xn--caf-dma.example:13337", secure: false),
+                "the advertised Unicode name is allowed in its browser ASCII spelling");
+            foreach (var host in new[] { "a*b.evil.example:13337", "bad host", "pc:0", "pc:65536", "pc:" })
+                Expect(!CouchCoopWebOrigin.AllowsWebSocketHost(host, secure: false), "malformed Host is refused: " + host);
+            foreach (var host in new[] { null, "" })
+                Expect(CouchCoopWebOrigin.AllowsWebSocketHost(host, secure: false)
+                    && CouchCoopWebOrigin.IsAllowedWebSocketOrigin(null, host, Web)
+                    && !CouchCoopWebOrigin.IsAllowedWebSocketOrigin("http://evil.example", host, Web),
+                    "missing or empty Host retains the existing Origin check");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, previous);
+        }
     }
 
     // THE REGRESSION THIS FILE NOW EXISTS TO PREVENT.

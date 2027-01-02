@@ -87,6 +87,9 @@ public sealed partial class CouchCoopBrowserServer(
     }
     private readonly object _accessDemandGate = new();
     private int _requestedHostWatchCount;
+    private HostViewFrameCap? HostFrameCap => _isHeadlessClient ? null
+        : (rendererSwapHost as ISessionFixture)?.HostFrameCap
+            ?? (CouchCoopMod.EngineAvailable ? HostViewFrameCap.Process : null);
     private IHostBrowserAccess? HostBrowserAccess => _isHeadlessClient ? null : _hostBrowserAccess.Value;
     private readonly bool _ownsHeadlessManager = headlessManager is null;
     private readonly BrowserSessionRegistry _sessionRegistry = new();
@@ -386,6 +389,7 @@ public sealed partial class CouchCoopBrowserServer(
             if (_generationStopped) return;
             var previous = _requestedHostWatchCount;
             _requestedHostWatchCount = requested ? previous + 1 : Math.Max(0, previous - 1);
+            if (_requestedHostWatchCount != previous) HostFrameCap?.ChangeViewers(_requestedHostWatchCount - previous);
             if (previous == 0 && _requestedHostWatchCount > 0) HostBrowserAccess?.Start();
             else if (previous > 0 && _requestedHostWatchCount == 0) HostBrowserAccess?.Stop();
             _pickerObserver?.Wake();

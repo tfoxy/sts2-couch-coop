@@ -1,15 +1,19 @@
 using CouchCoop.Mod.Protocol;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Debug;
 using MegaCrit.Sts2.Core.Saves;
 using Spirectl.Sts2.Live;
 
 namespace CouchCoop.Mod.HostUi;
 
-/// <summary>Game-thread admission for input that could reach the game machine's CouchCoop controls.</summary>
+/// <summary>Game-thread admission for input that could reach controls reserved for the game machine.</summary>
 public static class HostOnlyInputGuard
 {
     private static readonly HostOnlyInputRegistry<Control> Controls = new();
+
+    internal static Func<bool> ConsoleVisible { get; set; } = () => CouchCoopMod.EngineAvailable && NDevConsole.IsConsoleVisible;
+    public static bool IsConsoleVisible() => ConsoleVisible();
 
     /// <summary>The registration never keeps the control alive; disposing removes it immediately.</summary>
     public static IDisposable Register(Control control) => Controls.Register(control);
@@ -19,8 +23,21 @@ public static class HostOnlyInputGuard
     internal static IDisposable OpenModal() => Controls.OpenModal(CouchCoopMod.CancelInjectedInput);
 
     /// <summary>Called after target placement and before any browser input is injected.</summary>
-    public static bool Refuses(string kind, double? coordX, double? coordY, string? elementId, string? key, string? input)
-        => Refuses(new HostOnlyInput(kind, coordX, coordY, elementId, key, input));
+    public static bool Refuses(string kind, double? coordX, double? coordY, string? elementId, string? key, string? input,
+        string? modifiers = null)
+        => Refuses(kind, coordX, coordY, elementId, key, input, modifiers,
+            IsConsoleVisible());
+
+    internal static bool Refuses(string kind, double? coordX, double? coordY, string? elementId, string? key, string? input,
+        string? modifiers, bool consoleVisible)
+        => consoleVisible || OpensConsole(kind, key, modifiers)
+            || Refuses(new HostOnlyInput(kind, coordX, coordY, elementId, key, input));
+
+    private static bool OpensConsole(string kind, string? code, string? modifiers)
+        => kind == BrowserInputKinds.Key && Sts2BrowserKeyMap.TryMap(code, out var key)
+            && (key is Key.Apostrophe or Key.Asterisk or Key.Asciicircum or Key.Quoteleft
+                || (key == Key.Key8 && modifiers?.Split(',', StringSplitOptions.TrimEntries)
+                    .Contains("shift", StringComparer.OrdinalIgnoreCase) == true));
 
     private readonly record struct HostOnlyInput(string Kind, double? CoordX, double? CoordY,
         string? ElementId, string? Key, string? Input);

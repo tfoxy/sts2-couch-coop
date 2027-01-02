@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Session;
 using Spirectl.Sts2.Core.Actions;
@@ -67,6 +68,9 @@ public sealed class BrowserActionExecutor(CouchCoopRuntimeHost runtimeHost, Acti
         {
             return Error(request, requestId, BrowserActionErrorCodes.DisabledAction, "This action is not available through the browser.");
         }
+
+        if (HostOnlyInputGuard.IsConsoleVisible())
+            return Error(request, requestId, "host-only-ui", "This control is only available at the game machine.");
 
         var result = _runtimeHost.ExecuteAction(ToActionRequest(requestId, viewerId, kind, request.Args));
         if (!result.Success)

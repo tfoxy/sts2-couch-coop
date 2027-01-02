@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
+using CouchCoop.Mod.HostUi;
 
 namespace CouchCoop.Mod.Server;
 
@@ -47,6 +48,17 @@ public static class CouchCoopWebOrigin
 
     public static bool AllowsClient(string? origin)
         => origin is null || string.Equals(origin, ClientOrigin(), StringComparison.Ordinal);
+
+    // IP literals cannot be rebound, even when the request has been forwarded to another address.
+    // Non-browser tools may omit Host.
+    internal static bool AllowsWebSocketHost(string? requestHost, bool secure)
+        => secure || string.IsNullOrEmpty(requestHost)
+            || (TryReadHost(requestHost, out var host)
+                && (IPAddress.TryParse(host, out _) || !host.Contains('.')
+                    || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)
+                    || (AdvertisedHostOverride.Read() is { } advertised
+                        && TryReadHost(advertised, out var advertisedHost)
+                        && string.Equals(host, advertisedHost, StringComparison.OrdinalIgnoreCase))));
 
     internal static bool AllowsSession(CouchCoopHttpRequest request, IPAddress peer, IPAddress? local, bool secure,
         bool fromSeatPipe)
@@ -130,20 +142,18 @@ public static class CouchCoopWebOrigin
     /// This is where the real access control lives. Every HTTP route here serves public game content and is
     /// answered with a wildcard CORS grant (see <see cref="HttpResponseWriter.CorsAllowOrigin"/>), but
     /// <c>/ws</c> is the capability: it joins a seat and drives input. CORS has never gated WebSockets in any
-    /// browser, so the <c>Origin</c> header is the only signal available, and it is checked here.
+    /// browser, so this check validates the page's <c>Origin</c> header.
     /// </para>
     /// <para>
     /// <b>An absent Origin is ALLOWED, deliberately.</b> Browsers always send one on a WebSocket handshake;
-    /// non-browser clients — the native Godot client, the QA probe, <c>curl</c> — do not. Refusing them would
+    /// non-browser clients — the QA probe, <c>curl</c> — do not. Refusing them would
     /// break every non-browser consumer to defend against an attacker who can simply omit the header, since
     /// nothing outside a browser is bound by it. The header is a defence against OTHER PAGES in a player's
     /// browser, and only a browser is subject to it.
     /// </para>
     /// <para>
-    /// Same-origin is decided against the request's own <c>Host</c> header rather than an enumeration of this
-    /// machine's addresses: the client reached us at that name, whatever it was — a literal IPv4, a
-    /// <c>.local</c> name, the <c>local-ip.co</c> name, an operator override — so it is exactly the right
-    /// comparand and needs no NIC walk to stay correct.
+    /// Same-origin is decided against the request's own <c>Host</c> header. On plain HTTP the legacy
+    /// socket route also checks that header with <see cref="AllowsWebSocketHost"/> before trusting it.
     /// </para>
     /// </remarks>
     public static bool IsAllowedWebSocketOrigin(string? origin, string? requestHost, string? webOrigin = null)
@@ -214,7 +224,7 @@ public static class CouchCoopWebOrigin
         }
 
         return Uri.TryCreate(normalizedOrigin, UriKind.Absolute, out var originUri)
-            && string.Equals(originUri.Host, host, StringComparison.OrdinalIgnoreCase);
+            && string.Equals(originUri.IdnHost, host, StringComparison.OrdinalIgnoreCase);
     }
 
     // The Host header is `host` or `host:port`. `Uri` parses that authority reliably (including a
@@ -223,17 +233,18 @@ public static class CouchCoopWebOrigin
     {
         host = null;
         var trimmed = value.Trim();
-        if (trimmed.Length == 0)
+        if (trimmed.Length == 0 || trimmed.EndsWith(':')
+            || trimmed.Any(c => char.IsWhiteSpace(c) || c is '/' or '\\' or '@' or '?' or '#'))
         {
             return false;
         }
 
-        if (!Uri.TryCreate($"http://{trimmed}", UriKind.Absolute, out var uri) || uri.Host.Length == 0)
+        if (!Uri.TryCreate($"http://{trimmed}", UriKind.Absolute, out var uri) || uri.Host.Length == 0 || uri.Port <= 0)
         {
             return false;
         }
 
-        host = uri.Host;
-        return true;
+        try { host = uri.IdnHost; return true; }
+        catch (UriFormatException) { return false; }
     }
 }

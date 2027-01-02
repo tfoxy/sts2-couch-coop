@@ -601,6 +601,13 @@ if (args is ["static-spa", ..])
     return;
 }
 
+if (args is ["browser-routes", ..])
+{
+    await new BrowserServerRouteTests().RunAsync();
+    Console.WriteLine("browser routes: ok");
+    return;
+}
+
 if (args is ["client-pack", ..])
 {
     await BrowserServerRouteTests.RunClientPackRoutesAsync();
@@ -1266,6 +1273,7 @@ if (args is ["beta-targets", ..])
     // lobby constructors (which also name the host's net service) and the run's clean-up.
     Leg("CouchCoopRosterObserverTests.RosterSignalTargets", CouchCoopRosterObserverTests.TargetsResolve);
     Leg("HostBrowserAccessPolicyTests.HookTargets", HostBrowserAccessPolicyTests.AssertHookTargets);
+    Leg("HostFrameFocusPatch.Resolve", () => HostFrameFocusPatch.Resolve());
 
     Console.WriteLine(failures.Count == 0
         ? "beta-targets: every patch target resolves"

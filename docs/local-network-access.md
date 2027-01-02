@@ -122,7 +122,8 @@ What it depends on:
   the HOST, never the page: the page is https while the host is plain http, so a page-derived `wss:` reaches nothing.
 - **CORS plus an Origin check** in the mod. The bootstrap’s static files use `Access-Control-Allow-Origin: *`
   (`HttpResponseWriter.CorsAllowOrigin` explains why a wildcard is honest here), and `/ws` — the actual capability —
-  is gated by `CouchCoopWebOrigin.IsAllowedWebSocketOrigin`. That check compares the host and ignores the **port**:
+  checks the HTTP Host against the [older page’s host rules](security.md#session-origins), then gates Origin with
+  `CouchCoopWebOrigin.IsAllowedWebSocketOrigin`. The Origin check compares the host and ignores the **port**:
   a joined seat is redirected to its own instance on a different port while the page stays on the port it loaded
   from, so a port-sensitive comparison would refuse every seat.
 

@@ -20,9 +20,20 @@ offline page and fetches the current app from the host on each visit.
 
 The [Website bootstrap](local-network-access.md) still opens the older client. It has its own
 install manifest and worker. Set `COUCHCOOP_LEGACY_PAGE=0` before starting the host to turn off
-the older page, its Website bootstrap route and browser access to `/ws`. This also removes
+the older page, its Website bootstrap route and external access to `/ws`. This also removes
 the link from the new client. The host's internal connection to each player stays available.
 Leave the switch at its default if anyone uses the Website bootstrap.
+
+## Game UDP port
+
+The mod's extra ENet game listener on UDP port 33771, including the fallback when Steam hosting fails,
+binds to `127.0.0.1` by default. CouchCoop's local player processes connect there while browsers use the
+join page's address.
+
+To allow another PC's modded game to join directly, set `COUCHCOOP_ENET_ALLOW_LAN=1` on the host before
+launching the game and `COUCHCOOP_JOIN_HOST=<host-ip>:33771` on the joining PC. This opens the game's
+ENet listener to reachable devices without an approval check. The game's own ENet hosting option keeps
+its usual network behavior.
 
 ## Local STS2 Setup
 
@@ -64,7 +75,9 @@ LAN discovery replies use the highest-ranked current IPv4 address when the brows
 interfaces. The initial reading is made at listener startup, then refreshed on demand off the game thread.
 Readings are reused for two seconds, including when there is no address (the reply uses `127.0.0.1`). The ranked
 candidates are logged at startup and whenever the chosen address changes. A pinned `COUCHCOOP_ADVERTISED_HOST`
-or a listener bound to a specific address uses that fixed address throughout.
+or a listener bound to a specific address uses that fixed address throughout. Players using their
+own DNS name for the older page over plain HTTP must set `COUCHCOOP_ADVERTISED_HOST` to that name
+on the host.
 
 Release builds clone the five commits in `release-dependencies.json`. Local snapshot builds use the current commit of each clean sibling checkout and honor `COUCHCOOP_SCENEWIRE_ROOT`, `COUCHCOOP_COUCH_CLIENT_ROOT` and `CouchCoopBetterTouchRoot` when selecting one. `build-info.txt` records the five revisions and the JavaScript lockfile hashes.
 

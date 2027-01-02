@@ -170,6 +170,7 @@ public sealed partial class CouchCoopBrowserServer
         StopPicker();
         lock (_accessDemandGate)
         {
+            if (_requestedHostWatchCount != 0) HostFrameCap?.ChangeViewers(-_requestedHostWatchCount);
             _requestedHostWatchCount = 0;
             if (_hostBrowserAccess.IsValueCreated) _hostBrowserAccess.Value.Stop();
         }

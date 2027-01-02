@@ -1,4 +1,6 @@
 using System.Net;
+using CouchCoop.Mod.Connections;
+using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Legacy;
 
 namespace CouchCoop.Mod.Server;
@@ -11,12 +13,19 @@ public sealed partial class CouchCoopBrowserServer
         if (!_legacy.Matches(request.Path)) return null;
         // A seat still serves its allocating host over the authenticated pipe.
         if (request.Path == "/ws" && fromSeatPipe) return null;
-        // The native seat pack shares the lobby and seat sockets and sends no Origin.
-        if (!LegacyPage.Enabled && (request.Path != "/ws" || request.Header("Origin") is not null))
+        if (!LegacyPage.Enabled)
             return HttpResponseWriter.WriteJsonErrorAsync(stream, HttpStatusCode.NotFound,
                 "not-found", "Route was not found.", token);
         if (request.Path == "/ws")
         {
+            // Validate Host before serving the socket or forwarding it to a seat whose pipe trusts the host.
+            // The tunnel stamps its own IP literal and Origin.
+            if (!CouchCoopWebOrigin.AllowsWebSocketHost(request.Header("Host"), secure))
+            {
+                RecordWebSocketArrival(request, peer, ConnectionArrivalOutcome.OriginRefused);
+                return HttpResponseWriter.WriteJsonErrorAsync(stream, HttpStatusCode.Forbidden,
+                    "host-not-allowed", "This address is not allowed to open the game socket.", token);
+            }
             if (_headlessManager is not null && request.QueryValues.TryGetValue("seat", out var seatRoute))
                 return RelaySeatWebSocketAsync(stream, request, rawHeader, seatRoute, secure, peer, token);
             return null;
@@ -26,7 +35,7 @@ public sealed partial class CouchCoopBrowserServer
             return HttpResponseWriter.WriteJsonErrorAsync(stream, HttpStatusCode.MethodNotAllowed,
                 "method-not-allowed", "Only GET is supported.", token);
         if (request.Path == StaticSpaFileProvider.BootManifestPath)
-            return HandleBootManifestRequestAsync(stream, request, token);
+            return HandleBootManifestRequestAsync(stream, request, secure, token);
         if (request.Path == LegacyPage.Prefix)
             return HttpResponseWriter.WriteBytesAsync(stream, 302, "Found", [], "text/plain",
                 new Dictionary<string, string> { ["Location"] = LegacyPage.Path + (request.Query.Length == 0 ? "" : "?" + request.Query) }, token);
@@ -65,6 +74,7 @@ public sealed partial class CouchCoopBrowserServer
     private async Task HandleBootManifestRequestAsync(
         Stream stream,
         CouchCoopHttpRequest request,
+        bool secure,
         CancellationToken cancellationToken)
     {
         var file = await _legacy.Files
@@ -83,7 +93,8 @@ public sealed partial class CouchCoopBrowserServer
 
         var webOrigin = CouchCoopWebOrigin.Resolve();
         var origin = request.Header("Origin");
-        var originAllowed = CouchCoopWebOrigin.IsAllowedWebSocketOrigin(origin, request.Header("Host"), webOrigin);
+        var hostAllowed = CouchCoopWebOrigin.AllowsWebSocketHost(request.Header("Host"), secure);
+        var originAllowed = hostAllowed && CouchCoopWebOrigin.IsAllowedWebSocketOrigin(origin, request.Header("Host"), webOrigin);
 
         using var buffer = new MemoryStream();
         try
@@ -103,7 +114,8 @@ public sealed partial class CouchCoopBrowserServer
             // Whether THIS caller's origin may open the game socket, and which origin this host expects —
             // the second so the message can name the address to go to rather than just refusing.
             writer.WriteBoolean("originAllowed", originAllowed);
-            writer.WriteString("webOrigin", webOrigin);
+            // None when the host's address is the problem: another page would be refused at it too.
+            writer.WriteString("webOrigin", hostAllowed ? webOrigin : null);
             writer.WriteEndObject();
             writer.Flush();
         }
@@ -123,7 +135,9 @@ public sealed partial class CouchCoopBrowserServer
             _networkDiagnostics.Write("boot-origin-not-allowed",
                 "browser-server diagnostic code=boot-origin-not-allowed "
                 + $"origin={origin} expected={webOrigin} "
-                + $"detail=set COUCHCOOP_WEB_ORIGIN to this origin, or {CouchCoopWebOrigin.OriginCheckEnvironmentVariable}=0");
+                + (hostAllowed
+                    ? $"detail=set COUCHCOOP_WEB_ORIGIN to this origin, or {CouchCoopWebOrigin.OriginCheckEnvironmentVariable}=0"
+                    : $"host={request.Header("Host")} detail=set {AdvertisedHostOverride.EnvironmentVariable} to this host name"));
         }
 
         await HttpResponseWriter.WriteBytesAsync(

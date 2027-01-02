@@ -1,6 +1,7 @@
 using CouchCoop.Mod.Patches;
 using CouchCoop.Mod.Session;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Multiplayer.Transport.ENet;
 using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Saves.Runs;
 
@@ -22,6 +23,7 @@ internal static class NetTransportPatchTargetsTests
     public static void Run()
     {
         HostTransportTargetsResolve();
+        CouchEnetBindIsScopedAndOptIn();
         DualHostDisconnectSignatureMatchesGame();
         SavedRunHostIdentityTargetResolves();
         ServiceReflectionSeamsResolve();
@@ -34,6 +36,36 @@ internal static class NetTransportPatchTargetsTests
         JoinHostParsing();
         SeatSpawnGateFailsOpen();
         SavedRunHostIdentityResolutionAndLifetime();
+    }
+
+    private static void CouchEnetBindIsScopedAndOptIn()
+    {
+        var start = AccessTools.Method(typeof(ENetHost), nameof(ENetHost.StartHost), [typeof(ushort), typeof(int)]);
+        var bind = AccessTools.Method(typeof(Godot.ENetConnection), nameof(Godot.ENetConnection.CreateHostBound),
+            [typeof(string), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int)]);
+        var loopback = AccessTools.Method(typeof(CouchEnetHostStart), "BindLoopback");
+        var rewritten = CouchEnetHostStart.RewriteBind(PatchProcessor.GetOriginalInstructions(start)).ToArray();
+        Assert(!rewritten.Any(instruction => instruction.Calls(bind))
+            && rewritten.Count(instruction => instruction.Calls(loopback)) == 1,
+            "the mod's ENet start replaces the game's bind call exactly once");
+        try
+        {
+            _ = CouchEnetHostStart.RewriteBind([]).ToArray();
+            throw new Exception("a missing bind call must refuse the loopback start");
+        }
+        catch (InvalidOperationException) { }
+
+        var previous = Environment.GetEnvironmentVariable(CouchEnetHostStart.AllowLanEnvVar);
+        try
+        {
+            foreach (var value in new[] { null, "0", "true", "1" })
+            {
+                Environment.SetEnvironmentVariable(CouchEnetHostStart.AllowLanEnvVar, value);
+                Assert(CouchEnetHostStart.LanAllowed == (value == "1"),
+                    "only the explicit ENet LAN switch permits a network bind");
+            }
+        }
+        finally { Environment.SetEnvironmentVariable(CouchEnetHostStart.AllowLanEnvVar, previous); }
     }
 
     private static void DualHostDisconnectSignatureMatchesGame()

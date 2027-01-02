@@ -602,10 +602,22 @@ public sealed partial class CouchCoopWebSocketConnection
         return CouchCoopMod.EngineAvailable ? HeldSettingsInGodot() : null;
     }
 
-    private static void ApplySessionSettings(BrowserSettingsRequestEnvelope settings)
+    private void ApplyFrameCap(int fps)
     {
+        if (_isHeadlessClient)
+        {
+            if (CouchCoopMod.EngineAvailable) CouchCoopHeadlessVisualSuspender.ApplyBaselineMaxFps(fps);
+            return;
+        }
+        var cap = (_rendererSwapHost as ISessionFixture)?.HostFrameCap
+            ?? (CouchCoopMod.EngineAvailable ? HostViewFrameCap.Process : null);
+        cap?.Set(fps);
+    }
+
+    private void ApplySessionSettings(BrowserSettingsRequestEnvelope settings)
+    {
+        if (settings.RefreshRate is int fps) ApplyFrameCap(fps);
         if (!CouchCoopMod.EngineAvailable) return;
-        if (settings.RefreshRate is int fps) CouchCoopHeadlessVisualSuspender.ApplyBaselineMaxFps(fps);
         if (settings.StreamFreezeSpines is bool freeze) CouchCoopHeadlessVisualSuspender.SetStreamFreezeSpines(freeze);
         if (settings.StreamStaticParticles is bool particles)
         {

@@ -317,6 +317,7 @@ public static class CouchCoopMod
             {
                 TryFeature("PauseMenuMountPatch", () => PauseMenuMountPatch.Apply());
                 TryFeature("host-browser-access", () => HostBrowserAccessMonitor.Prepare());
+                if (!IsHeadlessDisplay()) TryFeature("host-frame-focus", HostFrameFocusPatch.Apply);
             }
             // Patch ENetClient.Update() to skip while _isConnected == false, preventing the
             // NetServiceUpdateLoop from draining and discarding the handshake-ack before

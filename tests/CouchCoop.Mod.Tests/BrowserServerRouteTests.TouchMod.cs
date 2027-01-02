@@ -898,6 +898,9 @@ internal sealed partial class BrowserServerRouteTests
                         await WithSharedBrowserSeatAsync(view, host, token, Exercise);
                     else
                         await Exercise(view, () => Task.CompletedTask, () => Task.FromResult("/ws?" + StreamingQuery));
+                    await FlushGameThreadAsync(token);
+                    check(host.Rate == (seat ? 40 : 24),
+                        "the final browser departure restores the host cap and retains a seat's cap");
                 }, seat: seat);
 
                 async Task Exercise(CouchCoopBrowserServer server, Func<Task> startSeat, Func<Task<string>> browserPath)
@@ -1109,13 +1112,17 @@ internal sealed partial class BrowserServerRouteTests
                 news = await NextSettingsAsync(second);
                 check(news.GetProperty("values").GetRawText() == """{"refreshRate":36}""", "frame rate reaches a fallback to C");
                 await End(b);
+                check(host.Rate == 36, "the departing viewer leaves the shared host cap in place");
                 await End(c);
+                check(host.Rate == 24, "the last viewer restores the host's original cap");
+                check(host.FrameCapWriteThread == await GameMainThread.InvokeAsync(() =>
+                    Task.FromResult(Environment.CurrentManagedThreadId)), "the frame cap is restored on the game thread");
                 check(mod.Ended == 1 && !mod.InSession, "the last viewer ends the shared mod session");
                 a = await Join(joinB);
                 using var again = a.Socket;
                 await Told(again, SettingsRecord(
-                    "\"refresh_rate\":36,\"stream_freeze_spines\":true,\"still_particles\":false,\"confirm_tap\":true,\"larger_text\":false",
-                    own + Tapping), "a new session starts with touch defaults and no inUse");
+                    "\"refresh_rate\":24,\"stream_freeze_spines\":true,\"still_particles\":false,\"confirm_tap\":true,\"larger_text\":false",
+                    own + Tapping), "a new session starts with the restored cap, touch defaults and no inUse");
 
                 // Change the setting immediately before the new feed subscribes. Its first record must read the
                 // new value even though the notification could only reach the already connected viewer.
@@ -1168,6 +1175,79 @@ internal sealed partial class BrowserServerRouteTests
                 await legacy.Done.WaitAsync(token);
                 await FlushGameThreadAsync(token);
                 check(mod.Suppressors == 0, "the browser's departure restores the host's touch options");
+
+                foreach (var pcRate in new[] { 120, 30 })
+                foreach (var laterDeviceEdit in new[] { false, true })
+                {
+                    await OnGameThread(() => host.Rate = host.ConfiguredRate = 60);
+                    a = await Join(joinB);
+                    _ = await NextSettingsAsync(a.Socket);
+                    await Ask(a.Socket, "\"refresh_rate\":30", SettingsRecord("\"refresh_rate\":30"));
+                    await OnGameThread(() => host.Rate = host.ConfiguredRate = pcRate);
+                    if (laterDeviceEdit)
+                        await Ask(a.Socket, "\"refresh_rate\":36", SettingsRecord("\"refresh_rate\":36"));
+                    await End(a);
+                    check(host.Rate == pcRate, "the player's changed cap survives the last viewer leaving");
+                }
+
+                foreach (var laterSet in new[] { false, true })
+                {
+                    var cap = host.HostFrameCap;
+                    await OnGameThread(() =>
+                    {
+                        host.Rate = host.ConfiguredRate = 48;
+                        cap.ChangeViewers(1);
+                        cap.Set(30);
+                        Task.Run(() => { cap.ChangeViewers(-1); cap.ChangeViewers(1); }).GetAwaiter().GetResult();
+                        if (laterSet) cap.Set(36);
+                    });
+                    await FlushGameThreadAsync(token);
+                    check(host.Rate == (laterSet ? 36 : 48), "a replacement watch restores the PC cap unless it sets its own");
+                    cap.ChangeViewers(-1);
+                    await FlushGameThreadAsync(token);
+                    check(host.Rate == 48, "the replacement's departure restores the original cap");
+                }
+
+                async Task Focus(bool focused, int rate)
+                {
+                    var restore = false;
+                    await OnGameThread(() =>
+                    {
+                        var before = host.Rate;
+                        host.Rate = rate;
+                        restore = host.HostFrameCap.FocusChanged(focused, before, rate);
+                    });
+                    if (restore) await OnGameThread(host.HostFrameCap.Restore);
+                }
+
+                foreach (var deviceRate in new[] { 24, 30, 40 })
+                {
+                    await OnGameThread(() => host.Rate = host.ConfiguredRate = 60);
+                    a = await Join(joinB);
+                    _ = await NextSettingsAsync(a.Socket);
+                    await Ask(a.Socket, $"\"refresh_rate\":{deviceRate}", SettingsRecord($"\"refresh_rate\":{deviceRate}"));
+                    await Focus(false, 30);
+                    await End(a);
+                    await Focus(true, deviceRate);
+                    check(host.Rate == 60, "the last viewer's cap cannot return when the PC regains focus");
+                }
+
+                await OnGameThread(() => host.Rate = host.ConfiguredRate = 60);
+                await Focus(false, 30);
+                a = await Join(joinB);
+                _ = await NextSettingsAsync(a.Socket);
+                await Ask(a.Socket, "\"refresh_rate\":60", SettingsRecord("\"refresh_rate\":60"));
+                await Focus(true, 60);
+                await End(a);
+                check(host.Rate == 60, "a device joining the backgrounded PC never captures the background cap as original");
+
+                a = await Join(joinB);
+                _ = await NextSettingsAsync(a.Socket);
+                await Ask(a.Socket, "\"refresh_rate\":40", SettingsRecord("\"refresh_rate\":40"));
+                await Focus(false, 40);
+                await End(a);
+                check(host.Rate == 60, "losing focus without a background cap does not delay restoration");
+                await Focus(true, 60);
             });
         }
         finally
@@ -1411,6 +1491,8 @@ internal sealed partial class BrowserServerRouteTests
                 await Asked(uncapped.Socket, "\"refresh_rate\":30", SettingsRecord("\"refresh_rate\":30"),
                     "and can be changed");
                 await End(uncapped);
+                await FlushGameThreadAsync(token);
+                check(host.Rate == 0, "the last viewer restores an unlimited host cap");
 
                 view = await View(joinC);
                 await Told(view.Socket, SettingsRecord(plain, ""","sharedScreen":true""" + Tapping),

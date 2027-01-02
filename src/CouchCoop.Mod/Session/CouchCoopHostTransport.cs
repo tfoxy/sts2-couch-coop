@@ -439,7 +439,7 @@ internal static class CouchCoopHostTransport
         AssignNetHost(service, enetHost);
         SetPlatform(service, PlatformType.None);
 
-        var error = enetHost.StartHost(EnetPort, maxClients);
+        var error = CouchEnetHostStart.Start(enetHost, EnetPort, maxClients);
         if (error.HasValue)
         {
             Log($"ENet host failed to bind port {EnetPort} ({error.Value}) — no transport left, surfacing the error.");

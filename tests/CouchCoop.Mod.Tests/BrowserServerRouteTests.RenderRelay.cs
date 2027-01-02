@@ -57,6 +57,9 @@ internal sealed partial class BrowserServerRouteTests
                     "layered entry accepts native and the dedicated browser origin only");
                 RelayExpect(!CouchCoopWebOrigin.IsAllowedWebSocketOrigin(client, "relay.test:13337"),
                     "the dedicated client origin does not authorize the legacy socket");
+                RelayExpect(Encoding.ASCII.GetString(await fixture.GetAsync($"/ws?seat={route}&{GatedQuery}",
+                    host: "evil.example:13337", upgrade: true)).StartsWith("HTTP/1.1 403"),
+                    "a rebinding Host is refused before a legacy seat relay");
                 var local = await fixture.GetAsync(resource, origin: client, host: "192.168.1.5:13337");
                 var localText = Encoding.ASCII.GetString(local);
                 RelayExpect(localText.StartsWith("HTTP/1.1 200") && local.AsSpan(local.Length - body.Length).SequenceEqual(body)

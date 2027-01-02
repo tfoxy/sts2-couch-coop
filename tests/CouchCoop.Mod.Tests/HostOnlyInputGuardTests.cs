@@ -19,7 +19,9 @@ internal static class HostOnlyInputGuardTests
         PointerChecksUseTheInjectedPixel();
         UnresolvedPointerCoordinatesFailClosed();
         RefusedInputNeverReachesInjection();
-        Console.WriteLine("HostOnlyInputGuardTests: 11 tests passed");
+        ConsoleShortcutNeverReachesInjection();
+        VisibleConsoleBlocksAllInputs();
+        Console.WriteLine("HostOnlyInputGuardTests: 13 tests passed");
     }
 
     private static void ModalLeasesBlockUntilTheLastClose()
@@ -191,6 +193,41 @@ internal static class HostOnlyInputGuardTests
         Expect(new BrowserInputExecutor(allowed, _ => false).Execute(
             new BrowserInputRequestEnvelope("input", "allowed", BrowserInputKinds.Key, Key: "Enter")) is { Success: true }
             && allowed.Count == 1, "unprotected input still reaches injection");
+    }
+
+    private static void ConsoleShortcutNeverReachesInjection()
+    {
+        var actions = new Actions();
+        var executor = new BrowserInputExecutor(actions);
+        var request = new BrowserInputRequestEnvelope("input", "console", BrowserInputKinds.Key, Key: "Digit8");
+        foreach (var modifiers in new[] { "shift", "ctrl, SHIFT ,alt" })
+            Expect(executor.Execute(request with { Modifiers = modifiers }) is { Code: "host-only-ui" }
+                && actions.Count == 0, "console shortcut cannot reach injection");
+
+        Expect(executor.Execute(request) is { Success: true } && actions.Count == 1,
+            "unmodified Digit8 remains available for gameplay");
+        Expect(executor.Execute(request with { Key = "Digit7", Modifiers = "shift" }) is { Success: true }
+            && actions.Count == 2, "other shifted keys remain available for gameplay");
+    }
+
+    private static void VisibleConsoleBlocksAllInputs()
+    {
+        var actions = new Actions();
+        var consoleVisible = true;
+        var executor = new BrowserInputExecutor(actions, request => HostOnlyInputGuard.Refuses(
+            request.Kind, request.CoordX, request.CoordY, request.ElementId, request.Key, request.Input,
+            request.Modifiers, consoleVisible));
+        foreach (var kind in new[] { BrowserInputKinds.Hover, BrowserInputKinds.Click, BrowserInputKinds.Key, BrowserInputKinds.Pad })
+        {
+            var request = new BrowserInputRequestEnvelope("input", "console-" + kind, kind,
+                CoordX: 1, CoordY: 2, Key: "Enter", Input: "faceSouth");
+            Expect(executor.Execute(request) is { Code: "host-only-ui" } && actions.Count == 0,
+                "a visible console refuses every device input kind");
+        }
+
+        consoleVisible = false;
+        Expect(executor.Execute(new BrowserInputRequestEnvelope("input", "closed", BrowserInputKinds.Key, Key: "Enter"))
+            is { Success: true } && actions.Count == 1, "normal input resumes after the console closes");
     }
 
     private static bool ReachesPointer(Rect2 rect, BrowserInputRequestEnvelope request)

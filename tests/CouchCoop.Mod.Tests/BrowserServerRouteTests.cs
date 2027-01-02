@@ -1067,6 +1067,25 @@ internal sealed partial class BrowserServerRouteTests
             Expect(runtime.LastActionRequest is null, "an alternate action-id spelling cannot reach runtime");
         }
 
+        var previousConsole = HostOnlyInputGuard.ConsoleVisible;
+        try
+        {
+            foreach (var visible in new[] { true, false })
+            {
+                HostOnlyInputGuard.ConsoleVisible = () => visible;
+                foreach (var (actionId, kind) in new[] { ("select-map-node", SemanticActionKind.SelectMapNode), ("set-scroll-offset", SemanticActionKind.SetScrollOffset) })
+                {
+                    runtime.ResetActionProbe();
+                    var reply = await SendActionAsync(ws, new { type = "action", requestId = "browser:req:console", semanticActionId = actionId, args = new { elementId = "42", offsetY = 50 } });
+                    if (visible)
+                        Expect(reply.GetProperty("code").GetString() == "host-only-ui" && runtime.LastActionRequest is null, "console blocks " + actionId);
+                    else
+                        Expect(runtime.LastActionRequest?.Kind == kind, "closed console allows " + actionId);
+                }
+            }
+        }
+        finally { HostOnlyInputGuard.ConsoleVisible = previousConsole; }
+
         var inputFailure = new BrowserInputExecutor(new CouchCoopRuntimeHost(new CouchCoopRuntimeDependencies(runtime, runtime, runtime, runtime, runtime, runtime, runtime, runtime, runtime))).Execute(
             new BrowserInputRequestEnvelope("input", "input-private-error", BrowserInputKinds.Key, Key: "KeyA"));
         Expect(inputFailure?.Code == BrowserActionErrorCodes.InternalFailure
