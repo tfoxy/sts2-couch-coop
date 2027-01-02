@@ -53,6 +53,24 @@ public static class QrHostOptions
             // Taken anew with the adapters above: an open dialog rebuilds after this PC's addresses have changed.
             joinLink: LanAddresses.JoinLinks());
 
+    /// <summary>The host's Domain name method, for clients that arrived over HTTP.</summary>
+    public static (string? Address, string? Way) DescribeSecureWays(IPAddress? localAddress,
+        IEnumerable<LanAddressCandidate>? candidates = null)
+    {
+        if (localAddress?.IsIPv4MappedToIPv6 == true) localAddress = localAddress.MapToIPv4();
+        var host = SecureOriginHost.ToHostName(localAddress, LocalIpCoCertificateProvider.DefaultDomain);
+        // This code lives in the host assembly: a reloaded server must read the listener's published port.
+        var port = SecureOriginEndpoint.LocalSecurePort;
+        var address = port > 0 && host is not null ? new UriBuilder(Uri.UriSchemeHttps, host, port).Uri.AbsoluteUri : null;
+        // The override replaces its interface row, and Domain name requires an interface row in the dialog.
+        var pinned = AdvertisedHostOverride.Read();
+        bool CanSelect(IPAddress? ip) => SecureOriginHost.IsSecureOriginEligible(ip) && ip?.ToString() != pinned;
+        var way = SecureOriginCertificates.Enabled && (CanSelect(localAddress) || BestPerAdapter(candidates ?? LanAddresses.Gather())
+            .Any(candidate => CanSelect(candidate.Address)))
+            ? QrSelectionModel.MethodLabel("secure").ResolveForLanguage(CouchCoopLocalization.Language) : null;
+        return (address, way);
+    }
+
     /// <summary>Complete adapter × method data cap, including override and mDNS rows.</summary>
     public const int MaxOptions = (MaxAdapterGroups * 4) + 2;
 

@@ -743,7 +743,8 @@ public sealed partial class CouchCoopBrowserServer(
             if (request.Method == "OPTIONS")
                 return HttpResponseWriter.WriteBytesAsync(stream, 204, "No Content", [], "text/plain", headers, cancellationToken);
             if (request.Method == "GET" && request.Path == "/client/session/offer.json")
-                return WriteSessionOfferAsync(stream, AsksMinor1(request), isSecure, RequestLanguage(request), headers, cancellationToken);
+                return WriteSessionOfferAsync(stream, AsksMinor1(request), isSecure, RequestLanguage(request),
+                    request.Header("Host"), localAddress, headers, cancellationToken);
             if (request.Method == "GET" && request.Path == SessionPlayers.Path)
                 return WritePlayersAsync(stream, null, RequestLanguage(request), headers, cancellationToken);
             if (request.Method == "GET" && request.RawPath.StartsWith(SessionPlayers.IconPrefix, StringComparison.Ordinal))

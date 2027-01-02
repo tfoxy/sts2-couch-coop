@@ -1,4 +1,6 @@
+using System.Net;
 using CouchCoop.Mod.Contracts;
+using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Protocol;
 using CouchCoop.Mod.Runtime;
 using CouchCoop.Mod.Session;
@@ -99,14 +101,22 @@ public sealed partial class CouchCoopBrowserServer
     }
 
     private async Task WriteSessionOfferAsync(Stream stream, bool minor1, bool isSecure, SessionLanguage language,
-        IReadOnlyDictionary<string, string> headers, CancellationToken token)
+        string? authority, IPAddress? localAddress, IReadOnlyDictionary<string, string> headers, CancellationToken token)
     {
         if (minor1 && !await AwaitPickerAsync(stream, headers, token).ConfigureAwait(false)) return;
         await WriteSessionDocumentAsync(stream, minor1,
             () => SessionWire.Offer(CanAssignSession(minor1, out var refusal),
                 Environment.GetEnvironmentVariable("COUCHCOOP_SETTINGS_ANCHOR"), isSecure, minor1,
-                OfferedSessionWebTransport() != SessionWebTransportMode.Off, OffersSessionAudio(), refusal, language),
+                OfferedSessionWebTransport() != SessionWebTransportMode.Off, OffersSessionAudio(), refusal, language,
+                minor1 && !isSecure ? SecureWays(authority, localAddress) : null),
             headers, token).ConfigureAwait(false);
+    }
+
+    private static SessionWire.SessionSecureWays? SecureWays(string? authority, IPAddress? localAddress)
+    {
+        var site = CouchCoopWebOrigin.SessionSite(authority);
+        var (address, way) = QrHostOptions.DescribeSecureWays(localAddress);
+        return site is null && address is null && way is null ? null : new(site, address, way);
     }
 
     private async Task<bool> AwaitPickerAsync(Stream stream, IReadOnlyDictionary<string, string> headers,

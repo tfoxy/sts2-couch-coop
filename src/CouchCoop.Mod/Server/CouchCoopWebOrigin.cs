@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Net;
 using CouchCoop.Mod.HostUi;
 using CouchCoop.Mod.Session;
@@ -70,6 +71,22 @@ public static class CouchCoopWebOrigin
                     || (AdvertisedHostOverride.Read() is { } advertised
                         && TryReadHost(advertised, out var advertisedHost)
                         && string.Equals(host, advertisedHost, StringComparison.OrdinalIgnoreCase))));
+
+    internal static string? SessionSite(string? authority)
+    {
+        if (ClientOrigin() is not { } client || string.IsNullOrEmpty(authority)) return null;
+        var parts = authority.Split(':');
+        if (parts.Length > 2 || !IPAddress.TryParse(parts[0], out var address) || address.ToString() != parts[0])
+            return null;
+        ushort port = 80;
+        if (parts.Length == 2 && (!ushort.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out port) || port == 0))
+            return null;
+        // The dedicated client also accepts carrier-grade NAT literals (100.64/10).
+        if (!LocalSessionHttp.AllowsAuthority(authority) && address.GetAddressBytes() is not [100, >= 64 and <= 127, _, _])
+            return null;
+        var site = $"{client}/#host=http://{address}:{port.ToString(CultureInfo.InvariantCulture)}";
+        return site.Length <= 256 ? site : null;
+    }
 
     internal static bool AllowsSession(CouchCoopHttpRequest request, IPAddress peer, IPAddress? local, bool secure,
         bool fromSeatPipe)

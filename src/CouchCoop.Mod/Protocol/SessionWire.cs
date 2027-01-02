@@ -33,7 +33,8 @@ internal static class SessionWire
     };
 
     internal static byte[] Offer(bool autoSeat, string? anchor, bool isSecure, bool minor1 = false,
-        bool webTransport = false, bool audio = false, string? refusal = null, SessionLanguage? language = null)
+        bool webTransport = false, bool audio = false, string? refusal = null, SessionLanguage? language = null,
+        SessionSecureWays? secure = null)
     {
         language ??= SessionLanguage.English;
         return JsonSerializer.SerializeToUtf8Bytes(new
@@ -53,9 +54,12 @@ internal static class SessionWire
             webTransport = minor1 && webTransport ? true : (bool?)null,
             audio = minor1 && audio ? true : (bool?)null,
             languages = minor1 ? SessionLanguage.Tags : null,
+            secure = minor1 && !isSecure ? secure : null,
             layers = SessionProfile.Layers(isSecure, minor1, language),
         }, OfferJson);
     }
+
+    internal sealed record SessionSecureWays(string? site, string? address, string? way);
 
     internal static async Task<JsonElement?> ReadAsync(WebSocket socket, CancellationToken token, bool fromProfileSeat = false)
     {

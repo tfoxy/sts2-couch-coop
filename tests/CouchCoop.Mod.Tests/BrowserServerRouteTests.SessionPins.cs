@@ -13,21 +13,21 @@ internal sealed partial class BrowserServerRouteTests
 
     // One public artifact request from a viewer on the local network.
     private static async Task<byte[]> SessionArtifactAsync(CouchCoopBrowserServer server, string target, bool secure,
-        CancellationToken token)
+        CancellationToken token, string authority = "192.168.1.5:13337", IPAddress? localAddress = null)
     {
-        var (status, body) = await SessionResponseAsync(server, target, secure, token);
+        var (status, body) = await SessionResponseAsync(server, target, secure, token, authority, localAddress);
         TestAssert.InvalidOperation.Expect(status == 200, "artifact served: " + target);
         return body;
     }
 
     private static async Task<(int Status, byte[] Body)> SessionResponseAsync(CouchCoopBrowserServer server, string target,
-        bool secure, CancellationToken token)
+        bool secure, CancellationToken token, string authority = "192.168.1.5:13337", IPAddress? localAddress = null)
     {
-        var request = $"GET {target} HTTP/1.1\r\nHost: 192.168.1.5:13337\r\n\r\n";
+        var request = $"GET {target} HTTP/1.1\r\nHost: {authority}\r\n\r\n";
         using var stream = new MemoryStream();
         stream.Write(Encoding.ASCII.GetBytes(request));
         stream.Position = 0;
-        await server.ServeAsync(stream, secure, IPAddress.Parse("10.0.0.2"), token);
+        await server.ServeAsync(stream, secure, IPAddress.Parse("10.0.0.2"), token, bodyEndsAtEof: false, localAddress);
         // Latin-1 maps every byte to one character, so the body survives the round trip.
         var response = Encoding.Latin1.GetString(stream.ToArray().AsSpan(request.Length));
         TestAssert.InvalidOperation.Expect(response.StartsWith("HTTP/1.1 ", StringComparison.Ordinal), "HTTP/1.1: " + target);

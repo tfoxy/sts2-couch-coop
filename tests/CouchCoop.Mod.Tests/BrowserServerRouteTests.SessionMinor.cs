@@ -1,6 +1,10 @@
+using System.Net;
 using System.Text;
 using System.Text.Json;
+using CouchCoop.Mod.HostUi;
+using CouchCoop.Mod.Localization;
 using CouchCoop.Mod.Protocol;
+using CouchCoop.Mod.Server;
 
 internal sealed partial class BrowserServerRouteTests
 {
@@ -19,10 +23,12 @@ internal sealed partial class BrowserServerRouteTests
     {
         const string offer = "/client/session/offer.json";
         const string profile = "/client/session/profile.json";
+        using var enabled = new EnvScope(SecureOriginCertificates.EnabledEnvironmentVariable, "1");
         await WithSessionServerAsync(new SessionHost(), async (server, _, _) =>
         {
             async Task<string> Fetch(string target, bool secure)
-                => Encoding.UTF8.GetString(await SessionArtifactAsync(server, target, secure, token));
+                => Encoding.UTF8.GetString(await SessionArtifactAsync(server, target, secure, token,
+                    localAddress: IPAddress.Parse("192.168.1.5")));
 
             foreach (var secure in new[] { false, true })
             {
@@ -61,7 +67,16 @@ internal sealed partial class BrowserServerRouteTests
                     .Replace(controls.GetProperty("sha256").GetString()!, seatControls.GetProperty("sha256").GetString())
                     .Replace("\"bytes\":" + controls.GetProperty("bytes").GetInt32() + ",",
                         "\"bytes\":" + bytes.Length + ",");
-                check(minorOffer == expectedOffer, $"{scheme} minor 1 offer adds the older page, players, aspect and host shaders");
+                if (!secure)
+                {
+                    var ways = JsonSerializer.Serialize(new
+                    {
+                        site = "https://client.example/#host=http://192.168.1.5:13337",
+                        way = QrSelectionModel.MethodLabel("secure").ResolveForLanguage(CouchCoopLocalization.Language),
+                    });
+                    expectedOffer = expectedOffer.Replace("\"layers\":", "\"secure\":" + ways + ",\"layers\":");
+                }
+                check(minorOffer == expectedOffer, $"{scheme} minor 1 offer adds the extensions and HTTP HTTPS ways");
 
                 // Today's answer is compared with step 1's pins, so these are its exact bytes too.
                 foreach (var (query, asks) in new[]
@@ -81,6 +96,85 @@ internal sealed partial class BrowserServerRouteTests
                 }
             }
         });
+    }
+
+    private static async Task SessionSecureWaysAsync(CancellationToken token, Action<bool, string> check)
+    {
+        using var enabled = new EnvScope(SecureOriginCertificates.EnabledEnvironmentVariable, "1");
+        using var origin = new EnvScope(CouchCoopWebOrigin.ClientOriginVariable, "https://client.example");
+        using var root = new TempStaticRoot();
+        var provider = new SessionOfferCertificateProvider();
+        using var certificates = new SecureOriginCertificates(provider, Path.Combine(root.Path, "certs"));
+        var setupRequests = 0;
+        var priorLanguage = CouchCoopLocalization.Language;
+        try
+        {
+            CouchCoopLocalization.SetLanguageForTests("pol");
+            // A generation has no listener: it reads the port published by the process-wide listener.
+            await using var server = new CouchCoopBrowserServer(new StaticSpaFileProvider(root.Path),
+                new CapturingAssetAdapter(), headlessManagerFactory: () => null, requestSecureOrigin: () =>
+                {
+                    setupRequests++;
+                    _ = certificates.StartAsync(token);
+                });
+            async Task<JsonElement> Offer(string authority = "192.168.1.5:13337", string? local = "192.168.1.5",
+                bool tls = false, bool minor = true)
+                => JsonSerializer.Deserialize<JsonElement>(await SessionArtifactAsync(server,
+                    "/client/session/offer.json?lang=en" + (minor ? "&minor=1" : ""), tls, token,
+                    authority, local is null ? null : IPAddress.Parse(local)));
+
+            SecureOriginEndpoint.Publish(14443);
+            const string ready = """{"site":"https://client.example/#host=http://192.168.1.5:13337","address":"https://192-168-1-5.my.local-ip.co:14443/","way":"Nazwa domeny"}""";
+            check((await Offer()).GetProperty("secure").GetRawText() == ready,
+                "HTTP advertises all three ways, using the published port and the PC language");
+            check((await Offer("game.local:13337", "::ffff:192.168.1.5")).GetProperty("secure").GetRawText()
+                == """{"address":"https://192-168-1-5.my.local-ip.co:14443/","way":"Nazwa domeny"}""",
+                "HTTP by name advertises the accepted interface without a dedicated site");
+            check((await Offer("100.64.1.2", "100.64.1.2")).GetProperty("secure").GetProperty("site").GetString()
+                == "https://client.example/#host=http://100.64.1.2:80", "dedicated client accepts CGNAT with the HTTP default port");
+            check(!(await Offer("203.0.113.20:13337", "203.0.113.20")).GetProperty("secure").TryGetProperty("site", out _),
+                "dedicated client refuses public IPv4");
+            var localhost = await Offer("localhost:13337", "127.0.0.1");
+            check(!localhost.TryGetProperty("secure", out var localhostWays) || !localhostWays.TryGetProperty("site", out _),
+                "localhost is a name and does not advertise a dedicated site");
+            check(!(await Offer(local: null)).GetProperty("secure").TryGetProperty("address", out _),
+                "without a TCP interface the offer cannot infer a ready address from Host");
+            check(!(await Offer(tls: true)).TryGetProperty("secure", out _), "HTTPS offer omits secure ways");
+            check(!(await Offer(minor: false)).TryGetProperty("secure", out _), "offer without a minor omits secure ways");
+
+            SecureOriginEndpoint.Publish(0);
+            SecureOriginEndpoint.PublishDirectIp(14443);
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "off");
+            check((await Offer()).GetProperty("secure").GetRawText() == """{"way":"Nazwa domeny"}""",
+                "before Domain name setup only its method is advertised, even if direct IP TLS is ready");
+            check(setupRequests == 0 && provider.Requests == 0, "reading offers never starts certificate setup or fetches a certificate");
+
+            Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, "0");
+            check(!(await Offer()).TryGetProperty("secure", out _), "no available way omits the secure field");
+            Environment.SetEnvironmentVariable(CouchCoopWebOrigin.ClientOriginVariable, "https://client.example");
+            check((await Offer()).GetProperty("secure").GetRawText()
+                == """{"site":"https://client.example/#host=http://192.168.1.5:13337"}""",
+                "disabling Domain name leaves the dedicated site available");
+        }
+        finally
+        {
+            SecureOriginEndpoint.Publish(0);
+            SecureOriginEndpoint.PublishDirectIp(0);
+            CouchCoopLocalization.SetLanguageForTests(priorLanguage);
+        }
+    }
+
+    private sealed class SessionOfferCertificateProvider : ISecureOriginCertificateProvider
+    {
+        public int Requests { get; private set; }
+        public string Id => "session-offer-test";
+        public string Domain => LocalIpCoCertificateProvider.DefaultDomain;
+
+        public Task<SecureCertificateBundle?> FetchAsync(HttpClient http, CancellationToken cancellationToken)
+        {
+            Requests++;
+            return Task.FromResult<SecureCertificateBundle?>(null);
+        }
     }
 
     // `minor` in `join`, in each layer the build and settings allow. Restores nothing: the caller owns

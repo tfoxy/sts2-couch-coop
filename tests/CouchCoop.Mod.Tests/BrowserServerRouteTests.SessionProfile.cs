@@ -56,6 +56,7 @@ internal sealed partial class BrowserServerRouteTests
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_A", null);
             await SessionPinsAsync(token, check);
             await SessionMinorArtifactsAsync(token, check);
+            await SessionSecureWaysAsync(token, check);
             SessionMinorJoin(resource is not null, check);
             Environment.SetEnvironmentVariable("COUCHCOOP_SESSION_B", null);
             await SessionHttpAsync(token, check);

@@ -54,6 +54,7 @@ internal static class QrHostOptionsTests
         Ipv6CandidatesNeverProduceARow();
         DuplicateAdaptersCollapseByAddress();
         AnOverrideEqualToAnAdapterAddressKeepsTheLinkRows();
+        SecureWayRequiresAnUnpinnedAdapter();
 
         TwoWebRowsSharingThePublicHostBothSurvive();
         SecureRowsUseTheAdaptersOwnAddress();
@@ -103,6 +104,28 @@ internal static class QrHostOptionsTests
     private const int Port = 13337;
     private const int SecurePort = Port;
     private const string Origin = "https://sts2-couch.pages.dev";
+
+    private static void SecureWayRequiresAnUnpinnedAdapter()
+    {
+        var previousPin = Environment.GetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable);
+        var previousEnabled = Environment.GetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable);
+        var adapter = Wifi("192.168.1.5");
+        try
+        {
+            Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, "1");
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, adapter.Address.ToString());
+            Expect(QrHostOptions.DescribeSecureWays(adapter.Address, [adapter]).Way is null,
+                "the only adapter is pinned, so Domain name cannot be selected");
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, null);
+            Expect(QrHostOptions.DescribeSecureWays(adapter.Address, [adapter]).Way is not null,
+                "the same adapter without a pin offers Domain name");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AdvertisedHostOverride.EnvironmentVariable, previousPin);
+            Environment.SetEnvironmentVariable(SecureOriginCertificates.EnabledEnvironmentVariable, previousEnabled);
+        }
+    }
 
     private static void DedicatedWebsiteDestinations(string client)
     {

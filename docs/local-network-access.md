@@ -82,7 +82,8 @@ page's `fetch`, module script, image and `ws://` to `http://<private IP>` are al
 blocked and must be served over HTTPS"), and there is no Local Network Access permission to grant. The Website link
 can reach the host from iPhone and iPad over the WebRTC tunnel when the host supplies `f` in its QR. Without a usable
 tunnel, WebKit still cannot use the plain-HTTP direct path; use the plain LAN link, Direct address (HTTPS) or the
-secure origin instead.
+secure origin instead. On iPhone and iPad the plain page points players to **Domain name** when that method is
+available on the PC, so they can switch to HTTPS.
 
 ## How the Website mode is built on these rules
 

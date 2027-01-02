@@ -858,6 +858,8 @@ in a fragment, which the browser leaves out of its request to the client site.
   `https://godot-couch.pages.dev/#host=https://192-168-1-5.my.local-ip.co:13337` after certificate setup.
   HTTPS and HTTP share the listener port. A failed HTTPS connection never switches to HTTP.
 
+An HTTP session offer with a minor advertises the available dedicated client link, ready Domain name HTTPS address, and the Domain name method when it can be set up.
+
 Over local HTTP, use a dotted IPv4 address in `10.0.0.0/8`, `172.16.0.0/12`,
 `192.168.0.0/16`, `169.254.0.0/16` or exactly `127.0.0.1`. The page served by the game can
 also use an HTTP name such as `pc.local`. The host accepts some other addresses of the PC and
